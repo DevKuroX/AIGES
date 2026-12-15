@@ -372,7 +372,8 @@ Mengikat semua halaman, mengikuti `PRD.md` v0.5:
 - **Berita bukan input sinyal** (P0 hanya metadata konteks; sentimen/reaksi adalah hipotesis P1 yang diuji SAKSI). Label itu tampil di halaman Berita.
 - **Top Mover bukan pemicu entry** (scanner konteks/kandidat universe). Label itu tampil di halaman Top Mover.
 - **Technical PASS, Simulation Assumption Validity, dan Statistical PASS terpisah** dan ditampilkan terpisah; tidak ada lencana "lulus" gabungan.
-- Dua jenis abstain dibedakan tampilannya: `ABSTAIN_WITH_CANDIDATE` (ada kandidat, ditolak gate) vs `ABSTAIN_NO_SETUP` (tidak ada setup; field entry/SL/TP `null`/`not_applicable`, tidak diisi nilai sintetis).
+- Empat status domain tetap dipisahkan tampilannya (tidak digabung menjadi 1 badge generik): `ResearchDecision` (`SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA`), `RiskDecision` (`ALLOW`, `REDUCE`, `REJECT`, `HALT`), `EventDecision` (`CLEAR`, `WARNING`, `LOCKOUT`), dan `CandidateLifecycle` (P1.2). Field kandidat pada `ABSTAIN_NO_SETUP`/`ABSTAIN_INSUFFICIENT_DATA` tetap `null`/`not_applicable`, tidak diisi nilai sintetis.
+- **Mode Penyajian Master vs Beginner (P1):** kedua mode memakai **satu Research Engine yang sama** dan **shell visual yang sama**, dibedakan pada tingkat penjelasan dan kontrol (Beginner Guided Mode: bahasa sederhana, alasan sinyal/ABSTAIN, risk preview, paper/demo approval; Master Mode: evidence lengkap, SAKSI/counterfactual, audit).
 - **Tidak ada tombol order / broker execution di P0.** Tidak ada tombol buy/sell di mana pun.
 - Sumber data yang belum dipilih dinyatakan terbuka, tidak disamarkan seolah sudah terhubung.
 

@@ -334,4 +334,64 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     s1.persist_research_evaluation(&profiles, &evaluated).unwrap();
     assert_eq!(s1.count_evaluated_research_records().unwrap(), evaluated.len());
     assert!(evaluated.len() > 700);
+
+    // 7. Vertical Slice #3: SAKSI Shadow Simulation + Tier-2 Portfolio + Append-Only Evidence Ledger + Golden Replay
+    let prof_bars_saksi = s1
+        .load_daily_bars_by_source("idx_equity_eod_professional")
+        .unwrap();
+    let mut saksi_bars_map: std::collections::BTreeMap<String, Vec<DailyBar>> =
+        std::collections::BTreeMap::new();
+    for b in &prof_bars_saksi {
+        saksi_bars_map
+            .entry(b.ticker.as_str().to_string())
+            .or_default()
+            .push(b.clone());
+    }
+    let mut saksi_profiles_map: std::collections::BTreeMap<String, aiges_domain::MarketProfile> =
+        std::collections::BTreeMap::new();
+    for p in &profiles {
+        saksi_profiles_map.insert(p.ticker.as_str().to_string(), p.clone());
+    }
+
+    let sim1 = aiges_saksi_stats::run_saksi_simulation(
+        &evaluated,
+        &saksi_bars_map,
+        &saksi_profiles_map,
+        &rules,
+        &cost,
+        100_000_000.0,
+        DataOriginClass::OfficialSchemaSample,
+        10,
+        "2026-12-16T00:00:00Z",
+    );
+    let sim2 = aiges_saksi_stats::run_saksi_simulation(
+        &evaluated,
+        &saksi_bars_map,
+        &saksi_profiles_map,
+        &rules,
+        &cost,
+        100_000_000.0,
+        DataOriginClass::OfficialSchemaSample,
+        10,
+        "2026-12-16T08:00:00Z",
+    );
+    assert_eq!(
+        sim1.report.golden_replay_digest_sha256,
+        sim2.report.golden_replay_digest_sha256,
+        "SAKSI golden replay digest must be 100% deterministic across timestamps"
+    );
+    assert!(
+        sim1.results
+            .iter()
+            .all(|r| !r.pre_signal_snapshot.recorder_pre_signal_available
+                && r.pre_signal_snapshot.evidence_limitation.is_some()),
+        "Historical EoD sample must explicitly declare pre-signal recorder limitation"
+    );
+
+    s1.persist_saksi_run(&sim1.report, &sim1.results).unwrap();
+    let (ledger_rows, orphans) = s1
+        .audit_saksi_ledger_integrity(&sim1.report.manifest.run_id)
+        .unwrap();
+    assert_eq!(ledger_rows, sim1.results.len());
+    assert_eq!(orphans, 0, "Evidence Ledger must have zero orphan records");
 }

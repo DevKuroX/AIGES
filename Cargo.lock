@@ -60,6 +60,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aiges-saksi-stats"
+version = "0.1.0"
+dependencies = [
+ "aiges-domain",
+ "chrono",
+ "hex",
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "aiges-storage"
 version = "0.1.0"
 dependencies = [
@@ -80,6 +91,7 @@ dependencies = [
  "aiges-domain",
  "aiges-research",
  "aiges-risk-event",
+ "aiges-saksi-stats",
  "aiges-storage",
  "chrono",
  "clap",

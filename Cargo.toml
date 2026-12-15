@@ -5,6 +5,7 @@ members = [
     "crates/data",
     "crates/research",
     "crates/risk-event",
+    "crates/saksi-stats",
     "crates/storage",
     "apps/worker",
 ]
@@ -18,6 +19,7 @@ aiges-domain = { path = "crates/domain" }
 aiges-data = { path = "crates/data" }
 aiges-research = { path = "crates/research" }
 aiges-risk-event = { path = "crates/risk-event" }
+aiges-saksi-stats = { path = "crates/saksi-stats" }
 aiges-storage = { path = "crates/storage" }
 
 chrono = { version = "0.4", features = ["serde"] }

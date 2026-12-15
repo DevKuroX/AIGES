@@ -10,7 +10,7 @@
 - **ID:** `M-P0-C`
 - **Name:** SAKSI Shadow Simulator & Evidence Reconstruction
 - **Phase:** `P0-C`
-- **Status:** `NOT STARTED` *(menunggu P0-A & P0-B PASS)*
+- **Status:** `IN PROGRESS` *(Vertical Slice #3 eksploratif di atas data sampel BEI; Technical PASS penuh tetap menunggu gerbang P0-A/P0-B)*
 - **Dependencies:** `M-P0-A` (P0-A PASS), `M-P0-B` (P0-B PASS)
 - **Related PRD requirements:** `FR-SAKSI-01`, `FR-SAKSI-02`, `FR-SAKSI-03`, `FR-SAKSI-04`, `FR-SAKSI-05`, `FR-SAKSI-06`, `FR-SAKSI-07`, `NFR-05`, serta verifikasi portofolio `FR-RISK-01` s.d. `FR-RISK-06`, `FR-RISK-09`, `FR-EVENT-03`
 
@@ -29,6 +29,8 @@ Membuktikan bahwa setiap `Research Signal` dan counterfactual yang memenuhi syar
 - **Pemisahan simulasi vs kenyataan eksekusi:**
   - `TP/SL dalam satu candle → SL terlebih dahulu` adalah **kebijakan konservatif deterministik**, bukan bukti urutan intra-candle nyata (ditandai ambigu).
   - **Suspensi membekukan posisi** dengan **mempertahankan exposure**, mencatat harga terakhir sebagai **`stale_mark`** (tidak likuid), dan **membedakan ketidakmampuan menjual dari perubahan nilai ekonomi posisi**.
+- **Pre-Signal Observation Snapshot** yang mencatat kondisi aktual saat keputusan dibuat (bid/ask & spread, timestamp sumber & terima, harga terakhir & candle tersedia, kondisi instrumen/sesi, data freshness, versi engine & input); bila data pra-sinyal dari recorder belum tersedia, wajib ditandai sebagai **keterbatasan evidence**, bukan direkonstruksi/dikarang setelah kejadian.
+- **Pemisahan kohor hasil SAKSI** (tidak boleh dicampur saat menghitung statistik): (1) kandidat lolos Risk Screening & Event Gate (Primary), (2) kandidat ditolak Risk (`CounterfactualRiskRejected`), (3) kandidat terkena Event Lockout (`CounterfactualEventLockout`), (4) sinyal tidak pernah terisi (`UnfilledExpired`), dan (5) sinyal mencapai TP, SL, `AmbiguousConservativeSlFirst`, timeout, atau `FrozenSuspendedStaleMark`.
 - Evaluasi counterfactual untuk setiap `SIGNAL_CANDIDATE` yang ditolak Risk (`REJECT`/`HALT`) atau Event (`LOCKOUT`), dilaporkan terpisah dari sinyal yang lolos (`ALLOW`/`REDUCE`) serta frekuensi `ABSTAIN_NO_SETUP`/`ABSTAIN_INSUFFICIENT_DATA`.
 - Append-only **Evidence Ledger**, **deterministic golden replay**, dan **simulation manifest** (versi engine, versi simulator, versi model biaya, versi data, parameter asumsi).
 

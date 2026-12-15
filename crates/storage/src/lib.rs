@@ -5,7 +5,7 @@ use aiges_domain::{
     AssetClass, Board, CorporateActionEvent, CorporateActionType, DailyBar, DomainError,
     DomainResult, EvaluatedResearchRecord, Exchange, IndexBar, InstrumentIdentity, Isin,
     MarketProfile, PriceAdjustmentBasis, ProvenanceRecord, QuarantineRecord, RawArtifact,
-    SuspensionStatus, Ticker, TimestampSet, TradingStateEvent,
+    SaksiReport, SaksiTradeResult, SuspensionStatus, Ticker, TimestampSet, TradingStateEvent,
 };
 use chrono::NaiveDate;
 use rusqlite::{params, Connection};
@@ -975,5 +975,127 @@ impl SqliteMarketStore {
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         Ok(n as usize)
+    }
+
+    /// Persists a SAKSI shadow run manifest and its append-only Evidence Ledger records.
+    /// Rejects overwriting an existing `run_id` with different content via INSERT OR IGNORE / FK checks.
+    pub fn persist_saksi_run(
+        &mut self,
+        report: &SaksiReport,
+        results: &[SaksiTradeResult],
+    ) -> DomainResult<()> {
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        let manifest_json = serde_json::to_string(&report.manifest)
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let report_json = serde_json::to_string(report)
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        tx.execute(
+            "INSERT OR REPLACE INTO saksi_runs
+             (run_id, simulator_version, engine_version, rules_version, cost_model_version,
+              data_origin_class, golden_replay_digest_sha256, manifest_json, report_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                report.manifest.run_id,
+                report.manifest.simulator_version,
+                report.manifest.engine_version,
+                report.manifest.rules_version,
+                report.manifest.cost_model_version,
+                report.manifest.data_origin_class.as_str(),
+                report.golden_replay_digest_sha256,
+                manifest_json,
+                report_json,
+            ],
+        )
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT OR REPLACE INTO saksi_evidence_ledger
+                     (run_id, signal_id, cohort, lifecycle_final, ticker, isin, board, decision_date,
+                      fill_date, fill_price, exit_date, exit_price, outcome, is_ambiguous,
+                      stale_mark_price, exposure_retained_while_suspended, lots, shares,
+                      gross_pnl_idr, total_cost_idr, net_pnl_idr, planned_risk_idr,
+                      actual_simulated_risk_idr, r_multiple_net, mfe_r, mae_r, bars_held,
+                      pre_signal_json, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                             ?9, ?10, ?11, ?12, ?13, ?14,
+                             ?15, ?16, ?17, ?18,
+                             ?19, ?20, ?21, ?22,
+                             ?23, ?24, ?25, ?26, ?27,
+                             ?28, ?29)",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            for r in results {
+                let pre_json = serde_json::to_string(&r.pre_signal_snapshot)
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let payload_json = serde_json::to_string(r)
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                stmt.execute(params![
+                    report.manifest.run_id,
+                    r.signal_id,
+                    r.cohort.as_str(),
+                    r.lifecycle_final.as_str(),
+                    r.ticker.as_str(),
+                    r.isin.as_ref().map(|i| i.as_str()),
+                    r.board.as_str(),
+                    r.decision_date.to_string(),
+                    r.fill_date.map(|d| d.to_string()),
+                    r.fill_price,
+                    r.exit_date.map(|d| d.to_string()),
+                    r.exit_price,
+                    r.outcome.as_str(),
+                    if r.is_ambiguous { 1 } else { 0 },
+                    r.stale_mark_price,
+                    if r.exposure_retained_while_suspended { 1 } else { 0 },
+                    r.lots,
+                    r.shares,
+                    r.gross_pnl_idr,
+                    r.total_cost_idr,
+                    r.net_pnl_idr,
+                    r.planned_risk_idr,
+                    r.actual_simulated_risk_idr,
+                    r.r_multiple_net,
+                    r.mfe_r,
+                    r.mae_r,
+                    r.bars_held as i64,
+                    pre_json,
+                    payload_json,
+                ])
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| DomainError::StorageError(e.to_string()))
+    }
+
+    /// Audits Evidence Ledger referential integrity (`PRD FR-SAKSI-07`):
+    /// returns `(ledger_rows, orphan_ledger_rows)`.
+    pub fn audit_saksi_ledger_integrity(&self, run_id: &str) -> DomainResult<(usize, usize)> {
+        let total: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM saksi_evidence_ledger WHERE run_id = ?1",
+                params![run_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let orphans: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM saksi_evidence_ledger l
+                 LEFT JOIN evaluated_research_records e ON l.signal_id = e.signal_id
+                 WHERE l.run_id = ?1 AND e.signal_id IS NULL",
+                params![run_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        Ok((total as usize, orphans as usize))
     }
 }

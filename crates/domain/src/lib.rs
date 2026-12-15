@@ -5,6 +5,7 @@ pub mod market;
 pub mod profile;
 pub mod provenance;
 pub mod quarantine;
+pub mod saksi;
 
 pub use decision::{
     CostModel, Direction, EntryMode, EvaluatedResearchRecord, EventAssessment, EventDecision,
@@ -22,3 +23,7 @@ pub use provenance::{
     DataOriginClass, IntegrityReport, ProvenanceRecord, RawArtifact, TimestampSet,
 };
 pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};
+pub use saksi::{
+    CandidateLifecycle, CohortSummary, PreSignalSnapshot, SaksiCohort, SaksiOutcome, SaksiReport,
+    SaksiTradeResult, SimulationManifest,
+};

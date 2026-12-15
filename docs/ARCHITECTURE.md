@@ -321,8 +321,9 @@ A research result includes signal identifier, instrument and asset class, timest
 Research Engine, Risk Guard, and Event Gate each emit their own distinct decision objects so rejected research candidates preserve full candidate identity for SAKSI counterfactual evaluation:
 
 - **ResearchDecision:** `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA` (with `null`/`not_applicable` candidate fields on abstention; never synthetic parameters).
-- **RiskDecision:** `ALLOW`, `REDUCE`, `REJECT`, `HALT` (Tier 1 Research Risk Screening in P0-B; Tier 2 Portfolio Risk Control minimum in P0-C and cross-account in P2; strictly separating capital allocation, margin utilization, and maximum loss).
+- **RiskDecision:** `ALLOW`, `REDUCE`, `REJECT`, `HALT` (Tier-1 Research Risk Screening before simulation does NOT replace Tier-2 Portfolio Risk Control inside SAKSI/Portfolio; strictly separating capital allocation, margin utilization, and maximum loss).
 - **EventDecision:** `CLEAR`, `WARNING`, `LOCKOUT` (with IDX trading calendar active in P0, macro economic calendar deferred until verified provider availability, and news metadata optional P0 context).
+- **CandidateLifecycle (`P1.2`, strictly separate from the 3 decision enums):** tracks candidate progression (`WATCHLIST` → `CANDIDATE` → `CONFIRMED` → `ARMED` → `ACTIVE` → `WEAKENED` → `INVALIDATED`/`EXPIRED`/`CLOSED`).
 
 Unavailable fields are `null` or `not_applicable` with a reason. Synthetic values are prohibited.
 
@@ -374,7 +375,7 @@ The worker must not silently execute broker orders merely because a research job
 
 ### Later phases
 
-Bot Manager, Research Bot orchestration, and broader job scheduling are P1. A Trading Bot (account management, order placement, position monitoring, broker reconciliation) is a future module outside the initial IDX proof. The UI is a controller and monitor, not the owner of background execution.
+Bot Manager, Research Bot orchestration, and broader job scheduling are P1 (`P1.4`). Research Worker execution is **event-driven with scheduler and frequency rate limits** (intensity follows sessions, volatility, regime shifts, and events rather than unconstrained constant heavy computation). A Trading Bot (account management, order placement, position monitoring, broker reconciliation) is a future module outside the initial IDX proof. The UI is a controller and monitor, not the owner of background execution.
 
 ### Concept worker mapping
 

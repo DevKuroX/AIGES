@@ -12,6 +12,7 @@ aiges-data.workspace = true
 aiges-domain.workspace = true
 aiges-research.workspace = true
 aiges-risk-event.workspace = true
+aiges-saksi-stats.workspace = true
 aiges-storage.workspace = true
 chrono.workspace = true
 clap.workspace = true

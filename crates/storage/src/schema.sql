@@ -222,3 +222,55 @@ CREATE TABLE IF NOT EXISTS evaluated_research_records (
 
 CREATE INDEX IF NOT EXISTS idx_eval_research_date ON evaluated_research_records(decision_date);
 CREATE INDEX IF NOT EXISTS idx_eval_research_decisions ON evaluated_research_records(research_decision, risk_decision, event_decision);
+
+-- SAKSI simulation manifests and golden replay digests (P0-C).
+CREATE TABLE IF NOT EXISTS saksi_runs (
+    run_id                      TEXT PRIMARY KEY,
+    simulator_version           TEXT NOT NULL,
+    engine_version              TEXT NOT NULL,
+    rules_version               TEXT NOT NULL,
+    cost_model_version          TEXT NOT NULL,
+    data_origin_class           TEXT NOT NULL,
+    golden_replay_digest_sha256 TEXT NOT NULL,
+    manifest_json               TEXT NOT NULL,
+    report_json                 TEXT NOT NULL
+);
+
+-- Append-only SAKSI Evidence Ledger: every outcome is strictly linked by `signal_id`
+-- to `evaluated_research_records` (zero orphan records enforced via FOREIGN KEY).
+CREATE TABLE IF NOT EXISTS saksi_evidence_ledger (
+    run_id                            TEXT NOT NULL,
+    signal_id                         TEXT NOT NULL,
+    cohort                            TEXT NOT NULL,
+    lifecycle_final                   TEXT NOT NULL,
+    ticker                            TEXT NOT NULL,
+    isin                              TEXT,
+    board                             TEXT NOT NULL,
+    decision_date                     TEXT NOT NULL,
+    fill_date                         TEXT,
+    fill_price                        REAL,
+    exit_date                         TEXT,
+    exit_price                        REAL,
+    outcome                           TEXT NOT NULL,
+    is_ambiguous                      INTEGER NOT NULL,
+    stale_mark_price                  REAL,
+    exposure_retained_while_suspended INTEGER NOT NULL,
+    lots                              INTEGER NOT NULL,
+    shares                            INTEGER NOT NULL,
+    gross_pnl_idr                     REAL NOT NULL,
+    total_cost_idr                    REAL NOT NULL,
+    net_pnl_idr                       REAL NOT NULL,
+    planned_risk_idr                  REAL NOT NULL,
+    actual_simulated_risk_idr         REAL NOT NULL,
+    r_multiple_net                    REAL,
+    mfe_r                             REAL,
+    mae_r                             REAL,
+    bars_held                         INTEGER NOT NULL,
+    pre_signal_json                   TEXT NOT NULL,
+    payload_json                      TEXT NOT NULL,
+    PRIMARY KEY (run_id, signal_id),
+    FOREIGN KEY (run_id) REFERENCES saksi_runs(run_id),
+    FOREIGN KEY (signal_id) REFERENCES evaluated_research_records(signal_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_saksi_ledger_cohort ON saksi_evidence_ledger(cohort, outcome);

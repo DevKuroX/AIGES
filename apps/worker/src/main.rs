@@ -12,6 +12,7 @@ use aiges_research::{
     ENGINE_VERSION,
 };
 use aiges_risk_event::{combine_decisions, evaluate_event_gate, evaluate_risk, PortfolioState};
+use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
 use aiges_storage::{SqliteMarketStore, StorageReadbackSummary};
 use chrono::{NaiveDate, Utc};
 use clap::{Parser, Subcommand};
@@ -60,6 +61,25 @@ enum Commands {
         /// Hypothetical portfolio equity in IDR (exploratory screening parameter)
         #[arg(long, default_value_t = 100_000_000.0)]
         equity_idr: f64,
+    },
+    /// Runs P0-C end-to-end Research -> Tier-1 Risk/Event -> SAKSI Shadow Simulation + Tier-2 Portfolio
+    /// -> Append-Only Evidence Ledger + Golden Replay verification on SQLite BEI data.
+    RunSaksiShadow {
+        /// Existing SQLite database populated by `ingest-bei`
+        #[arg(long)]
+        db: PathBuf,
+        /// First signal evaluation date (YYYY-MM-DD, e.g. 2021-01-18)
+        #[arg(long)]
+        start_date: String,
+        /// Last signal evaluation date (YYYY-MM-DD, e.g. 2021-02-05)
+        #[arg(long)]
+        end_date: String,
+        /// Hypothetical portfolio equity in IDR
+        #[arg(long, default_value_t = 100_000_000.0)]
+        equity_idr: f64,
+        /// Maximum active holding bars before timeout close
+        #[arg(long, default_value_t = DEFAULT_HORIZON_BARS)]
+        horizon_bars: u32,
     },
 }
 
@@ -336,6 +356,139 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     "counterfactual_eligible": counterfactual_eligible,
                     "sample_candidates": sample_candidates,
                     "evidence_caveat": "EXPLORATORY TECHNICAL PROOF ONLY on 26-day BEI schema sample (NOT Statistical PASS; macro calendar deferred_no_provider; news metadata optional_not_loaded)."
+                }))?
+            );
+            Ok(())
+        }
+        Commands::RunSaksiShadow {
+            db,
+            start_date,
+            end_date,
+            equity_idr,
+            horizon_bars,
+        } => {
+            let start = NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")?;
+            let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")?;
+            let mut store = SqliteMarketStore::open(&db)?;
+            let bars = store.load_daily_bars_by_source("idx_equity_eod_professional")?;
+            let ihsg_bars = store.load_index_bars_by_name("Composite Index")?;
+            let corporate_actions = store.load_corporate_actions()?;
+
+            let mut by_ticker: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+            let mut all_dates: std::collections::BTreeSet<NaiveDate> =
+                std::collections::BTreeSet::new();
+            for b in &bars {
+                if b.trade_date >= start && b.trade_date <= end {
+                    all_dates.insert(b.trade_date);
+                }
+                by_ticker
+                    .entry(b.ticker.as_str().to_string())
+                    .or_default()
+                    .push(b.clone());
+            }
+
+            let rules = RiskMasterRules::idx_exploratory_p0();
+            let cost_model = CostModel::idx_exploratory_default();
+            let screening_portfolio = PortfolioState::empty(equity_idr);
+
+            let mut all_profiles_vec: Vec<MarketProfile> = Vec::new();
+            let mut latest_profiles_map: BTreeMap<String, MarketProfile> = BTreeMap::new();
+            let mut all_records: Vec<EvaluatedResearchRecord> = Vec::new();
+
+            for decision_date in all_dates {
+                let context = build_market_context(decision_date, &ihsg_bars, &bars);
+                for (t_key, t_bars) in &by_ticker {
+                    let Some(d_bar) = t_bars.iter().find(|b| b.trade_date == decision_date) else {
+                        continue;
+                    };
+                    let ticker = d_bar.ticker.clone();
+                    let isin = t_bars.iter().find_map(|b| b.isin.clone());
+                    let profile = derive_market_profile(
+                        ticker.clone(),
+                        isin.clone(),
+                        t_bars,
+                        decision_date,
+                        false,
+                    );
+                    let research = evaluate_pullback_baseline(
+                        &ticker,
+                        isin,
+                        d_bar.board.clone(),
+                        t_bars,
+                        decision_date,
+                        &profile,
+                        &context,
+                    );
+                    let risk = evaluate_risk(
+                        &research,
+                        &profile,
+                        &rules,
+                        &cost_model,
+                        &screening_portfolio,
+                    );
+                    let event = evaluate_event_gate(
+                        decision_date,
+                        Some(d_bar),
+                        &profile,
+                        &corporate_actions,
+                    );
+                    let combined = combine_decisions(research, risk, event);
+                    latest_profiles_map.insert(t_key.clone(), profile.clone());
+                    all_profiles_vec.push(profile);
+                    all_records.push(combined);
+                }
+            }
+
+            // Persist all evaluated research records first (enforces FK integrity for Evidence Ledger)
+            store.persist_research_evaluation(&all_profiles_vec, &all_records)?;
+
+            let received_at = Utc::now().to_rfc3339();
+            let sim = run_saksi_simulation(
+                &all_records,
+                &by_ticker,
+                &latest_profiles_map,
+                &rules,
+                &cost_model,
+                equity_idr,
+                DataOriginClass::OfficialSchemaSample,
+                horizon_bars,
+                &received_at,
+            );
+
+            // Independent Golden Replay check with distinct timestamp
+            let replay = run_saksi_simulation(
+                &all_records,
+                &by_ticker,
+                &latest_profiles_map,
+                &rules,
+                &cost_model,
+                equity_idr,
+                DataOriginClass::OfficialSchemaSample,
+                horizon_bars,
+                "2099-01-01T00:00:00Z",
+            );
+            let golden_replay_exact_match =
+                sim.report.golden_replay_digest_sha256 == replay.report.golden_replay_digest_sha256;
+
+            store.persist_saksi_run(&sim.report, &sim.results)?;
+            let (ledger_rows, orphan_rows) =
+                store.audit_saksi_ledger_integrity(&sim.report.manifest.run_id)?;
+
+            let sample_results: Vec<_> = sim
+                .results
+                .iter()
+                .filter(|r| r.outcome.is_filled_trade())
+                .take(5)
+                .collect();
+
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "saksi_report": sim.report,
+                    "golden_replay_exact_match": golden_replay_exact_match,
+                    "evidence_ledger_rows_persisted": ledger_rows,
+                    "evidence_ledger_orphan_rows": orphan_rows,
+                    "sample_filled_trades": sample_results,
                 }))?
             );
             Ok(())

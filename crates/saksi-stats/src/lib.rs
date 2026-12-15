@@ -1,0 +1,1371 @@
+use std::collections::BTreeMap;
+
+use aiges_domain::{
+    CandidateLifecycle, CohortSummary, CostModel, DailyBar, DataOriginClass,
+    EvaluatedResearchRecord, EventDecision, MarketProfile, PreSignalSnapshot, ResearchDecision,
+    RiskDecision, RiskMasterRules, SaksiCohort, SaksiOutcome, SaksiReport, SaksiTradeResult,
+    SimulationManifest, SuspensionStatus,
+};
+use chrono::NaiveDate;
+use sha2::{Digest, Sha256};
+
+pub const SIMULATOR_VERSION: &str = "aiges-saksi-p0c-v0.1.0";
+pub const DEFAULT_HORIZON_BARS: u32 = 10;
+
+#[derive(Debug)]
+pub struct SaksiRunOutput {
+    pub report: SaksiReport,
+    pub results: Vec<SaksiTradeResult>,
+}
+
+/// Captures exact observable conditions at decision time without fabricating missing pre-signal data.
+pub fn capture_pre_signal_snapshot(
+    rec: &EvaluatedResearchRecord,
+    bars_for_ticker: &[DailyBar],
+    profile: Option<&MarketProfile>,
+    origin_class: DataOriginClass,
+    received_at: &str,
+) -> PreSignalSnapshot {
+    let available_bars: Vec<&DailyBar> = bars_for_ticker
+        .iter()
+        .filter(|b| b.trade_date <= rec.research.decision_date)
+        .collect();
+    let decision_bar = available_bars
+        .iter()
+        .copied()
+        .find(|b| b.trade_date == rec.research.decision_date);
+
+    let (bid, ask, spread_bps, last_price, source_published_at, instrument_state) =
+        if let Some(b) = decision_bar {
+            let sp = match (b.bid, b.offer) {
+                (Some(bd), Some(ak)) if bd > 0.0 && ak > bd => {
+                    Some((ak - bd) / ((ak + bd) / 2.0) * 10_000.0)
+                }
+                _ => None,
+            };
+            (
+                b.bid,
+                b.offer,
+                sp,
+                Some(b.close),
+                b.timestamps.source_published_at.clone(),
+                b.suspension_status.as_str().to_string(),
+            )
+        } else {
+            (None, None, None, None, None, "missing_decision_bar".to_string())
+        };
+
+    let recorder_pre_signal_available = origin_class == DataOriginClass::ForwardRecorded;
+    let evidence_limitation = if recorder_pre_signal_available {
+        None
+    } else {
+        Some(
+            "Pre-signal recorder stream unavailable for historical EoD sample; snapshot reflects EoD close quote only and is NOT retroactively fabricated intraday pre-signal data."
+                .to_string(),
+        )
+    };
+
+    let data_freshness = if recorder_pre_signal_available {
+        "live_recorded_pre_signal".to_string()
+    } else {
+        format!("historical_eod_close:{}", origin_class.as_str())
+    };
+
+    PreSignalSnapshot {
+        recorder_pre_signal_available,
+        evidence_limitation,
+        bid,
+        ask,
+        spread_bps,
+        last_price,
+        available_bars_count: available_bars.len(),
+        source_published_at,
+        received_at: received_at.to_string(),
+        instrument_state,
+        session_timezone: profile
+            .map(|p| p.session_timezone.clone())
+            .unwrap_or_else(|| "Asia/Jakarta".to_string()),
+        data_freshness,
+        engine_version: rec.research.engine_version.clone(),
+        pattern_id: rec.research.pattern_id.clone(),
+        pattern_version: rec.research.pattern_version.clone(),
+    }
+}
+
+/// Maps an evaluated record into its strict SAKSI cohort.
+/// Returns `None` for `ABSTAIN_NO_SETUP` and `ABSTAIN_INSUFFICIENT_DATA` (never simulated as trades).
+pub fn classify_cohort(rec: &EvaluatedResearchRecord) -> Option<SaksiCohort> {
+    if rec.research.research_decision != ResearchDecision::SignalCandidate {
+        return None;
+    }
+    let risk_ok = matches!(
+        rec.risk.risk_decision,
+        RiskDecision::Allow | RiskDecision::Reduce
+    );
+    let event_ok = matches!(
+        rec.event.event_decision,
+        EventDecision::Clear | EventDecision::Warning
+    );
+
+    match (risk_ok, event_ok) {
+        (true, true) => Some(SaksiCohort::PrimaryPassedRiskAndEvent),
+        (false, true) => Some(SaksiCohort::CounterfactualRiskRejected),
+        (true, false) => Some(SaksiCohort::CounterfactualEventLockout),
+        (false, false) => Some(SaksiCohort::CounterfactualRiskAndEventRejected),
+    }
+}
+
+#[derive(Debug, Clone)]
+struct OpenPortfolioPos {
+    ticker: String,
+    allocated_capital_idr: f64,
+    shares: i64,
+    fill_price: f64,
+    exit_date: Option<NaiveDate>,
+    net_pnl_idr: f64,
+    realized: bool,
+    frozen_suspended: bool,
+    stale_mark_price: Option<f64>,
+}
+
+/// Runs deterministic conservative P0-C shadow simulation across evaluated records:
+/// - Enforces Tier-2 Portfolio Risk Control (overlap, duplicate ticker, allocation cap, soft/hard daily loss)
+///   strictly on the Primary cohort in deterministic `(decision_date, signal_id)` order.
+/// - Evaluates Risk-Rejected and Event-Lockout candidates separately as counterfactual cohorts.
+/// - Preserves `ABSTAIN_NO_SETUP` and `ABSTAIN_INSUFFICIENT_DATA` strictly outside trade statistics.
+#[allow(clippy::too_many_arguments)]
+pub fn run_saksi_simulation(
+    records: &[EvaluatedResearchRecord],
+    bars_by_ticker: &BTreeMap<String, Vec<DailyBar>>,
+    profiles_by_ticker: &BTreeMap<String, MarketProfile>,
+    rules: &RiskMasterRules,
+    cost_model: &CostModel,
+    initial_equity_idr: f64,
+    origin_class: DataOriginClass,
+    horizon_bars: u32,
+    received_at: &str,
+) -> SaksiRunOutput {
+    let mut sorted_records: Vec<&EvaluatedResearchRecord> = records.iter().collect();
+    sorted_records.sort_by(|a, b| {
+        (a.research.decision_date, a.research.signal_id.as_str())
+            .cmp(&(b.research.decision_date, b.research.signal_id.as_str()))
+    });
+
+    let mut abstain_no_setup_count = 0usize;
+    let mut abstain_insufficient_data_count = 0usize;
+    let mut results: Vec<SaksiTradeResult> = Vec::new();
+
+    // Tier-2 Portfolio state strictly for Primary cohort
+    let mut equity_idr = initial_equity_idr;
+    let mut open_positions: Vec<OpenPortfolioPos> = Vec::new();
+    let mut realized_pnl_by_date: BTreeMap<NaiveDate, f64> = BTreeMap::new();
+
+    for rec in &sorted_records {
+        match rec.research.research_decision {
+            ResearchDecision::AbstainNoSetup => {
+                abstain_no_setup_count += 1;
+                continue;
+            }
+            ResearchDecision::AbstainInsufficientData => {
+                abstain_insufficient_data_count += 1;
+                continue;
+            }
+            ResearchDecision::SignalCandidate => {}
+        }
+
+        let Some(cohort) = classify_cohort(rec) else {
+            continue;
+        };
+        let Some(cand) = &rec.research.candidate else {
+            continue;
+        };
+
+        let ticker_key = rec.research.ticker.as_str();
+        let empty_bars: Vec<DailyBar> = Vec::new();
+        let ticker_bars = bars_by_ticker.get(ticker_key).unwrap_or(&empty_bars);
+        let profile = profiles_by_ticker.get(ticker_key);
+
+        let pre_snapshot =
+            capture_pre_signal_snapshot(rec, ticker_bars, profile, origin_class, received_at);
+
+        if cohort == SaksiCohort::PrimaryPassedRiskAndEvent {
+            // Settle positions that already exited on or before `decision_date`
+            for pos in &mut open_positions {
+                if !pos.realized {
+                    if let Some(ex_d) = pos.exit_date {
+                        if ex_d <= rec.research.decision_date {
+                            pos.realized = true;
+                            equity_idr += pos.net_pnl_idr;
+                            *realized_pnl_by_date.entry(ex_d).or_insert(0.0) += pos.net_pnl_idr;
+                        }
+                    }
+                }
+            }
+            open_positions.retain(|p| !p.realized);
+
+            // Compute Tier-2 portfolio exposure & daily PnL (realized + floating, using stale_mark if frozen)
+            let open_alloc: f64 = open_positions.iter().map(|p| p.allocated_capital_idr).sum();
+            let realized_today = realized_pnl_by_date
+                .get(&rec.research.decision_date)
+                .copied()
+                .unwrap_or(0.0);
+            let floating_pnl: f64 = open_positions
+                .iter()
+                .map(|p| {
+                    let mark = if p.frozen_suspended {
+                        p.stale_mark_price.unwrap_or(p.fill_price)
+                    } else {
+                        bars_by_ticker
+                            .get(&p.ticker)
+                            .and_then(|bs| {
+                                bs.iter()
+                                    .rfind(|b| b.trade_date <= rec.research.decision_date)
+                                    .map(|b| b.close)
+                            })
+                            .unwrap_or(p.fill_price)
+                    };
+                    (mark - p.fill_price) * p.shares as f64
+                })
+                .sum();
+
+            let daily_loss_pct = if equity_idr > 0.0 {
+                (-(realized_today + floating_pnl)).max(0.0) / equity_idr
+            } else {
+                1.0
+            };
+
+            let tier2_block_reason = if daily_loss_pct >= rules.hard_daily_loss_pct {
+                Some(format!(
+                    "Tier-2 HARD daily loss stop active ({:.2}% >= {:.2}%)",
+                    daily_loss_pct * 100.0,
+                    rules.hard_daily_loss_pct * 100.0
+                ))
+            } else if daily_loss_pct >= rules.soft_daily_loss_pct {
+                Some(format!(
+                    "Tier-2 SOFT daily loss stop active ({:.2}% >= {:.2}%)",
+                    daily_loss_pct * 100.0,
+                    rules.soft_daily_loss_pct * 100.0
+                ))
+            } else if open_positions.len() >= rules.max_concurrent_positions {
+                Some(format!(
+                    "Tier-2 max concurrent positions reached ({}/{})",
+                    open_positions.len(),
+                    rules.max_concurrent_positions
+                ))
+            } else if open_positions.iter().any(|p| p.ticker == ticker_key) {
+                Some(format!("Tier-2 duplicate open exposure on {ticker_key}"))
+            } else if open_alloc + rec.risk.allocated_capital_idr
+                > equity_idr * rules.max_margin_utilization_pct
+            {
+                Some(format!(
+                    "Tier-2 portfolio capital allocation exhausted (open={open_alloc:.0} + req={:.0} > cap={:.0})",
+                    rec.risk.allocated_capital_idr,
+                    equity_idr * rules.max_margin_utilization_pct
+                ))
+            } else {
+                None
+            };
+
+            if let Some(reason) = tier2_block_reason {
+                results.push(SaksiTradeResult {
+                    signal_id: rec.research.signal_id.clone(),
+                    cohort,
+                    lifecycle_final: CandidateLifecycle::Invalidated,
+                    ticker: rec.research.ticker.clone(),
+                    isin: rec.research.isin.clone(),
+                    board: rec.research.board.clone(),
+                    decision_date: rec.research.decision_date,
+                    pre_signal_snapshot: pre_snapshot,
+                    entry_zone_low: cand.entry_zone_low,
+                    entry_zone_high: cand.entry_zone_high,
+                    stop_loss: cand.stop_loss,
+                    take_profit_gross: cand.take_profit_gross,
+                    fill_date: None,
+                    fill_price: None,
+                    exit_date: None,
+                    exit_price: None,
+                    outcome: SaksiOutcome::SkippedPortfolioTier2Limit,
+                    is_ambiguous: false,
+                    stale_mark_price: None,
+                    exposure_retained_while_suspended: false,
+                    lots: 0,
+                    shares: 0,
+                    gross_pnl_idr: 0.0,
+                    total_cost_idr: 0.0,
+                    net_pnl_idr: 0.0,
+                    planned_risk_idr: rec.risk.planned_risk_idr,
+                    actual_simulated_risk_idr: 0.0,
+                    r_multiple_net: None,
+                    mfe_r: None,
+                    mae_r: None,
+                    bars_held: 0,
+                    audit_note: reason,
+                });
+                continue;
+            }
+        }
+
+        // Simulate candidate under conservative limit-order contract
+        let lot_size = profile.map(|p| p.lot_size).unwrap_or(100).max(1);
+        let sim_lots = if rec.risk.lot_size_calculated >= 1 {
+            rec.risk.lot_size_calculated
+        } else {
+            1 // Reference 1-lot unit for counterfactual R-multiple calculation only
+        };
+        let sim_shares = sim_lots * lot_size;
+
+        let res = simulate_single_candidate(
+            rec,
+            cohort,
+            pre_snapshot,
+            ticker_bars,
+            cost_model,
+            sim_lots,
+            sim_shares,
+            horizon_bars,
+        );
+
+        // Register filled Primary positions into Tier-2 open portfolio book
+        if cohort == SaksiCohort::PrimaryPassedRiskAndEvent && res.outcome.is_filled_trade() {
+            if let Some(fill_px) = res.fill_price {
+                open_positions.push(OpenPortfolioPos {
+                    ticker: ticker_key.to_string(),
+                    allocated_capital_idr: fill_px * res.shares as f64,
+                    shares: res.shares,
+                    fill_price: fill_px,
+                    exit_date: res.exit_date,
+                    net_pnl_idr: res.net_pnl_idr,
+                    realized: false,
+                    frozen_suspended: res.outcome == SaksiOutcome::FrozenSuspendedStaleMark,
+                    stale_mark_price: res.stale_mark_price,
+                });
+            }
+        }
+
+        results.push(res);
+    }
+
+    let engine_version = sorted_records
+        .first()
+        .map(|r| r.research.engine_version.clone())
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let mut manifest = SimulationManifest {
+        run_id: String::new(),
+        simulator_version: SIMULATOR_VERSION.to_string(),
+        engine_version,
+        rules_version: rules.rules_version.clone(),
+        cost_model_version: cost_model.version.clone(),
+        data_origin_class: origin_class,
+        fill_policy: "limit_order_strictly_after_decision_date_worst_consistent_zone_price"
+            .to_string(),
+        tp_sl_ambiguity_policy:
+            "deterministic_conservative_sl_first_flagged_ambiguous_not_path_proof".to_string(),
+        suspension_policy:
+            "freeze_no_fill_tp_sl_timeout_retain_exposure_record_stale_mark_gap_on_reopen"
+                .to_string(),
+        horizon_bars,
+    };
+
+    let golden_replay_digest_sha256 = compute_golden_replay_digest(&manifest, &results);
+    manifest.run_id = format!("saksi-{}", &golden_replay_digest_sha256[..16]);
+
+    let report = SaksiReport {
+        manifest,
+        golden_replay_digest_sha256,
+        total_evaluated_records: records.len(),
+        abstain_no_setup_count,
+        abstain_insufficient_data_count,
+        primary_cohort: summarize_cohort(SaksiCohort::PrimaryPassedRiskAndEvent, &results),
+        counterfactual_risk_rejected: summarize_cohort(
+            SaksiCohort::CounterfactualRiskRejected,
+            &results,
+        ),
+        counterfactual_event_lockout: summarize_cohort(
+            SaksiCohort::CounterfactualEventLockout,
+            &results,
+        ),
+        counterfactual_risk_and_event_rejected: summarize_cohort(
+            SaksiCohort::CounterfactualRiskAndEventRejected,
+            &results,
+        ),
+        assumption_validity_notes: vec![
+            "OHLCV bars do not prove order-book queue priority; limit fills are modeled conservatively on worst-consistent zone price.".to_string(),
+            "TP and SL occurring inside the same bar are resolved conservatively as SL-first and explicitly flagged ambiguous (policy, not intra-candle path proof).".to_string(),
+            "Suspended bars freeze positions while retaining exposure and recording last valid price as stale_mark (distinguished from economic liquidation).".to_string(),
+            "Primary, Risk-Rejected, and Event-Lockout cohorts are reported strictly separately and never pooled.".to_string(),
+        ],
+        gate_separation_notice: "Technical PASS != Simulation Assumption Validity != Statistical PASS. Exploratory run on short BEI sample proves deterministic simulator & ledger mechanics only, NOT predictive edge.".to_string(),
+    };
+
+    SaksiRunOutput { report, results }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_single_candidate(
+    rec: &EvaluatedResearchRecord,
+    cohort: SaksiCohort,
+    pre_signal_snapshot: PreSignalSnapshot,
+    bars_all: &[DailyBar],
+    cost_model: &CostModel,
+    lots: i64,
+    shares: i64,
+    horizon_bars: u32,
+) -> SaksiTradeResult {
+    let cand = rec
+        .research
+        .candidate
+        .as_ref()
+        .expect("simulate_single_candidate requires Some(candidate)");
+
+    // Strictly future bars only (anti-lookahead: bar.trade_date > decision_date)
+    let mut future_bars: Vec<&DailyBar> = bars_all
+        .iter()
+        .filter(|b| b.trade_date > rec.research.decision_date)
+        .collect();
+    future_bars.sort_by_key(|b| b.trade_date);
+
+    let planned_risk_per_share = (cand.entry_price - cand.stop_loss).max(1e-9);
+    let planned_cost_at_sl =
+        cost_model.roundtrip_cost_idr(cand.entry_price, cand.stop_loss, shares);
+    let planned_risk_idr = planned_risk_per_share * shares as f64 + planned_cost_at_sl;
+
+    // --- PHASE 1: LIMIT FILL SEARCH (until valid_until or expiry_bars active bars) ---
+    let mut fill_idx: Option<usize> = None;
+    let mut fill_price_opt: Option<f64> = None;
+    let mut active_bars_checked = 0u32;
+
+    for (idx, bar) in future_bars.iter().enumerate() {
+        if bar.trade_date > cand.valid_until || active_bars_checked >= cand.expiry_bars {
+            break;
+        }
+        if bar.suspension_status != SuspensionStatus::Active {
+            // Cannot fill while suspended/inactive
+            continue;
+        }
+        active_bars_checked += 1;
+
+        let bar_low = bar.low.filter(|&v| v > 0.0).unwrap_or(bar.close);
+        if bar_low <= cand.entry_zone_high {
+            // Conservative worst-consistent fill price within/below zone:
+            // if bar opens below zone_high, use open; otherwise zone_high (never cherry-picking bar low).
+            let fill_px = match bar.open.filter(|&o| o > 0.0) {
+                Some(open_px) if open_px < cand.entry_zone_high => open_px,
+                _ => cand.entry_zone_high,
+            };
+            fill_idx = Some(idx);
+            fill_price_opt = Some(fill_px);
+            break;
+        }
+    }
+
+    let (Some(start_idx), Some(fill_price)) = (fill_idx, fill_price_opt) else {
+        return SaksiTradeResult {
+            signal_id: rec.research.signal_id.clone(),
+            cohort,
+            lifecycle_final: CandidateLifecycle::Expired,
+            ticker: rec.research.ticker.clone(),
+            isin: rec.research.isin.clone(),
+            board: rec.research.board.clone(),
+            decision_date: rec.research.decision_date,
+            pre_signal_snapshot,
+            entry_zone_low: cand.entry_zone_low,
+            entry_zone_high: cand.entry_zone_high,
+            stop_loss: cand.stop_loss,
+            take_profit_gross: cand.take_profit_gross,
+            fill_date: None,
+            fill_price: None,
+            exit_date: None,
+            exit_price: None,
+            outcome: SaksiOutcome::UnfilledExpired,
+            is_ambiguous: false,
+            stale_mark_price: None,
+            exposure_retained_while_suspended: false,
+            lots: 0,
+            shares: 0,
+            gross_pnl_idr: 0.0,
+            total_cost_idr: 0.0,
+            net_pnl_idr: 0.0,
+            planned_risk_idr,
+            actual_simulated_risk_idr: 0.0,
+            r_multiple_net: None,
+            mfe_r: None,
+            mae_r: None,
+            bars_held: 0,
+            audit_note: format!(
+                "limit zone_high={:.0} not reached within expiry ({} bars / {})",
+                cand.entry_zone_high, cand.expiry_bars, cand.valid_until
+            ),
+        };
+    };
+
+    let fill_date = future_bars[start_idx].trade_date;
+    let risk_denom_idr = {
+        let actual_sl_dist = (fill_price - cand.stop_loss).max(1e-9);
+        actual_sl_dist * shares as f64
+            + cost_model.roundtrip_cost_idr(fill_price, cand.stop_loss, shares)
+    };
+    let risk_per_share = (fill_price - cand.stop_loss).max(1e-9);
+
+    // --- PHASE 2: POSITION MONITORING (conservative TP/SL/Gap/Suspension/Timeout) ---
+    let mut mfe_r = 0.0f64;
+    let mut mae_r = 0.0f64;
+    let mut active_bars_held = 0u32;
+    let mut last_valid_price = fill_price;
+    let mut exposure_retained_while_suspended = false;
+    let mut stale_mark_price: Option<f64> = None;
+
+    for (offset, bar) in future_bars[start_idx..].iter().enumerate() {
+        // Suspension handling (PRD Bab 7.3.1 #6): freeze without fill/TP/SL/timeout,
+        // retain exposure, record last valid price as `stale_mark_price`.
+        if bar.suspension_status != SuspensionStatus::Active {
+            exposure_retained_while_suspended = true;
+            stale_mark_price = Some(last_valid_price);
+            continue;
+        }
+
+        // Clear stale mark once trading resumes (reopen gap rule applies immediately below)
+        let bar_high = bar.high.filter(|&v| v > 0.0).unwrap_or(bar.close);
+        let bar_low = bar.low.filter(|&v| v > 0.0).unwrap_or(bar.close);
+
+        mfe_r = mfe_r.max((bar_high - fill_price) / risk_per_share);
+        mae_r = mae_r.min((bar_low - fill_price) / risk_per_share);
+
+        // On the fill bar itself (offset == 0), check conservatively if SL was breached
+        // (and if both SL and TP touched on same bar -> AmbiguousConservativeSlFirst).
+        let is_fill_bar = offset == 0;
+        let gapped_below_sl = !is_fill_bar
+            && (bar.open.map(|o| o > 0.0 && o < cand.stop_loss).unwrap_or(false)
+                || bar_high < cand.stop_loss);
+
+        if gapped_below_sl {
+            let exit_px = bar
+                .open
+                .filter(|&o| o > 0.0 && o < cand.stop_loss)
+                .unwrap_or(bar.close);
+            return build_closed_result(
+                rec,
+                cohort,
+                pre_signal_snapshot,
+                fill_date,
+                fill_price,
+                bar.trade_date,
+                exit_px,
+                SaksiOutcome::GapThroughSl,
+                false,
+                stale_mark_price,
+                exposure_retained_while_suspended,
+                lots,
+                shares,
+                cost_model,
+                planned_risk_idr,
+                risk_denom_idr,
+                mfe_r,
+                mae_r,
+                active_bars_held + 1,
+                format!(
+                    "gap strictly beyond SL ({:.0}): exited at executable price {:.0} (actual loss > 1R)",
+                    cand.stop_loss, exit_px
+                ),
+            );
+        }
+
+        let hit_sl = bar_low <= cand.stop_loss;
+        let hit_tp = !is_fill_bar && bar_high >= cand.take_profit_gross
+            || (is_fill_bar && bar_high >= cand.take_profit_gross && hit_sl);
+
+        if hit_sl && hit_tp {
+            return build_closed_result(
+                rec,
+                cohort,
+                pre_signal_snapshot,
+                fill_date,
+                fill_price,
+                bar.trade_date,
+                cand.stop_loss,
+                SaksiOutcome::AmbiguousConservativeSlFirst,
+                true,
+                stale_mark_price,
+                exposure_retained_while_suspended,
+                lots,
+                shares,
+                cost_model,
+                planned_risk_idr,
+                risk_denom_idr,
+                mfe_r,
+                mae_r,
+                active_bars_held + 1,
+                "both TP and SL inside same OHLC bar; deterministic conservative policy assumes SL first (flagged ambiguous)".to_string(),
+            );
+        }
+
+        if hit_sl {
+            return build_closed_result(
+                rec,
+                cohort,
+                pre_signal_snapshot,
+                fill_date,
+                fill_price,
+                bar.trade_date,
+                cand.stop_loss,
+                SaksiOutcome::StopLossHit,
+                false,
+                stale_mark_price,
+                exposure_retained_while_suspended,
+                lots,
+                shares,
+                cost_model,
+                planned_risk_idr,
+                risk_denom_idr,
+                mfe_r,
+                mae_r,
+                active_bars_held + 1,
+                format!("SL {:.0} reached cleanly", cand.stop_loss),
+            );
+        }
+
+        if !is_fill_bar && bar_high >= cand.take_profit_gross {
+            // Conservative: gap above TP capped at TP on OHLCV resolution (PRD Bab 7.3.1 #4)
+            return build_closed_result(
+                rec,
+                cohort,
+                pre_signal_snapshot,
+                fill_date,
+                fill_price,
+                bar.trade_date,
+                cand.take_profit_gross,
+                SaksiOutcome::TakeProfitHit,
+                false,
+                stale_mark_price,
+                exposure_retained_while_suspended,
+                lots,
+                shares,
+                cost_model,
+                planned_risk_idr,
+                risk_denom_idr,
+                mfe_r,
+                mae_r,
+                active_bars_held + 1,
+                format!("TP {:.0} reached cleanly", cand.take_profit_gross),
+            );
+        }
+
+        last_valid_price = bar.close;
+        active_bars_held += 1;
+
+        if active_bars_held >= horizon_bars {
+            return build_closed_result(
+                rec,
+                cohort,
+                pre_signal_snapshot,
+                fill_date,
+                fill_price,
+                bar.trade_date,
+                bar.close,
+                SaksiOutcome::TimeoutClose,
+                false,
+                stale_mark_price,
+                exposure_retained_while_suspended,
+                lots,
+                shares,
+                cost_model,
+                planned_risk_idr,
+                risk_denom_idr,
+                mfe_r,
+                mae_r,
+                active_bars_held,
+                format!("horizon timeout after {active_bars_held} active bars at close {:.0}", bar.close),
+            );
+        }
+    }
+
+    // End of observed window reached: distinguish suspended freeze vs active window-end timeout
+    if let Some(last_bar) = future_bars.last() {
+        if last_bar.suspension_status != SuspensionStatus::Active {
+            return SaksiTradeResult {
+                signal_id: rec.research.signal_id.clone(),
+                cohort,
+                lifecycle_final: CandidateLifecycle::Active,
+                ticker: rec.research.ticker.clone(),
+                isin: rec.research.isin.clone(),
+                board: rec.research.board.clone(),
+                decision_date: rec.research.decision_date,
+                pre_signal_snapshot,
+                entry_zone_low: cand.entry_zone_low,
+                entry_zone_high: cand.entry_zone_high,
+                stop_loss: cand.stop_loss,
+                take_profit_gross: cand.take_profit_gross,
+                fill_date: Some(fill_date),
+                fill_price: Some(fill_price),
+                exit_date: None,
+                exit_price: None,
+                outcome: SaksiOutcome::FrozenSuspendedStaleMark,
+                is_ambiguous: false,
+                stale_mark_price: Some(last_valid_price),
+                exposure_retained_while_suspended: true,
+                lots,
+                shares,
+                gross_pnl_idr: 0.0,
+                total_cost_idr: 0.0,
+                net_pnl_idr: 0.0,
+                planned_risk_idr,
+                actual_simulated_risk_idr: 0.0,
+                r_multiple_net: None,
+                mfe_r: Some(mfe_r),
+                mae_r: Some(mae_r),
+                bars_held: active_bars_held,
+                audit_note: format!(
+                    "frozen in suspension at window end ({}): exposure retained, stale_mark={:.0}, inability to sell distinguished from realized loss",
+                    last_bar.trade_date, last_valid_price
+                ),
+            };
+        }
+
+        return build_closed_result(
+            rec,
+            cohort,
+            pre_signal_snapshot,
+            fill_date,
+            fill_price,
+            last_bar.trade_date,
+            last_bar.close,
+            SaksiOutcome::TimeoutClose,
+            false,
+            stale_mark_price,
+            exposure_retained_while_suspended,
+            lots,
+            shares,
+            cost_model,
+            planned_risk_idr,
+            risk_denom_idr,
+            mfe_r,
+            mae_r,
+            active_bars_held,
+            format!(
+                "observation sample ended on {} before horizon ({active_bars_held}/{horizon_bars} bars); marked closed at {:.0}",
+                last_bar.trade_date, last_bar.close
+            ),
+        );
+    }
+
+    unreachable!("fill_idx was Some so future_bars cannot be empty")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_closed_result(
+    rec: &EvaluatedResearchRecord,
+    cohort: SaksiCohort,
+    pre_signal_snapshot: PreSignalSnapshot,
+    fill_date: NaiveDate,
+    fill_price: f64,
+    exit_date: NaiveDate,
+    exit_price: f64,
+    outcome: SaksiOutcome,
+    is_ambiguous: bool,
+    stale_mark_price: Option<f64>,
+    exposure_retained_while_suspended: bool,
+    lots: i64,
+    shares: i64,
+    cost_model: &CostModel,
+    planned_risk_idr: f64,
+    risk_denom_idr: f64,
+    mfe_r: f64,
+    mae_r: f64,
+    bars_held: u32,
+    audit_note: String,
+) -> SaksiTradeResult {
+    let cand = rec.research.candidate.as_ref().unwrap();
+    let gross_pnl_idr = (exit_price - fill_price) * shares as f64;
+    let total_cost_idr = cost_model.roundtrip_cost_idr(fill_price, exit_price, shares);
+    let net_pnl_idr = gross_pnl_idr - total_cost_idr;
+    let actual_simulated_risk_idr = if net_pnl_idr < 0.0 { -net_pnl_idr } else { 0.0 };
+    let r_multiple_net = if risk_denom_idr > 0.0 {
+        Some(net_pnl_idr / risk_denom_idr)
+    } else {
+        None
+    };
+
+    SaksiTradeResult {
+        signal_id: rec.research.signal_id.clone(),
+        cohort,
+        lifecycle_final: CandidateLifecycle::Closed,
+        ticker: rec.research.ticker.clone(),
+        isin: rec.research.isin.clone(),
+        board: rec.research.board.clone(),
+        decision_date: rec.research.decision_date,
+        pre_signal_snapshot,
+        entry_zone_low: cand.entry_zone_low,
+        entry_zone_high: cand.entry_zone_high,
+        stop_loss: cand.stop_loss,
+        take_profit_gross: cand.take_profit_gross,
+        fill_date: Some(fill_date),
+        fill_price: Some(fill_price),
+        exit_date: Some(exit_date),
+        exit_price: Some(exit_price),
+        outcome,
+        is_ambiguous,
+        stale_mark_price,
+        exposure_retained_while_suspended,
+        lots,
+        shares,
+        gross_pnl_idr,
+        total_cost_idr,
+        net_pnl_idr,
+        planned_risk_idr,
+        actual_simulated_risk_idr,
+        r_multiple_net,
+        mfe_r: Some(mfe_r),
+        mae_r: Some(mae_r),
+        bars_held,
+        audit_note,
+    }
+}
+
+fn summarize_cohort(cohort: SaksiCohort, results: &[SaksiTradeResult]) -> CohortSummary {
+    let subset: Vec<&SaksiTradeResult> = results.iter().filter(|r| r.cohort == cohort).collect();
+
+    let mut unfilled_expired = 0usize;
+    let mut skipped_portfolio_tier2 = 0usize;
+    let mut tp_hits = 0usize;
+    let mut sl_hits = 0usize;
+    let mut ambiguous_conservative_sl_first = 0usize;
+    let mut gap_through_sl = 0usize;
+    let mut timeout_closes = 0usize;
+    let mut frozen_suspended_stale_mark = 0usize;
+    let mut filled_trades = 0usize;
+
+    let mut r_values: Vec<f64> = Vec::new();
+    let mut mfe_values: Vec<f64> = Vec::new();
+    let mut mae_values: Vec<f64> = Vec::new();
+    let mut wins = 0usize;
+    let mut total_net_pnl_idr = 0.0;
+    let mut total_cost_idr = 0.0;
+
+    for r in &subset {
+        match r.outcome {
+            SaksiOutcome::UnfilledExpired => unfilled_expired += 1,
+            SaksiOutcome::SkippedPortfolioTier2Limit => skipped_portfolio_tier2 += 1,
+            SaksiOutcome::TakeProfitHit => {
+                filled_trades += 1;
+                tp_hits += 1;
+            }
+            SaksiOutcome::StopLossHit => {
+                filled_trades += 1;
+                sl_hits += 1;
+            }
+            SaksiOutcome::AmbiguousConservativeSlFirst => {
+                filled_trades += 1;
+                ambiguous_conservative_sl_first += 1;
+            }
+            SaksiOutcome::GapThroughSl => {
+                filled_trades += 1;
+                gap_through_sl += 1;
+            }
+            SaksiOutcome::TimeoutClose => {
+                filled_trades += 1;
+                timeout_closes += 1;
+            }
+            SaksiOutcome::FrozenSuspendedStaleMark => {
+                filled_trades += 1;
+                frozen_suspended_stale_mark += 1;
+            }
+        }
+        total_net_pnl_idr += r.net_pnl_idr;
+        total_cost_idr += r.total_cost_idr;
+        if let Some(rm) = r.r_multiple_net {
+            r_values.push(rm);
+            if rm > 0.0 {
+                wins += 1;
+            }
+        }
+        if let Some(mfe) = r.mfe_r {
+            mfe_values.push(mfe);
+        }
+        if let Some(mae) = r.mae_r {
+            mae_values.push(mae);
+        }
+    }
+
+    let closed_count = r_values.len();
+    let win_rate_closed_filled = if closed_count > 0 {
+        Some(wins as f64 / closed_count as f64)
+    } else {
+        None
+    };
+    let net_expectancy_r = if closed_count > 0 {
+        Some(r_values.iter().sum::<f64>() / closed_count as f64)
+    } else {
+        None
+    };
+
+    // Cumulative R max drawdown
+    let mut cum_r = 0.0f64;
+    let mut peak_r = 0.0f64;
+    let mut max_dd_r = 0.0f64;
+    for &rv in &r_values {
+        cum_r += rv;
+        if cum_r > peak_r {
+            peak_r = cum_r;
+        }
+        let dd = peak_r - cum_r;
+        if dd > max_dd_r {
+            max_dd_r = dd;
+        }
+    }
+
+    let avg_mfe_r = if !mfe_values.is_empty() {
+        Some(mfe_values.iter().sum::<f64>() / mfe_values.len() as f64)
+    } else {
+        None
+    };
+    let avg_mae_r = if !mae_values.is_empty() {
+        Some(mae_values.iter().sum::<f64>() / mae_values.len() as f64)
+    } else {
+        None
+    };
+
+    CohortSummary {
+        cohort,
+        candidates_total: subset.len(),
+        filled_trades,
+        unfilled_expired,
+        skipped_portfolio_tier2,
+        tp_hits,
+        sl_hits,
+        ambiguous_conservative_sl_first,
+        gap_through_sl,
+        timeout_closes,
+        frozen_suspended_stale_mark,
+        win_rate_closed_filled,
+        net_expectancy_r,
+        total_net_pnl_idr,
+        total_cost_idr,
+        max_drawdown_r: max_dd_r,
+        avg_mfe_r,
+        avg_mae_r,
+    }
+}
+
+/// Deterministic SHA-256 over simulation manifest + sorted results (excludes wall-clock `received_at`).
+pub fn compute_golden_replay_digest(
+    manifest: &SimulationManifest,
+    results: &[SaksiTradeResult],
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(
+        format!(
+            "M|{}|{}|{}|{}|{}|{}\n",
+            manifest.simulator_version,
+            manifest.engine_version,
+            manifest.rules_version,
+            manifest.cost_model_version,
+            manifest.data_origin_class.as_str(),
+            manifest.horizon_bars
+        )
+        .as_bytes(),
+    );
+    for r in results {
+        hasher.update(
+            format!(
+                "R|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{:.2}|{:.2}|{:?}\n",
+                r.signal_id,
+                r.cohort.as_str(),
+                r.ticker,
+                r.decision_date,
+                r.fill_date,
+                r.fill_price,
+                r.exit_date,
+                r.exit_price,
+                r.outcome.as_str(),
+                r.is_ambiguous,
+                r.exposure_retained_while_suspended,
+                r.net_pnl_idr,
+                r.total_cost_idr,
+                r.r_multiple_net.map(|v| (v * 10_000.0).round() as i64),
+            )
+            .as_bytes(),
+        );
+    }
+    hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiges_domain::{
+        AssetClass, Board, Direction, EntryMode, EventAssessment, Exchange, MarketContextSnapshot,
+        MarketRegimeState, PriceAdjustmentBasis, ResearchCandidate, ResearchOutput, RiskAssessment,
+        Ticker, TimestampSet,
+    };
+    use chrono::Duration;
+
+    fn mk_bar(
+        ticker: &str,
+        date: NaiveDate,
+        open: Option<f64>,
+        high: f64,
+        low: f64,
+        close: f64,
+        status: SuspensionStatus,
+    ) -> DailyBar {
+        DailyBar {
+            exchange: Exchange::Idx,
+            asset_class: AssetClass::IdxEquity,
+            ticker: Ticker::new(ticker).unwrap(),
+            isin: None,
+            board: Board::MainBoard,
+            trade_date: date,
+            prev_close: Some(close),
+            open,
+            high: Some(high),
+            low: Some(low),
+            close,
+            change: Some(0.0),
+            volume: Some(if status == SuspensionStatus::Active { 100_000 } else { 0 }),
+            value: Some(if status == SuspensionStatus::Active { close * 100_000.0 } else { 0.0 }),
+            frequency: Some(if status == SuspensionStatus::Active { 100 } else { 0 }),
+            offer: Some(close + 25.0),
+            offer_volume: Some(1_000),
+            bid: Some(close),
+            bid_volume: Some(1_000),
+            remarks: None,
+            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+            suspension_status: status,
+            source_product: "oracle_test".to_string(),
+            source_file: "oracle.txt".to_string(),
+            timestamps: TimestampSet::default(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mk_eval_record(
+        sig_id: &str,
+        ticker: &str,
+        decision_date: NaiveDate,
+        entry: f64,
+        sl: f64,
+        tp: f64,
+        risk_decision: RiskDecision,
+        event_decision: EventDecision,
+        lots: i64,
+    ) -> EvaluatedResearchRecord {
+        let research = ResearchOutput {
+            signal_id: sig_id.to_string(),
+            ticker: Ticker::new(ticker).unwrap(),
+            isin: None,
+            board: Board::MainBoard,
+            decision_date,
+            engine_version: "test-engine".to_string(),
+            pattern_id: "ORACLE".to_string(),
+            pattern_version: "1".to_string(),
+            profile_version: "idx-profile-v0.1".to_string(),
+            research_decision: ResearchDecision::SignalCandidate,
+            abstain_reason: None,
+            candidate: Some(ResearchCandidate {
+                direction: Direction::Long,
+                entry_mode: EntryMode::WaitLimitLevel,
+                entry_price: entry,
+                entry_zone_low: entry - 25.0,
+                entry_zone_high: entry,
+                stop_loss: sl,
+                take_profit_gross: tp,
+                invalidation_condition: "close < SL".to_string(),
+                expiry_bars: 3,
+                valid_until: decision_date + Duration::days(5),
+            }),
+            supporting_evidence: vec![],
+            opposing_evidence: vec![],
+            market_context: MarketContextSnapshot {
+                trade_date: decision_date,
+                ihsg_close: Some(6100.0),
+                ihsg_sma: Some(6000.0),
+                ihsg_regime: MarketRegimeState::Uptrend,
+                top_movers_derived: vec![],
+                context_note: "oracle".to_string(),
+            },
+        };
+        let risk = RiskAssessment {
+            risk_decision,
+            rules_version: "rules-v1".to_string(),
+            cost_model_version: "cost-v1".to_string(),
+            equity_idr: 100_000_000.0,
+            capital_allocation_cap_idr: 30_000_000.0,
+            allocated_capital_idr: lots as f64 * 100.0 * entry,
+            margin_utilization_pct: (lots as f64 * 100.0 * entry) / 100_000_000.0,
+            max_trade_risk_budget_idr: 1_000_000.0,
+            planned_risk_idr: (entry - sl) * lots as f64 * 100.0,
+            stressed_risk_idr: (entry - sl) * 1.5 * lots as f64 * 100.0,
+            estimated_roundtrip_cost_idr: 0.0,
+            net_tp_idr: (tp - entry) * lots as f64 * 100.0,
+            net_rr: 2.0,
+            lot_size_calculated: lots,
+            shares_calculated: lots * 100,
+            reasons: vec![],
+        };
+        let event = EventAssessment {
+            event_decision,
+            trading_calendar_status: "open".to_string(),
+            macro_calendar_status: "deferred_no_provider".to_string(),
+            news_metadata_status: "optional_not_loaded".to_string(),
+            reasons: vec![],
+        };
+        let primary = matches!(risk_decision, RiskDecision::Allow | RiskDecision::Reduce)
+            && matches!(event_decision, EventDecision::Clear | EventDecision::Warning);
+        EvaluatedResearchRecord {
+            research,
+            risk,
+            event,
+            eligible_for_saksi_primary: primary,
+            counterfactual_eligible: !primary,
+        }
+    }
+
+    #[test]
+    fn oracle_ambiguous_tp_sl_same_candle_resolves_conservatively_as_sl_first() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let rec = mk_eval_record(
+            "sig-ambig",
+            "BBCA",
+            d0,
+            10_000.0,
+            9_500.0,
+            11_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
+        let bars = vec![
+            mk_bar("BBCA", d0, Some(10_100.0), 10_200.0, 10_000.0, 10_100.0, SuspensionStatus::Active),
+            // Fill bar on d1 (low touches 10_000, stays above SL)
+            mk_bar("BBCA", d0 + Duration::days(1), Some(10_050.0), 10_200.0, 9_950.0, 10_100.0, SuspensionStatus::Active),
+            // Wild d2 bar hits BOTH SL (9_500) and TP (11_000)
+            mk_bar("BBCA", d0 + Duration::days(2), Some(10_100.0), 11_200.0, 9_400.0, 10_800.0, SuspensionStatus::Active),
+        ];
+        let mut map = BTreeMap::new();
+        map.insert("BBCA".to_string(), bars);
+        let out = run_saksi_simulation(
+            &[rec],
+            &map,
+            &BTreeMap::new(),
+            &RiskMasterRules::idx_exploratory_p0(),
+            &CostModel::idx_exploratory_default(),
+            100_000_000.0,
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            "2026-12-16T00:00:00Z",
+        );
+        assert_eq!(out.results.len(), 1);
+        assert_eq!(out.results[0].outcome, SaksiOutcome::AmbiguousConservativeSlFirst);
+        assert!(out.results[0].is_ambiguous);
+        assert!(out.results[0].net_pnl_idr < 0.0);
+        assert_eq!(out.report.primary_cohort.ambiguous_conservative_sl_first, 1);
+    }
+
+    #[test]
+    fn oracle_gap_through_sl_records_actual_risk_greater_than_planned_risk() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let rec = mk_eval_record(
+            "sig-gap",
+            "TLKM",
+            d0,
+            3_000.0,
+            2_900.0,
+            3_300.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            50,
+        );
+        let bars = vec![
+            mk_bar("TLKM", d0, Some(3_020.0), 3_050.0, 3_000.0, 3_010.0, SuspensionStatus::Active),
+            mk_bar("TLKM", d0 + Duration::days(1), Some(3_010.0), 3_030.0, 2_990.0, 3_000.0, SuspensionStatus::Active),
+            // Overnight crash opens at 2_600 (well below SL 2_900)
+            mk_bar("TLKM", d0 + Duration::days(2), Some(2_600.0), 2_650.0, 2_550.0, 2_620.0, SuspensionStatus::Active),
+        ];
+        let mut map = BTreeMap::new();
+        map.insert("TLKM".to_string(), bars);
+        let out = run_saksi_simulation(
+            &[rec],
+            &map,
+            &BTreeMap::new(),
+            &RiskMasterRules::idx_exploratory_p0(),
+            &CostModel::idx_exploratory_default(),
+            100_000_000.0,
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            "2026-12-16T00:00:00Z",
+        );
+        let r = &out.results[0];
+        assert_eq!(r.outcome, SaksiOutcome::GapThroughSl);
+        assert_eq!(r.exit_price, Some(2_600.0));
+        assert!(r.actual_simulated_risk_idr > r.planned_risk_idr);
+        assert!(r.r_multiple_net.unwrap() < -3.0);
+    }
+
+    #[test]
+    fn oracle_suspension_freezes_position_retains_exposure_and_records_stale_mark() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let rec = mk_eval_record(
+            "sig-susp",
+            "COWL",
+            d0,
+            100.0,
+            90.0,
+            130.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            100,
+        );
+        let bars = vec![
+            mk_bar("COWL", d0, Some(102.0), 104.0, 100.0, 101.0, SuspensionStatus::Active),
+            // Filled on d1, closes at 98
+            mk_bar("COWL", d0 + Duration::days(1), Some(100.0), 101.0, 97.0, 98.0, SuspensionStatus::Active),
+            // Suspended from d2 onward (window ends still suspended)
+            mk_bar("COWL", d0 + Duration::days(2), None, 0.0, 0.0, 98.0, SuspensionStatus::UnverifiedZeroTradeOrNotation),
+            mk_bar("COWL", d0 + Duration::days(3), None, 0.0, 0.0, 98.0, SuspensionStatus::UnverifiedZeroTradeOrNotation),
+        ];
+        let mut map = BTreeMap::new();
+        map.insert("COWL".to_string(), bars);
+        let out = run_saksi_simulation(
+            &[rec],
+            &map,
+            &BTreeMap::new(),
+            &RiskMasterRules::idx_exploratory_p0(),
+            &CostModel::idx_exploratory_default(),
+            100_000_000.0,
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            "2026-12-16T00:00:00Z",
+        );
+        let r = &out.results[0];
+        assert_eq!(r.outcome, SaksiOutcome::FrozenSuspendedStaleMark);
+        assert!(r.exposure_retained_while_suspended);
+        assert_eq!(r.stale_mark_price, Some(98.0));
+        assert_eq!(r.lifecycle_final, CandidateLifecycle::Active);
+        assert!(r.r_multiple_net.is_none());
+    }
+
+    #[test]
+    fn oracle_separates_primary_risk_rejected_event_lockout_unfilled_and_sensitivity() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let r_primary = mk_eval_record("sig-1", "AALI", d0, 10_000.0, 9_500.0, 11_000.0, RiskDecision::Allow, EventDecision::Clear, 10);
+        let r_risk_rej = mk_eval_record("sig-2", "BBRI", d0, 4_000.0, 3_800.0, 4_500.0, RiskDecision::Reject, EventDecision::Clear, 0);
+        let r_evt_lock = mk_eval_record("sig-3", "BMRI", d0, 6_000.0, 5_700.0, 6_600.0, RiskDecision::Allow, EventDecision::Lockout, 10);
+        let r_unfilled = mk_eval_record("sig-4", "ASII", d0, 5_000.0, 4_800.0, 5_500.0, RiskDecision::Allow, EventDecision::Clear, 10);
+
+        let mut map = BTreeMap::new();
+        // AALI fills d1, hits TP d2
+        map.insert("AALI".to_string(), vec![
+            mk_bar("AALI", d0, Some(10_100.0), 10_200.0, 10_000.0, 10_100.0, SuspensionStatus::Active),
+            mk_bar("AALI", d0 + Duration::days(1), Some(10_050.0), 10_200.0, 9_950.0, 10_150.0, SuspensionStatus::Active),
+            mk_bar("AALI", d0 + Duration::days(2), Some(10_200.0), 11_100.0, 10_150.0, 11_050.0, SuspensionStatus::Active),
+        ]);
+        // BBRI (risk rejected counterfactual) fills d1, hits SL d2
+        map.insert("BBRI".to_string(), vec![
+            mk_bar("BBRI", d0, Some(4_050.0), 4_100.0, 4_000.0, 4_020.0, SuspensionStatus::Active),
+            mk_bar("BBRI", d0 + Duration::days(1), Some(4_020.0), 4_050.0, 3_980.0, 4_000.0, SuspensionStatus::Active),
+            mk_bar("BBRI", d0 + Duration::days(2), Some(3_950.0), 3_960.0, 3_750.0, 3_780.0, SuspensionStatus::Active),
+        ]);
+        // BMRI (event lockout counterfactual) fills d1, hits TP d2
+        map.insert("BMRI".to_string(), vec![
+            mk_bar("BMRI", d0, Some(6_050.0), 6_100.0, 6_000.0, 6_025.0, SuspensionStatus::Active),
+            mk_bar("BMRI", d0 + Duration::days(1), Some(6_025.0), 6_100.0, 5_975.0, 6_050.0, SuspensionStatus::Active),
+            mk_bar("BMRI", d0 + Duration::days(2), Some(6_100.0), 6_700.0, 6_050.0, 6_650.0, SuspensionStatus::Active),
+        ]);
+        // ASII runs away above limit 5_000 -> UnfilledExpired
+        map.insert("ASII".to_string(), vec![
+            mk_bar("ASII", d0, Some(5_100.0), 5_200.0, 5_050.0, 5_150.0, SuspensionStatus::Active),
+            mk_bar("ASII", d0 + Duration::days(1), Some(5_200.0), 5_400.0, 5_150.0, 5_350.0, SuspensionStatus::Active),
+            mk_bar("ASII", d0 + Duration::days(2), Some(5_400.0), 5_600.0, 5_350.0, 5_550.0, SuspensionStatus::Active),
+        ]);
+
+        let recs = vec![r_primary, r_risk_rej, r_evt_lock, r_unfilled];
+        let base_cost = CostModel::idx_exploratory_default();
+        let out1 = run_saksi_simulation(
+            &recs,
+            &map,
+            &BTreeMap::new(),
+            &RiskMasterRules::idx_exploratory_p0(),
+            &base_cost,
+            100_000_000.0,
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            "2026-12-16T00:00:00Z",
+        );
+        let out2 = run_saksi_simulation(
+            &recs,
+            &map,
+            &BTreeMap::new(),
+            &RiskMasterRules::idx_exploratory_p0(),
+            &base_cost,
+            100_000_000.0,
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            "2026-12-16T05:00:00Z",
+        );
+
+        // Golden replay invariance across different wall-clock timestamps
+        assert_eq!(
+            out1.report.golden_replay_digest_sha256,
+            out2.report.golden_replay_digest_sha256
+        );
+
+        // Strict cohort separation
+        assert_eq!(out1.report.primary_cohort.candidates_total, 2);
+        assert_eq!(out1.report.primary_cohort.tp_hits, 1);
+        assert_eq!(out1.report.primary_cohort.unfilled_expired, 1);
+        assert_eq!(out1.report.counterfactual_risk_rejected.sl_hits, 1);
+        assert_eq!(out1.report.counterfactual_event_lockout.tp_hits, 1);
+
+        // Fill/cost sensitivity: higher slippage strictly lowers net expectancy R
+        let mut stress_cost = base_cost.clone();
+        stress_cost.slippage_bps_per_side = 50.0;
+        let out_stress = run_saksi_simulation(
+            &recs,
+            &map,
+            &BTreeMap::new(),
+            &RiskMasterRules::idx_exploratory_p0(),
+            &stress_cost,
+            100_000_000.0,
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            "2026-12-16T00:00:00Z",
+        );
+        assert!(
+            out_stress.report.primary_cohort.net_expectancy_r.unwrap()
+                < out1.report.primary_cohort.net_expectancy_r.unwrap()
+        );
+    }
+
+    #[test]
+    fn oracle_tier2_portfolio_cap_skips_excess_concurrent_positions() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let mut rules = RiskMasterRules::idx_exploratory_p0();
+        rules.max_concurrent_positions = 1; // Only 1 open position allowed at a time
+
+        let r1 = mk_eval_record("sig-a", "AALI", d0, 10_000.0, 9_500.0, 11_000.0, RiskDecision::Allow, EventDecision::Clear, 10);
+        let r2 = mk_eval_record("sig-b", "BBRI", d0, 4_000.0, 3_800.0, 4_500.0, RiskDecision::Allow, EventDecision::Clear, 10);
+
+        let mut map = BTreeMap::new();
+        for (t, px) in [("AALI", 10_000.0), ("BBRI", 4_000.0)] {
+            map.insert(t.to_string(), vec![
+                mk_bar(t, d0, Some(px), px + 100.0, px, px, SuspensionStatus::Active),
+                mk_bar(t, d0 + Duration::days(1), Some(px), px + 100.0, px - 50.0, px + 50.0, SuspensionStatus::Active),
+                mk_bar(t, d0 + Duration::days(2), Some(px + 50.0), px + 100.0, px, px + 25.0, SuspensionStatus::Active),
+            ]);
+        }
+
+        let out = run_saksi_simulation(
+            &[r1, r2],
+            &map,
+            &BTreeMap::new(),
+            &rules,
+            &CostModel::idx_exploratory_default(),
+            100_000_000.0,
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            "2026-12-16T00:00:00Z",
+        );
+        assert_eq!(out.report.primary_cohort.filled_trades, 1);
+        assert_eq!(out.report.primary_cohort.skipped_portfolio_tier2, 1);
+    }
+}
