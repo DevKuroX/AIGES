@@ -1,6 +1,6 @@
 # Milestone P0-D — Statistical Evaluation
 
-**Status Dokumen:** `PROPOSED — PENDING REVIEW`  
+**Status Dokumen:** `BASELINE`  
 **Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 7.3 `FR-SAKSI-08`, Bab 11.2, 11.3, 13, 14 #8) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 8, 13) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---
@@ -26,8 +26,9 @@ Menguji secara statistik, out-of-sample, dan bebas *data-snooping* apakah baseli
 
 - Dokumen pra-registrasi eksperimen yang terkunci **sebelum** melihat data uji: dataset & split in-sample/out-of-sample (walk-forward), baseline pembanding, metode confidence interval berkelompok (*block-bootstrap* per tanggal/periode), dan koreksi *multiple testing*.
 - **Trial registry** append-only yang mencatat seluruh percobaan/kombinasi yang pernah dijalankan (termasuk eksperimen gagal) agar denominator multiple testing jujur.
-- Evaluasi out-of-sample terhadap baseline terkunci beserta kontrol bias (look-ahead, survivorship, data leakage, multiple testing, konsentrasi sub-periode).
-- Laporan evaluasi statistik reproducible yang membedakan secara tegas: `Statistical PASS`, `INCONCLUSIVE` ("bukti belum cukup"), atau `FAIL` ("edge tidak terbukti").
+- **6 Metrik Inti P0-D (wajib sebelum atribusi lanjutan):** (1) **Net expectancy** setelah biaya dalam R, (2) **Confidence interval** (block-bootstrap memperhitungkan korelasi antar-sinyal), (3) **Drawdown**, (4) **OOS degradation**, (5) **Trade/sample sufficiency**, dan (6) **Multiple-testing adjustment**.
+- **Atribusi 6 dimensi** (versi engine, pattern, regime, sesi, kelas event, market condition) diposisikan sebagai **analisis diagnostik tambahan**, bukan syarat mutlak seluruh subgroup kecil menghasilkan kesimpulan statistik.
+- Seluruh angka threshold `Statistical PASS` tetap **`OPEN DECISION`** yang ditetapkan pengguna; agent dilarang mengarang threshold saat implementasi.
 
 ---
 

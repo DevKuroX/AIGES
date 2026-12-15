@@ -1,0 +1,13 @@
+[package]
+name = "aiges-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aiges-domain.workspace = true
+chrono.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true

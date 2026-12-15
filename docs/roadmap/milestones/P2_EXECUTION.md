@@ -1,6 +1,6 @@
 # Milestone P2 — Execution
 
-**Status Dokumen:** `PROPOSED — PENDING REVIEW`  
+**Status Dokumen:** `BASELINE`  
 **Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 1.2, 7.4, 7.6, 8, 11.3, 13, 14) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 2, 9, 10, 12, 13, `ADR-009`, `ADR-013`) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---

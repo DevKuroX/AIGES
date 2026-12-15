@@ -1,0 +1,224 @@
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS ingestion_runs (
+    run_id                  TEXT PRIMARY KEY,
+    pipeline_version        TEXT NOT NULL,
+    origin_class            TEXT NOT NULL,
+    started_at              TEXT NOT NULL,
+    artifact_count          INTEGER NOT NULL,
+    canonical_digest_sha256 TEXT NOT NULL,
+    limitations_json        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS raw_artifacts (
+    artifact_id     TEXT NOT NULL,
+    run_id          TEXT NOT NULL,
+    provider        TEXT NOT NULL,
+    source_product  TEXT NOT NULL,
+    file_name       TEXT NOT NULL,
+    file_size_bytes INTEGER NOT NULL,
+    sha256_hex      TEXT NOT NULL,
+    origin_class    TEXT NOT NULL,
+    schema_version  TEXT NOT NULL,
+    received_at     TEXT NOT NULL,
+    limitations_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, artifact_id),
+    FOREIGN KEY (run_id) REFERENCES ingestion_runs(run_id)
+);
+
+-- Strict separation of mutable exchange `ticker` and permanent `isin`.
+CREATE TABLE IF NOT EXISTS instruments (
+    exchange                    TEXT NOT NULL,
+    asset_class                 TEXT NOT NULL,
+    ticker                      TEXT NOT NULL,
+    board                       TEXT NOT NULL,
+    isin                        TEXT,
+    issuer_id                   INTEGER,
+    name                        TEXT,
+    currency                    TEXT NOT NULL,
+    ipo_price                   INTEGER,
+    listed_shares               INTEGER,
+    tradeable_shares            INTEGER,
+    delisting_or_maturity_date  TEXT,
+    source_product              TEXT NOT NULL,
+    PRIMARY KEY (ticker, board)
+);
+
+CREATE INDEX IF NOT EXISTS idx_instruments_isin ON instruments(isin);
+
+CREATE TABLE IF NOT EXISTS daily_bars (
+    exchange            TEXT NOT NULL,
+    asset_class         TEXT NOT NULL,
+    ticker              TEXT NOT NULL,
+    isin                TEXT,
+    board               TEXT NOT NULL,
+    trade_date          TEXT NOT NULL,
+    prev_close          REAL,
+    open                REAL,
+    high                REAL,
+    low                 REAL,
+    close               REAL NOT NULL,
+    change              REAL,
+    volume              INTEGER,
+    value               REAL,
+    frequency           INTEGER,
+    offer               REAL,
+    offer_volume        INTEGER,
+    bid                 REAL,
+    bid_volume          INTEGER,
+    remarks             TEXT,
+    adjustment_basis    TEXT NOT NULL,
+    suspension_status   TEXT NOT NULL,
+    source_product      TEXT NOT NULL,
+    source_file         TEXT NOT NULL,
+    event_time          TEXT,
+    source_published_at TEXT,
+    received_at         TEXT NOT NULL,
+    available_at        TEXT,
+    valid_from          TEXT,
+    valid_to            TEXT,
+    PRIMARY KEY (source_product, trade_date, board, ticker)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_bars_ticker_date ON daily_bars(ticker, trade_date);
+CREATE INDEX IF NOT EXISTS idx_daily_bars_isin ON daily_bars(isin);
+
+CREATE TABLE IF NOT EXISTS index_bars (
+    exchange            TEXT NOT NULL,
+    index_name          TEXT NOT NULL,
+    trade_date          TEXT NOT NULL,
+    prev_close          REAL,
+    open                REAL,
+    high                REAL,
+    low                 REAL,
+    close               REAL NOT NULL,
+    change              REAL,
+    constituent_count   INTEGER,
+    volume              INTEGER,
+    value               REAL,
+    frequency           INTEGER,
+    market_cap          REAL,
+    source_product      TEXT NOT NULL,
+    source_file         TEXT NOT NULL,
+    event_time          TEXT,
+    source_published_at TEXT,
+    received_at         TEXT NOT NULL,
+    available_at        TEXT,
+    valid_from          TEXT,
+    valid_to            TEXT,
+    PRIMARY KEY (source_product, trade_date, index_name)
+);
+
+CREATE TABLE IF NOT EXISTS corporate_action_events (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    form_code           TEXT NOT NULL,
+    form_name           TEXT NOT NULL,
+    data_id             TEXT,
+    data_version        INTEGER NOT NULL,
+    correction_from     TEXT,
+    ticker              TEXT NOT NULL,
+    isin                TEXT,
+    issuer_name         TEXT,
+    issuer_status       TEXT,
+    action_type         TEXT NOT NULL,
+    raw_jenis_form      TEXT NOT NULL,
+    letter_number       TEXT,
+    subject             TEXT,
+    submit_datetime     TEXT,
+    effective_date      TEXT,
+    cum_date            TEXT,
+    ex_date             TEXT,
+    dps_datetime        TEXT,
+    payment_date        TEXT,
+    ratio_numerator     TEXT,
+    ratio_denominator   TEXT,
+    is_post_ex_revision INTEGER NOT NULL,
+    source_product      TEXT NOT NULL,
+    source_file         TEXT NOT NULL,
+    event_time          TEXT,
+    source_published_at TEXT,
+    received_at         TEXT NOT NULL,
+    available_at        TEXT,
+    valid_from          TEXT,
+    valid_to            TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ca_ticker ON corporate_action_events(ticker);
+
+CREATE TABLE IF NOT EXISTS trading_state_events (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    exchange        TEXT NOT NULL,
+    session_date    TEXT NOT NULL,
+    orderbook_id    INTEGER NOT NULL,
+    ticker          TEXT,
+    isin            TEXT,
+    board           TEXT,
+    timestamp_ns    INTEGER NOT NULL,
+    trading_state   TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    source_product  TEXT NOT NULL,
+    source_file     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_trading_states_ticker ON trading_state_events(ticker, session_date);
+
+CREATE TABLE IF NOT EXISTS quarantine_records (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          TEXT NOT NULL,
+    source_product  TEXT NOT NULL,
+    source_file     TEXT NOT NULL,
+    record_locator  TEXT NOT NULL,
+    ticker          TEXT,
+    severity        TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    detail          TEXT NOT NULL,
+    raw_excerpt     TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES ingestion_runs(run_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_quarantine_reason ON quarantine_records(reason);
+
+-- Shared versioned effective-dated Market Profile consumed by Research, Risk, and SAKSI.
+CREATE TABLE IF NOT EXISTS market_profiles (
+    profile_version                 TEXT NOT NULL,
+    ticker                          TEXT NOT NULL,
+    isin                            TEXT,
+    effective_from                  TEXT NOT NULL,
+    effective_to                    TEXT,
+    lot_size                        INTEGER NOT NULL,
+    session_timezone                TEXT NOT NULL,
+    avg_daily_value_idr             REAL,
+    atr_pct                         REAL,
+    estimated_spread_bps            REAL NOT NULL,
+    has_unverified_corporate_action INTEGER NOT NULL,
+    payload_json                    TEXT NOT NULL,
+    PRIMARY KEY (profile_version, ticker, effective_from)
+);
+
+-- Separated Research, Risk, and Event decisions persisted for SAKSI primary & counterfactual evaluation.
+CREATE TABLE IF NOT EXISTS evaluated_research_records (
+    signal_id                   TEXT PRIMARY KEY,
+    decision_date               TEXT NOT NULL,
+    ticker                      TEXT NOT NULL,
+    isin                        TEXT,
+    board                       TEXT NOT NULL,
+    engine_version              TEXT NOT NULL,
+    pattern_id                  TEXT NOT NULL,
+    pattern_version             TEXT NOT NULL,
+    profile_version             TEXT NOT NULL,
+    research_decision           TEXT NOT NULL,
+    risk_decision               TEXT NOT NULL,
+    event_decision              TEXT NOT NULL,
+    eligible_for_saksi_primary  INTEGER NOT NULL,
+    counterfactual_eligible     INTEGER NOT NULL,
+    planned_risk_idr            REAL NOT NULL,
+    stressed_risk_idr           REAL NOT NULL,
+    allocated_capital_idr       REAL NOT NULL,
+    net_tp_idr                  REAL NOT NULL,
+    net_rr                      REAL NOT NULL,
+    payload_json                TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_research_date ON evaluated_research_records(decision_date);
+CREATE INDEX IF NOT EXISTS idx_eval_research_decisions ON evaluated_research_records(research_decision, risk_decision, event_decision);

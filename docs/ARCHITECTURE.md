@@ -1,11 +1,11 @@
 # AIGES — System Architecture
 
 **Document:** `ARCHITECTURE.md`
-**Status:** **SOURCE OF TRUTH — PROPOSED, PENDING REVIEW**
+**Status:** **SOURCE OF TRUTH — BASELINE v0.4 (OPEN DECISIONS PRESERVED)**
 **Version:** 0.4
 **Date:** 15 December 2026
 
-> Dokumen ini adalah satu-satunya architecture document AIGES yang berlaku dan merupakan kenaikan versi hasil merge konsep AIGES ke architecture v0.3. Pasangan produknya adalah `PRD.md` v0.5. Dokumen konsep, PRD v0.4, architecture v0.3, perbandingan, dan laporan konsolidasi adalah arsip/superseded, bukan source of truth. Status pending review berarti isi versi ini masih menunggu review final pengguna; status ini bukan instruksi coding dan persetujuan konsolidasi dokumen tidak sama dengan persetujuan implementasi.
+> Dokumen ini adalah satu-satunya architecture document AIGES yang berlaku dan merupakan kenaikan versi hasil merge konsep AIGES ke architecture v0.3. Pasangan produknya adalah `PRD.md` v0.5. Dokumen konsep, PRD v0.4, architecture v0.3, perbandingan, dan laporan konsolidasi adalah arsip/superseded, bukan source of truth. Penetapan baseline ini menjadikannya acuan teknis untuk implementasi Rust core (dimulai dari headless vertical slice P0-A; Tauri UI ditunda hingga core terbukti berjalan), sementara keputusan terbuka pada Bab 17 tetap dicatat sebagai `OPEN DECISION`.
 
 ## Source Inventory dan label keputusan
 
@@ -176,6 +176,16 @@ aiges/
 
 This is a starting organization, not a fixed final structure. A crate group is split when a real boundary problem appears, not in advance.
 
+### Conceptual Five-Intelligence Responsibility Split (within the 6 crates)
+
+Without adding extra crates, AIGES enforces five distinct conceptual intelligence responsibilities across the six Rust crates:
+
+1. **Data Intelligence (`crates/data`, `crates/storage`):** ensures data is accurate, available, uniquely identified (`Ticker` ≠ `ISIN`), carries provenance, and fails closed on corruption.
+2. **Market Intelligence / Research (`crates/research` + shared `MarketProfile`):** interprets market regime, structure, momentum, market conditions, and candidate setups (`SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA`).
+3. **Risk & Event Intelligence (`crates/risk-event`):** two-tier control — Tier 1 Research Risk Screening (`ALLOW`/`REDUCE`/`REJECT`/`HALT`, net TP after costs, capital allocation ≠ margin utilization ≠ max loss) and Tier 2 Portfolio Risk Control (simultaneous positions, exposure, correlation, daily loss soft/hard stop), plus Event Gate (`CLEAR`/`WARNING`/`LOCKOUT`).
+4. **SAKSI Intelligence (`crates/saksi-stats`):** tests decision consequences via deterministic conservative simulation (distinguishing simulation policy from real execution, and freezing suspended positions with `stale_mark` while retaining exposure) and statistical evaluation.
+5. **Evidence & Decision (`crates/saksi-stats`, `crates/storage`):** produces auditable evidence separating `Technical PASS`, `Simulation Assumption Validity`, and `Statistical PASS` to keep, revise, or reject methodologies.
+
 ### Module responsibilities
 
 **Domain** — common identifiers and domain types; asset, instrument, market session, and timestamp contracts; shared errors and validation rules.
@@ -272,7 +282,7 @@ Data flow is one-directional for evidence: provider payload -> immutable raw rec
 
 Event flow is append-only. Important events include data gap, quarantine, calendar event detected/classified, market-condition change, signal created/updated/expired/invalidated, Risk verdict, SAKSI fill/unfilled/outcome, worker heartbeat failure, safeguard escalation, and—only in execution phases—proposal, order acknowledgement, fill, rejection, unknown state, and reconciliation mismatch. Events carry identity, schema version, source timestamp, receive timestamp, and evidence reference where applicable. Corrections are new records referencing old records; historical evidence is not rewritten.
 
-**Market Profile (Proposed Design):** each instrument may carry liquidity, volatility, cost, trading-session, regime, data-quality, tick/lot, price-limit, suspension, and corporate-action metadata. It is descriptive metadata and an implementation constraint, not an uncalibrated tradability score.
+**Market Profile (Shared Versioned Context):** each instrument carries versioned, effective-dated (`effective_from`/`effective_to`) specifications — tick size, lot size, trading session, liquidity, volatility, spread, price limit, suspension, and corporate-action metadata. It is shared across Research Engine, Risk Guard, SAKSI, and portfolio accounting; historical simulations must use the profile effective at that historical period, not retroactively apply current specs. It is descriptive metadata and an implementation constraint, not an uncalibrated tradability score.
 
 ---
 
@@ -308,10 +318,11 @@ Validated Market Data
 
 A research result includes signal identifier, instrument and asset class, timestamp and decision context, engine version, pattern identifier and version, candidate entry/SL/TP where applicable, supporting evidence, contradictory evidence, risk decision, event decision, final status, and ABSTAIN or rejection reason.
 
-ABSTAIN distinguishes two cases:
+Research Engine, Risk Guard, and Event Gate each emit their own distinct decision objects so rejected research candidates preserve full candidate identity for SAKSI counterfactual evaluation:
 
-- `ABSTAIN_WITH_CANDIDATE` — a candidate exists but is rejected by Risk Guard, Event Gate, or lockout; it is evaluated counterfactually with the candidate parameters.
-- `ABSTAIN_NO_SETUP` — no valid research setup exists; it is recorded as an abstention without a trade candidate and must not be forced to contain fabricated entry or exit parameters.
+- **ResearchDecision:** `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA` (with `null`/`not_applicable` candidate fields on abstention; never synthetic parameters).
+- **RiskDecision:** `ALLOW`, `REDUCE`, `REJECT`, `HALT` (Tier 1 Research Risk Screening in P0-B; Tier 2 Portfolio Risk Control minimum in P0-C and cross-account in P2; strictly separating capital allocation, margin utilization, and maximum loss).
+- **EventDecision:** `CLEAR`, `WARNING`, `LOCKOUT` (with IDX trading calendar active in P0, macro economic calendar deferred until verified provider availability, and news metadata optional P0 context).
 
 Unavailable fields are `null` or `not_applicable` with a reason. Synthetic values are prohibited.
 
@@ -544,7 +555,7 @@ The initial architecture does not require microservices, Kubernetes, distributed
 | SAKSI limit-fill proof vs OHLCV resolution (`PRD 7.3.1 #2`) | Simulation assumption gap | Conservative non-optimistic principle binding; resolution-aware OHLCV fill model & sensitivity bounds are Open Decision pending data-source verification |
 | News Metadata as P0 Technical PASS gate (`FR-DATA-09`, `ADR-015/017`) | Phase-gate open decision | P0 boundary retained until P0-A provider evidence is collected; potential deferral to P0-optional/P1 is an Open Decision |
 
-Open Decisions include final lifecycle mapping, whether Explore Worker becomes an official P1 role, Trade Proposal/Execution Order contract details, Strategy Health thresholds, Scorecard/workspace final form, entry-model variants, OHLCV fill-assumption model, data providers (including live BEI sample ZIP verification: `PENDING SAMPLE INSPECTION`), News Metadata P0 gate status, headless P0 vs Tauri/IPC sequencing, desktop vs mobile delivery topology, master-rule numbers, statistical/promotion thresholds, frontend framework, and Leader coordination authority within Risk Guard limits.
+Open Decisions include final lifecycle mapping, whether Explore Worker becomes an official P1 role, Trade Proposal/Execution Order contract details, Strategy Health thresholds, Scorecard/workspace final form, entry-model variants, OHLCV fill-assumption model, data providers (8 live BEI samples inspected; BEI/TICMI written confirmation on individual licensing, backfill depth, and delisted retention remains `EXTERNAL CONFIRMATION REQUIRED`), News Metadata P0 gate status, desktop vs mobile delivery topology, master-rule numbers, statistical/promotion thresholds, frontend framework, and Leader coordination authority within Risk Guard limits. (Implementation sequencing for P0 is established by user direction: headless Rust Core vertical slice first, Tauri 2 desktop shell deferred until core proves working.)
 
 ## 18. Final Architecture Principle
 
@@ -556,4 +567,4 @@ The architecture must prioritize reproducible market data, deterministic researc
 
 ---
 
-**Status reminder:** **SOURCE OF TRUTH — PROPOSED, PENDING REVIEW**. This is the only current AIGES architecture document. It does not authorize coding, configuration changes, migration, or roadmap changes.
+**Status reminder:** **SOURCE OF TRUTH — BASELINE v0.4 (OPEN DECISIONS PRESERVED)**. This is the only current AIGES architecture document. Baseline status does not mark P0-A or any downstream gate as `PASS`.

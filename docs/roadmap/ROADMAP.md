@@ -1,12 +1,12 @@
 # AIGES — Master Roadmap
 
-**Status:** `PROPOSED — PENDING REVIEW`  
+**Status:** `BASELINE v1.0 — EXECUTION ROADMAP (P0-A CORE IMPLEMENTATION AUTHORIZED)`  
 **Tanggal:** 15 Desember 2026  
-**Source of truth produk:** [`PRD.md`](../PRD.md) v0.5  
-**Source of truth teknis:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.4  
+**Source of truth produk:** [`PRD.md`](../PRD.md) v0.5 *(Baseline)*  
+**Source of truth teknis:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.4 *(Baseline)*  
 **Aturan kerja:** [`RULES.md`](../RULES.md)
 
-> Dokumen ini menjabarkan urutan pengerjaan, dependensi, gerbang bukti, dan posisi aktual AIGES berdasarkan `PRD.md` dan `ARCHITECTURE.md`. Roadmap ini **tidak** menciptakan keputusan produk/arsitektur baru, **tidak** menggantikan source of truth, dan **bukan** otorisasi implementasi kode.
+> Dokumen ini mengikat urutan pengerjaan, dependensi, gerbang bukti, dan posisi aktual AIGES berdasarkan `PRD.md` v0.5 dan `ARCHITECTURE.md` v0.4. Strategi eksekusi yang ditetapkan pengguna: **Documentation Baseline → Headless Rust Core Vertical Slice (P0-A) → Research Baseline (P0-B) → SAKSI (P0-C/P0-D) → Tauri Desktop Shell** (pertanyaan tertulis BEI/TICMI berjalan paralel). Pengesahan baseline **tidak** mengubah status P0-A menjadi `PASS`.
 
 ---
 
@@ -17,12 +17,13 @@ AIGES adalah **personal multi-asset market research workspace** bagi satu operat
 
 ### Prinsip Pengembangan & Integritas Bukti
 1. **Research-first, risk-first, evidence-driven:** peluang lahir dari hipotesis tertulis, Risk Guard + Event Gate memegang veto di bawah master rules, dan kualitas dinilai dari bukti setelah biaya.
-2. **ABSTAIN adalah hasil valid:** `ABSTAIN_WITH_CANDIDATE` (ada kandidat, ditolak gate/lockout) dan `ABSTAIN_NO_SETUP` (tidak ada setup; field kandidat `null`/`not_applicable`) dibedakan tegas.
-3. **Tiga gerbang kelulusan terpisah:**
+2. **Pemisahan keputusan Research / Risk / Event:** Research Engine (`SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA`), Risk Guard dua tingkat (`ALLOW`, `REDUCE`, `REJECT`, `HALT`), dan Event Gate (`CLEAR`, `WARNING`, `LOCKOUT`) masing-masing menghasilkan objek keputusan sendiri agar kandidat yang ditolak tetap utuh untuk evaluasi counterfactual SAKSI.
+3. **Market Profile bersama & berversi:** spesifikasi instrumen (tick, lot, sesi, likuiditas, volatilitas, spread, batas gerak, aksi korporasi) bersifat *effective-dated* dan dipakai bersama oleh Research, Risk Guard, SAKSI, dan portfolio accounting.
+4. **Tiga gerbang kelulusan terpisah:**
    - **Technical PASS** — data, simulator, Evidence Ledger, dan perhitungan berjalan benar (termasuk *golden replay* untuk konsistensi implementasi, bukan bukti realisme pasar).
-   - **Simulation Assumption Validity** — asumsi fill, latency, biaya, resolusi data, gap, suspensi, corporate action, dan ambiguitas dinyatakan eksplisit, konservatif, berversi, dan diuji sensitivitasnya.
-   - **Statistical PASS** — bukti edge out-of-sample cukup kuat dan stabil setelah biaya dengan perlindungan multiple testing dan penguncian pra-uji.
-4. **Kejujuran data & statistik:** data rekonstruksi historis tidak boleh diklaim sebagai data *point-in-time* (PIT) sesungguhnya; data *forward-recorded* wajib mempertahankan timestamp penerimaan (`received_at`) dan ketersediaan (`available_at`); confidence score mentah bukan probabilitas menang; hasil negatif yang jujur menghentikan promosi, bukan memicu penambahan fitur.
+   - **Simulation Assumption Validity** — asumsi fill, latency, biaya, resolusi data, gap, suspensi (`stale_mark` sambil mempertahankan exposure), corporate action, dan kebijakan deterministik konservatif TP/SL dinyatakan eksplisit, berversi, dan diuji sensitivitasnya.
+   - **Statistical PASS** — bukti edge out-of-sample cukup kuat dan stabil setelah biaya pada metrik inti (net expectancy, CI, drawdown, OOS degradation, sample sufficiency, multiple-testing adjustment) dengan threshold terkunci pra-uji oleh pengguna.
+5. **Kejujuran data & statistik:** data rekonstruksi historis tidak boleh diklaim sebagai data *point-in-time* (PIT) sesungguhnya; data *forward-recorded* wajib mempertahankan timestamp penerimaan (`received_at`) dan ketersediaan (`available_at`); capital allocation ≠ margin utilization ≠ maximum loss; confidence score mentah bukan probabilitas menang; hasil negatif yang jujur menghentikan promosi.
 
 ### Core Pipeline & Pemisahan Objek Keputusan
 
@@ -51,11 +52,11 @@ Setiap phase memiliki dokumen eksekusi ringkas di [`milestones/`](milestones/):
 
 | Phase | Objective | MVP Outcome | Dependencies | Status |
 |---|---|---|---|---|
-| [P0-A — Data Foundation](milestones/P0-A_DATA_FOUNDATION.md) | Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX untuk eksperimen awal | Satu jalur sumber data IDX legal/terakses, Data Contract minimum, validasi fail-closed, dan uji 5 kelompok kasus (Active, IPO, Delisted, Suspended, Corporate Action) | Tidak ada (gerbang pembuka) | **IN PROGRESS** *(BELUM PASS — `PENDING SAMPLE INSPECTION`)* |
-| [P0-B — Research Baseline](milestones/P0-B_RESEARCH_BASELINE.md) | Membuktikan Research Engine dapat menghasilkan hipotesis & sinyal IDX yang konsisten dan dapat diuji | 1–2 baseline pattern terspesifikasi tertulis, konteks pasar minimum (termasuk IHSG), Risk/Event gate P0, penanganan `ABSTAIN` 2 jenis, output riset reproducible | P0-A PASS + keputusan universe & spesifikasi baseline pattern | **BLOCKED** *(menunggu P0-A & spesifikasi baseline)* |
-| [P0-C — SAKSI Simulator](milestones/P0-C_SAKSI_SIMULATOR.md) | Membuktikan Research Signal dapat dievaluasi secara simulasi deterministik, konservatif, dan transparan | Simulator limit-order P0, position/portfolio accounting minimum, model biaya/slippage berversi, penanganan konservatif OHLCV ambigu, golden replay & simulation manifest | P0-A PASS + P0-B PASS + keputusan model asumsi fill & biaya | **NOT STARTED** |
-| [P0-D — Statistical Evaluation](milestones/P0-D_STATISTICAL_EVALUATION.md) | Menguji apakah baseline memiliki bukti statistik yang cukup kuat dan stabil setelah biaya | Split IS/OOS & walk-forward terkunci pra-uji, trial registry, baseline comparison, bias controls, laporan evaluasi statistik reproducible | P0-C Technical PASS + Simulation Assumption Validity + penguncian threshold P0-D | **NOT STARTED** |
-| [P1 — Expansion](milestones/P1_EXPANSION.md) | Memperluas kapabilitas pasca-bukti P0 (Forex, Bot Manager, Calibration Lab, kontrol eksekusi non-live) | Model pasar & evaluasi SAKSI Forex terpisah, Kalender global, hipotesis sentimen teruji SAKSI, Bot Manager & kontrol risk operasional (token, kill switch, dry-run anti-bypass) | P0-D Statistical PASS + kontrak promosi & keputusan ekspansi | **NOT STARTED** |
+| [P0-A — Data Foundation](milestones/P0-A_DATA_FOUNDATION.md) | Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX untuk eksperimen awal | Vertical slice Rust core (BEI parser, normalizer, validator fail-closed, pemisahan Ticker/ISIN, SQLite storage, provenance, reproducibility) + satu jalur sumber data legal & uji 5 kelompok kasus | Tidak ada (gerbang pembuka) | **SAMPLE INSPECTION COMPLETE — P0-A OPEN** *(CORE IMPLEMENTATION IN PROGRESS — BELUM PASS)* |
+| [P0-B — Research Baseline](milestones/P0-B_RESEARCH_BASELINE.md) | Membuktikan Research Engine + Risk Screening + Event Gate IDX menghasilkan keputusan terpisah yang reproducible | Shared versioned `MarketProfile`, 1–2 baseline pattern matematis (entry mode, net TP, expiry/invalidation, bukti pro/kontra), keputusan terpisah Research/Risk/Event, Risk Tier-1 screening | P0-A vertical slice / data tervalidasi (jalur eksploratif berlabel jelas) + spesifikasi baseline | **IN PROGRESS** *(VERTICAL SLICE #2 — EKSPLORATIF DI ATAS DATA SAMPEL BEI)* |
+| [P0-C — SAKSI Simulator](milestones/P0-C_SAKSI_SIMULATOR.md) | Membuktikan kandidat & counterfactual dapat dievaluasi secara simulasi deterministik, konservatif, dan transparan | Simulator limit-order P0, Portfolio Risk Tier-2 minimum, model biaya/slippage berversi, kebijakan konservatif TP/SL, suspensi `stale_mark` + exposure tetap, golden replay & simulation manifest | P0-A + P0-B + keputusan model asumsi fill & biaya | **NOT STARTED** |
+| [P0-D — Statistical Evaluation](milestones/P0-D_STATISTICAL_EVALUATION.md) | Menguji bukti statistik pada 6 metrik inti (net expectancy, CI, drawdown, OOS degradation, sample sufficiency, multiple testing); atribusi 6 dimensi sebagai diagnostik tambahan | Split IS/OOS & walk-forward terkunci pra-uji, trial registry, baseline comparison, laporan evaluasi statistik reproducible | P0-C Technical PASS + Simulation Assumption Validity + penguncian threshold P0-D oleh pengguna | **NOT STARTED** |
+| [P1 — Expansion](milestones/P1_EXPANSION.md) | Memperluas kapabilitas pasca-bukti P0 dalam **5 gelombang internal terurut (`P1.1`–`P1.5`)** | `P1.1` Forex Model/Adapter → `P1.2` Research Expansion & Lifecycle → `P1.3` Calibration/Strategy/Drift → `P1.4` Bot Manager → `P1.5` Dry-Run Safety & Anti-Bypass | P0-D Statistical PASS + kontrak promosi & keputusan ekspansi | **NOT STARTED** |
 | [P2 — Execution](milestones/P2_EXECUTION.md) | Menambahkan kapabilitas Trade Proposal dan Execution Order secara bertahap dan terotorisasi | Broker/sekuritas adapter terisolasi & teruji kontrak, Trade Proposal per akun, Execution Order bertoken Risk, demo → canary → live hanya setelah promosi eksplisit | P1 PASS + master rules final + dry-run anti-bypass & otorisasi pengguna | **NOT STARTED** |
 
 ---
@@ -86,13 +87,13 @@ Status aktual berbasis pemeriksaan langsung repository pada **15 Desember 2026**
 
 | Area / Gerbang | Status Aktual | Dasar Bukti Faktual |
 |---|---|---|
-| **P0-A — Data Foundation** | **IN PROGRESS** *(BELUM PASS)* | Inventarisasi 5 kandidat sumber data IDX selesai ([`P0-A-DATA-SOURCE-INVENTORY.md`](../research/P0-A-DATA-SOURCE-INVENTORY.md)) dan uji sampel publik tercatat ([`P0-A-SAMPLE-TEST-RESULTS.md`](../research/P0-A-SAMPLE-TEST-RESULTS.md)). Namun belum ada sumber data IDX berlisensi yang dipilih, pemeriksaan sampel ZIP resmi BEI berada pada status **`PENDING SAMPLE INSPECTION`** (pekerjaan evaluasi terpisah), dan belum ada Data Contract minimum maupun kode ingestion/recorder. |
-| **P0-B — Research Baseline** | **BLOCKED** | Belum ada data tervalidasi P0-A, belum ada spesifikasi tertulis 1–2 baseline pattern (`FR-RESEARCH-05`), belum ada keputusan universe IDX awal, dan belum ada bukti baseline empiris. |
-| **P0-C — SAKSI Simulator** | **BLOCKED / NOT STARTED** | Belum ada kode simulator, Evidence Ledger, maupun pembuktian *Simulation Assumption Validity*; model asumsi fill konservatif pada resolusi OHLCV masih `OPEN DECISION`. |
-| **P0-D — Statistical Evaluation** | **NOT STARTED** | Belum ada hasil simulasi P0-C, belum ada trial registry, dan seluruh angka ambang `Statistical PASS` pada `PRD.md` Bab 11.2 & 11.3 masih berstatus `OPEN DECISION` (`[menunggu keputusan]`). |
-| **P1 — Expansion** | **NOT STARTED** | Deferred menunggu gerbang P0. |
+| **P0-A — Data Foundation** | **SAMPLE INSPECTION COMPLETE — P0-A OPEN** *(CORE IMPLEMENTATION IN PROGRESS — BELUM PASS)* | 8 file sampel live BEI selesai diperiksa ([`P0-A-SAMPLE-TEST-RESULTS.md`](../research/P0-A-SAMPLE-TEST-RESULTS.md)) dan implementasi vertical slice Rust core headless dimulai. Namun **P0-A belum PASS**: kedalaman backfill, retensi delisted historis, dan lisensi individu masih `EXTERNAL CONFIRMATION REQUIRED` (pertanyaan BEI/TICMI berjalan paralel), dan bukti eksekusi core masih dalam pembangunan. |
+| **P0-B — Research Baseline** | **IN PROGRESS** *(VERTICAL SLICE #2 — EKSPLORATIF)* | Membangun shared versioned `MarketProfile`, `crates/research` (5 lapisan + 1 pattern baseline matematis), dan `crates/risk-event` (Risk Screening Tier-1 + Event Gate IDX) dengan pemisahan keputusan `ResearchDecision`/`RiskDecision`/`EventDecision`. Eksekusi awal di atas sampel BEI bersifat **eksploratif teknis**, bukan `Statistical PASS`. |
+| **P0-C — SAKSI Simulator** | **NOT STARTED** | Menunggu selesainya vertical slice P0-B; kontrak suspensi `stale_mark` + Portfolio Risk Tier-2 + kebijakan deterministik konservatif TP/SL sudah dikunci di baseline. |
+| **P0-D — Statistical Evaluation** | **NOT STARTED** | Belum ada hasil simulasi P0-C, belum ada trial registry, dan seluruh angka ambang `Statistical PASS` pada `PRD.md` Bab 11.2 & 11.3 masih `OPEN DECISION` (`[menunggu keputusan]` — dilarang dikarang agent). |
+| **P1 — Expansion** | **NOT STARTED** | Deferred menunggu gerbang P0; dipecah menjadi 5 gelombang internal (`P1.1`–`P1.5`). |
 | **P2 — Execution** | **NOT STARTED** | Deferred menunggu gerbang P0 dan P1. |
-| **Implementation Readiness (Aplikasi Inti)** | **FAIL** *(belum siap coding aplikasi)* | Repository saat ini hanya berisi dokumentasi (seluruhnya `PENDING REVIEW`) dan 4 skrip probe Python P0-A (`research/p0-a/`). Belum ada kode Rust/UI, skema SQLite, Data Contract, maupun test suite aplikasi. |
+| **Implementation Readiness (Rust Core Headless)** | **IN PROGRESS (VERTICAL SLICE #1 VERIFIED)** | Workspace Rust aktif (`Cargo.toml`, `crates/domain`, `crates/data`, `crates/storage`, `apps/worker`), skema SQLite terverifikasi, `9/9` test lulus termasuk ingest 8 sampel live BEI & reproducibility byte-level. Aplikasi penuh, Data Recorder daemon, SAKSI, dan Tauri UI belum selesai. |
 
 ---
 
@@ -102,12 +103,13 @@ Konflik substantif dan keputusan terbuka berikut **tidak diselesaikan sepihak** 
 
 | Kategori | Item | Dampak Phase | Status |
 |---|---|---|---|
-| `EXTERNAL EVIDENCE REQUIRED` | Pemeriksaan sampel ZIP resmi BEI + jawaban tertulis BEI/TICMI (akses individu, biaya, skema, backfill, PIT, survivorship) | P0-A | `PENDING SAMPLE INSPECTION` |
+| `EXTERNAL EVIDENCE REQUIRED` | Jawaban tertulis BEI/TICMI atas lisensi individu, kedalaman backfill, retensi delisted, pemetaan ISIN/suspensi lintas hari, dan biaya (sampel 8 file live BEI sudah selesai diperiksa) | P0-A | `EXTERNAL CONFIRMATION REQUIRED` |
+| `OPEN DECISION` | Persetujuan kebijakan data dua-jalur P0-A (*Historical Research Dataset* berlabel reconstructed vs *Forward Data Recorder* append-only) | P0-A | `PROPOSED — PENDING REVIEW` |
 | `EXTERNAL EVIDENCE REQUIRED` | Pemilihan dan verifikasi sumber Kalender Ekonomi IDX, Berita Metadata, dan Top Mover (`ADR-017`) | P0-A / P0-B | `OPEN DECISION` |
-| `OPEN DECISION` | Status Berita Metadata (`FR-DATA-09`, Bab 11.1 #8) sebagai blocker wajib Technical PASS P0 vs opsional/P1 | P0-A / P0-C | `OPEN DECISION` |
+| `CONFIRMED DECISION` | De-risk konteks P0-A: IHSG, Top Mover turunan, dan Kalender Perdagangan IDX aktif di P0; Kalender Ekonomi Makro `deferred` sampai provider tersedia; Berita Metadata `opsional P0` (bukan input sinyal/blocker) | P0-A / P0-B | `CONFIRMED` |
 | `OPEN DECISION` | Universe IDX awal & 1–2 spesifikasi matematis pattern baseline P0-B (`FR-RESEARCH-05`) | P0-A / P0-B | `OPEN DECISION` |
 | `OPEN DECISION` | Model asumsi fill konservatif SAKSI pada resolusi OHLCV (`PRD Bab 7.3.1 poin 2`) & batas sensitivitasnya | P0-C | `OPEN DECISION` |
 | `OPEN DECISION` | Angka final master rules (alokasi, risk per trade, soft/hard daily loss stop, RR) & ambang `Statistical PASS` / kontrak promosi (`PRD Bab 11.2–11.3`) | P0-B / P0-C / P0-D | `OPEN DECISION` |
-| `OPEN DECISION` | Urutan eksekusi arsitektur P0: headless CLI/recorder di atas SQLite dulu vs langsung Tauri 2 + Worker IPC (`ADR-002`/`ADR-004` vs PRD Defer Gerbang A) | P0-A / P0-C | `OPEN DECISION` |
+| `CONFIRMED DECISION` | Urutan eksekusi arsitektur P0: headless Rust Core vertical slice di atas SQLite terlebih dahulu; Tauri 2 Desktop UI ditunda hingga core terbukti bekerja | P0-A / P0-C | `CONFIRMED` |
 | `OPEN DECISION` | Topologi pengiriman UI Desktop (`Tauri 2`) vs Mobile Responsive (`design.md` Bab 8) serta pilihan framework frontend (`ADR-012`) | P1 / UI | `OPEN DECISION` |
 | `OPEN DECISION` | Ruang koordinasi Bot Leader terhadap Risk Guard (dengan pagar `RULES.md` Bab 5: bot tidak boleh melonggarkan master rules) & pemetaan lifecycle `QUALIFIED`/`CANCELLED` | P1 | `OPEN DECISION` |

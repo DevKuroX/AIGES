@@ -1,6 +1,6 @@
 # Milestone P0-A — Data Foundation
 
-**Status Dokumen:** `PROPOSED — PENDING REVIEW`  
+**Status Dokumen:** `BASELINE`  
 **Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 7.1, 7.5, 8, 9, 11.1, 13, 14) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 6, 9, `ADR-010`, `ADR-014`–`ADR-017`) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---
@@ -10,7 +10,7 @@
 - **ID:** `M-P0-A`
 - **Name:** Data Foundation (IDX Data Integrity & Provenance)
 - **Phase:** `P0-A`
-- **Status:** `IN PROGRESS` *(BELUM PASS — `PENDING SAMPLE INSPECTION` untuk sampel ZIP resmi BEI)*
+- **Status:** `SAMPLE INSPECTION COMPLETE — P0-A OPEN` *(CORE IMPLEMENTATION IN PROGRESS — BELUM PASS)*
 - **Dependencies:** Tidak ada (gerbang pembuka roadmap AIGES)
 - **Related PRD requirements:** `FR-DATA-01`, `FR-DATA-02`, `FR-DATA-04`, `FR-DATA-05`, `FR-DATA-06`, `FR-DATA-09`, `FR-EVENT-07`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
 
@@ -34,8 +34,8 @@ Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX (beserta data
 
 ## 4. Scope
 
-- Evaluasi sumber data IDX (historis dan perekaman berinterval) serta keputusan atas sampel resmi dan pertanyaan tertulis provider (`PENDING SAMPLE INSPECTION` untuk sampel ZIP resmi BEI).
-- Evaluasi dan keputusan sumber untuk konteks P0 (`FR-EVENT-07` Kalender Ekonomi relevan IDX, `FR-DATA-09` Berita Metadata, `FR-RESEARCH-16` Top Mover IDX) atau penyesuaian kontraknya melalui keputusan pengguna.
+- Evaluasi sumber data IDX (8 sampel resmi live BEI telah diperiksa di [`P0-A-SAMPLE-TEST-RESULTS.md`](../../research/P0-A-SAMPLE-TEST-RESULTS.md); pertanyaan tertulis BEI/TICMI berjalan paralel) serta implementasi vertical slice Rust core headless (BEI parser, normalizer, fail-closed validator, pemisahan Ticker/ISIN, SQLite storage, provenance, dan reproducibility).
+- Konteks P0 yang disederhanakan: **IHSG** (tersedia dari sampel BEI), **Top Mover IDX** (diturunkan dari data pasar yang dimiliki bila memungkinkan; tetap konteks saja), dan **Kalender Perdagangan IDX** (hari bursa/sesi/libur resmi). **Kalender Ekonomi Makro** berstatus *deferred* sampai provider terverifikasi tersedia; **Berita Metadata** bersifat *opsional P0* dan bukan blocker P0-A/P0-B.
 - Definisi Data Contract minimum, klasifikasi data invalid vs suspensi vs corporate action (`FR-DATA-06`), dan skema penyimpanan awal (`Historical Market Repository` + `Price Recorder` + karantina).
 - Verifikasi data regulasi resmi IDX (sesi perdagangan, hari libur, fraksi harga, batas gerak harian) dari sumber resmi, bukan dari ingatan.
 
@@ -57,7 +57,7 @@ Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX (beserta data
 - **Dilarang mengklaim *survivorship completeness*** tanpa uji nyata pada emiten delisted.
 - **Dilarang memulai implementasi Research Engine (P0-B)** sebelum data minimum memenuhi kontrak P0-A.
 - **Dilarang mengasumsikan data gratis/publik otomatis legal** untuk penyimpanan lokal jangka panjang, penggunaan komersial, atau seluruh jenis pemakaian.
-- **Dilarang mengklaim sampel ZIP resmi BEI sudah tuntas diperiksa** atau mengarang format, kolom, ticker, dan cakupannya sebelum pemeriksaan dilakukan (`PENDING SAMPLE INSPECTION`).
+- **Dilarang mengklaim P0-A PASS** hanya karena vertical slice parser/SQLite berhasil membaca sampel BEI — risiko backfill, delisted retention, dan lisensi individu tetap terbuka hingga diverifikasi.
 - **Dilarang mengisi gap perekaman** dengan data sintetis/interpolasi diam-diam atau menimpa data raw secara diam-diam.
 - **Dilarang menyimpan kredensial/API key sebagai teks biasa** di repo, log, atau konfigurasi (`NFR-01`).
 
@@ -65,8 +65,8 @@ Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX (beserta data
 
 ## 7. Dependencies
 
-- Keputusan pengguna atas hasil pemeriksaan sampel ZIP resmi BEI (`PENDING SAMPLE INSPECTION`) dan respons provider kandidat (BEI/TICMI/kandidat terverifikasi lain).
-- Keputusan pengguna atas sumber konteks P0 (`ADR-017`) serta `OPEN DECISION` terkait status Berita Metadata sebagai blocker P0 (`PRD Bab 15 #15`) dan urutan eksekusi headless P0 vs Tauri/IPC (`PRD Bab 15 #17`).
+- Respons tertulis BEI/TICMI (berjalan paralel) untuk kelayakan lisensi individu, kedalaman backfill, dan retensi delisted historis.
+- Keputusan pengguna atas sumber konteks P0 (`ADR-017`) serta `OPEN DECISION` terkait status Berita Metadata sebagai blocker P0 (`PRD Bab 15 #15`).
 
 ---
 
@@ -80,7 +80,7 @@ Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX (beserta data
 
 ## 9. Deliverables
 
-1. Laporan inspeksi sampel resmi BEI (`PENDING SAMPLE INSPECTION`) dan hasil verifikasi kandidat provider berlisensi/legal.
+1. Laporan inspeksi 8 sampel resmi BEI ([`P0-A-SAMPLE-TEST-RESULTS.md`](../../research/P0-A-SAMPLE-TEST-RESULTS.md) — **selesai**) dan respons tertulis BEI/TICMI (berjalan paralel).
 2. Keputusan tertulis pemilihan jalur sumber data P0-A (beserta matriks keterbatasan historis/PIT yang diterima secara eksplisit).
 3. Dokumen **Data Contract Minimum v0.1** (skema raw, normalized, quarantine, corporate action, suspension state, explicit gap, dan semantik 6 timestamp).
 4. Bukti uji empiris 5 kelompok saham IDX pada sumber data terpilih.
@@ -117,7 +117,7 @@ Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX (beserta data
 
 ## 13. Failure Conditions
 
-- **BLOCKED:** Sampel ZIP resmi BEI masih `PENDING SAMPLE INSPECTION`, belum ada respons/akses provider legal, atau keputusan pengguna atas kebijakan data/konteks P0 belum ditetapkan.
+- **BLOCKED:** Belum ada respons/akses provider legal untuk historical backfill/delisted, atau keputusan pengguna atas kebijakan data/konteks P0 belum ditetapkan.
 - **FAIL:** Data terkorupsi lolos ke dataset riset tanpa karantina; gap diisi diam-diam; suspensi diperlakukan sebagai perdagangan aktif tanpa penandaan; atau data rekonstruksi diklaim sebagai *true PIT* tanpa bukti.
 - **INCONCLUSIVE:** Sampel uji belum mencakup kelima kelompok saham IDX atau kualitas timestamp sumber belum dapat dipastikan.
 
@@ -134,7 +134,8 @@ Membuktikan ketersediaan, legalitas, dan integritas data pasar IDX (beserta data
 
 ## 15. Definition of Done
 
-- [ ] Pemeriksaan sampel resmi BEI (`PENDING SAMPLE INSPECTION`) dan evaluasi kandidat sumber data selesai dengan bukti faktual.
+- [x] Pemeriksaan 8 sampel resmi live BEI selesai dengan bukti faktual ([`P0-A-SAMPLE-TEST-RESULTS.md`](../../research/P0-A-SAMPLE-TEST-RESULTS.md)).
+- [x] Vertical slice Rust core P0-A (BEI parser, normalizer, validator fail-closed, pemisahan Ticker/ISIN, SQLite storage, provenance, reproducibility) berjalan dan lulus uji otomatis pada sampel aktual (`9/9` tests, `clippy` bersih).
 - [ ] Jalur sumber data P0-A (plus keputusan konteks P0) disetujui pengguna secara eksplisit.
 - [ ] Data Contract Minimum v0.1 tertulis dan konsisten dengan `PRD.md` serta `ARCHITECTURE.md`.
 - [ ] Uji 5 kelompok saham (Active, IPO, Delisted, Suspended, Corporate Action) selesai dan terdokumentasi beserta limitasi PIT/survivorship.

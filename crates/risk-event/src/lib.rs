@@ -1,0 +1,569 @@
+use aiges_domain::{
+    CorporateActionEvent, CostModel, DailyBar, EvaluatedResearchRecord, EventAssessment,
+    EventDecision, MarketProfile, ResearchDecision, ResearchOutput, RiskAssessment, RiskDecision,
+    RiskMasterRules, SuspensionStatus,
+};
+use chrono::{Datelike, NaiveDate, Weekday};
+
+/// Portfolio snapshot for Tier 2 Portfolio Risk Control (used in P0-C SAKSI and P2).
+#[derive(Debug, Clone)]
+pub struct PortfolioState {
+    pub equity_idr: f64,
+    pub open_allocated_capital_idr: f64,
+    pub open_planned_risk_idr: f64,
+    pub open_tickers: Vec<String>,
+    pub realized_daily_pnl_idr: f64,
+    pub floating_daily_pnl_idr: f64,
+}
+
+impl PortfolioState {
+    pub fn empty(equity_idr: f64) -> Self {
+        Self {
+            equity_idr,
+            open_allocated_capital_idr: 0.0,
+            open_planned_risk_idr: 0.0,
+            open_tickers: Vec::new(),
+            realized_daily_pnl_idr: 0.0,
+            floating_daily_pnl_idr: 0.0,
+        }
+    }
+
+    pub fn total_daily_pnl_idr(&self) -> f64 {
+        self.realized_daily_pnl_idr + self.floating_daily_pnl_idr
+    }
+}
+
+/// Tier 1 (Research Risk Screening) + Tier 2 (Portfolio Risk Control) evaluation.
+/// Strictly separates `capital_allocation`, `margin_utilization`, and `maximum_loss` (risk budget).
+/// Never tightens a wide SL to fit sizing — rejects instead (`PRD FR-RISK-06`).
+pub fn evaluate_risk(
+    research: &ResearchOutput,
+    profile: &MarketProfile,
+    rules: &RiskMasterRules,
+    cost_model: &CostModel,
+    portfolio: &PortfolioState,
+) -> RiskAssessment {
+    let equity = portfolio.equity_idr;
+    let capital_allocation_cap_idr = equity * rules.capital_allocation_cap_pct;
+    let max_trade_risk_budget_idr = equity * rules.max_trade_risk_pct;
+
+    let mut reasons = Vec::new();
+
+    // Tier 2 portfolio daily loss circuit breakers take precedence (Master Risk Controller).
+    let daily_loss_pct = if equity > 0.0 {
+        (-portfolio.total_daily_pnl_idr()).max(0.0) / equity
+    } else {
+        1.0
+    };
+    if daily_loss_pct >= rules.hard_daily_loss_pct {
+        reasons.push(format!(
+            "Tier-2 HARD daily loss limit breached ({:.2}% >= {:.2}%)",
+            daily_loss_pct * 100.0,
+            rules.hard_daily_loss_pct * 100.0
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Halt,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+    if daily_loss_pct >= rules.soft_daily_loss_pct {
+        reasons.push(format!(
+            "Tier-2 SOFT daily loss limit reached ({:.2}% >= {:.2}%): blocking new entries",
+            daily_loss_pct * 100.0,
+            rules.soft_daily_loss_pct * 100.0
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+
+    // No research candidate -> nothing to size (ResearchDecision remains untouched).
+    let Some(cand) = &research.candidate else {
+        reasons.push(format!(
+            "no candidate to screen (research_decision={})",
+            research.research_decision.as_str()
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    };
+
+    // Tier 2 concurrent positions & duplicate exposure guard
+    if portfolio.open_tickers.len() >= rules.max_concurrent_positions {
+        reasons.push(format!(
+            "Tier-2 max concurrent positions reached ({}/{})",
+            portfolio.open_tickers.len(),
+            rules.max_concurrent_positions
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+    if portfolio
+        .open_tickers
+        .iter()
+        .any(|t| t == research.ticker.as_str())
+    {
+        reasons.push(format!(
+            "Tier-2 duplicate open position on {}",
+            research.ticker
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+
+    // Tier 1 Research Risk Screening
+    let sl_dist = cand.entry_price - cand.stop_loss;
+    if sl_dist <= 0.0 || cand.take_profit_gross <= cand.entry_price {
+        reasons.push("invalid candidate price geometry (SL >= entry or TP <= entry)".to_string());
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+
+    let lot_size = profile.lot_size.max(1);
+    let est_cost_per_share_at_sl =
+        cost_model.roundtrip_cost_idr(cand.entry_price, cand.stop_loss, 1);
+    let risk_per_lot = (sl_dist + est_cost_per_share_at_sl) * lot_size as f64;
+    let capital_per_lot = cand.entry_price * lot_size as f64;
+
+    let remaining_equity_for_alloc =
+        (equity * rules.max_margin_utilization_pct - portfolio.open_allocated_capital_idr).max(0.0);
+    let effective_alloc_cap = capital_allocation_cap_idr.min(remaining_equity_for_alloc);
+
+    let lots_by_risk = (max_trade_risk_budget_idr / risk_per_lot).floor() as i64;
+    let lots_by_alloc = (effective_alloc_cap / capital_per_lot).floor() as i64;
+
+    if lots_by_risk < 1 {
+        reasons.push(format!(
+            "1 lot risk ({risk_per_lot:.0} IDR) exceeds max trade risk budget ({max_trade_risk_budget_idr:.0} IDR); SL is NOT tightened"
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+    if lots_by_alloc < 1 {
+        reasons.push(format!(
+            "1 lot notional ({capital_per_lot:.0} IDR) exceeds available capital allocation cap ({effective_alloc_cap:.0} IDR)"
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+
+    let (final_lots, was_reduced) = if lots_by_alloc < lots_by_risk {
+        reasons.push(format!(
+            "position reduced from {lots_by_risk} lots (risk budget) to {lots_by_alloc} lots (capital allocation cap)"
+        ));
+        (lots_by_alloc, true)
+    } else {
+        (lots_by_risk, false)
+    };
+
+    let shares = final_lots * lot_size;
+    let allocated_capital_idr = shares as f64 * cand.entry_price;
+    let margin_utilization_pct = if equity > 0.0 {
+        (portfolio.open_allocated_capital_idr + allocated_capital_idr) / equity
+    } else {
+        0.0
+    };
+
+    let cost_at_tp = cost_model.roundtrip_cost_idr(cand.entry_price, cand.take_profit_gross, shares);
+    let cost_at_sl = cost_model.roundtrip_cost_idr(cand.entry_price, cand.stop_loss, shares);
+    let net_tp_idr = (cand.take_profit_gross - cand.entry_price) * shares as f64 - cost_at_tp;
+    let planned_risk_idr = sl_dist * shares as f64 + cost_at_sl;
+    let stressed_risk_idr =
+        sl_dist * rules.gap_stress_multiplier * shares as f64 + cost_at_sl;
+    let net_rr = if planned_risk_idr > 0.0 {
+        net_tp_idr / planned_risk_idr
+    } else {
+        0.0
+    };
+
+    if net_tp_idr <= 0.0 || net_rr < rules.min_net_rr {
+        reasons.push(format!(
+            "net RR after costs ({net_rr:.2}) below min_net_rr ({:.2}); net_tp_idr={net_tp_idr:.0}",
+            rules.min_net_rr
+        ));
+        return RiskAssessment {
+            risk_decision: RiskDecision::Reject,
+            rules_version: rules.rules_version.clone(),
+            cost_model_version: cost_model.version.clone(),
+            equity_idr: equity,
+            capital_allocation_cap_idr,
+            allocated_capital_idr,
+            margin_utilization_pct,
+            max_trade_risk_budget_idr,
+            planned_risk_idr,
+            stressed_risk_idr,
+            estimated_roundtrip_cost_idr: cost_at_tp,
+            net_tp_idr,
+            net_rr,
+            lot_size_calculated: final_lots,
+            shares_calculated: shares,
+            reasons,
+        };
+    }
+
+    let decision = if was_reduced {
+        RiskDecision::Reduce
+    } else {
+        reasons.push(format!(
+            "passed Tier-1 screening & Tier-2 portfolio limits: {final_lots} lots, net_rr={net_rr:.2}"
+        ));
+        RiskDecision::Allow
+    };
+
+    RiskAssessment {
+        risk_decision: decision,
+        rules_version: rules.rules_version.clone(),
+        cost_model_version: cost_model.version.clone(),
+        equity_idr: equity,
+        capital_allocation_cap_idr,
+        allocated_capital_idr,
+        margin_utilization_pct,
+        max_trade_risk_budget_idr,
+        planned_risk_idr,
+        stressed_risk_idr,
+        estimated_roundtrip_cost_idr: cost_at_tp,
+        net_tp_idr,
+        net_rr,
+        lot_size_calculated: final_lots,
+        shares_calculated: shares,
+        reasons,
+    }
+}
+
+/// Evaluates IDX Event Gate:
+/// - Trading calendar (active P0: Mon-Fri + official holidays)
+/// - Suspension / zero-trade state (`LOCKOUT`)
+/// - Unscheduled price shock bar (`LOCKOUT`)
+/// - Post-ex-date / unverified corporate action (`WARNING`)
+/// - Macro economic calendar explicitly reported as `deferred_no_provider`
+/// - News metadata explicitly reported as `optional_not_loaded`
+pub fn evaluate_event_gate(
+    decision_date: NaiveDate,
+    decision_bar: Option<&DailyBar>,
+    profile: &MarketProfile,
+    corporate_actions: &[CorporateActionEvent],
+) -> EventAssessment {
+    let mut reasons = Vec::new();
+    let mut decision = EventDecision::Clear;
+
+    let is_trading_day = is_idx_trading_day(decision_date);
+    let trading_calendar_status = if is_trading_day {
+        "open_trading_day".to_string()
+    } else {
+        decision = EventDecision::Lockout;
+        reasons.push(format!(
+            "{decision_date} is an IDX weekend or exchange holiday"
+        ));
+        "closed_holiday_or_weekend".to_string()
+    };
+
+    if let Some(bar) = decision_bar {
+        if bar.suspension_status != SuspensionStatus::Active {
+            decision = EventDecision::Lockout;
+            reasons.push(format!(
+                "instrument {} has non-active state ({})",
+                bar.ticker,
+                bar.suspension_status.as_str()
+            ));
+        }
+
+        // Unscheduled shock detection from measurable price move (>= 15% single-day move or >= 18% range)
+        if let Some(prev) = bar.prev_close.filter(|&p| p > 0.0) {
+            let abs_move_pct = ((bar.close - prev) / prev).abs() * 100.0;
+            if abs_move_pct >= 15.0 {
+                decision = EventDecision::Lockout;
+                reasons.push(format!(
+                    "unscheduled shock move detected ({abs_move_pct:.2}% >= 15.0%)"
+                ));
+            }
+        }
+        if let (Some(h), Some(l)) = (bar.high, bar.low) {
+            if l > 0.0 && ((h - l) / l) * 100.0 >= 18.0 && decision != EventDecision::Lockout {
+                decision = EventDecision::Warning;
+                reasons.push("elevated intraday range volatility (>= 18%)".to_string());
+            }
+        }
+    } else {
+        decision = EventDecision::Lockout;
+        reasons.push("missing decision_date market bar (fail-closed)".to_string());
+    }
+
+    if profile.has_unverified_corporate_action && decision == EventDecision::Clear {
+        decision = EventDecision::Warning;
+        reasons.push("unverified corporate action flagged on MarketProfile".to_string());
+    }
+
+    for ca in corporate_actions {
+        if ca.ticker == profile.ticker {
+            if let Some(ex) = ca.ex_date {
+                let delta = (decision_date - ex).num_days().abs();
+                if delta <= 5 && decision == EventDecision::Clear {
+                    decision = EventDecision::Warning;
+                    reasons.push(format!(
+                        "within 5 days of corporate action {} (ex_date={}, post_ex_rev={})",
+                        ca.form_code, ex, ca.is_post_ex_revision
+                    ));
+                }
+            }
+        }
+    }
+
+    if reasons.is_empty() {
+        reasons.push("IDX trading calendar open, no suspension/shock detected".to_string());
+    }
+
+    EventAssessment {
+        event_decision: decision,
+        trading_calendar_status,
+        macro_calendar_status: "deferred_no_provider".to_string(),
+        news_metadata_status: "optional_not_loaded".to_string(),
+        reasons,
+    }
+}
+
+/// Combines Research, Risk, and Event decisions into a single record WITHOUT overwriting
+/// `research.research_decision`, preserving rejected candidates for SAKSI counterfactual evaluation.
+pub fn combine_decisions(
+    research: ResearchOutput,
+    risk: RiskAssessment,
+    event: EventAssessment,
+) -> EvaluatedResearchRecord {
+    let is_candidate = research.research_decision == ResearchDecision::SignalCandidate;
+    let risk_ok = matches!(risk.risk_decision, RiskDecision::Allow | RiskDecision::Reduce);
+    let event_ok = matches!(
+        event.event_decision,
+        EventDecision::Clear | EventDecision::Warning
+    );
+
+    let eligible_for_saksi_primary = is_candidate && risk_ok && event_ok;
+    let counterfactual_eligible = is_candidate && !eligible_for_saksi_primary;
+
+    EvaluatedResearchRecord {
+        research,
+        risk,
+        event,
+        eligible_for_saksi_primary,
+        counterfactual_eligible,
+    }
+}
+
+/// Simple IDX trading calendar (Mon–Fri excluding verified Indonesian national holidays in sample years).
+pub fn is_idx_trading_day(date: NaiveDate) -> bool {
+    if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
+        return false;
+    }
+    // Known official IDX holidays covering the 2020-2021 sample window (e.g., New Year, Imlek 2021-02-12)
+    let known_holidays = [
+        (2020, 1, 1),
+        (2021, 1, 1),
+        (2021, 2, 12),
+    ];
+    !known_holidays
+        .iter()
+        .any(|&(y, m, d)| date == NaiveDate::from_ymd_opt(y, m, d).unwrap())
+}
+
+fn empty_risk_assessment(
+    decision: RiskDecision,
+    rules: &RiskMasterRules,
+    cost_model: &CostModel,
+    equity_idr: f64,
+    capital_allocation_cap_idr: f64,
+    max_trade_risk_budget_idr: f64,
+    reasons: Vec<String>,
+) -> RiskAssessment {
+    RiskAssessment {
+        risk_decision: decision,
+        rules_version: rules.rules_version.clone(),
+        cost_model_version: cost_model.version.clone(),
+        equity_idr,
+        capital_allocation_cap_idr,
+        allocated_capital_idr: 0.0,
+        margin_utilization_pct: 0.0,
+        max_trade_risk_budget_idr,
+        planned_risk_idr: 0.0,
+        stressed_risk_idr: 0.0,
+        estimated_roundtrip_cost_idr: 0.0,
+        net_tp_idr: 0.0,
+        net_rr: 0.0,
+        lot_size_calculated: 0,
+        shares_calculated: 0,
+        reasons,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiges_domain::{
+        Board, Direction, EntryMode, MarketContextSnapshot, MarketRegimeState, ResearchCandidate,
+        Ticker,
+    };
+
+    fn sample_candidate_output(entry: f64, sl: f64, tp: f64) -> ResearchOutput {
+        let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        ResearchOutput {
+            signal_id: "sig-test".to_string(),
+            ticker: Ticker::new("BBCA").unwrap(),
+            isin: None,
+            board: Board::MainBoard,
+            decision_date: d,
+            engine_version: "test".to_string(),
+            pattern_id: "TEST".to_string(),
+            pattern_version: "1".to_string(),
+            profile_version: "idx-profile-v0.1".to_string(),
+            research_decision: ResearchDecision::SignalCandidate,
+            abstain_reason: None,
+            candidate: Some(ResearchCandidate {
+                direction: Direction::Long,
+                entry_mode: EntryMode::WaitLimitLevel,
+                entry_price: entry,
+                entry_zone_low: entry - 25.0,
+                entry_zone_high: entry,
+                stop_loss: sl,
+                take_profit_gross: tp,
+                invalidation_condition: "close < SL".to_string(),
+                expiry_bars: 5,
+                valid_until: d,
+            }),
+            supporting_evidence: vec![],
+            opposing_evidence: vec![],
+            market_context: MarketContextSnapshot {
+                trade_date: d,
+                ihsg_close: Some(6150.0),
+                ihsg_sma: Some(6050.0),
+                ihsg_regime: MarketRegimeState::Uptrend,
+                top_movers_derived: vec![],
+                context_note: "test".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn separates_allocation_cap_from_risk_budget_and_preserves_rejected_candidate() {
+        let rules = RiskMasterRules::idx_exploratory_p0();
+        let cost = CostModel::idx_exploratory_default();
+        let profile = MarketProfile::idx_equity_default(
+            Ticker::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            Some(200_000_000_000.0),
+            Some(0.02),
+            10.0,
+            false,
+        );
+
+        // Equity 100M IDR -> 30% allocation cap = 30M IDR, 1% risk budget = 1M IDR (distinct!)
+        let port = PortfolioState::empty(100_000_000.0);
+
+        // Tight 2.0 gross RR on 2.9% stop: 60 bps IDX round-trip costs drag net RR to ~1.49 < 1.50 -> REJECT!
+        let tight_gross = sample_candidate_output(34_000.0, 33_000.0, 36_000.0);
+        let tight_risk = evaluate_risk(&tight_gross, &profile, &rules, &cost, &port);
+        assert_eq!(tight_risk.risk_decision, RiskDecision::Reject);
+        assert!(tight_risk.net_rr < rules.min_net_rr);
+
+        // Net-positive target (36,500): net RR ~1.90 >= 1.50 -> ALLOW
+        let research = sample_candidate_output(34_000.0, 33_000.0, 36_500.0);
+        let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
+        assert_eq!(risk.capital_allocation_cap_idr, 30_000_000.0);
+        assert_eq!(risk.max_trade_risk_budget_idr, 1_000_000.0);
+        assert_eq!(risk.risk_decision, RiskDecision::Allow);
+        assert!(risk.lot_size_calculated >= 1);
+        assert!(risk.stressed_risk_idr > risk.planned_risk_idr);
+        assert!(risk.net_tp_idr > 0.0);
+        assert!(risk.net_rr >= rules.min_net_rr);
+
+        // Wide SL: 1 lot risk = 15,000 * 100 = 1.5M IDR > 1M risk budget -> REJECT (never tighten SL)
+        // AND combined record preserves SIGNAL_CANDIDATE + counterfactual_eligible = true!
+        let wide_sl_research = sample_candidate_output(34_000.0, 19_000.0, 64_000.0);
+        let wide_risk = evaluate_risk(&wide_sl_research, &profile, &rules, &cost, &port);
+        assert_eq!(wide_risk.risk_decision, RiskDecision::Reject);
+        let ev = EventAssessment {
+            event_decision: EventDecision::Clear,
+            trading_calendar_status: "open_trading_day".to_string(),
+            macro_calendar_status: "deferred_no_provider".to_string(),
+            news_metadata_status: "optional_not_loaded".to_string(),
+            reasons: vec![],
+        };
+        let combined = combine_decisions(wide_sl_research, wide_risk, ev);
+        assert_eq!(
+            combined.research.research_decision,
+            ResearchDecision::SignalCandidate
+        );
+        assert!(!combined.eligible_for_saksi_primary);
+        assert!(combined.counterfactual_eligible);
+    }
+
+    #[test]
+    fn tier2_hard_daily_loss_halts_entries() {
+        let rules = RiskMasterRules::idx_exploratory_p0();
+        let cost = CostModel::idx_exploratory_default();
+        let profile = MarketProfile::idx_equity_default(
+            Ticker::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            None,
+            None,
+            10.0,
+            false,
+        );
+        let mut port = PortfolioState::empty(100_000_000.0);
+        port.realized_daily_pnl_idr = -3_500_000.0;
+        port.floating_daily_pnl_idr = -2_000_000.0; // -5.5% >= 5% hard stop
+        let research = sample_candidate_output(34_000.0, 33_000.0, 36_000.0);
+        let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
+        assert_eq!(risk.risk_decision, RiskDecision::Halt);
+    }
+}

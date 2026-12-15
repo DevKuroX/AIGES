@@ -1,0 +1,22 @@
+[package]
+name = "aiges-worker"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "aiges-worker"
+path = "src/main.rs"
+
+[dependencies]
+aiges-data.workspace = true
+aiges-domain.workspace = true
+aiges-research.workspace = true
+aiges-risk-event.workspace = true
+aiges-storage.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

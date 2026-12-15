@@ -1,0 +1,31 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum DomainError {
+    #[error("invalid ticker symbol: {0}")]
+    InvalidTicker(String),
+
+    #[error("invalid ISIN format (expected 12 alphanumeric chars): {0}")]
+    InvalidIsin(String),
+
+    #[error("identity conflict for ticker {ticker}: existing ISIN {existing_isin} != incoming ISIN {incoming_isin}")]
+    IdentityConflict {
+        ticker: String,
+        existing_isin: String,
+        incoming_isin: String,
+    },
+
+    #[error("parse error in {source_name}: {message}")]
+    ParseError { source_name: String, message: String },
+
+    #[error("validation failure: {0}")]
+    ValidationError(String),
+
+    #[error("storage error: {0}")]
+    StorageError(String),
+
+    #[error("io error: {0}")]
+    IoError(String),
+}
+
+pub type DomainResult<T> = Result<T, DomainError>;

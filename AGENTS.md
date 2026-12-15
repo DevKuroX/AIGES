@@ -1,6 +1,6 @@
 # AIGES — Coding Agent Entry Point
 
-**Status:** DOCUMENTATION DRAFT — PENDING REVIEW
+**Status:** ACTIVE — BASELINE DOCUMENTATION (P0-A RUST CORE IMPLEMENTATION IN PROGRESS)
 
 File ini adalah titik masuk wajib bagi coding agent yang memulai session baru di proyek AIGES. Tujuannya mengarahkan agent ke sumber yang benar, bukan menyalin seluruh dokumentasi.
 
@@ -51,7 +51,7 @@ Jangan menganggap riwayat percakapan atau ringkasan session sebelumnya sebagai s
 ### Roadmap dan milestone
 
 - Ketentuan gerbang fase resmi berada di [`PRD.md`](docs/PRD.md), Bab 13.
-- [`ROADMAP.md`](docs/roadmap/ROADMAP.md) — master roadmap operasional, dependensi antarphase, dan posisi aktual proyek (`PROPOSED — PENDING REVIEW`, tunduk pada PRD & ARCHITECTURE).
+- [`ROADMAP.md`](docs/roadmap/ROADMAP.md) — master roadmap operasional (`BASELINE v1.0`), dependensi antarphase, dan posisi aktual proyek.
 - Panduan milestone per phase di `docs/roadmap/milestones/`:
   - [`P0-A_DATA_FOUNDATION.md`](docs/roadmap/milestones/P0-A_DATA_FOUNDATION.md)
   - [`P0-B_RESEARCH_BASELINE.md`](docs/roadmap/milestones/P0-B_RESEARCH_BASELINE.md)
@@ -60,7 +60,7 @@ Jangan menganggap riwayat percakapan atau ringkasan session sebelumnya sebagai s
   - [`P1_EXPANSION.md`](docs/roadmap/milestones/P1_EXPANSION.md)
   - [`P2_EXECUTION.md`](docs/roadmap/milestones/P2_EXECUTION.md)
 - [`P0-A-DATA-SOURCE-INVENTORY.md`](docs/research/P0-A-DATA-SOURCE-INVENTORY.md) — inventarisasi sumber data IDX; P0-A belum PASS.
-- [`P0-A-SAMPLE-TEST-RESULTS.md`](docs/research/P0-A-SAMPLE-TEST-RESULTS.md) — hasil uji sampel A1–A4 (sampel ZIP resmi BEI live masih `PENDING SAMPLE INSPECTION`).
+- [`P0-A-SAMPLE-TEST-RESULTS.md`](docs/research/P0-A-SAMPLE-TEST-RESULTS.md) — hasil empiris 8 sampel resmi live BEI + uji publik Yahoo A2 (`SAMPLE INSPECTION COMPLETE — P0-A OPEN`).
 
 ### Referensi dan analisis pendukung
 

@@ -1,6 +1,6 @@
 # AIGES
 
-**Status dokumentasi:** DOCUMENTATION DRAFT — PENDING REVIEW  
+**Status dokumentasi:** BASELINE (PRD v0.5 / ARCHITECTURE v0.4 / ROADMAP v1.0 — P0-A RUST CORE VERTICAL SLICE IN PROGRESS; P0-A BELUM PASS)  
 **Source of truth produk:** [`PRD.md`](docs/PRD.md) v0.5  
 **Source of truth teknis:** [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) v0.4  
 **Aturan kerja:** [`RULES.md`](docs/RULES.md)  
@@ -167,6 +167,13 @@ Root repository hanya berisi file pintu masuk dan metadata proyek:
 
 ```text
 .
+├── Cargo.toml         # Rust workspace (aiges-domain, aiges-data, aiges-storage, aiges-worker)
+├── apps/
+│   └── worker/        # CLI headless P0-A (BEI ingestion, SQLite, reproducibility)
+├── crates/
+│   ├── domain/        # kontrak domain, identitas (Ticker/ISIN terpisah), timestamp, quarantine
+│   ├── data/          # parser BEI (EoD Basic/Prof/Full/SO DBF/IX/E0X3/ITCH), normalizer, validator
+│   └── storage/       # persistensi SQLite + verifikasi readback deterministik
 ├── README.md          # pengenalan proyek
 ├── AGENTS.md          # entry point coding agent
 ├── LICENSE
@@ -185,7 +192,7 @@ Root repository hanya berisi file pintu masuk dan metadata proyek:
 
 Dokumen pendukung dan arsip tidak diletakkan di root agar source of truth dan pintu masuk proyek mudah ditemukan.
 
-Perintah instalasi, build, dan menjalankan aplikasi **belum terdokumentasi** karena implementasi aplikasi belum dimulai. Jangan mengarang perintah tersebut.
+Vertical slice P0-A headless Rust core sudah tersedia untuk pengujian lokal (`cargo test --workspace` dan `cargo run -p aiges-worker -- ingest-bei --dir research/p0-a/bei --db data/aiges-p0a-bei-sample.sqlite`). Aplikasi desktop Tauri 2 belum dibangun (sengaja ditunda sampai core terbukti).
 
 ### Memulai kontribusi
 

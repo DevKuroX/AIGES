@@ -1,0 +1,24 @@
+pub mod decision;
+pub mod error;
+pub mod identity;
+pub mod market;
+pub mod profile;
+pub mod provenance;
+pub mod quarantine;
+
+pub use decision::{
+    CostModel, Direction, EntryMode, EvaluatedResearchRecord, EventAssessment, EventDecision,
+    EvidenceItem, MarketContextSnapshot, MarketRegimeState, ResearchCandidate, ResearchDecision,
+    ResearchOutput, RiskAssessment, RiskDecision, RiskMasterRules, TopMoverSnapshotItem,
+};
+pub use error::{DomainError, DomainResult};
+pub use identity::{AssetClass, Board, Exchange, InstrumentIdentity, Isin, Ticker};
+pub use market::{
+    CorporateActionEvent, CorporateActionType, DailyBar, IndexBar, PriceAdjustmentBasis,
+    SuspensionStatus, TradingStateEvent,
+};
+pub use profile::{MarketProfile, TickSizeTier};
+pub use provenance::{
+    DataOriginClass, IntegrityReport, ProvenanceRecord, RawArtifact, TimestampSet,
+};
+pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};

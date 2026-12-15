@@ -1,0 +1,9 @@
+[package]
+name = "aiges-risk-event"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aiges-domain.workspace = true
+chrono.workspace = true
+serde.workspace = true

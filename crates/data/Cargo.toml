@@ -1,0 +1,15 @@
+[package]
+name = "aiges-data"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aiges-domain.workspace = true
+chrono.workspace = true
+hex.workspace = true
+liblzma.workspace = true
+quick-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zip.workspace = true

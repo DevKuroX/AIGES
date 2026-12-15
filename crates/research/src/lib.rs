@@ -1,0 +1,647 @@
+use aiges_domain::{
+    Board, DailyBar, Direction, EntryMode, EvidenceItem, IndexBar, Isin, MarketContextSnapshot,
+    MarketProfile, MarketRegimeState, ResearchCandidate, ResearchDecision, ResearchOutput,
+    SuspensionStatus, Ticker, TopMoverSnapshotItem,
+};
+use chrono::{Duration, NaiveDate};
+use sha2::{Digest, Sha256};
+
+pub const ENGINE_VERSION: &str = "aiges-research-v0.1.0";
+pub const BASELINE_PATTERN_ID: &str = "IDX_PULLBACK_LIMIT_V1";
+pub const BASELINE_PATTERN_VERSION: &str = "1.0.0";
+
+const MIN_LOOKBACK_BARS: usize = 10;
+const MIN_AVG_DAILY_VALUE_IDR: f64 = 5_000_000_000.0; // 5B IDR/day liquid filter
+
+/// Builds the shared P0 market context strictly from bars with `trade_date <= decision_date`
+/// (zero look-ahead): IHSG regime + derived Top Mover snapshot (`context_only = true`).
+pub fn build_market_context(
+    decision_date: NaiveDate,
+    ihsg_bars: &[IndexBar],
+    day_equity_bars: &[DailyBar],
+) -> MarketContextSnapshot {
+    let mut hist: Vec<&IndexBar> = ihsg_bars
+        .iter()
+        .filter(|b| b.trade_date <= decision_date)
+        .collect();
+    hist.sort_by_key(|b| b.trade_date);
+
+    let ihsg_close = hist.last().map(|b| b.close);
+    let ihsg_sma = if hist.len() >= MIN_LOOKBACK_BARS {
+        let sum: f64 = hist[hist.len() - MIN_LOOKBACK_BARS..]
+            .iter()
+            .map(|b| b.close)
+            .sum();
+        Some(sum / MIN_LOOKBACK_BARS as f64)
+    } else {
+        None
+    };
+
+    let ihsg_regime = match (ihsg_close, ihsg_sma) {
+        (Some(c), Some(sma)) if c > sma * 1.005 => MarketRegimeState::Uptrend,
+        (Some(c), Some(sma)) if c < sma * 0.995 => MarketRegimeState::Downtrend,
+        (Some(_), Some(_)) => MarketRegimeState::Ranging,
+        _ => MarketRegimeState::InsufficientData,
+    };
+
+    // Derive Top Mover strictly from owned bars on `decision_date` (context only — NEVER entry trigger).
+    let mut movers: Vec<(Ticker, f64, f64)> = day_equity_bars
+        .iter()
+        .filter(|b| {
+            b.trade_date == decision_date
+                && b.suspension_status == SuspensionStatus::Active
+                && b.value.unwrap_or(0.0) >= MIN_AVG_DAILY_VALUE_IDR
+        })
+        .filter_map(|b| {
+            let prev = b.prev_close.filter(|&p| p > 0.0)?;
+            let pct = (b.close - prev) / prev * 100.0;
+            Some((b.ticker.clone(), pct, b.value.unwrap_or(0.0)))
+        })
+        .collect();
+    movers.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+
+    let top_movers_derived: Vec<TopMoverSnapshotItem> = movers
+        .into_iter()
+        .take(5)
+        .enumerate()
+        .map(|(i, (ticker, pct_change, value_idr))| TopMoverSnapshotItem {
+            rank: i + 1,
+            ticker,
+            pct_change,
+            value_idr,
+            context_only: true,
+        })
+        .collect();
+
+    MarketContextSnapshot {
+        trade_date: decision_date,
+        ihsg_close,
+        ihsg_sma,
+        ihsg_regime,
+        top_movers_derived,
+        context_note: "IHSG from BEI IX; Top Mover derived from owned bars (context_only=true, never triggers entry).".to_string(),
+    }
+}
+
+/// Derives an effective-dated `MarketProfile` strictly from historical bars `<= decision_date`.
+pub fn derive_market_profile(
+    ticker: Ticker,
+    isin: Option<Isin>,
+    bars: &[DailyBar],
+    decision_date: NaiveDate,
+    has_unverified_corporate_action: bool,
+) -> MarketProfile {
+    let mut hist: Vec<&DailyBar> = bars
+        .iter()
+        .filter(|b| b.trade_date <= decision_date && b.suspension_status == SuspensionStatus::Active)
+        .collect();
+    hist.sort_by_key(|b| b.trade_date);
+
+    let effective_from = hist.first().map(|b| b.trade_date).unwrap_or(decision_date);
+    let window = if hist.len() > MIN_LOOKBACK_BARS {
+        &hist[hist.len() - MIN_LOOKBACK_BARS..]
+    } else {
+        &hist[..]
+    };
+
+    let vals: Vec<f64> = window.iter().filter_map(|b| b.value).collect();
+    let avg_daily_value_idr = if vals.is_empty() {
+        None
+    } else {
+        Some(vals.iter().sum::<f64>() / vals.len() as f64)
+    };
+
+    let ranges: Vec<f64> = window
+        .iter()
+        .filter_map(|b| match (b.high, b.low) {
+            (Some(h), Some(l)) if h > 0.0 && l > 0.0 && b.close > 0.0 => Some((h - l) / b.close),
+            _ => None,
+        })
+        .collect();
+    let atr_pct = if ranges.is_empty() {
+        None
+    } else {
+        Some(ranges.iter().sum::<f64>() / ranges.len() as f64)
+    };
+
+    let spreads: Vec<f64> = window
+        .iter()
+        .filter_map(|b| match (b.bid, b.offer) {
+            (Some(bid), Some(ask)) if bid > 0.0 && ask > bid => {
+                Some((ask - bid) / ((ask + bid) / 2.0) * 10_000.0)
+            }
+            _ => None,
+        })
+        .collect();
+    let estimated_spread_bps = if spreads.is_empty() {
+        25.0 // conservative fallback bps when quote spread unavailable
+    } else {
+        spreads.iter().sum::<f64>() / spreads.len() as f64
+    };
+
+    MarketProfile::idx_equity_default(
+        ticker,
+        isin,
+        effective_from,
+        avg_daily_value_idr,
+        atr_pct,
+        estimated_spread_bps,
+        has_unverified_corporate_action,
+    )
+}
+
+/// Evaluates the 5-layer Research Engine for `IDX_PULLBACK_LIMIT_V1` strictly on `decision_date` close.
+/// - Anti-lookahead: ignores any bar with `trade_date > decision_date`.
+/// - Emits `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, or `ABSTAIN_INSUFFICIENT_DATA`.
+/// - Never mixes Risk/Event rejection into `ResearchDecision` and never fabricates synthetic candidate params.
+pub fn evaluate_pullback_baseline(
+    ticker: &Ticker,
+    isin: Option<Isin>,
+    board: Board,
+    bars_all: &[DailyBar],
+    decision_date: NaiveDate,
+    profile: &MarketProfile,
+    context: &MarketContextSnapshot,
+) -> ResearchOutput {
+    let signal_id = deterministic_signal_id(ticker, decision_date);
+
+    // Anti-lookahead filter: strictly <= decision_date
+    let mut hist: Vec<&DailyBar> = bars_all
+        .iter()
+        .filter(|b| b.trade_date <= decision_date)
+        .collect();
+    hist.sort_by_key(|b| b.trade_date);
+
+    let mut supporting = Vec::new();
+    let mut opposing = Vec::new();
+
+    // Check MarketProfile effective date validity
+    if !profile.is_effective_on(decision_date) {
+        return abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            "MarketProfile is not effective on decision_date",
+            supporting,
+            opposing,
+        );
+    }
+
+    // Require candle-close bar exactly on `decision_date`
+    let Some(&today) = hist.last().filter(|b| b.trade_date == decision_date) else {
+        return abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            "no candle-close bar on decision_date",
+            supporting,
+            opposing,
+        );
+    };
+
+    if today.suspension_status != SuspensionStatus::Active {
+        opposing.push(EvidenceItem {
+            layer: "context_event".to_string(),
+            summary: "zero-trade or unverified suspension bar on decision_date".to_string(),
+            observed_value: today.suspension_status.as_str().to_string(),
+        });
+        return abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            "instrument inactive or unverified suspension on decision_date",
+            supporting,
+            opposing,
+        );
+    }
+
+    // Require >= 10 active bars with High/Low for structure + ATR calculation
+    let active_hl: Vec<&DailyBar> = hist
+        .iter()
+        .copied()
+        .filter(|b| {
+            b.suspension_status == SuspensionStatus::Active
+                && b.high.unwrap_or(0.0) > 0.0
+                && b.low.unwrap_or(0.0) > 0.0
+        })
+        .collect();
+
+    if active_hl.len() < MIN_LOOKBACK_BARS {
+        return abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            &format!(
+                "insufficient active OHLC history ({} < {} required bars)",
+                active_hl.len(),
+                MIN_LOOKBACK_BARS
+            ),
+            supporting,
+            opposing,
+        );
+    }
+
+    let window = &active_hl[active_hl.len() - MIN_LOOKBACK_BARS..];
+
+    // --- LAYER 1: MARKET REGIME ---
+    match context.ihsg_regime {
+        MarketRegimeState::Uptrend => supporting.push(EvidenceItem {
+            layer: "market_regime".to_string(),
+            summary: "IHSG above 10-day SMA (constructive regime)".to_string(),
+            observed_value: format!(
+                "close={:.2}, sma10={:.2}",
+                context.ihsg_close.unwrap_or(0.0),
+                context.ihsg_sma.unwrap_or(0.0)
+            ),
+        }),
+        MarketRegimeState::Ranging => supporting.push(EvidenceItem {
+            layer: "market_regime".to_string(),
+            summary: "IHSG ranging near 10-day SMA".to_string(),
+            observed_value: format!("close={:.2}", context.ihsg_close.unwrap_or(0.0)),
+        }),
+        MarketRegimeState::Downtrend => opposing.push(EvidenceItem {
+            layer: "market_regime".to_string(),
+            summary: "IHSG below 10-day SMA (headwind regime)".to_string(),
+            observed_value: format!(
+                "close={:.2}, sma10={:.2}",
+                context.ihsg_close.unwrap_or(0.0),
+                context.ihsg_sma.unwrap_or(0.0)
+            ),
+        }),
+        MarketRegimeState::InsufficientData => opposing.push(EvidenceItem {
+            layer: "market_regime".to_string(),
+            summary: "IHSG regime history insufficient".to_string(),
+            observed_value: "insufficient_data".to_string(),
+        }),
+    }
+
+    // --- LAYER 2: MARKET STRUCTURE ---
+    let sma10: f64 = window.iter().map(|b| b.close).sum::<f64>() / window.len() as f64;
+    let swing_high_10 = window
+        .iter()
+        .filter_map(|b| b.high)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let swing_low_5 = window[window.len() - 5..]
+        .iter()
+        .filter_map(|b| b.low)
+        .fold(f64::INFINITY, f64::min);
+    let pullback_pct = if swing_high_10 > 0.0 {
+        (swing_high_10 - today.close) / swing_high_10 * 100.0
+    } else {
+        0.0
+    };
+
+    if today.close > sma10 {
+        supporting.push(EvidenceItem {
+            layer: "market_structure".to_string(),
+            summary: "close holds above 10-bar SMA uptrend structure".to_string(),
+            observed_value: format!("close={:.0} > sma10={:.1}", today.close, sma10),
+        });
+    } else {
+        opposing.push(EvidenceItem {
+            layer: "market_structure".to_string(),
+            summary: "close below 10-bar SMA (no uptrend structure)".to_string(),
+            observed_value: format!("close={:.0} <= sma10={:.1}", today.close, sma10),
+        });
+    }
+
+    // --- LAYER 3: TECHNICAL & MOMENTUM (single coherent hypothesis, no indicator voting) ---
+    let atr_abs: f64 = window
+        .iter()
+        .map(|b| b.high.unwrap_or(b.close) - b.low.unwrap_or(b.close))
+        .sum::<f64>()
+        / window.len() as f64;
+    let avg_val = profile.avg_daily_value_idr.unwrap_or(0.0);
+
+    if avg_val >= MIN_AVG_DAILY_VALUE_IDR {
+        supporting.push(EvidenceItem {
+            layer: "technical_momentum".to_string(),
+            summary: "meets minimum 10-day liquidity floor".to_string(),
+            observed_value: format!("avg_value_idr={:.0}", avg_val),
+        });
+    } else {
+        opposing.push(EvidenceItem {
+            layer: "technical_momentum".to_string(),
+            summary: "below minimum 5B IDR/day liquidity floor".to_string(),
+            observed_value: format!("avg_value_idr={:.0}", avg_val),
+        });
+    }
+
+    // --- LAYER 4: CONTEXT & EVENT (Top Mover strictly context, NEVER trigger) ---
+    if let Some(tm) = context.top_movers_derived.iter().find(|m| &m.ticker == ticker) {
+        opposing.push(EvidenceItem {
+            layer: "context_event".to_string(),
+            summary: "present in derived Top Mover list (context warning against chasing)".to_string(),
+            observed_value: format!("rank={} pct={:.2}%", tm.rank, tm.pct_change),
+        });
+    }
+    if today.open.is_none() {
+        opposing.push(EvidenceItem {
+            layer: "context_event".to_string(),
+            summary: "source EoD bar lacks Open price (OHLC partially observed)".to_string(),
+            observed_value: "open=null".to_string(),
+        });
+    }
+
+    // --- LAYER 5: SETUP & DECISION ---
+    let regime_severe_headwind = match (context.ihsg_close, context.ihsg_sma) {
+        (Some(c), Some(sma)) => c < sma * 0.97,
+        _ => false,
+    };
+
+    let setup_valid = !regime_severe_headwind
+        && today.close > sma10
+        && avg_val >= MIN_AVG_DAILY_VALUE_IDR
+        && (1.5..=8.0).contains(&pullback_pct)
+        && atr_abs > 0.0;
+
+    if !setup_valid {
+        return abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainNoSetup,
+            &format!(
+                "pattern {} conditions not met (pullback={:.2}%, close={:.0}, sma10={:.1}, avg_val={:.0})",
+                BASELINE_PATTERN_ID, pullback_pct, today.close, sma10, avg_val
+            ),
+            supporting,
+            opposing,
+        );
+    }
+
+    // Decide immediate-at-close vs wait-limit-level within P0 limit-order contract
+    let (entry_mode, raw_entry) = if pullback_pct >= 3.5 {
+        (EntryMode::ImmediateAtClose, today.close)
+    } else {
+        (EntryMode::WaitLimitLevel, today.close * 0.995)
+    };
+
+    let entry_price = profile.round_down_to_tick(raw_entry);
+    let tick = profile.tick_size_for(entry_price);
+    let entry_zone_low = profile.round_down_to_tick((entry_price - tick).max(tick));
+    let entry_zone_high = entry_price;
+
+    // Structural stop loss: lower of 5-bar swing low and entry - 1.2 * ATR, tick-rounded down
+    let raw_sl = swing_low_5.min(entry_price - 1.2 * atr_abs);
+    let stop_loss = profile.round_down_to_tick(raw_sl);
+
+    if stop_loss <= 0.0 || stop_loss >= entry_price {
+        return abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainNoSetup,
+            "invalid structural stop distance (SL >= entry)",
+            supporting,
+            opposing,
+        );
+    }
+
+    let risk_distance = entry_price - stop_loss;
+    let take_profit_gross = profile.round_up_to_tick(entry_price + 2.0 * risk_distance);
+    let expiry_bars = 5u32;
+    let valid_until = decision_date + Duration::days(7);
+
+    supporting.push(EvidenceItem {
+        layer: "setup_decision".to_string(),
+        summary: format!("valid {} pullback inside [1.5%, 8.0%] band", BASELINE_PATTERN_ID),
+        observed_value: format!(
+            "pullback={:.2}%, entry={:.0}, sl={:.0}, tp_gross={:.0}",
+            pullback_pct, entry_price, stop_loss, take_profit_gross
+        ),
+    });
+
+    ResearchOutput {
+        signal_id,
+        ticker: ticker.clone(),
+        isin,
+        board,
+        decision_date,
+        engine_version: ENGINE_VERSION.to_string(),
+        pattern_id: BASELINE_PATTERN_ID.to_string(),
+        pattern_version: BASELINE_PATTERN_VERSION.to_string(),
+        profile_version: profile.profile_version.clone(),
+        research_decision: ResearchDecision::SignalCandidate,
+        abstain_reason: None,
+        candidate: Some(ResearchCandidate {
+            direction: Direction::Long,
+            entry_mode,
+            entry_price,
+            entry_zone_low,
+            entry_zone_high,
+            stop_loss,
+            take_profit_gross,
+            invalidation_condition: format!(
+                "daily close strictly below structural SL {:.0} IDR",
+                stop_loss
+            ),
+            expiry_bars,
+            valid_until,
+        }),
+        supporting_evidence: supporting,
+        opposing_evidence: opposing,
+        market_context: context.clone(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn abstain_output(
+    signal_id: String,
+    ticker: Ticker,
+    isin: Option<Isin>,
+    board: Board,
+    decision_date: NaiveDate,
+    profile: &MarketProfile,
+    context: &MarketContextSnapshot,
+    decision: ResearchDecision,
+    reason: &str,
+    supporting: Vec<EvidenceItem>,
+    opposing: Vec<EvidenceItem>,
+) -> ResearchOutput {
+    ResearchOutput {
+        signal_id,
+        ticker,
+        isin,
+        board,
+        decision_date,
+        engine_version: ENGINE_VERSION.to_string(),
+        pattern_id: BASELINE_PATTERN_ID.to_string(),
+        pattern_version: BASELINE_PATTERN_VERSION.to_string(),
+        profile_version: profile.profile_version.clone(),
+        research_decision: decision,
+        abstain_reason: Some(reason.to_string()),
+        candidate: None, // Strictly None on ABSTAIN — synthetic params prohibited.
+        supporting_evidence: supporting,
+        opposing_evidence: opposing,
+        market_context: context.clone(),
+    }
+}
+
+fn deterministic_signal_id(ticker: &Ticker, decision_date: NaiveDate) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(
+        format!(
+            "{}|{}|{}|{}|{}",
+            ENGINE_VERSION, BASELINE_PATTERN_ID, BASELINE_PATTERN_VERSION, ticker, decision_date
+        )
+        .as_bytes(),
+    );
+    let digest = hex::encode(hasher.finalize());
+    format!("sig-{}", &digest[..16])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiges_domain::{AssetClass, Exchange, PriceAdjustmentBasis, TimestampSet};
+
+    fn mk_bar(date: NaiveDate, close: f64, high: f64, low: f64, val: f64) -> DailyBar {
+        DailyBar {
+            exchange: Exchange::Idx,
+            asset_class: AssetClass::IdxEquity,
+            ticker: Ticker::new("BBCA").unwrap(),
+            isin: Some(Isin::new("ID1000109507").unwrap()),
+            board: Board::MainBoard,
+            trade_date: date,
+            prev_close: Some(close - 50.0),
+            open: None,
+            high: Some(high),
+            low: Some(low),
+            close,
+            change: Some(50.0),
+            volume: Some(10_000_000),
+            value: Some(val),
+            frequency: Some(5_000),
+            offer: Some(close + 25.0),
+            offer_volume: Some(100_000),
+            bid: Some(close),
+            bid_volume: Some(100_000),
+            remarks: None,
+            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+            suspension_status: SuspensionStatus::Active,
+            source_product: "test".to_string(),
+            source_file: "test.txt".to_string(),
+            timestamps: TimestampSet::default(),
+        }
+    }
+
+    #[test]
+    fn emits_candidate_on_valid_pullback_and_ignores_future_bars() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let closes = [
+            33_000.0, 33_200.0, 33_500.0, 34_000.0, 34_500.0, 35_000.0, 35_500.0, 36_000.0,
+            35_600.0, 35_000.0, // pullback ~2.78% from 36,000, still > SMA10 (34,530)
+        ];
+        let mut bars: Vec<DailyBar> = closes
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                let d = base + Duration::days(i as i64);
+                mk_bar(d, c, c + 300.0, c - 300.0, 200_000_000_000.0)
+            })
+            .collect();
+
+        let decision_date = base + Duration::days(9);
+        // Append a future crash bar that must NEVER be seen on decision_date (anti-lookahead)
+        bars.push(mk_bar(
+            decision_date + Duration::days(1),
+            10_000.0,
+            10_500.0,
+            9_500.0,
+            200_000_000_000.0,
+        ));
+
+        let ticker = Ticker::new("BBCA").unwrap();
+        let profile = derive_market_profile(
+            ticker.clone(),
+            Some(Isin::new("ID1000109507").unwrap()),
+            &bars,
+            decision_date,
+            false,
+        );
+        let ctx = MarketContextSnapshot {
+            trade_date: decision_date,
+            ihsg_close: Some(6150.0),
+            ihsg_sma: Some(6050.0),
+            ihsg_regime: MarketRegimeState::Uptrend,
+            top_movers_derived: vec![],
+            context_note: "test".to_string(),
+        };
+
+        let out = evaluate_pullback_baseline(
+            &ticker,
+            profile.isin.clone(),
+            Board::MainBoard,
+            &bars,
+            decision_date,
+            &profile,
+            &ctx,
+        );
+        assert_eq!(out.research_decision, ResearchDecision::SignalCandidate);
+        let cand = out.candidate.expect("candidate must be populated");
+        assert!(cand.stop_loss < cand.entry_price);
+        assert!(cand.take_profit_gross > cand.entry_price);
+        assert!(!out.supporting_evidence.is_empty());
+        assert!(!out.opposing_evidence.is_empty());
+    }
+
+    #[test]
+    fn abstain_has_strictly_none_candidate_never_synthetic() {
+        let d = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let bars = vec![mk_bar(d, 34_000.0, 34_500.0, 33_500.0, 200_000_000_000.0)];
+        let ticker = Ticker::new("BBCA").unwrap();
+        let profile = derive_market_profile(ticker.clone(), None, &bars, d, false);
+        let ctx = MarketContextSnapshot {
+            trade_date: d,
+            ihsg_close: None,
+            ihsg_sma: None,
+            ihsg_regime: MarketRegimeState::InsufficientData,
+            top_movers_derived: vec![],
+            context_note: "test".to_string(),
+        };
+        let out = evaluate_pullback_baseline(
+            &ticker,
+            None,
+            Board::MainBoard,
+            &bars,
+            d,
+            &profile,
+            &ctx,
+        );
+        assert_eq!(out.research_decision, ResearchDecision::AbstainInsufficientData);
+        assert!(out.candidate.is_none());
+    }
+}

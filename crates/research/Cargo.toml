@@ -1,0 +1,11 @@
+[package]
+name = "aiges-research"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aiges-domain.workspace = true
+chrono.workspace = true
+hex.workspace = true
+serde.workspace = true
+sha2.workspace = true

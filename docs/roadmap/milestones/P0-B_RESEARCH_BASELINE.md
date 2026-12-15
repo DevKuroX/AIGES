@@ -1,6 +1,6 @@
 # Milestone P0-B — Research Baseline
 
-**Status Dokumen:** `PROPOSED — PENDING REVIEW`  
+**Status Dokumen:** `BASELINE`  
 **Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 7.2, 7.4, 7.5, 11.1, 13, 14) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 4, 7, 12, 16) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---
@@ -10,7 +10,7 @@
 - **ID:** `M-P0-B`
 - **Name:** Research Baseline & Signal Generation
 - **Phase:** `P0-B`
-- **Status:** `BLOCKED` *(menunggu P0-A PASS, keputusan universe IDX, dan spesifikasi pattern baseline)*
+- **Status:** `IN PROGRESS` *(Vertical Slice #2 eksploratif di atas data sampel BEI; P0-B penuh tetap menunggu P0-A PASS)*
 - **Dependencies:** `M-P0-A` (P0-A PASS)
 - **Related PRD requirements:** `FR-RESEARCH-01`, `FR-RESEARCH-04`, `FR-RESEARCH-05`, `FR-RESEARCH-06`, `FR-RESEARCH-07`, `FR-RESEARCH-09`, `FR-RESEARCH-10`, `FR-RESEARCH-16`, `FR-RISK-01` s.d. `FR-RISK-06`, `FR-RISK-09`, `FR-EVENT-01`, `FR-EVENT-02`, `FR-EVENT-03`, `FR-EVENT-05`
 
@@ -24,11 +24,14 @@ Membuktikan bahwa Research Engine dapat menjalankan hipotesis pattern baseline s
 
 ## 3. MVP Definition
 
-- **Satu atau dua baseline pattern** yang dispesifikasikan secara tertulis dan matematis (pembentukan, konfirmasi, invalidasi, parameter teruji, kondisi tidak berlaku, horizon evaluasi, data yang dibutuhkan — `FR-RESEARCH-05`).
-- Universe IDX fokus yang eksplisit dan berversi (`FR-RESEARCH-01`), dengan **IHSG** sebagai market context minimum (`ADR-010`) dan **Top Mover IDX** sebatas konteks/kandidat universe (`FR-RESEARCH-16`, bukan pemicu entry).
-- Kontrak `Research Signal` / `ABSTAIN` dengan pemisahan tegas `ABSTAIN_WITH_CANDIDATE` vs `ABSTAIN_NO_SETUP` (`FR-RESEARCH-07`, `FR-RESEARCH-09`), validasi anti-stale/duplikat/cooldown (`FR-RESEARCH-10`), serta keputusan hanya pada candle close (`FR-RESEARCH-04`).
-- Penegakan awal **Risk Guard** (master rules berversi, sizing berbasis risk budget & jarak invalidasi dengan pemisahan `planned_risk`/`stressed_risk`, batas RR setelah biaya) dan **Event Gate IDX** (Market Clock IDX `Asia/Jakarta`, 4 lapisan event/market condition, lockout fail-closed).
-- Output riset reproducible dengan snapshot bukti pendukung dan bukti penentang (`FR-RESEARCH-06`).
+- **Shared versioned `MarketProfile`** (berversi & *effective-dated* `effective_from`/`effective_to`: tick size, lot size, sesi, likuiditas, volatilitas, spread, batas gerak, aksi korporasi) yang dipakai bersama oleh Research Engine, Risk Guard, SAKSI, dan portfolio accounting.
+- **Satu atau dua baseline pattern** terspesifikasi matematis (termasuk keputusan entry langsung vs menunggu level limit terbatas P0, net TP setelah biaya, expiry & invalidation condition, serta bukti pendukung & penentang — `FR-RESEARCH-05`, `FR-RESEARCH-06`).
+- **Pemisahan tegas tiga objek keputusan** (tanpa mencampur kandidat ditolak ke `ABSTAIN`):
+  - `ResearchDecision`: `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA`
+  - `RiskDecision`: `ALLOW`, `REDUCE`, `REJECT`, `HALT`
+  - `EventDecision`: `CLEAR`, `WARNING`, `LOCKOUT`
+- **Risk Guard Tingkat 1 (Research Risk Screening):** risk budget, `planned_risk`, `stressed_risk`, estimasi biaya, **net TP setelah biaya**, net RR, dan pemisahan eksplisit `capital_allocation` ≠ `margin_utilization` ≠ `maximum_loss`.
+- **Event Gate IDX:** Kalender Perdagangan IDX (aktif P0), deteksi suspensi/zero-trade, shock bar, dan revisi corporate action; Kalender Ekonomi Makro `deferred` (dicatat eksplisit `deferred_no_provider`), Berita Metadata opsional P0.
 
 ---
 

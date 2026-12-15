@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/data",
+    "crates/research",
+    "crates/risk-event",
+    "crates/storage",
+    "apps/worker",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+aiges-domain = { path = "crates/domain" }
+aiges-data = { path = "crates/data" }
+aiges-research = { path = "crates/research" }
+aiges-risk-event = { path = "crates/risk-event" }
+aiges-storage = { path = "crates/storage" }
+
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+hex = "0.4"
+liblzma = "0.4"
+quick-xml = "0.37"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3.14"
+thiserror = "2.0"
+zip = { version = "4", default-features = false, features = ["deflate", "lzma"] }

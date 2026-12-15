@@ -1,6 +1,6 @@
 # Milestone P0-C — SAKSI Simulator
 
-**Status Dokumen:** `PROPOSED — PENDING REVIEW`  
+**Status Dokumen:** `BASELINE`  
 **Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 7.3, 7.3.1, 7.4, 8, 11, 11.1, 13, 15) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 8, 12, 16, 17) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---
@@ -25,10 +25,11 @@ Membuktikan bahwa setiap `Research Signal` dan counterfactual yang memenuhi syar
 ## 3. MVP Definition
 
 - Order lifecycle simulasi P0 (satu model order hipotetis: limit aktif sejak `timestamp_sinyal + latency` sampai expiry; `PRD Bab 7.3.1 poin 1–2`).
-- Position & portfolio accounting minimum (`PRD Bab 7.3.1 poin 12`): overlap posisi simultan, modal tersedia, exposure agregat, floating + realized PnL, urutan keputusan deterministik per timestamp/`signal_id`, dan circuit breaker soft/hard stop harian.
-- Model biaya & slippage berversi (komisi beli/jual sekuritas, pajak penjualan IDX, biaya bursa/kliring, slippage asumsi — `FR-SAKSI-02`, `FR-RISK-09`).
-- Penanganan konservatif untuk ambiguitas OHLCV (TP & SL di satu candle → ambigu-konservatif SL-dulu + ditandai ambigu; gap melewati SL dicatat `actual_simulated_risk` apa adanya; suspensi membekukan posisi; corporate action menjaga kontinuitas return).
-- Evaluasi terpisah untuk eksekutabel vs counterfactual (`ABSTAIN_WITH_CANDIDATE`/lockout) vs abstention murni (`ABSTAIN_NO_SETUP`).
+- **Portfolio Risk Control Tingkat 2 (minimum P0-C)** (`PRD Bab 7.3.1 poin 12`): overlap posisi simultan, alokasi modal (terpisah dari margin utilization dan maximum loss), exposure agregat, korelasi, floating + realized PnL, urutan keputusan deterministik, dan circuit breaker soft/hard stop harian, memakai **shared versioned `MarketProfile` yang efektif pada tanggal historis**.
+- **Pemisahan simulasi vs kenyataan eksekusi:**
+  - `TP/SL dalam satu candle → SL terlebih dahulu` adalah **kebijakan konservatif deterministik**, bukan bukti urutan intra-candle nyata (ditandai ambigu).
+  - **Suspensi membekukan posisi** dengan **mempertahankan exposure**, mencatat harga terakhir sebagai **`stale_mark`** (tidak likuid), dan **membedakan ketidakmampuan menjual dari perubahan nilai ekonomi posisi**.
+- Evaluasi counterfactual untuk setiap `SIGNAL_CANDIDATE` yang ditolak Risk (`REJECT`/`HALT`) atau Event (`LOCKOUT`), dilaporkan terpisah dari sinyal yang lolos (`ALLOW`/`REDUCE`) serta frekuensi `ABSTAIN_NO_SETUP`/`ABSTAIN_INSUFFICIENT_DATA`.
 - Append-only **Evidence Ledger**, **deterministic golden replay**, dan **simulation manifest** (versi engine, versi simulator, versi model biaya, versi data, parameter asumsi).
 
 ---

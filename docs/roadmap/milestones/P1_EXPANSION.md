@@ -1,6 +1,6 @@
 # Milestone P1 — Expansion
 
-**Status Dokumen:** `PROPOSED — PENDING REVIEW`  
+**Status Dokumen:** `BASELINE`  
 **Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 5, 7.1–7.6, 8, 11.3, 13, 14) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 5, 9, 10, 12, 13, `ADR-006`, `ADR-011`, `ADR-014`–`ADR-016`) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---
@@ -22,13 +22,15 @@ Memperluas kapabilitas AIGES secara terkendali setelah fondasi P0 terbukti: mena
 
 ---
 
-## 3. MVP Definition
+## 3. MVP Definition & Urutan Internal 5 Gelombang (`P1.1` → `P1.5`)
 
-- **Model pasar & adapter Forex terpisah:** sesi London/New York/overlap/rollover, bid/ask & model biaya per provider (spread, komisi, swap), Kalender Ekonomi global berrelevansi pair (`FR-EVENT-08`), dan evaluasi SAKSI Forex terpisah (pattern IDX tidak otomatis dianggap sah di Forex).
-- **Lifecycle sinyal hidup penuh** (`FR-RESEARCH-08`) + **Profile Registry bervalidasi** (`FR-RESEARCH-03`) + **Drift Monitor & karantina otomatis** (`FR-SAKSI-15`).
-- **Bot Manager & orkestrasi worker** (`FR-BOT-01`–`09`, `ADR-011`) dengan startup fail-closed, kontrak antarbot berhash/expiry, dan pemisahan izin tegas (`NFR-06`).
-- **Kontrol keselamatan pra-eksekusi terbukti pada dry-run:** token single-use (`FR-RISK-10`), kill switch (`FR-RISK-11`), emergency exit envelope (`FR-RISK-12`), reconciliation mismatch block (`FR-RISK-14`), dan **dry-run anti-bypass** (`FR-BOT-10`).
-- **Calibration Lab / Strategy Lab** (`FR-SAKSI-09`, `FR-SAKSI-14`) yang terhubung ke profile registry tanpa mengubah profile aktif secara otomatis.
+P1 **tidak dikerjakan sekaligus**; implementasi diurutkan dalam lima gelombang internal berurutan:
+
+1. **`P1.1` — Forex Market Model & Adapter:** sesi London/New York/overlap/rollover, perbedaan provider contract (bid/ask, spread, komisi, swap, contract test `FR-BOT-17`), Kalender Ekonomi global (`FR-EVENT-08`), dan evaluasi SAKSI Forex terpisah.
+2. **`P1.2` — Research Expansion & Full Signal Lifecycle:** lifecycle sinyal hidup 11 state (`FR-RESEARCH-08`), *staged profit securing* (partial TP/trailing sebagai varian teruji `FR-RISK-07`), Profile Registry (`FR-RESEARCH-03`), hipotesis sentimen teruji SAKSI (`FR-RESEARCH-15`), dan multi-engine opinion blending berbobot OOS (`FR-RESEARCH-11`).
+3. **`P1.3` — Calibration, Strategy Evaluation & Drift:** Calibration Lab (`FR-SAKSI-09`), Strategy Lab (`FR-SAKSI-14`), Monte Carlo stress (`FR-SAKSI-13`), Offline Replay Lab (`FR-DATA-08`), dan Drift Monitor + karantina otomatis (`FR-SAKSI-15`).
+4. **`P1.4` — Bot Manager & Orchestration:** Bot Manager (`Leader`, `Research`, `Worker` non-live `FR-BOT-01`–`09`), kontrak antarbot berhash/expiry, dan Control Center UI / alert (`FR-BOT-11`–`12`, tanpa jalur order langsung).
+5. **`P1.5` — Dry-Run Safety & Anti-Bypass Proof:** token single-use (`FR-RISK-10`), kill switch (`FR-RISK-11`), emergency exit envelope (`FR-RISK-12`), reconciliation mismatch block (`FR-RISK-14`), startup fail-closed (`FR-BOT-09`), dan dry-run anti-bypass (`FR-BOT-10`).
 
 ---
 
