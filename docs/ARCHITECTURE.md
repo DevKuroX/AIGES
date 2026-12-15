@@ -445,6 +445,8 @@ Fail-closed is the default for stale data, unverifiable timestamps, unknown acco
 
 ## 13. Development and Delivery Phases
 
+Operational execution sequencing and per-phase entry/exit gates derived from `PRD.md` and this document live in [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) and [`roadmap/milestones/`](roadmap/milestones/).
+
 ### P0 — IDX Research Proof
 
 Build only the minimum required to prove the research pipeline:
@@ -535,10 +537,14 @@ The initial architecture does not require microservices, Kubernetes, distributed
 | Illustrative allocation/risk numbers vs unapproved master rules | Example vs Open Decision | No concept number becomes a rule |
 | News/explore context vs P0 news-metadata boundary | Potential input-boundary conflict | News is not a P0 signal input; sentiment is P1 hypothesis |
 | Six workspace areas vs frontend not final | Proposed Design | Candidate information architecture only |
-| Master Risk Controller vs Risk Guard/master rules/Leader | Terminology and authority difference | Master rules + Risk Guard + Event Gate binding; Leader authority Open Decision |
+| Master Risk Controller vs Risk Guard/master rules/Leader | Terminology and authority difference | Master rules + Risk Guard + Event Gate binding (`RULES.md` forbids bots from relaxing master rules); Leader coordination boundary remains Open Decision |
 | Crypto in concept vs PRD non-goal | Current scope conflict | Crypto remains out of scope until user decision changes it |
+| Tauri 2 Desktop + dual-process IPC vs headless P0 core | Implementation sequencing open decision | `ADR-002`/`ADR-004` retained as proposed architecture; whether P0 starts headless before desktop UI/IPC is an Open Decision |
+| Tauri 2 Desktop vs mobile responsive UI (`design.md` Bab 8) | Delivery-topology open decision | Mobile responsive visual contract preserved in `design.md`; delivery topology (desktop vs mobile/web companion) is an Open Decision |
+| SAKSI limit-fill proof vs OHLCV resolution (`PRD 7.3.1 #2`) | Simulation assumption gap | Conservative non-optimistic principle binding; resolution-aware OHLCV fill model & sensitivity bounds are Open Decision pending data-source verification |
+| News Metadata as P0 Technical PASS gate (`FR-DATA-09`, `ADR-015/017`) | Phase-gate open decision | P0 boundary retained until P0-A provider evidence is collected; potential deferral to P0-optional/P1 is an Open Decision |
 
-Open Decisions include final lifecycle mapping, whether Explore Worker becomes an official P1 role, Trade Proposal/Execution Order contract details, Strategy Health thresholds, Scorecard/workspace final form, entry-model variants, data providers, master-rule numbers, statistical/promotion thresholds, frontend framework, and Leader authority.
+Open Decisions include final lifecycle mapping, whether Explore Worker becomes an official P1 role, Trade Proposal/Execution Order contract details, Strategy Health thresholds, Scorecard/workspace final form, entry-model variants, OHLCV fill-assumption model, data providers (including live BEI sample ZIP verification: `PENDING SAMPLE INSPECTION`), News Metadata P0 gate status, headless P0 vs Tauri/IPC sequencing, desktop vs mobile delivery topology, master-rule numbers, statistical/promotion thresholds, frontend framework, and Leader coordination authority within Risk Guard limits.
 
 ## 18. Final Architecture Principle
 

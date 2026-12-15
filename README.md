@@ -176,6 +176,7 @@ Root repository hanya berisi file pintu masuk dan metadata proyek:
 │   ├── ARCHITECTURE.md # source of truth teknis
 │   ├── RULES.md       # aturan kerja dan governance
 │   ├── design.md      # kontrak visual UI
+│   ├── roadmap/       # master roadmap dan 6 dokumen milestone per phase
 │   ├── research/      # inventaris, gap analysis, dan hasil riset P0-A
 │   └── archive/       # dokumen superseded dan sumber pra-konsolidasi
 └── research/
@@ -230,6 +231,8 @@ Arsitekturnya modular monolith dengan enam kelompok crate awal: `domain`, `data`
 - [`RULES.md`](docs/RULES.md) — aturan kerja.
 - [`AGENTS.md`](AGENTS.md) — instruksi coding agent.
 - [`design.md`](docs/design.md) — kontrak visual UI.
+- [`ROADMAP.md`](docs/roadmap/ROADMAP.md) — master roadmap operasional dan status phase (tunduk pada PRD & ARCHITECTURE).
+- [`milestones/`](docs/roadmap/milestones/) — enam panduan eksekusi per phase (`P0-A` s.d. `P2`).
 - [`REFERENCE-HARVEST-MATRIX.md`](docs/research/REFERENCE-HARVEST-MATRIX.md) — inventaris referensi.
 - [`REFERENCE-GAP-ANALYSIS.md`](docs/research/REFERENCE-GAP-ANALYSIS.md) — gap analysis build-versus-reuse.
 - [`P0-A-DATA-SOURCE-INVENTORY.md`](docs/research/P0-A-DATA-SOURCE-INVENTORY.md) — inventarisasi sumber data IDX.

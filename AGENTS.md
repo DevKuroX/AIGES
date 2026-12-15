@@ -50,9 +50,17 @@ Jangan menganggap riwayat percakapan atau ringkasan session sebelumnya sebagai s
 
 ### Roadmap dan milestone
 
-- Roadmap resmi berada di [`PRD.md`](docs/PRD.md), Bab 13.
+- Ketentuan gerbang fase resmi berada di [`PRD.md`](docs/PRD.md), Bab 13.
+- [`ROADMAP.md`](docs/roadmap/ROADMAP.md) — master roadmap operasional, dependensi antarphase, dan posisi aktual proyek (`PROPOSED — PENDING REVIEW`, tunduk pada PRD & ARCHITECTURE).
+- Panduan milestone per phase di `docs/roadmap/milestones/`:
+  - [`P0-A_DATA_FOUNDATION.md`](docs/roadmap/milestones/P0-A_DATA_FOUNDATION.md)
+  - [`P0-B_RESEARCH_BASELINE.md`](docs/roadmap/milestones/P0-B_RESEARCH_BASELINE.md)
+  - [`P0-C_SAKSI_SIMULATOR.md`](docs/roadmap/milestones/P0-C_SAKSI_SIMULATOR.md)
+  - [`P0-D_STATISTICAL_EVALUATION.md`](docs/roadmap/milestones/P0-D_STATISTICAL_EVALUATION.md)
+  - [`P1_EXPANSION.md`](docs/roadmap/milestones/P1_EXPANSION.md)
+  - [`P2_EXECUTION.md`](docs/roadmap/milestones/P2_EXECUTION.md)
 - [`P0-A-DATA-SOURCE-INVENTORY.md`](docs/research/P0-A-DATA-SOURCE-INVENTORY.md) — inventarisasi sumber data IDX; P0-A belum PASS.
-- [`P0-A-SAMPLE-TEST-RESULTS.md`](docs/research/P0-A-SAMPLE-TEST-RESULTS.md) — hasil uji sampel A1–A4.
+- [`P0-A-SAMPLE-TEST-RESULTS.md`](docs/research/P0-A-SAMPLE-TEST-RESULTS.md) — hasil uji sampel A1–A4 (sampel ZIP resmi BEI live masih `PENDING SAMPLE INSPECTION`).
 
 ### Referensi dan analisis pendukung
 
@@ -73,16 +81,17 @@ Jangan mencantumkan file yang belum ada seolah-olah tersedia. Jangan membuat dok
 
 | Jenis task | Referensi wajib |
 |---|---|
-| Product feature | `docs/PRD.md` + `docs/ARCHITECTURE.md` + `docs/RULES.md` |
-| Module implementation | `docs/ARCHITECTURE.md` + requirement terkait di `docs/PRD.md` |
-| Data pipeline | Requirement data di `docs/PRD.md` + Bab data/recorder di `docs/ARCHITECTURE.md` + dokumen P0-A terkait |
-| Research logic | Requirement research di `docs/PRD.md` + Research Engine di `docs/ARCHITECTURE.md` |
-| SAKSI simulator | Kontrak SAKSI di `docs/PRD.md` + SAKSI di `docs/ARCHITECTURE.md` + aturan bukti di `docs/RULES.md` |
+| Product feature | `docs/PRD.md` + `docs/ARCHITECTURE.md` + `docs/RULES.md` + milestone terkait di `docs/roadmap/milestones/` |
+| Module implementation | `docs/ARCHITECTURE.md` + requirement terkait di `docs/PRD.md` + milestone terkait di `docs/roadmap/milestones/` |
+| Data pipeline | Requirement data di `docs/PRD.md` + Bab data/recorder di `docs/ARCHITECTURE.md` + [`P0-A_DATA_FOUNDATION.md`](docs/roadmap/milestones/P0-A_DATA_FOUNDATION.md) + dokumen P0-A terkait |
+| Research logic | Requirement research di `docs/PRD.md` + Research Engine di `docs/ARCHITECTURE.md` + [`P0-B_RESEARCH_BASELINE.md`](docs/roadmap/milestones/P0-B_RESEARCH_BASELINE.md) |
+| SAKSI simulator | Kontrak SAKSI di `docs/PRD.md` + SAKSI di `docs/ARCHITECTURE.md` + [`P0-C_SAKSI_SIMULATOR.md`](docs/roadmap/milestones/P0-C_SAKSI_SIMULATOR.md) + aturan bukti di `docs/RULES.md` |
+| Statistical eval | `docs/PRD.md` Bab 11.2–11.3 + [`P0-D_STATISTICAL_EVALUATION.md`](docs/roadmap/milestones/P0-D_STATISTICAL_EVALUATION.md) + `docs/RULES.md` |
 | Risk control | Requirement risk/event di `docs/PRD.md` + risk boundaries di `docs/ARCHITECTURE.md` |
 | UI/UX | `docs/PRD.md` + `docs/ARCHITECTURE.md` + `docs/design.md` |
-| Testing | Acceptance criteria di `docs/PRD.md` + aturan verifikasi di `docs/RULES.md` |
+| Testing | Acceptance criteria di `docs/PRD.md` + milestone terkait + aturan verifikasi di `docs/RULES.md` |
 | Refactoring | `docs/ARCHITECTURE.md` + `docs/RULES.md` + audit kode aktual |
-| Dokumentasi | `README.md` + `docs/RULES.md` + source of truth yang relevan |
+| Dokumentasi | `README.md` + `docs/RULES.md` + `docs/roadmap/ROADMAP.md` + source of truth yang relevan |
 
 ## Protokol awal session
 
@@ -94,7 +103,7 @@ Jangan mencantumkan file yang belum ada seolah-olah tersedia. Jangan membuat dok
 6. Periksa apakah ada instruksi atau keputusan terbaru pengguna.
 7. Jangan menghapus atau menimpa perubahan lokal milik pengguna.
 
-Repository AIGES saat dokumentasi ini dibuat berisi dokumen dan artefak riset P0-A, bukan aplikasi yang sudah dapat diinstal atau dijalankan. Verifikasi ulang kondisi aktual pada setiap session.
+Repository AIGES saat dokumentasi ini dibuat berisi dokumen, roadmap/milestone, dan artefak riset P0-A (catatan: ZIP sampel, ekstraksi, `raw/`, `raw_daily/`, dan `bei/inventory.json` sengaja dikecualikan oleh `.gitignore`), bukan aplikasi yang sudah dapat diinstal atau dijalankan. Verifikasi ulang kondisi aktual pada setiap session.
 
 ## Batas eksekusi
 

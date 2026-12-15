@@ -8,7 +8,7 @@ Dokumen terkait (tidak diubah oleh dokumen ini):
 
 - `PRD.md` v0.5 — source of truth kebutuhan produk, prioritas P0/P1/P2, dan pagar konten.
 - `ARCHITECTURE.md` v0.4 — source of truth arsitektur sistem; frontend React + TypeScript masih kandidat, belum final.
-- Prototipe UI artefak `aiges-ui` — realisasi visual pertama kontrak ini untuk ditinjau pengguna.
+- Prototipe UI artefak `aiges-ui` *(artefak prototipe eksternal di luar repository ini)* — realisasi visual pertama kontrak ini untuk ditinjau pengguna.
 
 ## 1. Sumber Kebenaran Visual dan Aturan "100% Sama"
 
@@ -38,7 +38,7 @@ Dark Research Workstation, padat-terkontrol: latar nyaris hitam kebiruan, kartu 
 
 ## 2. Design Tokens
 
-Nilai warna dan geometri di bawah sudah **diukur dari piksel gambar referensi** yang dikirim pengguna (1415×860 px, median area datar tiap elemen; laporan: `pengukuran-token-referensi-aiges.md`). Batasan: pengukuran dari JPEG terkompresi, bukan aplikasi aslinya, jadi nilai dapat bergeser beberapa poin dari CSS asli. Nilai bertanda **[estimasi visual]** yang tersisa (tipografi, radius, bayangan, teks) belum terukur dan wajib diverifikasi sebelum final (Bab 10 dan 11). Semua nilai token tinggal di satu tempat: `tokens.css` (Bab 6). Tidak ada nilai warna/jarak hardcode di luar tokens.
+Nilai warna dan geometri di bawah sudah **diukur dari piksel gambar referensi** yang dikirim pengguna (1415×860 px, median area datar tiap elemen; laporan: `pengukuran-token-referensi-aiges.md`, *catatan: file laporan pengukuran tersebut merupakan artefak eksternal yang tidak berada di repository ini*). Batasan: pengukuran dari JPEG terkompresi, bukan aplikasi aslinya, jadi nilai dapat bergeser beberapa poin dari CSS asli. Nilai bertanda **[estimasi visual]** yang tersisa (tipografi, radius, bayangan, teks) belum terukur dan wajib diverifikasi sebelum final (Bab 10 dan 11). Semua nilai token tinggal di satu tempat: `tokens.css` (Bab 6). Tidak ada nilai warna/jarak hardcode di luar tokens.
 
 ### 2.1 Warna
 
@@ -371,7 +371,7 @@ Mengikat semua halaman, mengikuti `PRD.md` v0.5:
 - Semua angka contoh **berlabel data contoh prototipe**; tidak ada angka yang menyamar sebagai data pasar nyata.
 - **Berita bukan input sinyal** (P0 hanya metadata konteks; sentimen/reaksi adalah hipotesis P1 yang diuji SAKSI). Label itu tampil di halaman Berita.
 - **Top Mover bukan pemicu entry** (scanner konteks/kandidat universe). Label itu tampil di halaman Top Mover.
-- **Technical PASS dan Statistical PASS terpisah** dan ditampilkan terpisah; tidak ada lencana "lulus" gabungan.
+- **Technical PASS, Simulation Assumption Validity, dan Statistical PASS terpisah** dan ditampilkan terpisah; tidak ada lencana "lulus" gabungan.
 - Dua jenis abstain dibedakan tampilannya: `ABSTAIN_WITH_CANDIDATE` (ada kandidat, ditolak gate) vs `ABSTAIN_NO_SETUP` (tidak ada setup; field entry/SL/TP `null`/`not_applicable`, tidak diisi nilai sintetis).
 - **Tidak ada tombol order / broker execution di P0.** Tidak ada tombol buy/sell di mana pun.
 - Sumber data yang belum dipilih dinyatakan terbuka, tidak disamarkan seolah sudah terhubung.
@@ -410,6 +410,7 @@ Cara verifikasi: screenshot desktop berdampingan dengan referensi + screenshot v
 - **Nilai token persis**: warna dan geometri Bab 2 sudah diukur dari gambar referensi (v0.1.1); yang tersisa [estimasi visual] adalah tipografi, radius, bayangan, dan warna teks. Pengukuran ulang dari screenshot prototipe berdampingan tetap wajib di Bab 10.
 - **Set ikon final**: ikon garis menu/title bar mengikuti gaya referensi; pustaka ikon persisnya belum dipilih.
 - **Font final**: sans-serif/Inter atau setara, belum dikunci.
+- **Topologi pengiriman desktop vs mobile (`OPEN DECISION`):** `ARCHITECTURE.md` v0.4 memilih Tauri 2 sebagai desktop shell (`ADR-002`), sedangkan Bab 8 dokumen ini mensyaratkan tampilan mobile responsive untuk akses dari HP. Cara pengiriman tampilan mobile (mis. local companion web view vs Tauri mobile vs tetap desktop-first) belum diputuskan dan tidak diasumsikan di dokumen ini.
 - Lebar sidebar/tools terukur ±20% lebar jendela masing-masing pada referensi; apakah dikunci sebagai px tetap atau proporsi pada lebar jendela lain belum diputuskan. Breakpoint tablet target awal, bukan final.
 
 ## Catatan Perubahan

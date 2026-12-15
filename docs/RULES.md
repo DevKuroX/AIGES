@@ -30,10 +30,11 @@ Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITE
 | [`RULES.md`](RULES.md) | Aturan kerja dan governance | Mengikat cara bekerja |
 | [`AGENTS.md`](../AGENTS.md) | Navigasi dan instruksi coding agent | Entry point agent |
 | [`design.md`](design.md) | Kontrak visual UI | Acuan UI, tunduk pada PRD/ARCHITECTURE |
+| [`ROADMAP.md`](roadmap/ROADMAP.md) & `roadmap/milestones/` | Urutan pengerjaan, dependensi, dan gerbang per phase | Representasi operasional, tunduk pada PRD/ARCHITECTURE |
 | Dokumen pendukung | Bukti, inventarisasi, analisis, hasil uji | Bukan source of truth |
 | `archive/` | Versi superseded dan sumber historis | Jangan dikutip sebagai keputusan berlaku |
 
-Roadmap dan milestone resmi berada di PRD. Decision record terpisah belum dibuat; keputusan yang berlaku dicatat di PRD, ARCHITECTURE, atau dokumen pendukung yang dirujuk secara eksplisit.
+Ketentuan gerbang fase resmi berada di PRD Bab 13, dan penjabaran operasional per milestone berada di [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) serta `roadmap/milestones/` (tidak boleh bertentangan dengan PRD atau ARCHITECTURE). Decision record terpisah belum dibuat; keputusan yang berlaku dicatat di PRD, ARCHITECTURE, atau dokumen pendukung yang dirujuk secara eksplisit.
 
 Jika dokumen bertentangan:
 
