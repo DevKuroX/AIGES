@@ -1,0 +1,155 @@
+# AIGES — Project Rules & Development Governance
+
+**Status:** DOCUMENTATION DRAFT — PENDING REVIEW  
+**Berlaku untuk:** manusia dan coding agent yang bekerja pada AIGES  
+**Source of truth produk:** [`PRD.md`](PRD.md) v0.5  
+**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.4
+
+Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITECTURE dan tidak memberi izin implementasi.
+
+## 1. Prinsip proyek
+
+1. **Evidence before claims.** Klaim harus mengikuti bukti, bukan mendahuluinya.
+2. **Verify before modifying.** Periksa dokumen, kode, data, dan kondisi aktual sebelum mengubah.
+3. **Research before implementation.** Pahami masalah, hipotesis, dan batas fase sebelum membangun.
+4. **Simulation before trust.** Kualitas sinyal dibuktikan di SAKSI sebelum modal dipertimbangkan.
+5. **Preserve architectural boundaries.** Research, Risk, SAKSI, UI, worker, dan execution memiliki tanggung jawab berbeda.
+6. **No unsupported assumptions.** Asumsi harus diberi label dan tidak boleh menyamar sebagai fakta.
+7. **No overengineering.** Tambahkan modul, abstraction, dependency, atau service hanya bila kebutuhan nyata membuktikannya.
+8. **No silent scope expansion.** Fitur, aset, provider, dan fase tidak diperluas diam-diam.
+9. **Fail-closed.** Data atau state yang tidak terverifikasi menghentikan tindakan berisiko.
+10. **Merge means version up.** Konsolidasi konteks menaikkan versi dokumen yang sama, bukan membuat dokumen bercabang yang bersaing.
+
+## 2. Otoritas dokumentasi
+
+| Dokumen | Fungsi | Otoritas |
+|---|---|---|
+| [`README.md`](README.md) | Pengenalan proyek dan beginner guide | Penjelasan, bukan kontrak |
+| [`PRD.md`](PRD.md) | Masalah, scope, requirement, fase, acceptance criteria | Source of truth produk |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Modul, engine, tech stack, workflow, pipeline, batas sistem | Source of truth teknis |
+| [`RULES.md`](RULES.md) | Aturan kerja dan governance | Mengikat cara bekerja |
+| [`AGENTS.md`](AGENTS.md) | Navigasi dan instruksi coding agent | Entry point agent |
+| [`design.md`](design.md) | Kontrak visual UI | Acuan UI, tunduk pada PRD/ARCHITECTURE |
+| Dokumen pendukung | Bukti, inventarisasi, analisis, hasil uji | Bukan source of truth |
+| `archive/` | Versi superseded dan sumber historis | Jangan dikutip sebagai keputusan berlaku |
+
+Roadmap dan milestone resmi berada di PRD. Decision record terpisah belum dibuat; keputusan yang berlaku dicatat di PRD, ARCHITECTURE, atau dokumen pendukung yang dirujuk secara eksplisit.
+
+Jika dokumen bertentangan:
+
+1. Identifikasi konflik secara spesifik.
+2. Tentukan apakah itu konflik nyata atau perbedaan tingkat detail.
+3. Cari keputusan pengguna yang menjadi dasarnya.
+4. Laporkan konflik sebelum mengubah kontrak proyek.
+5. Jangan memilih dokumen secara sembarangan dan jangan menghapus informasi sepihak.
+
+## 3. Aturan pengembangan
+
+- Audit kode dan konfigurasi aktual sebelum perubahan.
+- Pahami dependency, kontrak antar-modul, dan dampak perubahan.
+- Jangan membuat modul atau abstraction baru tanpa kebutuhan nyata.
+- Jangan menggandakan fungsi yang sudah tersedia.
+- Jangan melakukan refactor besar di luar task.
+- Jangan mengubah API, schema, atau kontrak antar-modul secara diam-diam.
+- Jangan menghapus fitur, data, atau dokumentasi yang masih relevan tanpa otorisasi.
+- Hindari dependency baru tanpa alasan teknis, biaya pemeliharaan, dan alternatif yang dipertimbangkan.
+- Jaga modularitas tanpa memecah sistem menjadi microservices atau subprocess berlebihan.
+- Trusted core tetap modular monolith sesuai ARCHITECTURE; subprocess hanya untuk isolasi yang justified.
+- UI tidak memiliki lifecycle recording, research, simulasi, atau eksekusi.
+- Research tidak memiliki jalur order.
+- Worker P0 hanya Data Recorder; Bot Manager adalah P1.
+- Perubahan besar pada arsitektur, kontrak data, security, risk control, atau scope membutuhkan penjelasan dampak dan persetujuan yang sesuai.
+
+## 4. Bukti dan verifikasi
+
+Label status harus dipakai secara presisi:
+
+| Label | Makna |
+|---|---|
+| Observed | Ditemukan dari pemeriksaan |
+| Verified | Telah diuji atau dikonfirmasi dari sumber yang sesuai |
+| Implemented | Perubahan kode sudah dibuat |
+| Tested | Pengujian telah dijalankan |
+| Passed | Pengujian memenuhi kriteria yang ditetapkan |
+| Proposed | Masih usulan |
+| Blocked | Terhambat kondisi tertentu |
+| Deferred | Ditunda ke fase atau gerbang berikutnya |
+
+Aturan klaim:
+
+- `FIXED`, `PASS`, `COMPLETE`, dan `VERIFIED` wajib disertai bukti yang sesuai.
+- Kode berhasil dikompilasi tidak otomatis berarti task selesai.
+- Test yang tidak dijalankan tidak boleh dilaporkan seolah-olah lulus.
+- Hasil negatif dan keterbatasan harus dilaporkan apa adanya.
+- Angka, threshold, parameter risiko, dan acceptance criteria tidak boleh dikarang.
+- Klaim performa harus menyebut data, periode, biaya, versi engine, jumlah sampel, dan ketidakpastian.
+- Confidence yang belum terkalibrasi bukan probabilitas menang.
+
+## 5. Aturan khusus AIGES
+
+- Research Signal bukan perintah eksekusi.
+- ABSTAIN adalah hasil riset yang valid.
+- Technical PASS bukan Statistical PASS.
+- Simulation Assumption Validity dievaluasi terpisah dari Technical PASS dan Statistical PASS.
+- Hasil simulasi bukan bukti otomatis bahwa strategi memiliki edge di pasar nyata.
+- Hindari look-ahead bias, survivorship bias, data leakage, dan multiple-testing bias.
+- Hipotesis, baseline, jendela uji, dan metode statistik dikunci sebelum pengujian Statistical PASS.
+- Semua hasil riset harus memiliki provenance dan traceability yang memadai.
+- Data historis hasil rekonstruksi tidak boleh diklaim sebagai data point-in-time sesungguhnya tanpa bukti.
+- Timestamp sumber, timestamp terima, waktu ketersediaan, dan waktu keputusan tidak boleh dicampur.
+- Data invalid dikarantina; suspensi dan corporate action terverifikasi adalah state/event yang sah.
+- Berita P0 hanya metadata konteks, bukan input sinyal.
+- Top Mover bukan pemicu entry.
+- Risk control tidak boleh dilewati modul, worker, UI, AI, atau MCP.
+- Master Rules berada di atas Asset/Account Rules dan Bot Rules.
+- Bot boleh memperketat batas, tidak boleh melonggarkan master rules.
+- Provider tidak diasumsikan memiliki karakteristik, biaya, dan kemampuan yang sama.
+- Research Signal tidak terikat langsung ke akun atau Execution Order.
+- P0/P1/P2 mengikuti roadmap resmi di PRD.
+- Crypto dan execution tidak diperluas ke P0 tanpa keputusan pengguna.
+- Secret tidak disimpan sebagai teks biasa di konfigurasi, tutorial, journal, laporan, atau artefak rilis.
+
+## 6. Protokol pelaksanaan task
+
+1. Baca konteks dan dokumentasi terkait.
+2. Periksa kondisi repository aktual.
+3. Pahami task, scope, dan acceptance criteria.
+4. Identifikasi risiko, dependency, dan dampak.
+5. Buat rencana perubahan yang proporsional.
+6. Implementasikan hanya scope yang diotorisasi.
+7. Jalankan pengujian relevan.
+8. Periksa regresi dan konsistensi dokumentasi.
+9. Laporkan perubahan, bukti, keterbatasan, dan hal yang belum terverifikasi.
+
+Pekerjaan kecil tidak membutuhkan proses persetujuan berlapis. Perubahan besar terhadap arsitektur, kontrak data, security, risk control, scope, atau roadmap membutuhkan penjelasan dan persetujuan yang sesuai sebelum dikerjakan.
+
+Pembuatan atau persetujuan dokumentasi bukan izin coding. Implementasi hanya dimulai atas perintah eksplisit pengguna.
+
+## 7. Praktik terlarang
+
+- Mengarang hasil pengujian, data pasar, harga, indikator, atau performa.
+- Mengklaim fitur tersedia padahal belum diimplementasikan.
+- Mengubah keputusan desain tanpa mencatatnya.
+- Mengubah roadmap berdasarkan asumsi.
+- Menambahkan dependency atau service hanya demi abstraksi.
+- Mengimplementasikan fitur di luar scope task.
+- Menghapus data atau file penting tanpa otorisasi.
+- Mengabaikan error atau test failure.
+- Menutupi keterbatasan data atau hasil simulasi.
+- Membuat PRD atau architecture bercabang yang bersaing sebagai source of truth.
+- Mengutip dokumen arsip/superseded sebagai keputusan berlaku.
+- Menyalin kode, profile, parameter, aset, atau UI proprietary dari referensi.
+- Memberi AI/MCP otoritas order di luar Risk Guard dan token otorisasi.
+
+## 8. Laporan penyelesaian
+
+Setiap task dilaporkan dengan:
+
+- apa yang diperiksa;
+- apa yang diubah;
+- file yang terdampak;
+- pengujian atau pemeriksaan yang dijalankan;
+- hasil aktual;
+- hal yang belum diverifikasi;
+- risiko dan keterbatasan;
+- status akhir yang dapat dibuktikan.

@@ -1,0 +1,229 @@
+# AIGES
+
+**Status dokumentasi:** DOCUMENTATION DRAFT — PENDING REVIEW  
+**Source of truth produk:** [`PRD.md`](PRD.md) v0.5  
+**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.4  
+**Aturan kerja:** [`RULES.md`](RULES.md)  
+**Entry point coding agent:** [`AGENTS.md`](AGENTS.md)
+
+AIGES adalah workspace riset pasar personal untuk membangun, menguji, dan mengukur keputusan trading berbasis bukti. AIGES bukan sekadar signal generator BUY/SELL dan bukan trading bot yang langsung mengeksekusi indikator.
+
+Alur intinya:
+
+```text
+Market Data
+  -> Research Engine
+  -> Research Signal / ABSTAIN
+  -> Risk Guard + Event Gate
+  -> SAKSI Shadow Evaluation
+  -> Evidence & Statistical Evaluation
+  -> Trade Proposal
+  -> Execution Order
+  -> Outcome Feedback
+```
+
+Trade Proposal dan Execution Order adalah tahap akhir. Pembuktian pertama AIGES difokuskan pada saham IDX dan simulator SAKSI, tanpa entry nyata dan tanpa mempertaruhkan modal.
+
+## AIGES dibuat untuk apa?
+
+AIGES dibuat untuk menjawab pertanyaan yang lebih ketat daripada “pasar sedang BUY atau SELL?”:
+
+- Kondisi pasar apa yang mendukung atau menolak sebuah setup?
+- Apakah peluangnya masih valid?
+- Di mana tesisnya salah?
+- Berapa risiko bersih setelah spread, komisi, pajak/swap, dan slippage?
+- Apakah sinyal layak untuk akun dan provider tertentu?
+- Jika tidak dieksekusi, apakah sinyal itu sebenarnya akan untung atau rugi?
+- Apakah strategi benar-benar punya edge berdasarkan pengujian out-of-sample?
+
+Target penggunanya adalah satu operator personal yang merancang, mengoperasikan, dan mengendalikan AIGES sendiri. AIGES bukan produk publik atau komersial pada scope saat ini.
+
+## Masalah yang diselesaikan
+
+1. **Sinyal dinilai dari klaim.** Banyak sistem terlihat bagus di chart, tetapi tidak punya catatan audit tentang apa yang sinyalnya hasilkan setelah biaya realistis.
+2. **Indikator dihitung berulang.** RSI, MACD, moving average, Bollinger Bands, dan Fibonacci dapat mengukur fenomena yang sama; jumlah indikator searah bukan bukti independen.
+3. **Timing dan event diabaikan.** Sistem yang memaksa sinyal sepanjang waktu dapat masuk saat sesi sepi, spread lebar, likuiditas tipis, atau sekitar event berisiko.
+4. **Risk management hanya fitur tambahan.** Ukuran posisi flat dan batas rugi tidak tertulis membuat bot dapat melanggar batas yang seharusnya tidak dapat ditawar.
+5. **Backtest tidak realistis.** Look-ahead bias, survivorship bias, multiple testing, data rekonstruksi, dan pengabaian biaya dapat menciptakan edge semu.
+6. **Research, keputusan, simulasi, dan eksekusi tercampur.** Sinyal langsung dianggap perintah order, padahal kelayakan akun, provider, margin, dan biaya dapat berbeda.
+7. **Kualitas strategi tidak terukur.** Tanpa pemotongan per versi engine, pattern, regime, dan sesi, strategi yang memburuk sulit dibedakan dari keberuntungan.
+
+## Visi dan misi
+
+### Visi
+
+Membangun workspace riset pasar personal yang independen, tempat keputusan trading lahir dari hipotesis yang dapat diuji, dibatasi risiko yang tidak dapat dinegosiasi bot, dan dinilai dari bukti sebelum modal nyata dipertimbangkan.
+
+### Misi
+
+- Menggabungkan pembacaan technical chart taktis dengan data aktual.
+- Memisahkan research, risk, simulasi, dan eksekusi.
+- Menjadikan ABSTAIN keputusan yang sah.
+- Mengukur kualitas sinyal melalui SAKSI sebelum menyentuh modal.
+- Menjaga setiap keputusan dapat direkonstruksi dari evidence ledger.
+- Mengembangkan kemampuan secara bertahap berdasarkan gerbang bukti, bukan jumlah fitur.
+
+AIGES tidak menjanjikan profit, akurasi prediksi, atau keunggulan yang belum dibuktikan.
+
+## Prinsip fondasi
+
+- **Research-first:** peluang lahir dari hipotesis dan bukti.
+- **Risk-first:** Risk Guard memegang veto di bawah master rules pengguna.
+- **Evidence-driven:** bukti pendukung dan penentang sama-sama dicatat.
+- **Simulation before trust:** versi engine membuktikan dirinya di SAKSI sebelum alokasi modal dipertimbangkan.
+- **ABSTAIN is valid:** tidak trading adalah keputusan yang benar ketika bukti tidak cukup.
+- **Fail-closed:** data, akun, koneksi, atau state yang tidak terverifikasi menghasilkan NO_TRADE/ABSTAIN.
+- **Momentum dan timing di atas frekuensi:** AIGES bukan trading brutal 24/7.
+- **Personal first:** scope dijaga sempit dan dapat diaudit satu operator.
+
+## Fitur dan kapabilitas
+
+Status di bawah mengikuti PRD v0.5 dan ARCHITECTURE v0.4. Repository saat ini berisi dokumentasi dan artefak riset P0-A; aplikasi AIGES belum diimplementasikan sebagai produk yang dapat dijalankan.
+
+| Kapabilitas | Fungsi | Input -> output | Status |
+|---|---|---|---|
+| Data Intelligence | Mengumpulkan, memvalidasi, menormalisasi, dan mengarantina data | Data provider -> data tervalidasi atau karantina | Planned P0 |
+| Historical Market Repository | Menyediakan konteks historis dan universe berversi | Data historis -> dataset riset | Planned P0-A |
+| Price Recorder | Merekam harga berinterval dan gap eksplisit | Feed/sesi -> rekaman harga | Planned P0-A |
+| Research Engine | Membaca regime, struktur, teknikal/momentum, konteks/event, lalu setup | Data tervalidasi -> Research Signal/ABSTAIN | Planned P0-B baseline |
+| Risk Guard | Menegakkan master rules, sizing, batas risiko, dan veto | Signal + rules -> ALLOW/REDUCE/REJECT/HALT | Planned P0 rules; kontrol eksekusi P1 |
+| Event Gate | Mengklasifikasikan event dan market condition | Kalender/event -> lockout atau izin bersyarat | Planned P0 IDX |
+| SAKSI | Mensimulasikan hasil sinyal tanpa entry nyata | Signal + rekaman harga -> outcome dan evidence | Planned P0-C |
+| Statistical Evaluation | Menilai expectancy, ketidakpastian, degradasi, dan baseline | Hasil SAKSI -> keputusan bukti | Planned P0-D |
+| Bot Manager | Mengoordinasikan Leader, Research, Trading/Worker | Job dan heartbeat -> orkestrasi bot | Planned P1 |
+| Calibration/Strategy Lab | Menguji kombinasi parameter dan hipotesis | Profile -> laporan validasi | Planned P1 |
+| Trade Proposal | Menyesuaikan sinyal ke provider dan akun | Research Signal -> proposal per akun | Deferred tahap eksekusi |
+| Execution | Mengirim dan merekonsiliasi order nyata | Proposal terotorisasi -> Execution Order/fill | Deferred P2 |
+| Forex | Research dan risk untuk forex dengan model biaya provider | Data forex -> sinyal dan evaluasi terpisah | Planned P1 |
+| Crypto | Kapabilitas aset crypto | Belum ditentukan | Deferred di luar scope saat ini |
+
+Fitur pendukung P0 yang sudah ditetapkan:
+
+- IHSG sebagai konteks regime.
+- Kalender Ekonomi relevan IDX sebagai sumber deteksi Event Gate.
+- Berita hanya metadata konteks, bukan input sinyal.
+- Top Mover IDX hanya scanner konteks/kandidat universe, bukan pemicu entry.
+
+## Apa yang dapat dilakukan AIGES?
+
+Workflow yang dirancang:
+
+1. **Mengelola data pasar.** Data historis dan rekaman berinterval disimpan dengan identitas sumber, timestamp, sesi, dan status kualitas.
+2. **Menganalisis pasar.** Research Engine membaca regime dan struktur sebelum memakai indikator sebagai fitur pendukung.
+3. **Meneliti hipotesis.** Pattern diperlakukan sebagai hipotesis berversi dengan kondisi pembentukan, konfirmasi, invalidasi, parameter, dan horizon.
+4. **Menghasilkan keputusan.** Outputnya Research Signal atau ABSTAIN, lengkap dengan entry zone, invalidasi, SL/TP bila berkandidat, expiry, dan bukti.
+5. **Memeriksa risiko dan event.** Risk Guard serta Event Gate dapat menolak, mengurangi, atau mengunci kandidat.
+6. **Menguji di SAKSI.** Sinyal diikuti memakai harga sesudahnya tanpa entry nyata, termasuk biaya dan ambiguitas fill.
+7. **Mengukur kualitas.** Expectancy, MFE/MAE, drawdown, degradasi out-of-sample, dan ketidakpastian dilaporkan.
+8. **Menyimpan evidence.** Keputusan dan hasil dapat direkonstruksi untuk evaluasi berikutnya.
+9. **Menyiapkan eksekusi secara bertahap.** Hanya versi engine yang lolos gerbang promosi dapat menjadi Trade Proposal dan Execution Order.
+
+## Pipeline sederhana
+
+```text
+Data valid
+  -> Research valid
+  -> Sinyal valid
+  -> SAKSI valid
+  -> Edge terbukti
+  -> Risk promotion
+  -> Demo
+  -> Live
+```
+
+Urutan ini mengikat. Fitur eksekusi tidak boleh mendahului bukti research dan simulasi.
+
+## Beginner guide
+
+### Urutan membaca
+
+1. Baca README ini untuk gambaran besar.
+2. Baca [`RULES.md`](RULES.md) untuk aturan kerja.
+3. Baca [`PRD.md`](PRD.md) untuk masalah, scope, requirement, fase, dan acceptance criteria.
+4. Baca [`ARCHITECTURE.md`](ARCHITECTURE.md) untuk modul, tech stack, workflow, dan pipeline.
+5. Baca [`design.md`](design.md) hanya bila bekerja pada UI.
+6. Baca dokumen pendukung sesuai task, misalnya inventarisasi dan hasil uji P0-A.
+7. Coding agent wajib mulai dari [`AGENTS.md`](AGENTS.md).
+
+### Istilah penting
+
+- **Research Signal:** hasil analisis pasar, bukan perintah order.
+- **ABSTAIN:** keputusan sah untuk tidak mengambil peluang.
+- **SAKSI:** simulator dan evaluator evidence yang menilai sinyal tanpa entry nyata.
+- **Risk Guard:** otoritas veto dan pembatas risiko di bawah master rules.
+- **Event Gate:** pengendali respons terhadap event dan market condition.
+- **Evidence Ledger:** catatan append-only untuk merekonstruksi keputusan dan hasil.
+- **Technical PASS:** data, simulator, ledger, dan perhitungan berjalan benar.
+- **Simulation Assumption Validity:** asumsi fill, latency, biaya, gap, dan ambiguitas jujur serta konservatif.
+- **Statistical PASS:** bukti edge cukup kuat dan stabil setelah biaya.
+- **Trade Proposal:** rencana transaksi untuk provider dan akun tertentu.
+- **Execution Order:** perintah aktual ke provider setelah otorisasi.
+
+### Struktur repository saat ini
+
+Repository AIGES saat ini adalah folder dokumentasi dan riset, bukan aplikasi yang sudah dapat diinstal atau dijalankan.
+
+- `PRD.md` — source of truth kebutuhan produk.
+- `ARCHITECTURE.md` — source of truth teknis.
+- `README.md` — pengenalan proyek.
+- `RULES.md` — aturan kerja dan governance.
+- `AGENTS.md` — entry point coding agent.
+- `design.md` — kontrak visual UI.
+- `REFERENCE-HARVEST-MATRIX.md` — inventaris referensi dan keputusan Adopt/Adapt/Reject/Defer.
+- `REFERENCE-GAP-ANALYSIS.md` — analisis build-versus-reuse.
+- `P0-A-DATA-SOURCE-INVENTORY.md` — inventarisasi sumber data IDX.
+- `P0-A-SAMPLE-TEST-RESULTS.md` — hasil uji sampel P0-A.
+- `RANGKUMAN-GAGASAN-AIGES.md` — rangkuman historis, bukan source of truth.
+- `archive/` — dokumen superseded dan sumber pra-konsolidasi.
+
+Perintah instalasi, build, dan menjalankan aplikasi **belum terdokumentasi** karena implementasi aplikasi belum dimulai. Jangan mengarang perintah tersebut.
+
+### Memulai kontribusi
+
+1. Pahami fase aktif dan batas scope di PRD.
+2. Baca aturan di `RULES.md`.
+3. Periksa kondisi repository aktual.
+4. Kerjakan hanya task yang diotorisasi.
+5. Sertakan bukti pengujian atau pemeriksaan yang sesuai.
+6. Laporkan hal yang belum terverifikasi secara eksplisit.
+
+Pembuatan dokumentasi bukan izin implementasi. Coding hanya dimulai atas perintah eksplisit pengguna.
+
+## Status proyek dan roadmap
+
+| Fase | Tujuan | Status |
+|---|---|---|
+| P0-A Data IDX & integritas | Membuktikan data historis dan rekaman IDX valid serta jujur soal gap dan timestamp | Sedang berjalan; **BELUM PASS** |
+| P0-B Research baseline & sinyal | Menghasilkan sinyal/ABSTAIN bermetadata dari hipotesis terspesifikasi | Belum dimulai sebagai implementasi |
+| P0-C SAKSI & rekonstruksi | Menilai setiap sinyal dengan kontrak simulator dan ledger | Belum dimulai sebagai implementasi |
+| P0-D Evaluasi statistik | Menilai kualitas out-of-sample terhadap baseline | Belum dimulai |
+| P1 Forex & operasional bot | Forex, Bot Manager, Calibration Lab, kontrol eksekusi | Deferred sampai gerbang P0 |
+| P2 Eksekusi & platform | Broker adapter, demo, canary, live setelah promosi | Deferred |
+
+Perpindahan fase mengikuti gerbang bukti di PRD, bukan tanggal. Hasil negatif yang jujur, misalnya edge tidak terbukti, menghentikan promosi dan bukan alasan menambah fitur.
+
+## Tech stack yang direncanakan
+
+- Rust untuk core domain.
+- Tauri 2 untuk desktop shell.
+- React + TypeScript sebagai kandidat frontend, belum final.
+- SQLite untuk storage P0.
+- Serde untuk kontrak data.
+- Tokio untuk async I/O.
+- Structured tracing untuk observability.
+- DuckDB ditunda; Parquet opsional untuk arsip/data besar.
+
+Arsitekturnya modular monolith dengan enam kelompok crate awal: `domain`, `data`, `research`, `risk-event`, `saksi-stats`, dan `storage`.
+
+## Navigasi dokumentasi
+
+- [`PRD.md`](PRD.md) — kebutuhan produk dan scope.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — struktur dan batas sistem.
+- [`RULES.md`](RULES.md) — aturan kerja.
+- [`AGENTS.md`](AGENTS.md) — instruksi coding agent.
+- [`design.md`](design.md) — kontrak visual UI.
+- [`REFERENCE-HARVEST-MATRIX.md`](REFERENCE-HARVEST-MATRIX.md) — inventaris referensi.
+- [`REFERENCE-GAP-ANALYSIS.md`](REFERENCE-GAP-ANALYSIS.md) — gap analysis build-versus-reuse.
+- [`P0-A-DATA-SOURCE-INVENTORY.md`](P0-A-DATA-SOURCE-INVENTORY.md) — inventarisasi sumber data IDX.
+- [`P0-A-SAMPLE-TEST-RESULTS.md`](P0-A-SAMPLE-TEST-RESULTS.md) — hasil uji sampel P0-A.
+- [`RANGKUMAN-GAGASAN-AIGES.md`](RANGKUMAN-GAGASAN-AIGES.md) — rangkuman historis.

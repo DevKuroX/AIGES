@@ -1,0 +1,81 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Secrets / local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+*.secret
+*.token
+
+# Rust
+/target/
+**/target/
+Cargo.lock.bak
+*.rs.bk
+
+# Node / frontend / Tauri
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+.turbo/
+.cache/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.tsbuildinfo
+
+# Python research scripts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local databases and runtime state
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.duckdb
+*.duckdb.wal
+
+# Market data, recordings, exports, and licensed samples
+/data/
+/recordings/
+/exports/
+*.parquet
+*.arrow
+*.feather
+p0a-samples/**/*.zip
+p0a-samples/**/extracted/
+p0a-samples/**/extracted_nested/
+p0a-samples/**/raw/
+p0a-samples/**/raw_daily/
+p0a-samples/bei/inventory.json
+p0a-samples/bei/inventory-summary.txt
+
+# Logs / temporary files
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.bak
