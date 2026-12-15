@@ -1,0 +1,2581 @@
+{
+  "probe": "P0-A A2 supplementary daily (period1/period2), no credentials",
+  "why": "range=max&interval=1d coarsened to 1mo/1wk; see summary.md",
+  "accessed_utc": "2026-12-14T23:35:35.520627+00:00",
+  "accessed_wib": "2026-12-15T06:35:35.520627+07:00",
+  "endpoint_pattern": "https://query1.finance.yahoo.com/v8/finance/chart/<SYM>.JK?period1=0&period2=<now+86400>&interval=1d&events=div%2Csplit",
+  "period2_epoch": 1797377735,
+  "auth": "none (no cookie, no authorization header, no crumb)",
+  "records": [
+    {
+      "ticker": "BBCA",
+      "symbol_queried": "BBCA.JK",
+      "group": "aktif (+split check)",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/BBCA.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 1.31,
+      "error": null,
+      "response_bytes": 360523,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/BBCA.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "BBCA.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1086660000,
+        "regularMarketTime": 1797239697,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 5800.0,
+        "chartPreviousClose": 175.0,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "10y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2004-06-08T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2004-06-08T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2026-12-14T09:14:57+00:00",
+      "meta_regularMarketTime_wib": "2026-12-14T16:14:57+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 5551,
+      "field_lengths": {
+        "open": 5551,
+        "high": 5551,
+        "low": 5551,
+        "close": 5551,
+        "volume": 5551,
+        "adjclose": 5551
+      },
+      "first_bar": {
+        "epoch": 1086660000,
+        "utc": "2004-06-08T02:00:00+00:00",
+        "wib": "2004-06-08T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 8224.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          5551
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          5551
+        ]
+      ],
+      "timestamp_unique": 5551,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "high": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "low": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "close": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "volume": {
+          "null_or_missing": 0,
+          "zero": 119,
+          "null_pct": 0.0
+        },
+        "adjclose": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1086660000,
+          "wib": "2004-06-08T09:00:00+07:00",
+          "open": 175.0,
+          "high": 180.0,
+          "low": 175.0,
+          "close": 177.5,
+          "volume": 499150000,
+          "adjclose": 93.67034149169922
+        },
+        {
+          "epoch": 1086746400,
+          "wib": "2004-06-09T09:00:00+07:00",
+          "open": 177.5,
+          "high": 182.5,
+          "low": 175.0,
+          "close": 180.0,
+          "volume": 294290000,
+          "adjclose": 94.98960876464844
+        },
+        {
+          "epoch": 1086832800,
+          "wib": "2004-06-10T09:00:00+07:00",
+          "open": 180.0,
+          "high": 180.0,
+          "low": 177.5,
+          "close": 180.0,
+          "volume": 165590000,
+          "adjclose": 94.98960876464844
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 6050.0,
+          "high": 6075.0,
+          "low": 6000.0,
+          "close": 6050.0,
+          "volume": 75718900,
+          "adjclose": 6050.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 5975.0,
+          "high": 6000.0,
+          "low": 5875.0,
+          "close": 5875.0,
+          "volume": 100114000,
+          "adjclose": 5875.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 5875.0,
+          "high": 6025.0,
+          "low": 5875.0,
+          "close": 6025.0,
+          "volume": 93600300,
+          "adjclose": 6025.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 6000.0,
+          "high": 6000.0,
+          "low": 5875.0,
+          "close": 5900.0,
+          "volume": 82010000,
+          "adjclose": 5900.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 5900.0,
+          "high": 5950.0,
+          "low": 5800.0,
+          "close": 5800.0,
+          "volume": 87832300,
+          "adjclose": 5800.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 121,
+      "ohlc_inconsistent_bars": 5,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 5900.0,
+        "high": 5950.0,
+        "low": 5800.0,
+        "close": 5800.0,
+        "volume": 87832300,
+        "adjclose": 5800.0
+      },
+      "trailing_zero_or_null_volume_bars": 0,
+      "trailing_identical_close_bars": 1,
+      "gaps_over_7d": 11,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2024-04-05T09:00:00+07:00",
+          "to_wib": "2024-04-16T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2022-04-28T09:00:00+07:00",
+          "to_wib": "2022-05-09T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2016-07-01T09:00:00+07:00",
+          "to_wib": "2016-07-11T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2014-07-25T09:00:00+07:00",
+          "to_wib": "2014-08-04T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [
+        "dividends",
+        "splits"
+      ],
+      "events_dividends_count": 48,
+      "events_dividends_first": {
+        "amount": 22.5,
+        "date": 1088647200,
+        "_key_epoch": 1088647200,
+        "_wib": "2004-07-01T09:00:00+07:00",
+        "_date_wib": "2004-07-01T09:00:00+07:00"
+      },
+      "events_dividends_last_5": [
+        {
+          "amount": 55.0,
+          "date": 1764727200,
+          "_key_epoch": 1764727200,
+          "_wib": "2025-12-03T09:00:00+07:00",
+          "_date_wib": "2025-12-03T09:00:00+07:00"
+        },
+        {
+          "amount": 281.0,
+          "date": 1774836000,
+          "_key_epoch": 1774836000,
+          "_wib": "2026-03-30T09:00:00+07:00",
+          "_date_wib": "2026-03-30T09:00:00+07:00"
+        },
+        {
+          "amount": 20.0,
+          "date": 1781661600,
+          "_key_epoch": 1781661600,
+          "_wib": "2026-06-17T09:00:00+07:00",
+          "_date_wib": "2026-06-17T09:00:00+07:00"
+        },
+        {
+          "amount": 25.0,
+          "date": 1788141600,
+          "_key_epoch": 1788141600,
+          "_wib": "2026-08-31T09:00:00+07:00",
+          "_date_wib": "2026-08-31T09:00:00+07:00"
+        },
+        {
+          "amount": 35.0,
+          "date": 1796004000,
+          "_key_epoch": 1796004000,
+          "_wib": "2026-11-30T09:00:00+07:00",
+          "_date_wib": "2026-11-30T09:00:00+07:00"
+        }
+      ],
+      "events_dividends_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "events_splits_count": 2,
+      "events_splits_first": {
+        "date": 1201485600,
+        "numerator": 2.0,
+        "denominator": 1.0,
+        "splitRatio": "2:1",
+        "_key_epoch": 1201485600,
+        "_wib": "2008-01-28T09:00:00+07:00",
+        "_date_wib": "2008-01-28T09:00:00+07:00"
+      },
+      "events_splits_last_5": [
+        {
+          "date": 1201485600,
+          "numerator": 2.0,
+          "denominator": 1.0,
+          "splitRatio": "2:1",
+          "_key_epoch": 1201485600,
+          "_wib": "2008-01-28T09:00:00+07:00",
+          "_date_wib": "2008-01-28T09:00:00+07:00"
+        },
+        {
+          "date": 1634090400,
+          "numerator": 5.0,
+          "denominator": 1.0,
+          "splitRatio": "5:1",
+          "_key_epoch": 1634090400,
+          "_wib": "2021-10-13T09:00:00+07:00",
+          "_date_wib": "2021-10-13T09:00:00+07:00"
+        }
+      ],
+      "events_splits_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": 0.302,
+      "weekday_wib_distribution": {
+        "Tue": 1125,
+        "Wed": 1127,
+        "Thu": 1101,
+        "Fri": 1083,
+        "Mon": 1115
+      }
+    },
+    {
+      "ticker": "TLKM",
+      "symbol_queried": "TLKM.JK",
+      "group": "aktif",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/TLKM.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 1.223,
+      "error": null,
+      "response_bytes": 360065,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/TLKM.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "TLKM.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1096336800,
+        "regularMarketTime": 1797239698,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 2150.0,
+        "chartPreviousClose": 835.0,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "10y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2004-09-28T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2004-09-28T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2026-12-14T09:14:58+00:00",
+      "meta_regularMarketTime_wib": "2026-12-14T16:14:58+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 5471,
+      "field_lengths": {
+        "open": 5471,
+        "high": 5471,
+        "low": 5471,
+        "close": 5471,
+        "volume": 5471,
+        "adjclose": 5471
+      },
+      "first_bar": {
+        "epoch": 1096336800,
+        "utc": "2004-09-28T02:00:00+00:00",
+        "wib": "2004-09-28T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 8112.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          5471
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          5471
+        ]
+      ],
+      "timestamp_unique": 5471,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 1,
+          "zero": 0,
+          "null_pct": 0.018
+        },
+        "high": {
+          "null_or_missing": 1,
+          "zero": 0,
+          "null_pct": 0.018
+        },
+        "low": {
+          "null_or_missing": 1,
+          "zero": 0,
+          "null_pct": 0.018
+        },
+        "close": {
+          "null_or_missing": 1,
+          "zero": 0,
+          "null_pct": 0.018
+        },
+        "volume": {
+          "null_or_missing": 1,
+          "zero": 110,
+          "null_pct": 0.018
+        },
+        "adjclose": {
+          "null_or_missing": 1,
+          "zero": 0,
+          "null_pct": 0.018
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1096336800,
+          "wib": "2004-09-28T09:00:00+07:00",
+          "open": 835.0,
+          "high": 835.0,
+          "low": 825.0,
+          "close": 825.0,
+          "volume": 90095000,
+          "adjclose": 315.5979919433594
+        },
+        {
+          "epoch": 1096423200,
+          "wib": "2004-09-29T09:00:00+07:00",
+          "open": 825.0,
+          "high": 825.0,
+          "low": 810.0,
+          "close": 825.0,
+          "volume": 29370000,
+          "adjclose": 315.5979919433594
+        },
+        {
+          "epoch": 1096509600,
+          "wib": "2004-09-30T09:00:00+07:00",
+          "open": 825.0,
+          "high": 830.0,
+          "low": 825.0,
+          "close": 830.0,
+          "volume": 42927500,
+          "adjclose": 317.51068115234375
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 2070.0,
+          "high": 2120.0,
+          "low": 2070.0,
+          "close": 2110.0,
+          "volume": 103377800,
+          "adjclose": 2110.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 2110.0,
+          "high": 2140.0,
+          "low": 2070.0,
+          "close": 2090.0,
+          "volume": 108891300,
+          "adjclose": 2090.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 2090.0,
+          "high": 2130.0,
+          "low": 2080.0,
+          "close": 2110.0,
+          "volume": 64054900,
+          "adjclose": 2110.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 2090.0,
+          "high": 2110.0,
+          "low": 2060.0,
+          "close": 2090.0,
+          "volume": 63630800,
+          "adjclose": 2090.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 2090.0,
+          "high": 2190.0,
+          "low": 2090.0,
+          "close": 2150.0,
+          "volume": 164679500,
+          "adjclose": 2150.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 110,
+      "ohlc_inconsistent_bars": 9,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 2090.0,
+        "high": 2190.0,
+        "low": 2090.0,
+        "close": 2150.0,
+        "volume": 164679500,
+        "adjclose": 2150.0
+      },
+      "trailing_zero_or_null_volume_bars": 0,
+      "trailing_identical_close_bars": 1,
+      "gaps_over_7d": 11,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2024-04-05T09:00:00+07:00",
+          "to_wib": "2024-04-16T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2022-04-28T09:00:00+07:00",
+          "to_wib": "2022-05-09T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2016-07-01T09:00:00+07:00",
+          "to_wib": "2016-07-11T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2014-07-25T09:00:00+07:00",
+          "to_wib": "2014-08-04T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [
+        "dividends",
+        "splits"
+      ],
+      "events_dividends_count": 29,
+      "events_dividends_first": {
+        "amount": 1.4224,
+        "date": 1104112800,
+        "_key_epoch": 1104112800,
+        "_wib": "2004-12-27T09:00:00+07:00",
+        "_date_wib": "2004-12-27T09:00:00+07:00"
+      },
+      "events_dividends_last_5": [
+        {
+          "amount": 149.9656,
+          "date": 1654653600,
+          "_key_epoch": 1654653600,
+          "_wib": "2022-06-08T09:00:00+07:00",
+          "_date_wib": "2022-06-08T09:00:00+07:00"
+        },
+        {
+          "amount": 167.5987,
+          "date": 1686535200,
+          "_key_epoch": 1686535200,
+          "_wib": "2023-06-12T09:00:00+07:00",
+          "_date_wib": "2023-06-12T09:00:00+07:00"
+        },
+        {
+          "amount": 178.50418,
+          "date": 1715824800,
+          "_key_epoch": 1715824800,
+          "_wib": "2024-05-16T09:00:00+07:00",
+          "_date_wib": "2024-05-16T09:00:00+07:00"
+        },
+        {
+          "amount": 212.4665,
+          "date": 1749607200,
+          "_key_epoch": 1749607200,
+          "_wib": "2025-06-11T09:00:00+07:00",
+          "_date_wib": "2025-06-11T09:00:00+07:00"
+        },
+        {
+          "amount": 223.16588,
+          "date": 1781748000,
+          "_key_epoch": 1781748000,
+          "_wib": "2026-06-18T09:00:00+07:00",
+          "_date_wib": "2026-06-18T09:00:00+07:00"
+        }
+      ],
+      "events_dividends_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "events_splits_count": 1,
+      "events_splits_first": {
+        "date": 1377655200,
+        "numerator": 5.0,
+        "denominator": 1.0,
+        "splitRatio": "5:1",
+        "_key_epoch": 1377655200,
+        "_wib": "2013-08-28T09:00:00+07:00",
+        "_date_wib": "2013-08-28T09:00:00+07:00"
+      },
+      "events_splits_last_5": [
+        {
+          "date": 1377655200,
+          "numerator": 5.0,
+          "denominator": 1.0,
+          "splitRatio": "5:1",
+          "_key_epoch": 1377655200,
+          "_wib": "2013-08-28T09:00:00+07:00",
+          "_date_wib": "2013-08-28T09:00:00+07:00"
+        }
+      ],
+      "events_splits_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": 0.302,
+      "weekday_wib_distribution": {
+        "Tue": 1109,
+        "Wed": 1111,
+        "Thu": 1085,
+        "Fri": 1067,
+        "Mon": 1099
+      }
+    },
+    {
+      "ticker": "GOTO",
+      "symbol_queried": "GOTO.JK",
+      "group": "IPO",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/GOTO.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 1.103,
+      "error": null,
+      "response_bytes": 55036,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/GOTO.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "GOTO.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1649642400,
+        "regularMarketTime": 1797239678,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 24.0,
+        "chartPreviousClose": 400.0,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2022-04-11T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2022-04-11T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2026-12-14T09:14:38+00:00",
+      "meta_regularMarketTime_wib": "2026-12-14T16:14:38+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 1120,
+      "field_lengths": {
+        "open": 1120,
+        "high": 1120,
+        "low": 1120,
+        "close": 1120,
+        "volume": 1120,
+        "adjclose": 1120
+      },
+      "first_bar": {
+        "epoch": 1649642400,
+        "utc": "2022-04-11T02:00:00+00:00",
+        "wib": "2022-04-11T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 1708.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          1120
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          1120
+        ]
+      ],
+      "timestamp_unique": 1120,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "high": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "low": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "close": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "volume": {
+          "null_or_missing": 0,
+          "zero": 3,
+          "null_pct": 0.0
+        },
+        "adjclose": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1649642400,
+          "wib": "2022-04-11T09:00:00+07:00",
+          "open": 400.0,
+          "high": 416.0,
+          "low": 372.0,
+          "close": 382.0,
+          "volume": 9410897000,
+          "adjclose": 382.0
+        },
+        {
+          "epoch": 1649728800,
+          "wib": "2022-04-12T09:00:00+07:00",
+          "open": 422.0,
+          "high": 442.0,
+          "low": 360.0,
+          "close": 370.0,
+          "volume": 3887331000,
+          "adjclose": 370.0
+        },
+        {
+          "epoch": 1649815200,
+          "wib": "2022-04-13T09:00:00+07:00",
+          "open": 370.0,
+          "high": 380.0,
+          "low": 360.0,
+          "close": 374.0,
+          "volume": 3262811400,
+          "adjclose": 374.0
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 27.0,
+          "high": 27.0,
+          "low": 26.0,
+          "close": 26.0,
+          "volume": 1368378600,
+          "adjclose": 26.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 26.0,
+          "high": 27.0,
+          "low": 25.0,
+          "close": 26.0,
+          "volume": 4206260000,
+          "adjclose": 26.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 25.0,
+          "high": 26.0,
+          "low": 25.0,
+          "close": 26.0,
+          "volume": 1289085700,
+          "adjclose": 26.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 26.0,
+          "high": 26.0,
+          "low": 25.0,
+          "close": 25.0,
+          "volume": 2970599600,
+          "adjclose": 25.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 25.0,
+          "high": 25.0,
+          "low": 24.0,
+          "close": 24.0,
+          "volume": 4506746800,
+          "adjclose": 24.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 119,
+      "ohlc_inconsistent_bars": 0,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 25.0,
+        "high": 25.0,
+        "low": 24.0,
+        "close": 24.0,
+        "volume": 4506746800,
+        "adjclose": 24.0
+      },
+      "trailing_zero_or_null_volume_bars": 0,
+      "trailing_identical_close_bars": 1,
+      "gaps_over_7d": 5,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2024-04-05T09:00:00+07:00",
+          "to_wib": "2024-04-16T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2022-04-28T09:00:00+07:00",
+          "to_wib": "2022-05-09T09:00:00+07:00"
+        },
+        {
+          "days": 8.0,
+          "from_wib": "2026-03-17T09:00:00+07:00",
+          "to_wib": "2026-03-25T09:00:00+07:00"
+        },
+        {
+          "days": 8.0,
+          "from_wib": "2023-04-18T09:00:00+07:00",
+          "to_wib": "2023-04-26T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [],
+      "events_dividends_count": 0,
+      "events_dividends_first": null,
+      "events_dividends_last_5": [],
+      "events_dividends_key_to_date_offset_days": null,
+      "events_splits_count": 0,
+      "events_splits_first": null,
+      "events_splits_last_5": [],
+      "events_splits_key_to_date_offset_days": null,
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": 0.302,
+      "weekday_wib_distribution": {
+        "Mon": 223,
+        "Tue": 230,
+        "Wed": 226,
+        "Thu": 222,
+        "Fri": 219
+      }
+    },
+    {
+      "ticker": "AADI",
+      "symbol_queried": "AADI.JK",
+      "group": "IPO",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/AADI.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 1.423,
+      "error": null,
+      "response_bytes": 32293,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/AADI.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "AADI.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1733364000,
+        "regularMarketTime": 1797239686,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 9075.0,
+        "chartPreviousClose": 6650.0,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2024-12-05T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2024-12-05T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2026-12-14T09:14:46+00:00",
+      "meta_regularMarketTime_wib": "2026-12-14T16:14:46+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 481,
+      "field_lengths": {
+        "open": 481,
+        "high": 481,
+        "low": 481,
+        "close": 481,
+        "volume": 481,
+        "adjclose": 481
+      },
+      "first_bar": {
+        "epoch": 1733364000,
+        "utc": "2024-12-05T02:00:00+00:00",
+        "wib": "2024-12-05T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 739.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          481
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          481
+        ]
+      ],
+      "timestamp_unique": 481,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "high": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "low": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "close": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "volume": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "adjclose": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1733364000,
+          "wib": "2024-12-05T09:00:00+07:00",
+          "open": 6650.0,
+          "high": 6650.0,
+          "low": 6650.0,
+          "close": 6650.0,
+          "volume": 459400,
+          "adjclose": 5229.17626953125
+        },
+        {
+          "epoch": 1733450400,
+          "wib": "2024-12-06T09:00:00+07:00",
+          "open": 7975.0,
+          "high": 7975.0,
+          "low": 7975.0,
+          "close": 7975.0,
+          "volume": 446600,
+          "adjclose": 6271.07958984375
+        },
+        {
+          "epoch": 1733709600,
+          "wib": "2024-12-09T09:00:00+07:00",
+          "open": 9550.0,
+          "high": 9550.0,
+          "low": 9550.0,
+          "close": 9550.0,
+          "volume": 43658100,
+          "adjclose": 7509.568359375
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 9400.0,
+          "high": 9575.0,
+          "low": 9350.0,
+          "close": 9425.0,
+          "volume": 13675100,
+          "adjclose": 9425.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 9450.0,
+          "high": 9475.0,
+          "low": 9075.0,
+          "close": 9100.0,
+          "volume": 11897100,
+          "adjclose": 9100.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 9100.0,
+          "high": 9500.0,
+          "low": 9100.0,
+          "close": 9350.0,
+          "volume": 13913500,
+          "adjclose": 9350.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 9300.0,
+          "high": 9325.0,
+          "low": 9100.0,
+          "close": 9125.0,
+          "volume": 10327400,
+          "adjclose": 9125.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 9175.0,
+          "high": 9225.0,
+          "low": 8975.0,
+          "close": 9075.0,
+          "volume": 8690100,
+          "adjclose": 9075.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 4,
+      "ohlc_inconsistent_bars": 0,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 9175.0,
+        "high": 9225.0,
+        "low": 8975.0,
+        "close": 9075.0,
+        "volume": 8690100,
+        "adjclose": 9075.0
+      },
+      "trailing_zero_or_null_volume_bars": 0,
+      "trailing_identical_close_bars": 1,
+      "gaps_over_7d": 2,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 8.0,
+          "from_wib": "2026-03-17T09:00:00+07:00",
+          "to_wib": "2026-03-25T09:00:00+07:00"
+        },
+        {
+          "days": 6.0,
+          "from_wib": "2025-01-24T09:00:00+07:00",
+          "to_wib": "2025-01-30T09:00:00+07:00"
+        },
+        {
+          "days": 5.0,
+          "from_wib": "2026-05-13T09:00:00+07:00",
+          "to_wib": "2026-05-18T09:00:00+07:00"
+        },
+        {
+          "days": 5.0,
+          "from_wib": "2026-02-13T09:00:00+07:00",
+          "to_wib": "2026-02-18T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [
+        "dividends"
+      ],
+      "events_dividends_count": 3,
+      "events_dividends_first": {
+        "amount": 538.08,
+        "date": 1763431200,
+        "_key_epoch": 1763431200,
+        "_wib": "2025-11-18T09:00:00+07:00",
+        "_date_wib": "2025-11-18T09:00:00+07:00"
+      },
+      "events_dividends_last_5": [
+        {
+          "amount": 538.08,
+          "date": 1763431200,
+          "_key_epoch": 1763431200,
+          "_wib": "2025-11-18T09:00:00+07:00",
+          "_date_wib": "2025-11-18T09:00:00+07:00"
+        },
+        {
+          "amount": 463.32,
+          "date": 1780624800,
+          "_key_epoch": 1780624800,
+          "_wib": "2026-06-05T09:00:00+07:00",
+          "_date_wib": "2026-06-05T09:00:00+07:00"
+        },
+        {
+          "amount": 1182.74,
+          "date": 1796349600,
+          "_key_epoch": 1796349600,
+          "_wib": "2026-12-04T09:00:00+07:00",
+          "_date_wib": "2026-12-04T09:00:00+07:00"
+        }
+      ],
+      "events_dividends_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "events_splits_count": 0,
+      "events_splits_first": null,
+      "events_splits_last_5": [],
+      "events_splits_key_to_date_offset_days": null,
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": 0.302,
+      "weekday_wib_distribution": {
+        "Thu": 97,
+        "Fri": 93,
+        "Mon": 96,
+        "Tue": 97,
+        "Wed": 98
+      }
+    },
+    {
+      "ticker": "SRIL",
+      "symbol_queried": "SRIL.JK",
+      "group": "delisting",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/SRIL.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 404,
+      "elapsed_s": 0.575,
+      "error": "HTTPError 404 Not Found",
+      "response_bytes": 108,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/SRIL.JK.json",
+      "chart_error": {
+        "code": "Not Found",
+        "description": "No data found, symbol may be delisted"
+      },
+      "parse": "chart.result empty/null",
+      "body_snippet": "{\"chart\":{\"result\":null,\"error\":{\"code\":\"Not Found\",\"description\":\"No data found, symbol may be delisted\"}}}"
+    },
+    {
+      "ticker": "COWL",
+      "symbol_queried": "COWL.JK",
+      "group": "delisting",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/COWL.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 404,
+      "elapsed_s": 0.687,
+      "error": "HTTPError 404 Not Found",
+      "response_bytes": 108,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/COWL.JK.json",
+      "chart_error": {
+        "code": "Not Found",
+        "description": "No data found, symbol may be delisted"
+      },
+      "parse": "chart.result empty/null",
+      "body_snippet": "{\"chart\":{\"result\":null,\"error\":{\"code\":\"Not Found\",\"description\":\"No data found, symbol may be delisted\"}}}"
+    },
+    {
+      "ticker": "SMCB",
+      "symbol_queried": "SMCB.JK",
+      "group": "suspensi",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/SMCB.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 1.166,
+      "error": null,
+      "response_bytes": 380740,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/SMCB.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "SMCB.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1010109600,
+        "regularMarketTime": 1738227603,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 775.0,
+        "chartPreviousClose": 475.0,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "10y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2002-01-04T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2002-01-04T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2025-01-30T09:00:03+00:00",
+      "meta_regularMarketTime_wib": "2025-01-30T16:00:03+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 6183,
+      "field_lengths": {
+        "open": 6183,
+        "high": 6183,
+        "low": 6183,
+        "close": 6183,
+        "volume": 6183,
+        "adjclose": 6183
+      },
+      "first_bar": {
+        "epoch": 1010109600,
+        "utc": "2002-01-04T02:00:00+00:00",
+        "wib": "2002-01-04T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 9110.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          6183
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          6183
+        ]
+      ],
+      "timestamp_unique": 6183,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "high": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "low": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "close": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "volume": {
+          "null_or_missing": 0,
+          "zero": 623,
+          "null_pct": 0.0
+        },
+        "adjclose": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1010109600,
+          "wib": "2002-01-04T09:00:00+07:00",
+          "open": 475.0,
+          "high": 510.0,
+          "low": 410.0,
+          "close": 410.0,
+          "volume": 28914000,
+          "adjclose": 297.2763977050781
+        },
+        {
+          "epoch": 1010368800,
+          "wib": "2002-01-07T09:00:00+07:00",
+          "open": 415.0,
+          "high": 415.0,
+          "low": 350.0,
+          "close": 350.0,
+          "volume": 16456000,
+          "adjclose": 253.77259826660156
+        },
+        {
+          "epoch": 1010455200,
+          "wib": "2002-01-08T09:00:00+07:00",
+          "open": 350.0,
+          "high": 360.0,
+          "low": 310.0,
+          "close": 315.0,
+          "volume": 58749000,
+          "adjclose": 228.39527893066406
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 775.0,
+          "high": 775.0,
+          "low": 775.0,
+          "close": 775.0,
+          "volume": 0,
+          "adjclose": 775.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 775.0,
+          "high": 775.0,
+          "low": 775.0,
+          "close": 775.0,
+          "volume": 0,
+          "adjclose": 775.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 775.0,
+          "high": 775.0,
+          "low": 775.0,
+          "close": 775.0,
+          "volume": 0,
+          "adjclose": 775.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 775.0,
+          "high": 775.0,
+          "low": 775.0,
+          "close": 775.0,
+          "volume": 0,
+          "adjclose": 775.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 775.0,
+          "high": 775.0,
+          "low": 775.0,
+          "close": 775.0,
+          "volume": 0,
+          "adjclose": 775.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 780,
+      "ohlc_inconsistent_bars": 4,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 775.0,
+        "high": 775.0,
+        "low": 775.0,
+        "close": 775.0,
+        "volume": 0,
+        "adjclose": 775.0
+      },
+      "trailing_zero_or_null_volume_bars": 447,
+      "trailing_identical_close_bars": 448,
+      "gaps_over_7d": 11,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2024-04-05T09:00:00+07:00",
+          "to_wib": "2024-04-16T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2022-04-28T09:00:00+07:00",
+          "to_wib": "2022-05-09T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2016-07-01T09:00:00+07:00",
+          "to_wib": "2016-07-11T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2014-07-25T09:00:00+07:00",
+          "to_wib": "2014-08-04T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [
+        "dividends"
+      ],
+      "events_dividends_count": 17,
+      "events_dividends_first": {
+        "amount": 23.0,
+        "date": 1305165600,
+        "_key_epoch": 1305165600,
+        "_wib": "2011-05-12T09:00:00+07:00",
+        "_date_wib": "2011-05-12T09:00:00+07:00"
+      },
+      "events_dividends_last_5": [
+        {
+          "amount": 23.97946,
+          "date": 1650420000,
+          "_key_epoch": 1650420000,
+          "_wib": "2022-04-20T09:00:00+07:00",
+          "_date_wib": "2022-04-20T09:00:00+07:00"
+        },
+        {
+          "amount": 27.915754,
+          "date": 1684893600,
+          "_key_epoch": 1684893600,
+          "_wib": "2023-05-24T09:00:00+07:00",
+          "_date_wib": "2023-05-24T09:00:00+07:00"
+        },
+        {
+          "amount": 29.75742,
+          "date": 1718071200,
+          "_key_epoch": 1718071200,
+          "_wib": "2024-06-11T09:00:00+07:00",
+          "_date_wib": "2024-06-11T09:00:00+07:00"
+        },
+        {
+          "amount": 41.30494,
+          "date": 1751853600,
+          "_key_epoch": 1751853600,
+          "_wib": "2025-07-07T09:00:00+07:00",
+          "_date_wib": "2025-07-07T09:00:00+07:00"
+        },
+        {
+          "amount": 36.518,
+          "date": 1780624800,
+          "_key_epoch": 1780624800,
+          "_wib": "2026-06-05T09:00:00+07:00",
+          "_date_wib": "2026-06-05T09:00:00+07:00"
+        }
+      ],
+      "events_dividends_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "events_splits_count": 0,
+      "events_splits_first": null,
+      "events_splits_last_5": [],
+      "events_splits_key_to_date_offset_days": null,
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": -682.708,
+      "weekday_wib_distribution": {
+        "Fri": 1210,
+        "Mon": 1242,
+        "Tue": 1251,
+        "Wed": 1253,
+        "Thu": 1227
+      }
+    },
+    {
+      "ticker": "ASLI",
+      "symbol_queried": "ASLI.JK",
+      "group": "suspensi",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/ASLI.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 0.991,
+      "error": null,
+      "response_bytes": 33050,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/ASLI.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "ASLI.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1704420000,
+        "regularMarketTime": 1797239557,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 204.0,
+        "chartPreviousClose": 125.0,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2024-01-05T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2024-01-05T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2026-12-14T09:12:37+00:00",
+      "meta_regularMarketTime_wib": "2026-12-14T16:12:37+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 699,
+      "field_lengths": {
+        "open": 699,
+        "high": 699,
+        "low": 699,
+        "close": 699,
+        "volume": 699,
+        "adjclose": 699
+      },
+      "first_bar": {
+        "epoch": 1704420000,
+        "utc": "2024-01-05T02:00:00+00:00",
+        "wib": "2024-01-05T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 1074.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          699
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          699
+        ]
+      ],
+      "timestamp_unique": 699,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "high": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "low": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "close": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "volume": {
+          "null_or_missing": 0,
+          "zero": 71,
+          "null_pct": 0.0
+        },
+        "adjclose": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1704420000,
+          "wib": "2024-01-05T09:00:00+07:00",
+          "open": 125.0,
+          "high": 133.0,
+          "low": 70.0,
+          "close": 89.0,
+          "volume": 1954842300,
+          "adjclose": 89.0
+        },
+        {
+          "epoch": 1704679200,
+          "wib": "2024-01-08T09:00:00+07:00",
+          "open": 88.0,
+          "high": 88.0,
+          "low": 58.0,
+          "close": 60.0,
+          "volume": 1489151800,
+          "adjclose": 60.0
+        },
+        {
+          "epoch": 1704765600,
+          "wib": "2024-01-09T09:00:00+07:00",
+          "open": 60.0,
+          "high": 64.0,
+          "low": 57.0,
+          "close": 59.0,
+          "volume": 245318300,
+          "adjclose": 59.0
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 224.0,
+          "high": 226.0,
+          "low": 212.0,
+          "close": 212.0,
+          "volume": 24687200,
+          "adjclose": 212.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 214.0,
+          "high": 216.0,
+          "low": 200.0,
+          "close": 200.0,
+          "volume": 25361200,
+          "adjclose": 200.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 200.0,
+          "high": 226.0,
+          "low": 194.0,
+          "close": 216.0,
+          "volume": 89632000,
+          "adjclose": 216.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 218.0,
+          "high": 254.0,
+          "low": 208.0,
+          "close": 212.0,
+          "volume": 419957800,
+          "adjclose": 212.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 220.0,
+          "high": 224.0,
+          "low": 202.0,
+          "close": 204.0,
+          "volume": 36287300,
+          "adjclose": 204.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 392,
+      "ohlc_inconsistent_bars": 0,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 220.0,
+        "high": 224.0,
+        "low": 202.0,
+        "close": 204.0,
+        "volume": 36287300,
+        "adjclose": 204.0
+      },
+      "trailing_zero_or_null_volume_bars": 0,
+      "trailing_identical_close_bars": 1,
+      "gaps_over_7d": 3,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2024-04-05T09:00:00+07:00",
+          "to_wib": "2024-04-16T09:00:00+07:00"
+        },
+        {
+          "days": 8.0,
+          "from_wib": "2026-03-17T09:00:00+07:00",
+          "to_wib": "2026-03-25T09:00:00+07:00"
+        },
+        {
+          "days": 6.0,
+          "from_wib": "2025-01-24T09:00:00+07:00",
+          "to_wib": "2025-01-30T09:00:00+07:00"
+        },
+        {
+          "days": 5.0,
+          "from_wib": "2026-05-13T09:00:00+07:00",
+          "to_wib": "2026-05-18T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [],
+      "events_dividends_count": 0,
+      "events_dividends_first": null,
+      "events_dividends_last_5": [],
+      "events_dividends_key_to_date_offset_days": null,
+      "events_splits_count": 0,
+      "events_splits_first": null,
+      "events_splits_last_5": [],
+      "events_splits_key_to_date_offset_days": null,
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": 0.3,
+      "weekday_wib_distribution": {
+        "Fri": 136,
+        "Mon": 139,
+        "Tue": 142,
+        "Wed": 142,
+        "Thu": 140
+      }
+    },
+    {
+      "ticker": "BBRI",
+      "symbol_queried": "BBRI.JK",
+      "group": "rights",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/BBRI.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 1.168,
+      "error": null,
+      "response_bytes": 567323,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/BBRI.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "BBRI.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1068429600,
+        "regularMarketTime": 1797239681,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 2890.0,
+        "chartPreviousClose": 95.453,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "10y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2003-11-10T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2003-11-10T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2026-12-14T09:14:41+00:00",
+      "meta_regularMarketTime_wib": "2026-12-14T16:14:41+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 5702,
+      "field_lengths": {
+        "open": 5702,
+        "high": 5702,
+        "low": 5702,
+        "close": 5702,
+        "volume": 5702,
+        "adjclose": 5702
+      },
+      "first_bar": {
+        "epoch": 1068429600,
+        "utc": "2003-11-10T02:00:00+00:00",
+        "wib": "2003-11-10T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 8435.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          5702
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          5702
+        ]
+      ],
+      "timestamp_unique": 5702,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "high": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "low": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "close": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "volume": {
+          "null_or_missing": 0,
+          "zero": 135,
+          "null_pct": 0.0
+        },
+        "adjclose": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1068429600,
+          "wib": "2003-11-10T09:00:00+07:00",
+          "open": 95.45289611816406,
+          "high": 99.99827575683594,
+          "low": 86.36214447021484,
+          "close": 88.63483428955078,
+          "volume": 5658651738,
+          "adjclose": 36.21036911010742
+        },
+        {
+          "epoch": 1068516000,
+          "wib": "2003-11-11T09:00:00+07:00",
+          "open": 88.63483428955078,
+          "high": 90.90751647949219,
+          "low": 86.36214447021484,
+          "close": 90.90751647949219,
+          "volume": 3232466332,
+          "adjclose": 37.13883972167969
+        },
+        {
+          "epoch": 1068602400,
+          "wib": "2003-11-12T09:00:00+07:00",
+          "open": 88.63483428955078,
+          "high": 95.45289611816406,
+          "low": 88.63483428955078,
+          "close": 95.45289611816406,
+          "volume": 2203244555,
+          "adjclose": 38.995784759521484
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 3080.0,
+          "high": 3080.0,
+          "low": 3010.0,
+          "close": 3020.0,
+          "volume": 142294200,
+          "adjclose": 3020.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 3020.0,
+          "high": 3050.0,
+          "low": 2990.0,
+          "close": 3000.0,
+          "volume": 126066700,
+          "adjclose": 3000.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 3000.0,
+          "high": 3030.0,
+          "low": 2970.0,
+          "close": 3010.0,
+          "volume": 106919500,
+          "adjclose": 3010.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 2980.0,
+          "high": 3000.0,
+          "low": 2900.0,
+          "close": 2900.0,
+          "volume": 222035800,
+          "adjclose": 2900.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 2910.0,
+          "high": 2960.0,
+          "low": 2890.0,
+          "close": 2890.0,
+          "volume": 168570400,
+          "adjclose": 2890.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 136,
+      "ohlc_inconsistent_bars": 8,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 2910.0,
+        "high": 2960.0,
+        "low": 2890.0,
+        "close": 2890.0,
+        "volume": 168570400,
+        "adjclose": 2890.0
+      },
+      "trailing_zero_or_null_volume_bars": 0,
+      "trailing_identical_close_bars": 1,
+      "gaps_over_7d": 11,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2024-04-05T09:00:00+07:00",
+          "to_wib": "2024-04-16T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2022-04-28T09:00:00+07:00",
+          "to_wib": "2022-05-09T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2016-07-01T09:00:00+07:00",
+          "to_wib": "2016-07-11T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2014-07-25T09:00:00+07:00",
+          "to_wib": "2014-08-04T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [
+        "dividends",
+        "splits"
+      ],
+      "events_dividends_count": 29,
+      "events_dividends_first": {
+        "amount": 7.653504,
+        "date": 1089165600,
+        "_key_epoch": 1089165600,
+        "_wib": "2004-07-07T09:00:00+07:00",
+        "_date_wib": "2004-07-07T09:00:00+07:00"
+      },
+      "events_dividends_last_5": [
+        {
+          "amount": 235.0,
+          "date": 1710381600,
+          "_key_epoch": 1710381600,
+          "_wib": "2024-03-14T09:00:00+07:00",
+          "_date_wib": "2024-03-14T09:00:00+07:00"
+        },
+        {
+          "amount": 135.0,
+          "date": 1735264800,
+          "_key_epoch": 1735264800,
+          "_wib": "2024-12-27T09:00:00+07:00",
+          "_date_wib": "2024-12-27T09:00:00+07:00"
+        },
+        {
+          "amount": 208.4,
+          "date": 1744336800,
+          "_key_epoch": 1744336800,
+          "_wib": "2025-04-11T09:00:00+07:00",
+          "_date_wib": "2025-04-11T09:00:00+07:00"
+        },
+        {
+          "amount": 137.0,
+          "date": 1767060000,
+          "_key_epoch": 1767060000,
+          "_wib": "2025-12-30T09:00:00+07:00",
+          "_date_wib": "2025-12-30T09:00:00+07:00"
+        },
+        {
+          "amount": 209.0,
+          "date": 1776736800,
+          "_key_epoch": 1776736800,
+          "_wib": "2026-04-21T09:00:00+07:00",
+          "_date_wib": "2026-04-21T09:00:00+07:00"
+        }
+      ],
+      "events_dividends_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "events_splits_count": 2,
+      "events_splits_first": {
+        "date": 1294711200,
+        "numerator": 2.0,
+        "denominator": 1.0,
+        "splitRatio": "2:1",
+        "_key_epoch": 1294711200,
+        "_wib": "2011-01-11T09:00:00+07:00",
+        "_date_wib": "2011-01-11T09:00:00+07:00"
+      },
+      "events_splits_last_5": [
+        {
+          "date": 1294711200,
+          "numerator": 2.0,
+          "denominator": 1.0,
+          "splitRatio": "2:1",
+          "_key_epoch": 1294711200,
+          "_wib": "2011-01-11T09:00:00+07:00",
+          "_date_wib": "2011-01-11T09:00:00+07:00"
+        },
+        {
+          "date": 1510279200,
+          "numerator": 5.0,
+          "denominator": 1.0,
+          "splitRatio": "5:1",
+          "_key_epoch": 1510279200,
+          "_wib": "2017-11-10T09:00:00+07:00",
+          "_date_wib": "2017-11-10T09:00:00+07:00"
+        }
+      ],
+      "events_splits_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": 0.302,
+      "weekday_wib_distribution": {
+        "Mon": 1146,
+        "Tue": 1155,
+        "Wed": 1157,
+        "Thu": 1131,
+        "Fri": 1113
+      }
+    },
+    {
+      "ticker": "BMRI",
+      "symbol_queried": "BMRI.JK",
+      "group": "dividen",
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/BMRI.JK?period1=0&period2=1797377735&interval=1d&events=div%2Csplit",
+      "http_status": 200,
+      "elapsed_s": 1.435,
+      "error": null,
+      "response_bytes": 468175,
+      "content_type": null,
+      "server_date_header": null,
+      "raw_file": "raw_daily/BMRI.JK.json",
+      "chart_error": null,
+      "meta": {
+        "currency": "IDR",
+        "symbol": "BMRI.JK",
+        "exchangeName": "JKT",
+        "fullExchangeName": "Jakarta",
+        "instrumentType": "EQUITY",
+        "firstTradeDate": 1058148000,
+        "regularMarketTime": 1797239695,
+        "gmtoffset": 25200,
+        "timezone": "WIB",
+        "exchangeTimezoneName": "Asia/Jakarta",
+        "regularMarketPrice": 3790.0,
+        "chartPreviousClose": 190.515,
+        "previousClose": null,
+        "scale": null,
+        "priceHint": 2,
+        "dataGranularity": "1d",
+        "range": "",
+        "validRanges": [
+          "1d",
+          "5d",
+          "1mo",
+          "3mo",
+          "6mo",
+          "1y",
+          "2y",
+          "5y",
+          "10y",
+          "ytd",
+          "max"
+        ]
+      },
+      "meta_firstTradeDate_utc": "2003-07-14T02:00:00+00:00",
+      "meta_firstTradeDate_wib": "2003-07-14T09:00:00+07:00",
+      "meta_regularMarketTime_utc": "2026-12-14T09:14:55+00:00",
+      "meta_regularMarketTime_wib": "2026-12-14T16:14:55+07:00",
+      "indicators_keys": [
+        "adjclose",
+        "quote"
+      ],
+      "has_adjclose": true,
+      "bar_count_timestamp": 5787,
+      "field_lengths": {
+        "open": 5787,
+        "high": 5787,
+        "low": 5787,
+        "close": 5787,
+        "volume": 5787,
+        "adjclose": 5787
+      },
+      "first_bar": {
+        "epoch": 1058148000,
+        "utc": "2003-07-14T02:00:00+00:00",
+        "wib": "2003-07-14T09:00:00+07:00"
+      },
+      "last_bar": {
+        "epoch": 1797213600,
+        "utc": "2026-12-14T02:00:00+00:00",
+        "wib": "2026-12-14T09:00:00+07:00"
+      },
+      "span_days": 8554.0,
+      "timestamp_time_of_day_utc_top": [
+        [
+          "02:00:00",
+          5787
+        ]
+      ],
+      "timestamp_time_of_day_wib_top": [
+        [
+          "09:00:00",
+          5787
+        ]
+      ],
+      "timestamp_unique": 5787,
+      "timestamp_duplicates": 0,
+      "timestamp_monotonic_increasing": true,
+      "field_stats": {
+        "open": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "high": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "low": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "close": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        },
+        "volume": {
+          "null_or_missing": 0,
+          "zero": 138,
+          "null_pct": 0.0
+        },
+        "adjclose": {
+          "null_or_missing": 0,
+          "zero": 0,
+          "null_pct": 0.0
+        }
+      },
+      "first_3_bars": [
+        {
+          "epoch": 1058148000,
+          "wib": "2003-07-14T09:00:00+07:00",
+          "open": 190.5150604248047,
+          "high": 215.09764099121094,
+          "low": 190.5150604248047,
+          "close": 208.95199584960938,
+          "volume": 2396676086,
+          "adjclose": 77.48088836669922
+        },
+        {
+          "epoch": 1058234400,
+          "wib": "2003-07-15T09:00:00+07:00",
+          "open": 215.09764099121094,
+          "high": 221.2432861328125,
+          "low": 208.95199584960938,
+          "close": 208.95199584960938,
+          "volume": 841825534,
+          "adjclose": 77.48088836669922
+        },
+        {
+          "epoch": 1058320800,
+          "wib": "2003-07-16T09:00:00+07:00",
+          "open": 208.95199584960938,
+          "high": 208.95199584960938,
+          "low": 202.8063507080078,
+          "close": 202.8063507080078,
+          "volume": 147014628,
+          "adjclose": 75.20203399658203
+        }
+      ],
+      "last_5_bars": [
+        {
+          "epoch": 1796695200,
+          "wib": "2026-12-08T09:00:00+07:00",
+          "open": 3960.0,
+          "high": 3970.0,
+          "low": 3920.0,
+          "close": 3960.0,
+          "volume": 88013500,
+          "adjclose": 3960.0
+        },
+        {
+          "epoch": 1796781600,
+          "wib": "2026-12-09T09:00:00+07:00",
+          "open": 3930.0,
+          "high": 3960.0,
+          "low": 3910.0,
+          "close": 3930.0,
+          "volume": 80807600,
+          "adjclose": 3930.0
+        },
+        {
+          "epoch": 1796868000,
+          "wib": "2026-12-10T09:00:00+07:00",
+          "open": 3900.0,
+          "high": 3920.0,
+          "low": 3840.0,
+          "close": 3900.0,
+          "volume": 120313500,
+          "adjclose": 3900.0
+        },
+        {
+          "epoch": 1796954400,
+          "wib": "2026-12-11T09:00:00+07:00",
+          "open": 3860.0,
+          "high": 3870.0,
+          "low": 3770.0,
+          "close": 3780.0,
+          "volume": 177701000,
+          "adjclose": 3780.0
+        },
+        {
+          "epoch": 1797213600,
+          "wib": "2026-12-14T09:00:00+07:00",
+          "open": 3800.0,
+          "high": 3830.0,
+          "low": 3790.0,
+          "close": 3790.0,
+          "volume": 89244500,
+          "adjclose": 3790.0
+        }
+      ],
+      "flat_bars_ohlc_equal": 138,
+      "ohlc_inconsistent_bars": 7,
+      "nonpositive_close_bars": 0,
+      "last_nonnull_close": {
+        "epoch": 1797213600,
+        "wib": "2026-12-14T09:00:00+07:00",
+        "open": 3800.0,
+        "high": 3830.0,
+        "low": 3790.0,
+        "close": 3790.0,
+        "volume": 89244500,
+        "adjclose": 3790.0
+      },
+      "trailing_zero_or_null_volume_bars": 0,
+      "trailing_identical_close_bars": 1,
+      "gaps_over_7d": 11,
+      "gaps_over_30d": 0,
+      "top_5_gaps": [
+        {
+          "days": 12.0,
+          "from_wib": "2025-03-27T09:00:00+07:00",
+          "to_wib": "2025-04-08T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2024-04-05T09:00:00+07:00",
+          "to_wib": "2024-04-16T09:00:00+07:00"
+        },
+        {
+          "days": 11.0,
+          "from_wib": "2022-04-28T09:00:00+07:00",
+          "to_wib": "2022-05-09T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2016-07-01T09:00:00+07:00",
+          "to_wib": "2016-07-11T09:00:00+07:00"
+        },
+        {
+          "days": 10.0,
+          "from_wib": "2014-07-25T09:00:00+07:00",
+          "to_wib": "2014-08-04T09:00:00+07:00"
+        }
+      ],
+      "events_keys": [
+        "dividends",
+        "splits"
+      ],
+      "events_dividends_count": 29,
+      "events_dividends_first": {
+        "amount": 12.291294,
+        "date": 1071626400,
+        "_key_epoch": 1071626400,
+        "_wib": "2003-12-17T09:00:00+07:00",
+        "_date_wib": "2003-12-17T09:00:00+07:00"
+      },
+      "events_dividends_last_5": [
+        {
+          "amount": 353.95752,
+          "date": 1710900000,
+          "_key_epoch": 1710900000,
+          "_wib": "2024-03-20T09:00:00+07:00",
+          "_date_wib": "2024-03-20T09:00:00+07:00"
+        },
+        {
+          "amount": 466.18436,
+          "date": 1744596000,
+          "_key_epoch": 1744596000,
+          "_wib": "2025-04-14T09:00:00+07:00",
+          "_date_wib": "2025-04-14T09:00:00+07:00"
+        },
+        {
+          "amount": 100.0,
+          "date": 1767664800,
+          "_key_epoch": 1767664800,
+          "_wib": "2026-01-06T09:00:00+07:00",
+          "_date_wib": "2026-01-06T09:00:00+07:00"
+        },
+        {
+          "amount": 376.95694,
+          "date": 1778464800,
+          "_key_epoch": 1778464800,
+          "_wib": "2026-05-11T09:00:00+07:00",
+          "_date_wib": "2026-05-11T09:00:00+07:00"
+        },
+        {
+          "amount": 66.0,
+          "date": 1789524000,
+          "_key_epoch": 1789524000,
+          "_wib": "2026-09-16T09:00:00+07:00",
+          "_date_wib": "2026-09-16T09:00:00+07:00"
+        }
+      ],
+      "events_dividends_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "events_splits_count": 2,
+      "events_splits_first": {
+        "date": 1505268000,
+        "numerator": 2.0,
+        "denominator": 1.0,
+        "splitRatio": "2:1",
+        "_key_epoch": 1505268000,
+        "_wib": "2017-09-13T09:00:00+07:00",
+        "_date_wib": "2017-09-13T09:00:00+07:00"
+      },
+      "events_splits_last_5": [
+        {
+          "date": 1505268000,
+          "numerator": 2.0,
+          "denominator": 1.0,
+          "splitRatio": "2:1",
+          "_key_epoch": 1505268000,
+          "_wib": "2017-09-13T09:00:00+07:00",
+          "_date_wib": "2017-09-13T09:00:00+07:00"
+        },
+        {
+          "date": 1680573600,
+          "numerator": 2.0,
+          "denominator": 1.0,
+          "splitRatio": "2:1",
+          "_key_epoch": 1680573600,
+          "_wib": "2023-04-04T09:00:00+07:00",
+          "_date_wib": "2023-04-04T09:00:00+07:00"
+        }
+      ],
+      "events_splits_key_to_date_offset_days": {
+        "min": 0.0,
+        "max": 0.0
+      },
+      "first_bar_minus_firstTradeDate_days": 0.0,
+      "last_bar_equals_regularMarketTime": false,
+      "regularMarketTime_minus_last_bar_days": 0.302,
+      "weekday_wib_distribution": {
+        "Mon": 1163,
+        "Tue": 1172,
+        "Wed": 1174,
+        "Thu": 1148,
+        "Fri": 1130
+      }
+    }
+  ]
+}

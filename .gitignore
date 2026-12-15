@@ -64,13 +64,13 @@ venv/
 *.parquet
 *.arrow
 *.feather
-p0a-samples/**/*.zip
-p0a-samples/**/extracted/
-p0a-samples/**/extracted_nested/
-p0a-samples/**/raw/
-p0a-samples/**/raw_daily/
-p0a-samples/bei/inventory.json
-p0a-samples/bei/inventory-summary.txt
+research/p0-a/**/*.zip
+research/p0-a/**/extracted/
+research/p0-a/**/extracted_nested/
+research/p0-a/**/raw/
+research/p0-a/**/raw_daily/
+research/p0-a/bei/inventory.json
+research/p0-a/bei/inventory-summary.txt
 
 # Logs / temporary files
 *.log

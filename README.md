@@ -1,9 +1,9 @@
 # AIGES
 
 **Status dokumentasi:** DOCUMENTATION DRAFT — PENDING REVIEW  
-**Source of truth produk:** [`PRD.md`](PRD.md) v0.5  
-**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.4  
-**Aturan kerja:** [`RULES.md`](RULES.md)  
+**Source of truth produk:** [`PRD.md`](docs/PRD.md) v0.5  
+**Source of truth teknis:** [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) v0.4  
+**Aturan kerja:** [`RULES.md`](docs/RULES.md)  
 **Entry point coding agent:** [`AGENTS.md`](AGENTS.md)
 
 AIGES adalah workspace riset pasar personal untuk membangun, menguji, dan mengukur keputusan trading berbasis bukti. AIGES bukan sekadar signal generator BUY/SELL dan bukan trading bot yang langsung mengeksekusi indikator.
@@ -138,10 +138,10 @@ Urutan ini mengikat. Fitur eksekusi tidak boleh mendahului bukti research dan si
 ### Urutan membaca
 
 1. Baca README ini untuk gambaran besar.
-2. Baca [`RULES.md`](RULES.md) untuk aturan kerja.
-3. Baca [`PRD.md`](PRD.md) untuk masalah, scope, requirement, fase, dan acceptance criteria.
-4. Baca [`ARCHITECTURE.md`](ARCHITECTURE.md) untuk modul, tech stack, workflow, dan pipeline.
-5. Baca [`design.md`](design.md) hanya bila bekerja pada UI.
+2. Baca [`RULES.md`](docs/RULES.md) untuk aturan kerja.
+3. Baca [`PRD.md`](docs/PRD.md) untuk masalah, scope, requirement, fase, dan acceptance criteria.
+4. Baca [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) untuk modul, tech stack, workflow, dan pipeline.
+5. Baca [`design.md`](docs/design.md) hanya bila bekerja pada UI.
 6. Baca dokumen pendukung sesuai task, misalnya inventarisasi dan hasil uji P0-A.
 7. Coding agent wajib mulai dari [`AGENTS.md`](AGENTS.md).
 
@@ -163,25 +163,33 @@ Urutan ini mengikat. Fitur eksekusi tidak boleh mendahului bukti research dan si
 
 Repository AIGES saat ini adalah folder dokumentasi dan riset, bukan aplikasi yang sudah dapat diinstal atau dijalankan.
 
-- `PRD.md` — source of truth kebutuhan produk.
-- `ARCHITECTURE.md` — source of truth teknis.
-- `README.md` — pengenalan proyek.
-- `RULES.md` — aturan kerja dan governance.
-- `AGENTS.md` — entry point coding agent.
-- `design.md` — kontrak visual UI.
-- `REFERENCE-HARVEST-MATRIX.md` — inventaris referensi dan keputusan Adopt/Adapt/Reject/Defer.
-- `REFERENCE-GAP-ANALYSIS.md` — analisis build-versus-reuse.
-- `P0-A-DATA-SOURCE-INVENTORY.md` — inventarisasi sumber data IDX.
-- `P0-A-SAMPLE-TEST-RESULTS.md` — hasil uji sampel P0-A.
-- `RANGKUMAN-GAGASAN-AIGES.md` — rangkuman historis, bukan source of truth.
-- `archive/` — dokumen superseded dan sumber pra-konsolidasi.
+Root repository hanya berisi file pintu masuk dan metadata proyek:
+
+```text
+.
+├── README.md          # pengenalan proyek
+├── AGENTS.md          # entry point coding agent
+├── LICENSE
+├── .gitignore
+├── docs/
+│   ├── PRD.md         # source of truth kebutuhan produk
+│   ├── ARCHITECTURE.md # source of truth teknis
+│   ├── RULES.md       # aturan kerja dan governance
+│   ├── design.md      # kontrak visual UI
+│   ├── research/      # inventaris, gap analysis, dan hasil riset P0-A
+│   └── archive/       # dokumen superseded dan sumber pra-konsolidasi
+└── research/
+    └── p0-a/          # skrip probe dan ringkasan bukti P0-A
+```
+
+Dokumen pendukung dan arsip tidak diletakkan di root agar source of truth dan pintu masuk proyek mudah ditemukan.
 
 Perintah instalasi, build, dan menjalankan aplikasi **belum terdokumentasi** karena implementasi aplikasi belum dimulai. Jangan mengarang perintah tersebut.
 
 ### Memulai kontribusi
 
 1. Pahami fase aktif dan batas scope di PRD.
-2. Baca aturan di `RULES.md`.
+2. Baca aturan di `docs/RULES.md`.
 3. Periksa kondisi repository aktual.
 4. Kerjakan hanya task yang diotorisasi.
 5. Sertakan bukti pengujian atau pemeriksaan yang sesuai.
@@ -217,13 +225,13 @@ Arsitekturnya modular monolith dengan enam kelompok crate awal: `domain`, `data`
 
 ## Navigasi dokumentasi
 
-- [`PRD.md`](PRD.md) — kebutuhan produk dan scope.
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — struktur dan batas sistem.
-- [`RULES.md`](RULES.md) — aturan kerja.
+- [`PRD.md`](docs/PRD.md) — kebutuhan produk dan scope.
+- [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) — struktur dan batas sistem.
+- [`RULES.md`](docs/RULES.md) — aturan kerja.
 - [`AGENTS.md`](AGENTS.md) — instruksi coding agent.
-- [`design.md`](design.md) — kontrak visual UI.
-- [`REFERENCE-HARVEST-MATRIX.md`](REFERENCE-HARVEST-MATRIX.md) — inventaris referensi.
-- [`REFERENCE-GAP-ANALYSIS.md`](REFERENCE-GAP-ANALYSIS.md) — gap analysis build-versus-reuse.
-- [`P0-A-DATA-SOURCE-INVENTORY.md`](P0-A-DATA-SOURCE-INVENTORY.md) — inventarisasi sumber data IDX.
-- [`P0-A-SAMPLE-TEST-RESULTS.md`](P0-A-SAMPLE-TEST-RESULTS.md) — hasil uji sampel P0-A.
-- [`RANGKUMAN-GAGASAN-AIGES.md`](RANGKUMAN-GAGASAN-AIGES.md) — rangkuman historis.
+- [`design.md`](docs/design.md) — kontrak visual UI.
+- [`REFERENCE-HARVEST-MATRIX.md`](docs/research/REFERENCE-HARVEST-MATRIX.md) — inventaris referensi.
+- [`REFERENCE-GAP-ANALYSIS.md`](docs/research/REFERENCE-GAP-ANALYSIS.md) — gap analysis build-versus-reuse.
+- [`P0-A-DATA-SOURCE-INVENTORY.md`](docs/research/P0-A-DATA-SOURCE-INVENTORY.md) — inventarisasi sumber data IDX.
+- [`P0-A-SAMPLE-TEST-RESULTS.md`](docs/research/P0-A-SAMPLE-TEST-RESULTS.md) — hasil uji sampel P0-A.
+- [`RANGKUMAN-GAGASAN-AIGES.md`](docs/research/RANGKUMAN-GAGASAN-AIGES.md) — rangkuman historis.
