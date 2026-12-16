@@ -103,7 +103,7 @@ Jangan mencantumkan file yang belum ada seolah-olah tersedia. Jangan membuat dok
 6. Periksa apakah ada instruksi atau keputusan terbaru pengguna.
 7. Jangan menghapus atau menimpa perubahan lokal milik pengguna.
 
-Repository AIGES saat dokumentasi ini dibuat berisi dokumen, roadmap/milestone, dan artefak riset P0-A (catatan: ZIP sampel, ekstraksi, `raw/`, `raw_daily/`, dan `bei/inventory.json` sengaja dikecualikan oleh `.gitignore`), bukan aplikasi yang sudah dapat diinstal atau dijalankan. Verifikasi ulang kondisi aktual pada setiap session.
+Repository AIGES berisi dokumentasi, roadmap/milestone, kode, dan artefak riset. `.gitignore` hanya mengecualikan credential/file sensitif serta output generated, cache, log, dan file sementara; data proyek, artefak riset, fixture, ekspor, rekaman, dan database sampel yang penting untuk kelangsungan kerja antar-agent tidak diblokir secara umum. Verifikasi ulang kondisi aktual pada setiap session.
 
 ## Batas eksekusi
 
