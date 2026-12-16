@@ -1,0 +1,47 @@
+{
+  "run_id": "saksi-0149fa67cc53636f",
+  "golden_replay_digest_sha256": "0149fa67cc53636f4231496a663e9858c9f97697dc168df739ffb25406291da7",
+  "simulation_period": {
+    "signal_start_date": "2021-01-18",
+    "signal_end_date": "2021-02-05",
+    "observed_signal_min_date": "2021-01-18",
+    "observed_signal_max_date": "2021-02-05",
+    "future_bars_through": "2021-02-08"
+  },
+  "equity_idr": 100000000.0,
+  "primary_cohort_reconciliation": {
+    "candidates_total": 312,
+    "filled": 7,
+    "unfilled": 1,
+    "skipped_portfolio_tier2": 304,
+    "reconciled": true
+  },
+  "first_blocker_breakdown": {
+    "hard_daily_loss": 0,
+    "soft_daily_loss": 0,
+    "max_concurrent_positions": 304,
+    "duplicate_ticker": 0,
+    "allocation_cap": 0,
+    "other": 0
+  },
+  "first_blocker_breakdown_pct": {
+    "hard_daily_loss": 0.0,
+    "soft_daily_loss": 0.0,
+    "max_concurrent_positions": 100.0,
+    "duplicate_ticker": 0.0,
+    "allocation_cap": 0.0,
+    "other": 0.0
+  },
+  "total_breakdown": 304,
+  "methodology_note": "First-blocker distribution only: Tier-2 evaluates limits sequentially (hard_daily_loss -> soft_daily_loss -> max_concurrent_positions -> duplicate_ticker -> allocation_cap) and stops at the first triggered rule. A count of 0 in later rules does not prove those limits would not also have fired.",
+  "source_git_commit": "1928013976832f61ea2cdb40e1251716adfd999faced5729027392cd63cdb116",
+  "local_database_reference": {
+    "path": "data/aiges-p0a-bei-sample.sqlite",
+    "sha256": "17d9a07ddd71f238168f562d09082af0e9c863578b6047189ffeedafb0a66f40",
+    "pushed_to_git": false
+  },
+  "sql_queries": {
+    "identify_run": "SELECT run_id, simulator_version, engine_version, rules_version, cost_model_version,\n       data_origin_class, golden_replay_digest_sha256, manifest_json, report_json\nFROM saksi_runs\nWHERE run_id = 'saksi-0149fa67cc53636f';",
+    "tier2_skipped_audit": "SELECT\n    signal_id,\n    ticker,\n    decision_date,\n    json_extract(payload_json, '$.audit_note') AS audit_note\nFROM saksi_evidence_ledger\nWHERE run_id = 'saksi-0149fa67cc53636f'\n  AND outcome = 'skipped_portfolio_tier2_limit'\nORDER BY decision_date ASC, signal_id ASC;"
+  }
+}

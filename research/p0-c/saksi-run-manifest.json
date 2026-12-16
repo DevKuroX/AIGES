@@ -1,0 +1,12 @@
+{
+  "run_id": "saksi-0149fa67cc53636f",
+  "simulator_version": "aiges-saksi-p0c-v0.1.0",
+  "engine_version": "aiges-research-v0.1.0",
+  "rules_version": "master-rules-exploratory-p0-v0.1",
+  "cost_model_version": "idx-cost-exploratory-v0.1",
+  "data_origin_class": "official_schema_sample",
+  "fill_policy": "limit_order_strictly_after_decision_date_worst_consistent_zone_price",
+  "tp_sl_ambiguity_policy": "deterministic_conservative_sl_first_flagged_ambiguous_not_path_proof",
+  "suspension_policy": "freeze_no_fill_tp_sl_timeout_retain_exposure_record_stale_mark_gap_on_reopen",
+  "horizon_bars": 10
+}
