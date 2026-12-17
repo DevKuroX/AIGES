@@ -1,7 +1,7 @@
-# Credentials and sensitive files only.
-# Project data, research artifacts, fixtures, exports, recordings, and
-# sample databases are intentionally trackable so agents working in
-# different environments do not lose important project state.
+# Credentials and sensitive files.
+# Research scripts, summaries, fixtures, and evidence reports remain trackable
+# so agents working in different environments do not lose project state.
+# Raw or licensed provider market data is NOT trackable (see below).
 .env
 .env.*
 !.env.example
@@ -71,3 +71,11 @@ tmp/
 temp/
 *.tmp
 *.bak
+
+# Raw / licensed provider market data. This repository is public; provider
+# data may not be redistributed. Keep it local (e.g. data/ outside git).
+/data/
+research/**/extracted/
+research/**/raw/
+research/**/raw_daily/
+*.bi5

@@ -104,7 +104,7 @@ Jangan mencantumkan file yang belum ada seolah-olah tersedia. Jangan membuat dok
 6. Periksa apakah ada instruksi atau keputusan terbaru pengguna.
 7. Jangan menghapus atau menimpa perubahan lokal milik pengguna.
 
-Repository AIGES berisi dokumentasi, roadmap/milestone, kode, dan artefak riset. `.gitignore` hanya mengecualikan credential/file sensitif serta output generated, cache, log, dan file sementara; data proyek, artefak riset, fixture, ekspor, rekaman, dan database sampel yang penting untuk kelangsungan kerja antar-agent tidak diblokir secara umum. Verifikasi ulang kondisi aktual pada setiap session.
+Repository AIGES berisi dokumentasi, roadmap/milestone, kode, dan artefak riset. `.gitignore` mengecualikan credential/file sensitif, output generated, cache, log, file sementara, dan **data pasar mentah/berlisensi dari provider** (repo ini publik; data provider tidak boleh didistribusikan ulang). Skrip riset, ringkasan, fixture sintetis, dan laporan evidence tetap boleh di-commit. Data provider disimpan lokal, mis. di `data/` di luar git. Verifikasi ulang kondisi aktual pada setiap session.
 
 ## Batas eksekusi
 
