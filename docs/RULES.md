@@ -1,9 +1,9 @@
 # AIGES — Project Rules & Development Governance
 
-**Status:** DOCUMENTATION DRAFT — PENDING REVIEW  
+**Status:** ACTIVE  
 **Berlaku untuk:** manusia dan coding agent yang bekerja pada AIGES  
-**Source of truth produk:** [`PRD.md`](PRD.md) v0.12  
-**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.11
+**Source of truth produk:** [`PRD.md`](PRD.md) v0.13 (APPROVED)  
+**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.12
 
 Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITECTURE dan tidak memberi izin implementasi.
 
@@ -31,11 +31,14 @@ Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITE
 | [`RULES.md`](RULES.md) | Aturan kerja dan governance | Mengikat cara bekerja |
 | [`AGENTS.md`](../AGENTS.md) | Navigasi dan instruksi coding agent | Entry point agent |
 | [`design.md`](design.md) | Kontrak visual UI | Acuan UI, tunduk pada PRD/ARCHITECTURE |
-| [`ROADMAP.md`](roadmap/ROADMAP.md) & `roadmap/milestones/` | Urutan pengerjaan, dependensi, dan gerbang per phase | Representasi operasional, tunduk pada PRD/ARCHITECTURE |
+| [`ROADMAP.md`](roadmap/ROADMAP.md) & `roadmap/milestones/` | Posisi proyek, urutan kerja, traceability requirement ke pemilik dan milestone, evidence | Representasi operasional, tunduk pada PRD/ARCHITECTURE |
+| `dev-notes/` | Catatan teknis kerja: audit kode, temuan, rencana perbaikan | Pendukung, bukan source of truth |
 | Dokumen pendukung | Bukti, inventarisasi, analisis, hasil uji | Bukan source of truth |
 | `archive/` | Versi superseded dan sumber historis | Jangan dikutip sebagai keputusan berlaku |
 
-Ketentuan gerbang fase resmi berada di PRD Bab 13, dan penjabaran operasional per milestone berada di [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) serta `roadmap/milestones/` (tidak boleh bertentangan dengan PRD atau ARCHITECTURE). Decision record terpisah belum dibuat; keputusan yang berlaku dicatat di PRD, ARCHITECTURE, atau dokumen pendukung yang dirujuk secara eksplisit.
+Ketentuan gerbang fase resmi berada di PRD Bab 12–13, dan penjabaran operasional per milestone berada di [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) serta `roadmap/milestones/` (tidak boleh bertentangan dengan PRD atau ARCHITECTURE). Keputusan produk owner dicatat di PRD Bab 15.4; keputusan arsitektur dicatat sebagai ADR di ARCHITECTURE Bab 16.
+
+**Porsi dokumen.** Setiap dokumen hanya berisi porsinya. Dokumen turunan merujuk requirement dengan ID PRD (`FR-*`, `NFR-*`, `SAKSI-C*`, `TP-*`, `SP-*`, `PR-*`, `OD-*`) dan tidak menyalin isi requirement. Riwayat perubahan dicatat oleh git, bukan tabel riwayat di dalam dokumen.
 
 Jika dokumen bertentangan:
 
@@ -110,10 +113,12 @@ Aturan klaim:
 - Provider tidak diasumsikan memiliki karakteristik, biaya, dan kemampuan yang sama. Adapter wajib menyatakan capability/keterbatasan; observasi yang tidak disediakan tidak diestimasi seolah data asli, dan `null` dibedakan dari `not_applicable` beralasan.
 - Identitas instrumen kanonis dibedakan dari listing/kontrak venue; underlying sama tidak berarti harga/likuiditas/instrumen identik. Availability pasar/venue terpisah dari kualitas data; Market Profile berversi menurut masa berlaku; raw immutable, normalized/derived berelasi, dan koreksi menjadi record baru.
 - Research Signal tidak terikat langsung ke akun atau Execution Order.
-- P0/P1/P2 mengikuti roadmap resmi di PRD.
+- P0/P1/P2 mengikuti PRD Bab 13 dan ROADMAP.
 - P0 Tiered Evidence (`FR-EVIDENCE-01` s.d. `FR-EVIDENCE-04`): tiga kelas wajib bukti operasional data sampai evidence; hanya adapter mendalam yang wajib SAKSI/statistik penuh pada P0.
 - Crypto resmi dalam cakupan universal dan dipantau 24/7 bila venue/data layak; execution tetap tahap akhir setelah gerbang bukti.
 - Secret tidak disimpan sebagai teks biasa di konfigurasi, tutorial, journal, laporan, atau artefak rilis.
+- AIGES adalah perangkat lunak proprietary. Data mentah atau berlisensi dari provider tidak di-commit ke repository.
+- Master rules, model biaya, dan Market Profile dibaca dari konfigurasi berversi, bukan konstanta di kode (ADR-032 bila diterima).
 - Satu pipeline kanonis berlaku; diagram data/Research/modul adalah rincian tahap yang sama. ADR aktif hanya `PROPOSED`, `ACCEPTED`, `SUPERSEDED`, `DEPRECATED`, atau `REJECTED`; requirement aktif hanya bergantung pada ADR `ACCEPTED`.
 - NFR Tier 1 `REQUIRED` sejak P0, Tier 2 `PHASE_GATED`, Tier 3 `SCALE_TRIGGERED`, dan `VERIFIED` hanya dengan evidence acceptance. Target numerik tanpa dossier pengukuran hanya proposed.
 - Master/Beginner memakai satu Research Engine/evidence yang sama dan tidak membuka bypass Event/Risk/order.
