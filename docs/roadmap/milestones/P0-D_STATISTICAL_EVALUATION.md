@@ -1,7 +1,7 @@
 # Milestone P0-D — Statistical Evaluation
 
-**Status Dokumen:** `BASELINE`  
-**Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 7.3 `FR-SAKSI-08`, Bab 11.2, 11.3, 13, 14 #8) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 8, 13) · [`ROADMAP.md`](../ROADMAP.md)
+**Status Dokumen:** `BASELINE LOKAL BELUM TER-COMMIT v1.7 — P0 UNIVERSAL FOUNDATION: TIERED EVIDENCE (16 Desember 2026)`  
+**Acuan Utama:** [`PRD.md`](../../PRD.md) v0.12 (Bab 5, 7.0, 7.3 `FR-SAKSI-08`, Bab 11.2, 11.3, 13, 14 #8) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) v0.11 (Bab 5, 8, 13, `ADR-022`–`ADR-024`, `ADR-026`, `ADR-027`) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---
 
@@ -12,13 +12,14 @@
 - **Phase:** `P0-D`
 - **Status:** `NOT STARTED` *(menunggu P0-C Technical PASS + Simulation Assumption Validity + penguncian threshold P0-D)*
 - **Dependencies:** `M-P0-C` (`Technical PASS` + `Simulation Assumption Validity`)
-- **Related PRD requirements:** `FR-SAKSI-08`, `PRD Bab 11.2` (`Statistical PASS`), `PRD Bab 11.3` (Kontrak Promosi Engine)
+- **Requirement utama (matriks PRD Bab 7.8):** `FR-EVIDENCE-03`, `FR-SAKSI-08`
+- **Dependensi requirement P0 (bukan klaim penyelesaian milestone ini):** `FR-EVIDENCE-01`, `FR-EVIDENCE-02`, `FR-SAKSI-01`, `FR-SAKSI-02`, `FR-SAKSI-03`, `FR-SAKSI-04`, `FR-SAKSI-05`, `FR-SAKSI-06`, `FR-SAKSI-07`
 
 ---
 
 ## 2. Goal
 
-Menguji secara statistik, out-of-sample, dan bebas *data-snooping* apakah baseline pattern P0-B yang dievaluasi SAKSI P0-C memiliki bukti edge yang cukup kuat dan stabil setelah biaya transaksi—sekaligus menerima hasil `FAIL` atau `INCONCLUSIVE` secara jujur bila edge tidak terbukti.
+Menguji secara statistik, out-of-sample, dan bebas data-snooping apakah jalur mendalam adapter utama memiliki bukti nilai yang cukup setelah biaya, dengan batas sampel/asumsi simulasi eksplisit. Dua kelas lain tidak wajib Statistical PASS pada P0 dan hasil operasionalnya tidak digabung sebagai bukti edge.
 
 ---
 
@@ -35,8 +36,8 @@ Menguji secara statistik, out-of-sample, dan bebas *data-snooping* apakah baseli
 ## 4. Scope
 
 - Penguncian pra-uji seluruh protokol evaluasi dan threshold `Statistical PASS` (`OPEN DECISION` yang wajib disetujui pengguna di `PRD Bab 11.2` & `Bab 14 #8` sebelum pengujian dimulai).
-- Pelaksanaan evaluasi walk-forward / out-of-sample pada hasil SAKSI P0-C yang mencakup multi-periode dan lebih dari satu kondisi regime IHSG (`PRD Bab 11.2 #8`).
-- Pengukuran expectancy setelah biaya dalam R dengan confidence interval memperhitungkan ketergantungan antar-sinyal, degradasi OOS vs IS, konsentrasi profit antar sub-periode, max drawdown, proporsi ambigu/unfilled, dan atribusi performa (per versi engine, pattern, regime, sesi, kelas event, market condition).
+- Pelaksanaan evaluasi walk-forward/out-of-sample multi-periode/multi-regime dan evaluasi discovery pada hasil SAKSI P0-C.
+- Pengukuran expectancy setelah biaya dalam R dengan confidence interval memperhitungkan ketergantungan antar-sinyal, degradasi OOS vs IS, konsentrasi profit antar sub-periode, max drawdown, proporsi ambigu/unfilled, dan atribusi performa (per instrumen, versi engine, pattern, regime, sesi, kelas event, market condition; Primary Signal Quality dan Primary Portfolio-Constrained terpisah, korelasi USD tidak dihitung bukti independen penuh).
 
 ---
 
@@ -99,7 +100,7 @@ Menguji secara statistik, out-of-sample, dan bebas *data-snooping* apakah baseli
 
 - Pre-registration manifest terkunci dan bukti penetapan threshold oleh pengguna.
 - Trial registry utuh (termasuk eksperimen gagal).
-- Laporan statistik lengkap yang dapat direproduksi langsung dari Evidence Ledger P0-C + dataset P0-A, disertai catatan eksplisit keterbatasan data historis/PIT.
+- Laporan statistik lengkap yang dapat direproduksi langsung dari Evidence Ledger P0-C + dataset P0-A, disertai identitas listing, semantik harga, capability/keterbatasan adapter, versi profile/algoritma, serta catatan eksplisit keterbatasan data historis/PIT dan koreksi sesudah keputusan.
 
 ---
 
@@ -107,7 +108,7 @@ Menguji secara statistik, out-of-sample, dan bebas *data-snooping* apakah baseli
 
 1. Seluruh evaluasi berjalan mengikuti protokol pra-registrasi tanpa pelanggaran multiple testing atau kebocoran data.
 2. Laporan evaluasi statistik reproducible selesai dengan salah satu status sah:
-   - **`PASS` (`Statistical PASS`):** seluruh kriteria `PRD Bab 11.2 #1–#8` terpenuhi pada data multi-periode/multi-regime IHSG → membuka gerbang diskusi promosi ke `P1`.
+   - **`PASS` (`Statistical PASS`):** seluruh kriteria `PRD Bab 11.2 #1–#8` terpenuhi untuk jalur mendalam adapter utama pada data multi-periode/multi-regime → membuka gerbang diskusi promosi ke `P1`.
    - **`INCONCLUSIVE`:** jumlah sampel terisi di bawah minimum yang ditetapkan → tetap di fase riset/perekaman sampai sampel cukup.
    - **`FAIL`:** edge tidak terbukti setelah biaya atau runtuh out-of-sample → promosi ke `P1`/`P2` **dihentikan**; revisi hipotesis memulai siklus versi baru tanpa menggeser aturan uji secara post-hoc.
 
@@ -117,7 +118,7 @@ Menguji secara statistik, out-of-sample, dan bebas *data-snooping* apakah baseli
 
 - **BLOCKED:** `M-P0-C` belum lulus, atau angka threshold `PRD Bab 11.2` masih `OPEN DECISION`.
 - **FAIL:** Expectancy net-of-cost ≤ 0 atau batas bawah CI ≤ 0; kalah dari baseline terkunci; gagal koreksi multiple testing; profit terkonsentrasi melampaui batas satu sub-periode; degradasi OOS atau drawdown melebihi batas; atau ditemukan data leakage / *post-hoc* threshold tampering.
-- **INCONCLUSIVE:** Sampel sinyal terisi belum memenuhi batas minimum per pattern/regime/sesi, atau periode uji belum mencakup lebih dari satu kondisi regime IHSG.
+- **INCONCLUSIVE:** Sampel sinyal terisi belum memenuhi batas minimum per pattern/regime/sesi, atau periode uji belum mencakup lebih dari satu kondisi regime global.
 
 ---
 
@@ -133,5 +134,5 @@ Menguji secara statistik, out-of-sample, dan bebas *data-snooping* apakah baseli
 - [ ] `M-P0-C` lulus `Technical PASS` dan `Simulation Assumption Validity`.
 - [ ] Seluruh threshold `Statistical PASS` (`PRD Bab 11.2`) disetujui pengguna secara eksplisit (tidak dikarang agent).
 - [ ] Protokol evaluasi & baseline dikunci sebelum pengujian OOS; trial registry menyimpan 100% percobaan.
-- [ ] Evaluasi multi-periode/multi-regime IHSG selesai dengan block-bootstrap CI, multiple-testing correction, dan menyertakan seluruh kasus ambigu.
+- [ ] Evaluasi multi-periode/multi-regime global selesai dengan block-bootstrap CI, multiple-testing correction, dan menyertakan seluruh kasus ambigu.
 - [ ] Laporan evaluasi statistik reproducible diterbitkan dengan status jujur (`PASS`, `INCONCLUSIVE`, atau `FAIL`), tanpa klaim jaminan profit masa depan.

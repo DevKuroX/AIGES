@@ -233,7 +233,8 @@ CREATE TABLE IF NOT EXISTS saksi_runs (
     data_origin_class           TEXT NOT NULL,
     golden_replay_digest_sha256 TEXT NOT NULL,
     manifest_json               TEXT NOT NULL,
-    report_json                 TEXT NOT NULL
+    report_json                 TEXT NOT NULL,
+    payload_hash_sha256         TEXT
 );
 
 -- Append-only SAKSI Evidence Ledger: every outcome is strictly linked by `signal_id`
@@ -266,11 +267,40 @@ CREATE TABLE IF NOT EXISTS saksi_evidence_ledger (
     mfe_r                             REAL,
     mae_r                             REAL,
     bars_held                         INTEGER NOT NULL,
+    tier2_skip_reason                 TEXT,
+    tier2_snapshot_json               TEXT,
     pre_signal_json                   TEXT NOT NULL,
     payload_json                      TEXT NOT NULL,
-    PRIMARY KEY (run_id, signal_id),
+    payload_hash_sha256               TEXT,
+    PRIMARY KEY (run_id, signal_id, cohort),
     FOREIGN KEY (run_id) REFERENCES saksi_runs(run_id),
     FOREIGN KEY (signal_id) REFERENCES evaluated_research_records(signal_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_saksi_ledger_cohort ON saksi_evidence_ledger(cohort, outcome);
+
+
+-- Evidence is insert-only at the database layer as well as in application code.
+CREATE TRIGGER IF NOT EXISTS trg_saksi_runs_no_update
+BEFORE UPDATE ON saksi_runs
+BEGIN
+    SELECT RAISE(ABORT, 'saksi_runs is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_saksi_runs_no_delete
+BEFORE DELETE ON saksi_runs
+BEGIN
+    SELECT RAISE(ABORT, 'saksi_runs is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_saksi_evidence_no_update
+BEFORE UPDATE ON saksi_evidence_ledger
+BEGIN
+    SELECT RAISE(ABORT, 'saksi_evidence_ledger is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_saksi_evidence_no_delete
+BEFORE DELETE ON saksi_evidence_ledger
+BEGIN
+    SELECT RAISE(ABORT, 'saksi_evidence_ledger is append-only');
+END;

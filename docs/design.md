@@ -6,8 +6,8 @@ Status: dokumen desain / kontrak visual. Dokumen ini adalah spesifikasi, **bukan
 
 Dokumen terkait (tidak diubah oleh dokumen ini):
 
-- `PRD.md` v0.5 — source of truth kebutuhan produk, prioritas P0/P1/P2, dan pagar konten.
-- `ARCHITECTURE.md` v0.4 — source of truth arsitektur sistem; frontend React + TypeScript masih kandidat, belum final.
+- `PRD.md` v0.12 — source of truth kebutuhan produk, prioritas P0/P1/P2, dan pagar konten.
+- `ARCHITECTURE.md` v0.11 — source of truth arsitektur sistem; frontend React + TypeScript masih kandidat, belum final.
 - Prototipe UI artefak `aiges-ui` *(artefak prototipe eksternal di luar repository ini)* — realisasi visual pertama kontrak ini untuk ditinjau pengguna.
 
 ## 1. Sumber Kebenaran Visual dan Aturan "100% Sama"
@@ -27,7 +27,7 @@ Perintah pengguna: *"sidebar, header, footer, menu, chart, tools indikatornya ha
 Artinya:
 
 - **Shell tidak boleh diimprovisasi.** Sidebar, title bar/header, footer/status bar, struktur menu, kartu chart, dan panel tools indikator harus sama persis secara visual dengan referensi: proporsi, urutan, jarak, warna, radius, dan perilaku state aktif/nonaktif.
-- **Yang berbeda hanya isi konten**: nama aplikasi AIGES, ticker IDX (mis. BBCA) bukan AAPL, harga rupiah, menu yang dipetakan ke fitur AIGES (Bab 4), dan data contoh berlabel prototipe.
+- **Yang berbeda hanya isi konten**: nama aplikasi AIGES, instrumen universal forex/saham global/crypto, mata uang/venue sesuai Market Profile, menu fitur AIGES (Bab 4), dan data contoh berlabel prototipe.
 - Mengambil "pola umumnya saja" lalu berimprovisasi adalah pelanggaran kontrak ini. Itu kesalahan yang sudah terjadi sekali dan dikoreksi pengguna; tidak diulang.
 - **Penyimpangan apa pun** dari referensi — sekecil apa pun, termasuk demi kenyamanan teknis — harus dicatat sebagai keputusan eksplisit di Bab 11 atau catatan perubahan dokumen ini, dengan alasan. Penyimpangan diam-diam dilarang.
 - Satu-satunya penyesuaian yang sudah disetujui pengguna di luar referensi desktop adalah **mobile responsive** (Bab 8), karena pengguna membuka dari HP. Di desktop, shell sama persis referensi; di ponsel, shell yang sama dilipat (drawer, bottom navigation, sheet), bukan didesain ulang menjadi tampilan lain.
@@ -167,15 +167,15 @@ Grup, urutan, dan rasa menu mengikuti referensi sedekat mungkin karena menu itu 
 | Research | **Charts** (aktif default) | Chart workspace Bab 3.4 |
 | Research | Run History | Riwayat run research/simulator |
 | Portfolio | SAKSI Paper Simulation | Simulator/evidence SAKSI (paper, tanpa modal) |
-| Portfolio | Watchlists | Universe IDX / daftar pantau |
+| Portfolio | Watchlists | Registry universal dan prioritas discovery beralasan |
 | Intelligence | Scenario Lab | Varian hipotesis, diuji SAKSI |
 | Intelligence | Predictions | Kandidat sinyal BUY/ABSTAIN |
-| Intelligence | Macro Intel | Konteks regime (IHSG P0) |
+| Intelligence | Macro Intel | Konteks lintas pasar dan regime per pasar/instrumen |
 | Intelligence | Event Gate | Status gate, kelas event, lockout |
 | Intelligence | Evidence Ledger | Ledger bukti dan lineage keputusan |
-| World Intel | Kalender Ekonomi | Event relevan IDX (P0), global (P1) |
+| World Intel | Kalender Ekonomi | Kalender/availability per pasar, bursa, venue, dan instrumen |
 | World Intel | Berita | Metadata konteks, bukan input sinyal |
-| World Intel | Top Mover | Scanner konteks, bukan pemicu entry |
+| World Intel | Market Discovery / Top Mover | Prioritas penelitian beralasan; bukan pemicu entry |
 | World Intel | Data Recorder | Ingestion, recording, gap, kualitas data |
 | System | Kartu status Recorder | Status perekaman |
 | System | Kartu status Core Engine | Status engine/versi |
@@ -366,16 +366,16 @@ Wajib, karena pengguna membuka dari HP. Prinsip: shell yang sama dilipat, bukan 
 
 ## 9. Pagar Konten AIGES
 
-Mengikat semua halaman, mengikuti `PRD.md` v0.5:
+Mengikat semua halaman, mengikuti `PRD.md` v0.12:
 
 - Semua angka contoh **berlabel data contoh prototipe**; tidak ada angka yang menyamar sebagai data pasar nyata.
-- **Berita bukan input sinyal** (P0 hanya metadata konteks; sentimen/reaksi adalah hipotesis P1 yang diuji SAKSI). Label itu tampil di halaman Berita.
-- **Top Mover bukan pemicu entry** (scanner konteks/kandidat universe). Label itu tampil di halaman Top Mover.
+- **Berita/sentimen bukan input sinyal sebelum teruji** (konteks/hipotesis out-of-sample). Label itu tampil di halaman terkait.
+- **Market Discovery/Top Mover bukan pemicu entry** (prioritas penelitian, non-prioritas, alasan, dan peringatan tampil terpisah dari kandidat serta Event/Risk).
 - **Technical PASS, Simulation Assumption Validity, dan Statistical PASS terpisah** dan ditampilkan terpisah; tidak ada lencana "lulus" gabungan.
 - Empat status domain tetap dipisahkan tampilannya (tidak digabung menjadi 1 badge generik): `ResearchDecision` (`SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA`), `RiskDecision` (`ALLOW`, `REDUCE`, `REJECT`, `HALT`), `EventDecision` (`CLEAR`, `WARNING`, `LOCKOUT`), dan `CandidateLifecycle` (P1.2). Field kandidat pada `ABSTAIN_NO_SETUP`/`ABSTAIN_INSUFFICIENT_DATA` tetap `null`/`not_applicable`, tidak diisi nilai sintetis.
-- **Mode Penyajian Master vs Beginner (P1):** kedua mode memakai **satu Research Engine yang sama** dan **shell visual yang sama**, dibedakan pada tingkat penjelasan dan kontrol (Beginner Guided Mode: bahasa sederhana, alasan sinyal/ABSTAIN, risk preview, paper/demo approval; Master Mode: evidence lengkap, SAKSI/counterfactual, audit).
+- **Mode Penyajian Master vs Beginner (`FR-BOT-21`, P1.4, phase-gated sebelum desktop/permission):** kedua mode memakai **satu Research Engine, evidence, Event Gate, dan Risk Engine yang sama** serta shell visual yang sama. Beginner: guided explanation, alasan signal/ABSTAIN, risk preview wajib, paper/demo, approval/kontrol terarah. Master: evidence/reasoning lengkap, advanced analysis/configuration, kontrol penelitian lebih luas, counterfactual/audit. Keduanya dilarang mengubah kesimpulan Research diam-diam, melonggarkan master rules, melewati Event/Risk, atau order langsung dari UI; bukan blocker P0-A.
 - **Tidak ada tombol order / broker execution di P0.** Tidak ada tombol buy/sell di mana pun.
-- Sumber data yang belum dipilih dinyatakan terbuka, tidak disamarkan seolah sudah terhubung.
+- Sumber data yang belum dipilih dinyatakan terbuka, tidak disamarkan seolah sudah terhubung. Tampilan membedakan instrumen kanonis/listing venue, jenis harga, availability pasar, kualitas data, serta `null` vs `not_applicable` beralasan; field yang tidak disediakan adapter tidak diisi estimasi.
 
 ## 10. Kriteria Penerimaan Visual
 
@@ -407,11 +407,11 @@ Cara verifikasi: screenshot desktop berdampingan dengan referensi + screenshot v
 
 ## 11. Belum Diputuskan
 
-- **Frontend final**: React + TypeScript kandidat, belum final (`ARCHITECTURE.md` v0.4). Kontrak CSS modular Bab 6 berlaku apa pun frontend-nya; nama komponen Bab 5 adalah nama desain, bukan komitmen framework.
+- **Frontend final**: React + TypeScript kandidat, belum final (`ARCHITECTURE.md` v0.11). Kontrak CSS modular Bab 6 berlaku apa pun frontend-nya; nama komponen Bab 5 adalah nama desain, bukan komitmen framework.
 - **Nilai token persis**: warna dan geometri Bab 2 sudah diukur dari gambar referensi (v0.1.1); yang tersisa [estimasi visual] adalah tipografi, radius, bayangan, dan warna teks. Pengukuran ulang dari screenshot prototipe berdampingan tetap wajib di Bab 10.
 - **Set ikon final**: ikon garis menu/title bar mengikuti gaya referensi; pustaka ikon persisnya belum dipilih.
 - **Font final**: sans-serif/Inter atau setara, belum dikunci.
-- **Topologi pengiriman desktop vs mobile (`OPEN DECISION`):** `ARCHITECTURE.md` v0.4 memilih Tauri 2 sebagai desktop shell (`ADR-002`), sedangkan Bab 8 dokumen ini mensyaratkan tampilan mobile responsive untuk akses dari HP. Cara pengiriman tampilan mobile (mis. local companion web view vs Tauri mobile vs tetap desktop-first) belum diputuskan dan tidak diasumsikan di dokumen ini.
+- **Topologi pengiriman desktop vs mobile (`OPEN DECISION`):** `ARCHITECTURE.md` v0.11 memilih Tauri 2 sebagai desktop shell (`ADR-002`), sedangkan Bab 8 dokumen ini mensyaratkan tampilan mobile responsive untuk akses dari HP. Cara pengiriman tampilan mobile (mis. local companion web view vs Tauri mobile vs tetap desktop-first) belum diputuskan dan tidak diasumsikan di dokumen ini.
 - Lebar sidebar/tools terukur ±20% lebar jendela masing-masing pada referensi; apakah dikunci sebagai px tetap atau proporsi pada lebar jendela lain belum diputuskan. Breakpoint tablet target awal, bukan final.
 
 ## Catatan Perubahan

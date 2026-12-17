@@ -1,7 +1,7 @@
 # Milestone P2 — Execution
 
-**Status Dokumen:** `BASELINE`  
-**Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 1.2, 7.4, 7.6, 8, 11.3, 13, 14) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 2, 9, 10, 12, 13, `ADR-009`, `ADR-013`) · [`ROADMAP.md`](../ROADMAP.md)
+**Status Dokumen:** `BASELINE LOKAL BELUM TER-COMMIT v1.7 — P0 UNIVERSAL FOUNDATION: TIERED EVIDENCE (16 Desember 2026)`  
+**Acuan Utama:** [`PRD.md`](../../PRD.md) (Bab 1.2, 7.4, 7.6, 8, 11.3, 13, 14) · [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (Bab 2, 9, 10, 12, 13, `ADR-009` (`PROPOSED`, phase-gated isolation option), `ADR-013`, `ADR-026`, `ADR-027`) · [`ROADMAP.md`](../ROADMAP.md)
 
 ---
 
@@ -12,13 +12,17 @@
 - **Phase:** `P2`
 - **Status:** `NOT STARTED` *(deferred — live bukan tujuan otomatis roadmap)*
 - **Dependencies:** `M-P0-D` (`Statistical PASS`), `M-P1` (seluruh kontrol keselamatan & dry-run anti-bypass PASS), penetapan master rules final & otorisasi eksplisit pengguna
-- **Related PRD requirements:** `PRD Bab 1.2` (`TradeProposal` & `ExecutionOrder`), `PRD Bab 11.3` (promosi demo/canary/live), `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `NFR-08`, serta penegakan operasional `FR-RISK-10`–`FR-RISK-14` & `FR-BOT-13`
+- **Requirement utama P2:** `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `NFR-08`, serta kontrak promosi PRD Bab 11.3.
+- **Dependensi (bukan klaim penyelesaian P2):** gerbang P0/P1 dan penegakan operasional requirement risiko/worker fase sebelumnya.
 
 ---
 
 ## 2. Goal
 
-Menambahkan kapabilitas `Trade Proposal` per akun/provider dan `Execution Order` melalui broker/sekuritas adapter yang terisolasi—dijalankan bertahap (**Demo → Canary → Live**) hanya untuk versi engine yang lolos seluruh gerbang bukti, *Simulation Assumption Validity*, dan otorisasi pengguna.
+Menambahkan kapabilitas `Trade Proposal` per akun/provider (berbeda dari Trade Proposal hipotetis/non-eksekusi jalur mendalam P0) dan `Execution Order` melalui broker/sekuritas adapter yang terisolasi—dijalankan bertahap (**Demo → Canary → Live**) hanya untuk versi engine yang lolos seluruh gerbang bukti, *Simulation Assumption Validity*, dan otorisasi pengguna.
+
+
+`NFR-08` adalah `PHASE_GATED` sebelum desktop/IPC/listener dibuka. Token/izin, backup/recovery, dan pemulihan job/ledger yang menjadi prasyarat keselamatan harus terverifikasi sebelum execution diaktifkan (`ADR-027`).
 
 ---
 
@@ -33,8 +37,8 @@ Menambahkan kapabilitas `Trade Proposal` per akun/provider dan `Execution Order`
 
 ## 4. Scope
 
-- Implementasi kontrak `TradeProposal` dan `ExecutionOrder` (`PRD Bab 15 #11` setelah diputuskan).
-- Integrasi adapter eksekusi terisolasi (sekuritas IDX atau broker Forex yang lolos contract test; MT5 opsional dengan pengakuan eksplisit ketergantungan terminal/Wine di Linux dan tanpa paparan internet publik — `FR-BOT-18`).
+- Implementasi kontrak `TradeProposal` dan `ExecutionOrder` (`PRD Bab 15 #10` setelah diputuskan).
+- Integrasi adapter eksekusi terisolasi untuk provider/broker/sekuritas/venue forex, saham global, atau crypto yang lolos contract test; MT5 opsional dengan ketergantungan terminal/Wine dinyatakan eksplisit dan tanpa paparan internet publik.
 - Pengelolaan multi-account/provider *Portfolio Risk Aggregator* (mencegah dua akun berkorelasi dianggap independen — `PRD Bab 7.4`).
 - Pengukuran deviasi eksekusi nyata (demo/canary) terhadap simulasi SAKSI (fill rate, latency, slippage, biaya) sebagai umpan balik validitas asumsi.
 - Opsional sesuai kebutuhan terverifikasi: backend lokal terpisah (`FR-BOT-19`), listener lokal terproteksi (`NFR-08`), dan jalur AI/MCP khusus observasi/analisis tanpa otoritas order (`FR-BOT-20`).
@@ -68,7 +72,7 @@ Menambahkan kapabilitas `Trade Proposal` per akun/provider dan `Execution Order`
 - `M-P1` (`PASS`) termasuk dry-run anti-bypass, token single-use, kill switch, dan reconciliation.
 - Keputusan pengguna atas:
   - Master rules final untuk modal nyata (`PRD Bab 14 #3`).
-  - Kontrak `TradeProposal` & `ExecutionOrder` (`PRD Bab 15 #11`).
+  - Kontrak `TradeProposal` & `ExecutionOrder` (`PRD Bab 15 #10`).
   - Pemilihan provider/sekuritas eksekusi yang legal dan lolos contract test akun demo.
   - Otorisasi eksplisit per kenaikan tahap (`Demo → Canary → Live`).
 

@@ -116,7 +116,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             report_out,
         } => {
             let received_at = Utc::now().to_rfc3339();
-            let batch = ingest_bei_directory(&dir, DataOriginClass::OfficialSchemaSample, &received_at)?;
+            let batch =
+                ingest_bei_directory(&dir, DataOriginClass::OfficialSchemaSample, &received_at)?;
 
             let mut store = SqliteMarketStore::open(&db)?;
             store.persist_ingestion(
@@ -470,7 +471,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let golden_replay_exact_match =
                 sim.report.golden_replay_digest_sha256 == replay.report.golden_replay_digest_sha256;
 
-            store.persist_saksi_run(&sim.report, &sim.results)?;
+            let persist_outcome = store.persist_saksi_run(&sim.report, &sim.results)?;
             let (ledger_rows, orphan_rows) =
                 store.audit_saksi_ledger_integrity(&sim.report.manifest.run_id)?;
 
@@ -484,8 +485,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
+                    "tier2_breakdown": sim.report.primary_portfolio_constrained_cohort.as_ref().map(|c| c.tier2_breakdown),
                     "saksi_report": sim.report,
                     "golden_replay_exact_match": golden_replay_exact_match,
+                    "evidence_ledger_persist_outcome": persist_outcome,
                     "evidence_ledger_rows_persisted": ledger_rows,
                     "evidence_ledger_orphan_rows": orphan_rows,
                     "sample_filled_trades": sample_results,

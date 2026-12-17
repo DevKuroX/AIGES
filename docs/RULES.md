@@ -2,8 +2,8 @@
 
 **Status:** DOCUMENTATION DRAFT — PENDING REVIEW  
 **Berlaku untuk:** manusia dan coding agent yang bekerja pada AIGES  
-**Source of truth produk:** [`PRD.md`](PRD.md) v0.5  
-**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.4
+**Source of truth produk:** [`PRD.md`](PRD.md) v0.12  
+**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.11
 
 Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITECTURE dan tidak memberi izin implementasi.
 
@@ -19,6 +19,7 @@ Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITE
 8. **No silent scope expansion.** Fitur, aset, provider, dan fase tidak diperluas diam-diam.
 9. **Fail-closed.** Data atau state yang tidak terverifikasi menghentikan tindakan berisiko.
 10. **Merge means version up.** Konsolidasi konteks menaikkan versi dokumen yang sama, bukan membuat dokumen bercabang yang bersaing.
+11. **Owner authority, simple alignment.** Aturan repo harus berdasarkan izin owner. Ide/gagasan owner tidak dipersulit aturan buatan agent; tugas agent memeriksa konflik/duplikasi lalu menyelaraskan secara sederhana. Dokumen/aturan lama tidak boleh menghalangi keputusan owner dan tidak boleh ditambah birokrasi/gerbang baru tanpa izin owner.
 
 ## 2. Otoritas dokumentasi
 
@@ -41,8 +42,8 @@ Jika dokumen bertentangan:
 1. Identifikasi konflik secara spesifik.
 2. Tentukan apakah itu konflik nyata atau perbedaan tingkat detail.
 3. Cari keputusan pengguna yang menjadi dasarnya.
-4. Laporkan konflik sebelum mengubah kontrak proyek.
-5. Jangan memilih dokumen secara sembarangan dan jangan menghapus informasi sepihak.
+4. Bila keputusan owner sudah jelas, selaraskan dokumen/aturan lama secara sederhana dan catat yang digantikan; jangan memakai konflik lama untuk menghalangi keputusan tersebut.
+5. Jangan memilih dokumen secara sembarangan, menghapus informasi sepihak, atau menambah birokrasi/gerbang baru tanpa izin owner.
 
 ## 3. Aturan pengembangan
 
@@ -58,7 +59,7 @@ Jika dokumen bertentangan:
 - Trusted core tetap modular monolith sesuai ARCHITECTURE; subprocess hanya untuk isolasi yang justified.
 - UI tidak memiliki lifecycle recording, research, simulasi, atau eksekusi.
 - Research tidak memiliki jalur order.
-- Worker P0 hanya Data Recorder; Bot Manager adalah P1.
+- Bot Engine Manager, tim pasar, petugas spesialis, layanan bersama, Market Discovery, dan availability adalah fondasi; kedalaman otomasi/adapter bertahap berdasarkan kesiapan.
 - Perubahan besar pada arsitektur, kontrak data, security, risk control, atau scope membutuhkan penjelasan dampak dan persetujuan yang sesuai.
 
 ## 4. Bukti dan verifikasi
@@ -99,16 +100,23 @@ Aturan klaim:
 - Data historis hasil rekonstruksi tidak boleh diklaim sebagai data point-in-time sesungguhnya tanpa bukti.
 - Timestamp sumber, timestamp terima, waktu ketersediaan, dan waktu keputusan tidak boleh dicampur.
 - Data invalid dikarantina; suspensi dan corporate action terverifikasi adalah state/event yang sah.
-- Berita P0 hanya metadata konteks, bukan input sinyal.
-- Top Mover bukan pemicu entry.
+- Cakupan produk universal: forex, saham global tanpa batasan negara/bursa, dan crypto. Tidak ada pair/instrumen terkunci; sampel lama dan IDX hanya contoh/fondasi. Prioritas bukan pengabaian.
+- Data yang dipakai wajib identitas, kualitas, kalender/availability, dan biaya/spread relevan yang dapat diaudit; mid-only tidak cukup untuk klaim setelah biaya.
+- Berita/sentimen hanya konteks/hipotesis sampai terbukti menambah nilai out-of-sample.
+- Market Discovery/Top Mover hanya prioritas penelitian beralasan, mencatat non-prioritas, dan bukan pemicu entry/mengejar harga.
 - Risk control tidak boleh dilewati modul, worker, UI, AI, atau MCP.
 - Master Rules berada di atas Asset/Account Rules dan Bot Rules.
 - Bot boleh memperketat batas, tidak boleh melonggarkan master rules.
-- Provider tidak diasumsikan memiliki karakteristik, biaya, dan kemampuan yang sama.
+- Provider tidak diasumsikan memiliki karakteristik, biaya, dan kemampuan yang sama. Adapter wajib menyatakan capability/keterbatasan; observasi yang tidak disediakan tidak diestimasi seolah data asli, dan `null` dibedakan dari `not_applicable` beralasan.
+- Identitas instrumen kanonis dibedakan dari listing/kontrak venue; underlying sama tidak berarti harga/likuiditas/instrumen identik. Availability pasar/venue terpisah dari kualitas data; Market Profile berversi menurut masa berlaku; raw immutable, normalized/derived berelasi, dan koreksi menjadi record baru.
 - Research Signal tidak terikat langsung ke akun atau Execution Order.
 - P0/P1/P2 mengikuti roadmap resmi di PRD.
-- Crypto dan execution tidak diperluas ke P0 tanpa keputusan pengguna.
+- P0 Tiered Evidence (`FR-EVIDENCE-01` s.d. `FR-EVIDENCE-04`): tiga kelas wajib bukti operasional data sampai evidence; hanya adapter mendalam yang wajib SAKSI/statistik penuh pada P0.
+- Crypto resmi dalam cakupan universal dan dipantau 24/7 bila venue/data layak; execution tetap tahap akhir setelah gerbang bukti.
 - Secret tidak disimpan sebagai teks biasa di konfigurasi, tutorial, journal, laporan, atau artefak rilis.
+- Satu pipeline kanonis berlaku; diagram data/Research/modul adalah rincian tahap yang sama. ADR aktif hanya `PROPOSED`, `ACCEPTED`, `SUPERSEDED`, `DEPRECATED`, atau `REJECTED`; requirement aktif hanya bergantung pada ADR `ACCEPTED`.
+- NFR Tier 1 `REQUIRED` sejak P0, Tier 2 `PHASE_GATED`, Tier 3 `SCALE_TRIGGERED`, dan `VERIFIED` hanya dengan evidence acceptance. Target numerik tanpa dossier pengukuran hanya proposed.
+- Master/Beginner memakai satu Research Engine/evidence yang sama dan tidak membuka bypass Event/Risk/order.
 
 ## 6. Protokol pelaksanaan task
 

@@ -25,5 +25,6 @@ pub use provenance::{
 pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};
 pub use saksi::{
     CandidateLifecycle, CohortSummary, PreSignalSnapshot, SaksiCohort, SaksiOutcome, SaksiReport,
-    SaksiTradeResult, SimulationManifest,
+    SaksiTradeResult, SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,
+    Tier2SkipReason,
 };

@@ -63,7 +63,12 @@ pub struct PreSignalSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SaksiCohort {
+    /// Legacy Vertical Slice #3 label retained only so old evidence payloads remain readable.
     PrimaryPassedRiskAndEvent,
+    /// Primary candidates evaluated without Portfolio Tier-2 limits.
+    PrimarySignalQuality,
+    /// The same Primary candidates evaluated under the baseline Portfolio Tier-2 limits.
+    PrimaryPortfolioConstrained,
     CounterfactualRiskRejected,
     CounterfactualEventLockout,
     CounterfactualRiskAndEventRejected,
@@ -73,11 +78,107 @@ impl SaksiCohort {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::PrimaryPassedRiskAndEvent => "primary_passed_risk_and_event",
+            Self::PrimarySignalQuality => "primary_signal_quality",
+            Self::PrimaryPortfolioConstrained => "primary_portfolio_constrained",
             Self::CounterfactualRiskRejected => "counterfactual_risk_rejected",
             Self::CounterfactualEventLockout => "counterfactual_event_lockout",
             Self::CounterfactualRiskAndEventRejected => "counterfactual_risk_and_event_rejected",
         }
     }
+}
+
+/// First Portfolio Tier-2 rule that blocked a Primary candidate.
+///
+/// Evaluation order is part of the simulator contract and must not be
+/// reordered without measuring the impact against the recorded baseline:
+/// hard daily loss, soft daily loss, max concurrent positions, duplicate
+/// ticker, then allocation cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier2SkipReason {
+    HardDailyLoss,
+    SoftDailyLoss,
+    MaxConcurrentPositions,
+    DuplicateTicker,
+    AllocationCap,
+}
+
+impl Tier2SkipReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::HardDailyLoss => "hard_daily_loss",
+            Self::SoftDailyLoss => "soft_daily_loss",
+            Self::MaxConcurrentPositions => "max_concurrent_positions",
+            Self::DuplicateTicker => "duplicate_ticker",
+            Self::AllocationCap => "allocation_cap",
+        }
+    }
+}
+
+/// Aggregate first-blocker counts for Portfolio Tier-2.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tier2Breakdown {
+    pub hard_daily_loss: usize,
+    pub soft_daily_loss: usize,
+    pub max_concurrent_positions: usize,
+    pub duplicate_ticker: usize,
+    pub allocation_cap: usize,
+}
+
+impl Tier2Breakdown {
+    pub fn total(&self) -> usize {
+        self.hard_daily_loss
+            + self.soft_daily_loss
+            + self.max_concurrent_positions
+            + self.duplicate_ticker
+            + self.allocation_cap
+    }
+
+    pub fn record(&mut self, reason: Tier2SkipReason) {
+        match reason {
+            Tier2SkipReason::HardDailyLoss => self.hard_daily_loss += 1,
+            Tier2SkipReason::SoftDailyLoss => self.soft_daily_loss += 1,
+            Tier2SkipReason::MaxConcurrentPositions => self.max_concurrent_positions += 1,
+            Tier2SkipReason::DuplicateTicker => self.duplicate_ticker += 1,
+            Tier2SkipReason::AllocationCap => self.allocation_cap += 1,
+        }
+    }
+}
+
+/// Portfolio state captured immediately before the Tier-2 decision.
+///
+/// The snapshot is intentionally taken after positions whose exit date has
+/// already been reached are settled, but before the candidate is accepted,
+/// skipped, filled, or registered into the portfolio book.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tier2PortfolioSnapshot {
+    pub evaluation_sequence: usize,
+    pub decision_date: NaiveDate,
+    /// Deterministic simulation-context timestamp. Historical EoD decisions
+    /// do not invent an intraday clock time; this is the decision date in
+    /// ISO-8601 calendar form unless a source timestamp is available.
+    pub decision_timestamp: String,
+    pub equity_idr: f64,
+    pub open_positions_count: usize,
+    pub max_concurrent_positions: usize,
+    pub open_tickers: Vec<String>,
+    pub conflicting_ticker: Option<String>,
+    pub allocated_capital_used_idr: f64,
+    pub allocated_capital_requested_idr: f64,
+    pub allocation_cap_idr: f64,
+    pub realized_pnl_today_idr: f64,
+    pub floating_pnl_idr: f64,
+    pub daily_loss_pct: f64,
+    pub soft_daily_loss_pct: f64,
+    pub hard_daily_loss_pct: f64,
+}
+
+/// Structured Tier-2 audit attached to every Primary Portfolio-Constrained
+/// result, whether the candidate was accepted or skipped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tier2Audit {
+    pub skip_reason: Option<Tier2SkipReason>,
+    pub portfolio_snapshot: Tier2PortfolioSnapshot,
 }
 
 /// Deterministic conservative outcome taxonomy for P0-C shadow simulation.
@@ -156,7 +257,14 @@ pub struct SaksiTradeResult {
     pub isin: Option<Isin>,
     pub board: Board,
     pub decision_date: NaiveDate,
+    /// One-based sequence among SIGNAL_CANDIDATE records in deterministic
+    /// `(decision_date, signal_id)` evaluation order.
+    #[serde(default)]
+    pub evaluation_sequence: usize,
     pub pre_signal_snapshot: PreSignalSnapshot,
+    /// Present only for Primary Portfolio-Constrained results.
+    #[serde(default)]
+    pub tier2_audit: Option<Tier2Audit>,
     pub entry_zone_low: f64,
     pub entry_zone_high: f64,
     pub stop_loss: f64,
@@ -191,6 +299,8 @@ pub struct CohortSummary {
     pub filled_trades: usize,
     pub unfilled_expired: usize,
     pub skipped_portfolio_tier2: usize,
+    #[serde(default)]
+    pub tier2_breakdown: Tier2Breakdown,
     pub tp_hits: usize,
     pub sl_hits: usize,
     pub ambiguous_conservative_sl_first: usize,
@@ -214,7 +324,12 @@ pub struct SaksiReport {
     pub total_evaluated_records: usize,
     pub abstain_no_setup_count: usize,
     pub abstain_insufficient_data_count: usize,
+    /// Backward-compatible alias for `primary_portfolio_constrained_cohort`.
     pub primary_cohort: CohortSummary,
+    #[serde(default)]
+    pub primary_signal_quality_cohort: Option<CohortSummary>,
+    #[serde(default)]
+    pub primary_portfolio_constrained_cohort: Option<CohortSummary>,
     pub counterfactual_risk_rejected: CohortSummary,
     pub counterfactual_event_lockout: CohortSummary,
     pub counterfactual_risk_and_event_rejected: CohortSummary,

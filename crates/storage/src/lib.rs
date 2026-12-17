@@ -8,7 +8,7 @@ use aiges_domain::{
     SaksiReport, SaksiTradeResult, SuspensionStatus, Ticker, TimestampSet, TradingStateEvent,
 };
 use chrono::NaiveDate;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -47,6 +47,54 @@ pub struct StoredBarSample {
     pub suspension_status: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaksiPersistOutcome {
+    Inserted,
+    DuplicateIdentical,
+}
+
+fn canonicalize_json(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut canonical = serde_json::Map::new();
+            for key in keys {
+                canonical.insert(key.clone(), canonicalize_json(&map[key]));
+            }
+            serde_json::Value::Object(canonical)
+        }
+        serde_json::Value::Array(values) => {
+            serde_json::Value::Array(values.iter().map(canonicalize_json).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn canonical_json_hash(value: &serde_json::Value) -> DomainResult<String> {
+    let canonical = serde_json::to_string(&canonicalize_json(value))
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+    let mut hasher = Sha256::new();
+    hasher.update(canonical.as_bytes());
+    Ok(hex::encode(hasher.finalize()))
+}
+
+fn evidence_payload_hash(payload_json: &str) -> DomainResult<String> {
+    let mut value: serde_json::Value =
+        serde_json::from_str(payload_json).map_err(|e| DomainError::StorageError(e.to_string()))?;
+    // `received_at` is wall-clock ingestion metadata, not simulated evidence.
+    // Excluding it makes a deterministic replay retry idempotent while every
+    // decision, outcome, audit snapshot, and economic field remains hashed.
+    if let Some(snapshot) = value
+        .get_mut("pre_signal_snapshot")
+        .and_then(|v| v.as_object_mut())
+    {
+        snapshot.remove("received_at");
+    }
+    canonical_json_hash(&value)
+}
+
 pub struct SqliteMarketStore {
     conn: Connection,
 }
@@ -74,6 +122,134 @@ impl SqliteMarketStore {
     }
 
     fn init_schema(&self) -> DomainResult<()> {
+        self.conn
+            .execute_batch(SCHEMA_SQL)
+            .map_err(|e| DomainError::StorageError(format!("schema init failed: {e}")))?;
+        self.migrate_saksi_evidence_ledger()
+    }
+
+    fn table_columns(&self, table: &str) -> DomainResult<Vec<(String, i64)>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(5)?))
+            })
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let mut columns = Vec::new();
+        for row in rows {
+            columns.push(row.map_err(|e| DomainError::StorageError(e.to_string()))?);
+        }
+        Ok(columns)
+    }
+
+    fn ensure_column(&self, table: &str, column: &str, definition: &str) -> DomainResult<()> {
+        let columns = self.table_columns(table)?;
+        if columns.iter().any(|(name, _)| name == column) {
+            return Ok(());
+        }
+        self.conn
+            .execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN {column} {definition};"
+            ))
+            .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))
+    }
+
+    fn migrate_saksi_evidence_ledger(&self) -> DomainResult<()> {
+        self.ensure_column("saksi_runs", "payload_hash_sha256", "TEXT")?;
+        self.ensure_column("saksi_evidence_ledger", "tier2_skip_reason", "TEXT")?;
+        self.ensure_column("saksi_evidence_ledger", "tier2_snapshot_json", "TEXT")?;
+        self.ensure_column("saksi_evidence_ledger", "payload_hash_sha256", "TEXT")?;
+
+        let mut pk: Vec<(i64, String)> = self
+            .table_columns("saksi_evidence_ledger")?
+            .into_iter()
+            .filter(|(_, pk)| *pk > 0)
+            .map(|(name, pk)| (pk, name))
+            .collect();
+        pk.sort();
+        let pk_names: Vec<&str> = pk.iter().map(|(_, name)| name.as_str()).collect();
+        if pk_names == ["run_id", "signal_id", "cohort"] {
+            return Ok(());
+        }
+
+        // Vertical Slice #3 used PRIMARY KEY (run_id, signal_id). Vertical
+        // Slice #4 stores the same signal in two isolated Primary cohorts,
+        // so cohort becomes part of evidence identity. Rebuild once while
+        // preserving every existing row; triggers are recreated by SCHEMA_SQL.
+        self.conn
+            .execute_batch(
+                "
+                PRAGMA foreign_keys = OFF;
+                BEGIN;
+                DROP TRIGGER IF EXISTS trg_saksi_evidence_no_update;
+                DROP TRIGGER IF EXISTS trg_saksi_evidence_no_delete;
+                ALTER TABLE saksi_evidence_ledger RENAME TO saksi_evidence_ledger_legacy;
+                CREATE TABLE saksi_evidence_ledger (
+                    run_id                            TEXT NOT NULL,
+                    signal_id                         TEXT NOT NULL,
+                    cohort                            TEXT NOT NULL,
+                    lifecycle_final                   TEXT NOT NULL,
+                    ticker                            TEXT NOT NULL,
+                    isin                              TEXT,
+                    board                             TEXT NOT NULL,
+                    decision_date                     TEXT NOT NULL,
+                    fill_date                         TEXT,
+                    fill_price                        REAL,
+                    exit_date                         TEXT,
+                    exit_price                        REAL,
+                    outcome                           TEXT NOT NULL,
+                    is_ambiguous                      INTEGER NOT NULL,
+                    stale_mark_price                  REAL,
+                    exposure_retained_while_suspended INTEGER NOT NULL,
+                    lots                              INTEGER NOT NULL,
+                    shares                            INTEGER NOT NULL,
+                    gross_pnl_idr                     REAL NOT NULL,
+                    total_cost_idr                    REAL NOT NULL,
+                    net_pnl_idr                       REAL NOT NULL,
+                    planned_risk_idr                  REAL NOT NULL,
+                    actual_simulated_risk_idr         REAL NOT NULL,
+                    r_multiple_net                    REAL,
+                    mfe_r                             REAL,
+                    mae_r                             REAL,
+                    bars_held                         INTEGER NOT NULL,
+                    tier2_skip_reason                 TEXT,
+                    tier2_snapshot_json               TEXT,
+                    pre_signal_json                   TEXT NOT NULL,
+                    payload_json                      TEXT NOT NULL,
+                    payload_hash_sha256               TEXT,
+                    PRIMARY KEY (run_id, signal_id, cohort),
+                    FOREIGN KEY (run_id) REFERENCES saksi_runs(run_id),
+                    FOREIGN KEY (signal_id) REFERENCES evaluated_research_records(signal_id)
+                );
+                INSERT INTO saksi_evidence_ledger (
+                    run_id, signal_id, cohort, lifecycle_final, ticker, isin, board,
+                    decision_date, fill_date, fill_price, exit_date, exit_price, outcome,
+                    is_ambiguous, stale_mark_price, exposure_retained_while_suspended,
+                    lots, shares, gross_pnl_idr, total_cost_idr, net_pnl_idr,
+                    planned_risk_idr, actual_simulated_risk_idr, r_multiple_net,
+                    mfe_r, mae_r, bars_held, tier2_skip_reason, tier2_snapshot_json,
+                    pre_signal_json, payload_json, payload_hash_sha256
+                )
+                SELECT
+                    run_id, signal_id, cohort, lifecycle_final, ticker, isin, board,
+                    decision_date, fill_date, fill_price, exit_date, exit_price, outcome,
+                    is_ambiguous, stale_mark_price, exposure_retained_while_suspended,
+                    lots, shares, gross_pnl_idr, total_cost_idr, net_pnl_idr,
+                    planned_risk_idr, actual_simulated_risk_idr, r_multiple_net,
+                    mfe_r, mae_r, bars_held, tier2_skip_reason, tier2_snapshot_json,
+                    pre_signal_json, payload_json, payload_hash_sha256
+                FROM saksi_evidence_ledger_legacy;
+                DROP TABLE saksi_evidence_ledger_legacy;
+                CREATE INDEX IF NOT EXISTS idx_saksi_ledger_cohort
+                    ON saksi_evidence_ledger(cohort, outcome);
+                COMMIT;
+                PRAGMA foreign_keys = ON;
+                ",
+            )
+            .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
         self.conn
             .execute_batch(SCHEMA_SQL)
             .map_err(|e| DomainError::StorageError(format!("schema init failed: {e}")))
@@ -406,7 +582,9 @@ impl SqliteMarketStore {
             ingestion_runs: count("SELECT COUNT(*) FROM ingestion_runs")?,
             raw_artifacts: count("SELECT COUNT(*) FROM raw_artifacts")?,
             instruments_total: count("SELECT COUNT(*) FROM instruments")?,
-            instruments_with_isin: count("SELECT COUNT(*) FROM instruments WHERE isin IS NOT NULL")?,
+            instruments_with_isin: count(
+                "SELECT COUNT(*) FROM instruments WHERE isin IS NOT NULL",
+            )?,
             daily_bars_total: count("SELECT COUNT(*) FROM daily_bars")?,
             daily_bars_with_open: count("SELECT COUNT(*) FROM daily_bars WHERE open IS NOT NULL")?,
             daily_bars_missing_open: count("SELECT COUNT(*) FROM daily_bars WHERE open IS NULL")?,
@@ -916,7 +1094,11 @@ impl SqliteMarketStore {
                     p.avg_daily_value_idr,
                     p.atr_pct,
                     p.estimated_spread_bps,
-                    if p.has_unverified_corporate_action { 1 } else { 0 },
+                    if p.has_unverified_corporate_action {
+                        1
+                    } else {
+                        0
+                    },
                     json
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -977,28 +1159,122 @@ impl SqliteMarketStore {
         Ok(n as usize)
     }
 
-    /// Persists a SAKSI shadow run manifest and its append-only Evidence Ledger records.
-    /// Rejects overwriting an existing `run_id` with different content via INSERT OR IGNORE / FK checks.
+    /// Persists a SAKSI shadow run and its Evidence Ledger insert-only.
+    ///
+    /// Identity is `run_id` for the run and `(run_id, signal_id, cohort)`
+    /// for evidence. A retry with canonically identical payload is reported
+    /// as `DuplicateIdentical` and inserts nothing. The same identity with
+    /// a different canonical payload hash is rejected; existing evidence is
+    /// never replaced.
     pub fn persist_saksi_run(
         &mut self,
         report: &SaksiReport,
         results: &[SaksiTradeResult],
-    ) -> DomainResult<()> {
+    ) -> DomainResult<SaksiPersistOutcome> {
+        let manifest_json = serde_json::to_string(&report.manifest)
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let report_json =
+            serde_json::to_string(report).map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let run_payload_hash = canonical_json_hash(&serde_json::json!({
+            "manifest": serde_json::from_str::<serde_json::Value>(&manifest_json)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?,
+            "report": serde_json::from_str::<serde_json::Value>(&report_json)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?,
+        }))?;
+
+        let mut incoming_hashes: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut prepared_results = Vec::with_capacity(results.len());
+        for result in results {
+            let identity = (result.signal_id.clone(), result.cohort.as_str().to_string());
+            let payload_json = serde_json::to_string(result)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let payload_hash = evidence_payload_hash(&payload_json)?;
+            if incoming_hashes
+                .insert(identity.clone(), payload_hash.clone())
+                .is_some()
+            {
+                return Err(DomainError::StorageError(format!(
+                    "duplicate SAKSI evidence identity in input: run_id={} signal_id={} cohort={}",
+                    report.manifest.run_id, identity.0, identity.1
+                )));
+            }
+            prepared_results.push((result, payload_json, payload_hash));
+        }
+
         let tx = self
             .conn
             .transaction()
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
-        let manifest_json = serde_json::to_string(&report.manifest)
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        let report_json = serde_json::to_string(report)
+        let existing_run: Option<(String, String, Option<String>)> = tx
+            .query_row(
+                "SELECT manifest_json, report_json, payload_hash_sha256
+                 FROM saksi_runs WHERE run_id = ?1",
+                params![report.manifest.run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
+        if let Some((existing_manifest, existing_report, existing_hash)) = existing_run {
+            let existing_run_hash = match existing_hash {
+                Some(hash) => hash,
+                None => canonical_json_hash(&serde_json::json!({
+                    "manifest": serde_json::from_str::<serde_json::Value>(&existing_manifest)
+                        .map_err(|e| DomainError::StorageError(e.to_string()))?,
+                    "report": serde_json::from_str::<serde_json::Value>(&existing_report)
+                        .map_err(|e| DomainError::StorageError(e.to_string()))?,
+                }))?,
+            };
+            if existing_run_hash != run_payload_hash {
+                return Err(DomainError::StorageError(format!(
+                    "SAKSI run identity already exists with different payload: run_id={}",
+                    report.manifest.run_id
+                )));
+            }
+
+            let mut stmt = tx
+                .prepare(
+                    "SELECT signal_id, cohort, payload_json, payload_hash_sha256
+                     FROM saksi_evidence_ledger WHERE run_id = ?1",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![report.manifest.run_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                })
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let mut existing_hashes: BTreeMap<(String, String), String> = BTreeMap::new();
+            for row in rows {
+                let (signal_id, cohort, payload_json, payload_hash) =
+                    row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let hash = match payload_hash {
+                    Some(hash) => hash,
+                    None => evidence_payload_hash(&payload_json)?,
+                };
+                existing_hashes.insert((signal_id, cohort), hash);
+            }
+
+            if existing_hashes != incoming_hashes {
+                return Err(DomainError::StorageError(format!(
+                    "SAKSI evidence identity already exists with different payload: run_id={}",
+                    report.manifest.run_id
+                )));
+            }
+            return Ok(SaksiPersistOutcome::DuplicateIdentical);
+        }
+
         tx.execute(
-            "INSERT OR REPLACE INTO saksi_runs
+            "INSERT INTO saksi_runs
              (run_id, simulator_version, engine_version, rules_version, cost_model_version,
-              data_origin_class, golden_replay_digest_sha256, manifest_json, report_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+              data_origin_class, golden_replay_digest_sha256, manifest_json, report_json,
+              payload_hash_sha256)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 report.manifest.run_id,
                 report.manifest.simulator_version,
@@ -1009,6 +1285,7 @@ impl SqliteMarketStore {
                 report.golden_replay_digest_sha256,
                 manifest_json,
                 report_json,
+                run_payload_hash,
             ],
         )
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1016,25 +1293,30 @@ impl SqliteMarketStore {
         {
             let mut stmt = tx
                 .prepare(
-                    "INSERT OR REPLACE INTO saksi_evidence_ledger
+                    "INSERT INTO saksi_evidence_ledger
                      (run_id, signal_id, cohort, lifecycle_final, ticker, isin, board, decision_date,
                       fill_date, fill_price, exit_date, exit_price, outcome, is_ambiguous,
                       stale_mark_price, exposure_retained_while_suspended, lots, shares,
                       gross_pnl_idr, total_cost_idr, net_pnl_idr, planned_risk_idr,
                       actual_simulated_risk_idr, r_multiple_net, mfe_r, mae_r, bars_held,
-                      pre_signal_json, payload_json)
+                      tier2_skip_reason, tier2_snapshot_json, pre_signal_json, payload_json,
+                      payload_hash_sha256)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                              ?9, ?10, ?11, ?12, ?13, ?14,
                              ?15, ?16, ?17, ?18,
                              ?19, ?20, ?21, ?22,
                              ?23, ?24, ?25, ?26, ?27,
-                             ?28, ?29)",
+                             ?28, ?29, ?30, ?31, ?32)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            for r in results {
+            for (r, payload_json, payload_hash) in &prepared_results {
                 let pre_json = serde_json::to_string(&r.pre_signal_snapshot)
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
-                let payload_json = serde_json::to_string(r)
+                let tier2_snapshot_json = r
+                    .tier2_audit
+                    .as_ref()
+                    .map(|audit| serde_json::to_string(&audit.portfolio_snapshot))
+                    .transpose()
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
                 stmt.execute(params![
                     report.manifest.run_id,
@@ -1052,7 +1334,11 @@ impl SqliteMarketStore {
                     r.outcome.as_str(),
                     if r.is_ambiguous { 1 } else { 0 },
                     r.stale_mark_price,
-                    if r.exposure_retained_while_suspended { 1 } else { 0 },
+                    if r.exposure_retained_while_suspended {
+                        1
+                    } else {
+                        0
+                    },
                     r.lots,
                     r.shares,
                     r.gross_pnl_idr,
@@ -1064,15 +1350,22 @@ impl SqliteMarketStore {
                     r.mfe_r,
                     r.mae_r,
                     r.bars_held as i64,
+                    r.tier2_audit
+                        .as_ref()
+                        .and_then(|audit| audit.skip_reason)
+                        .map(|reason| reason.as_str()),
+                    tier2_snapshot_json,
                     pre_json,
                     payload_json,
+                    payload_hash,
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
         }
 
         tx.commit()
-            .map_err(|e| DomainError::StorageError(e.to_string()))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        Ok(SaksiPersistOutcome::Inserted)
     }
 
     /// Audits Evidence Ledger referential integrity (`PRD FR-SAKSI-07`):
@@ -1097,5 +1390,338 @@ impl SqliteMarketStore {
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         Ok((total as usize, orphans as usize))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiges_domain::{
+        CandidateLifecycle, CohortSummary, DataOriginClass, PreSignalSnapshot, SaksiCohort,
+        SaksiOutcome, SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,
+        Tier2SkipReason,
+    };
+
+    fn summary(cohort: SaksiCohort) -> CohortSummary {
+        CohortSummary {
+            cohort,
+            candidates_total: 1,
+            filled_trades: 0,
+            unfilled_expired: 0,
+            skipped_portfolio_tier2: usize::from(
+                cohort == SaksiCohort::PrimaryPortfolioConstrained,
+            ),
+            tier2_breakdown: Tier2Breakdown {
+                max_concurrent_positions: usize::from(
+                    cohort == SaksiCohort::PrimaryPortfolioConstrained,
+                ),
+                ..Tier2Breakdown::default()
+            },
+            tp_hits: 0,
+            sl_hits: 0,
+            ambiguous_conservative_sl_first: 0,
+            gap_through_sl: 0,
+            timeout_closes: 0,
+            frozen_suspended_stale_mark: 0,
+            win_rate_closed_filled: None,
+            net_expectancy_r: None,
+            total_net_pnl_idr: 0.0,
+            total_cost_idr: 0.0,
+            max_drawdown_r: 0.0,
+            avg_mfe_r: None,
+            avg_mae_r: None,
+        }
+    }
+
+    fn report() -> SaksiReport {
+        SaksiReport {
+            manifest: SimulationManifest {
+                run_id: "saksi-test".to_string(),
+                simulator_version: "test-v2".to_string(),
+                engine_version: "engine".to_string(),
+                rules_version: "rules".to_string(),
+                cost_model_version: "cost".to_string(),
+                data_origin_class: DataOriginClass::OfficialSchemaSample,
+                fill_policy: "limit".to_string(),
+                tp_sl_ambiguity_policy: "sl_first".to_string(),
+                suspension_policy: "freeze".to_string(),
+                horizon_bars: 10,
+            },
+            golden_replay_digest_sha256: "abc".to_string(),
+            total_evaluated_records: 1,
+            abstain_no_setup_count: 0,
+            abstain_insufficient_data_count: 0,
+            primary_cohort: summary(SaksiCohort::PrimaryPortfolioConstrained),
+            primary_signal_quality_cohort: Some(summary(SaksiCohort::PrimarySignalQuality)),
+            primary_portfolio_constrained_cohort: Some(summary(
+                SaksiCohort::PrimaryPortfolioConstrained,
+            )),
+            counterfactual_risk_rejected: summary(SaksiCohort::CounterfactualRiskRejected),
+            counterfactual_event_lockout: summary(SaksiCohort::CounterfactualEventLockout),
+            counterfactual_risk_and_event_rejected: summary(
+                SaksiCohort::CounterfactualRiskAndEventRejected,
+            ),
+            assumption_validity_notes: vec![],
+            gate_separation_notice: "test".to_string(),
+        }
+    }
+
+    fn result(cohort: SaksiCohort, received_at: &str) -> SaksiTradeResult {
+        let date = NaiveDate::from_ymd_opt(2021, 1, 18).unwrap();
+        SaksiTradeResult {
+            signal_id: "signal-1".to_string(),
+            cohort,
+            lifecycle_final: CandidateLifecycle::Invalidated,
+            ticker: Ticker::new("BBCA").unwrap(),
+            isin: None,
+            board: Board::MainBoard,
+            decision_date: date,
+            evaluation_sequence: 1,
+            pre_signal_snapshot: PreSignalSnapshot {
+                recorder_pre_signal_available: false,
+                evidence_limitation: Some("historical".to_string()),
+                bid: Some(100.0),
+                ask: Some(101.0),
+                spread_bps: Some(99.5),
+                last_price: Some(100.0),
+                available_bars_count: 1,
+                source_published_at: None,
+                received_at: received_at.to_string(),
+                instrument_state: "active".to_string(),
+                session_timezone: "Asia/Jakarta".to_string(),
+                data_freshness: "historical".to_string(),
+                engine_version: "engine".to_string(),
+                pattern_id: "pattern".to_string(),
+                pattern_version: "1".to_string(),
+            },
+            tier2_audit: (cohort == SaksiCohort::PrimaryPortfolioConstrained).then(|| Tier2Audit {
+                skip_reason: Some(Tier2SkipReason::MaxConcurrentPositions),
+                portfolio_snapshot: Tier2PortfolioSnapshot {
+                    evaluation_sequence: 1,
+                    decision_date: date,
+                    decision_timestamp: date.to_string(),
+                    equity_idr: 100_000_000.0,
+                    open_positions_count: 3,
+                    max_concurrent_positions: 3,
+                    open_tickers: vec!["AALI".into(), "BBRI".into(), "BMRI".into()],
+                    conflicting_ticker: None,
+                    allocated_capital_used_idr: 30_000_000.0,
+                    allocated_capital_requested_idr: 10_000_000.0,
+                    allocation_cap_idr: 100_000_000.0,
+                    realized_pnl_today_idr: 0.0,
+                    floating_pnl_idr: 0.0,
+                    daily_loss_pct: 0.0,
+                    soft_daily_loss_pct: 0.03,
+                    hard_daily_loss_pct: 0.05,
+                },
+            }),
+            entry_zone_low: 99.0,
+            entry_zone_high: 100.0,
+            stop_loss: 95.0,
+            take_profit_gross: 110.0,
+            fill_date: None,
+            fill_price: None,
+            exit_date: None,
+            exit_price: None,
+            outcome: if cohort == SaksiCohort::PrimaryPortfolioConstrained {
+                SaksiOutcome::SkippedPortfolioTier2Limit
+            } else {
+                SaksiOutcome::UnfilledExpired
+            },
+            is_ambiguous: false,
+            stale_mark_price: None,
+            exposure_retained_while_suspended: false,
+            lots: 0,
+            shares: 0,
+            gross_pnl_idr: 0.0,
+            total_cost_idr: 0.0,
+            net_pnl_idr: 0.0,
+            planned_risk_idr: 500_000.0,
+            actual_simulated_risk_idr: 0.0,
+            r_multiple_net: None,
+            mfe_r: None,
+            mae_r: None,
+            bars_held: 0,
+            audit_note: "test".to_string(),
+        }
+    }
+
+    fn store_with_signal() -> SqliteMarketStore {
+        let store = SqliteMarketStore::open_in_memory().unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO evaluated_research_records
+                 (signal_id, decision_date, ticker, board, engine_version, pattern_id,
+                  pattern_version, profile_version, research_decision, risk_decision,
+                  event_decision, eligible_for_saksi_primary, counterfactual_eligible,
+                  planned_risk_idr, stressed_risk_idr, allocated_capital_idr,
+                  net_tp_idr, net_rr, payload_json)
+                 VALUES ('signal-1', '2021-01-18', 'BBCA', 'main_board', 'engine',
+                         'pattern', '1', 'profile', 'SIGNAL_CANDIDATE', 'ALLOW',
+                         'CLEAR', 1, 0, 1, 1, 1, 1, 1, '{}')",
+                [],
+            )
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn saksi_ledger_retry_is_idempotent_and_rejects_different_payload() {
+        let mut store = store_with_signal();
+        let report = report();
+        let results = vec![
+            result(SaksiCohort::PrimarySignalQuality, "2026-12-16T00:00:00Z"),
+            result(
+                SaksiCohort::PrimaryPortfolioConstrained,
+                "2026-12-16T00:00:00Z",
+            ),
+        ];
+        assert_eq!(
+            store.persist_saksi_run(&report, &results).unwrap(),
+            SaksiPersistOutcome::Inserted
+        );
+        let before: Vec<String> = {
+            let mut stmt = store
+                .conn
+                .prepare(
+                    "SELECT payload_json FROM saksi_evidence_ledger
+                     ORDER BY signal_id, cohort",
+                )
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+
+        // Deterministic replay at a different wall-clock time is identical evidence.
+        let replay = vec![
+            result(SaksiCohort::PrimarySignalQuality, "2026-12-16T08:00:00Z"),
+            result(
+                SaksiCohort::PrimaryPortfolioConstrained,
+                "2026-12-16T08:00:00Z",
+            ),
+        ];
+        assert_eq!(
+            store.persist_saksi_run(&report, &replay).unwrap(),
+            SaksiPersistOutcome::DuplicateIdentical
+        );
+        assert_eq!(
+            store.audit_saksi_ledger_integrity("saksi-test").unwrap(),
+            (2, 0)
+        );
+
+        let mut changed = replay;
+        changed[1].net_pnl_idr = -1.0;
+        assert!(store.persist_saksi_run(&report, &changed).is_err());
+
+        let after: Vec<String> = {
+            let mut stmt = store
+                .conn
+                .prepare(
+                    "SELECT payload_json FROM saksi_evidence_ledger
+                     ORDER BY signal_id, cohort",
+                )
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(before, after);
+        assert!(store
+            .conn
+            .execute(
+                "UPDATE saksi_evidence_ledger SET net_pnl_idr = 1 WHERE run_id = 'saksi-test'",
+                [],
+            )
+            .is_err());
+        assert!(store
+            .conn
+            .execute("DELETE FROM saksi_runs WHERE run_id = 'saksi-test'", [])
+            .is_err());
+    }
+
+    #[test]
+    fn saksi_ledger_migrates_legacy_primary_key_without_losing_rows() {
+        let store = store_with_signal();
+        store
+            .conn
+            .execute_batch(
+                "
+                DROP TRIGGER trg_saksi_evidence_no_update;
+                DROP TRIGGER trg_saksi_evidence_no_delete;
+                DROP TABLE saksi_evidence_ledger;
+                CREATE TABLE saksi_evidence_ledger (
+                    run_id TEXT NOT NULL,
+                    signal_id TEXT NOT NULL,
+                    cohort TEXT NOT NULL,
+                    lifecycle_final TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    isin TEXT,
+                    board TEXT NOT NULL,
+                    decision_date TEXT NOT NULL,
+                    fill_date TEXT,
+                    fill_price REAL,
+                    exit_date TEXT,
+                    exit_price REAL,
+                    outcome TEXT NOT NULL,
+                    is_ambiguous INTEGER NOT NULL,
+                    stale_mark_price REAL,
+                    exposure_retained_while_suspended INTEGER NOT NULL,
+                    lots INTEGER NOT NULL,
+                    shares INTEGER NOT NULL,
+                    gross_pnl_idr REAL NOT NULL,
+                    total_cost_idr REAL NOT NULL,
+                    net_pnl_idr REAL NOT NULL,
+                    planned_risk_idr REAL NOT NULL,
+                    actual_simulated_risk_idr REAL NOT NULL,
+                    r_multiple_net REAL,
+                    mfe_r REAL,
+                    mae_r REAL,
+                    bars_held INTEGER NOT NULL,
+                    pre_signal_json TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (run_id, signal_id),
+                    FOREIGN KEY (run_id) REFERENCES saksi_runs(run_id),
+                    FOREIGN KEY (signal_id) REFERENCES evaluated_research_records(signal_id)
+                );
+                INSERT INTO saksi_runs (
+                    run_id, simulator_version, engine_version, rules_version,
+                    cost_model_version, data_origin_class, golden_replay_digest_sha256,
+                    manifest_json, report_json
+                ) VALUES (
+                    'legacy', 'v1', 'engine', 'rules', 'cost', 'official_schema_sample',
+                    'digest', '{}', '{}'
+                );
+                INSERT INTO saksi_evidence_ledger (
+                    run_id, signal_id, cohort, lifecycle_final, ticker, board,
+                    decision_date, outcome, is_ambiguous,
+                    exposure_retained_while_suspended, lots, shares, gross_pnl_idr,
+                    total_cost_idr, net_pnl_idr, planned_risk_idr,
+                    actual_simulated_risk_idr, bars_held, pre_signal_json, payload_json
+                ) VALUES (
+                    'legacy', 'signal-1', 'primary_passed_risk_and_event', 'CLOSED',
+                    'BBCA', 'main_board', '2021-01-18', 'timeout_close', 0, 0, 1,
+                    100, 0, 0, 0, 1, 0, 1, '{}', '{}'
+                );
+                ",
+            )
+            .unwrap();
+
+        store.init_schema().unwrap();
+        assert_eq!(
+            store.audit_saksi_ledger_integrity("legacy").unwrap(),
+            (1, 0)
+        );
+        let pk: Vec<String> = store
+            .table_columns("saksi_evidence_ledger")
+            .unwrap()
+            .into_iter()
+            .filter(|(_, pk)| *pk > 0)
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(pk, vec!["run_id", "signal_id", "cohort"]);
     }
 }

@@ -4,12 +4,13 @@ use aiges_domain::{
     CandidateLifecycle, CohortSummary, CostModel, DailyBar, DataOriginClass,
     EvaluatedResearchRecord, EventDecision, MarketProfile, PreSignalSnapshot, ResearchDecision,
     RiskDecision, RiskMasterRules, SaksiCohort, SaksiOutcome, SaksiReport, SaksiTradeResult,
-    SimulationManifest, SuspensionStatus,
+    SimulationManifest, SuspensionStatus, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,
+    Tier2SkipReason,
 };
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
 
-pub const SIMULATOR_VERSION: &str = "aiges-saksi-p0c-v0.1.0";
+pub const SIMULATOR_VERSION: &str = "aiges-saksi-p0c-v0.2.0";
 pub const DEFAULT_HORIZON_BARS: u32 = 10;
 
 #[derive(Debug)]
@@ -52,7 +53,14 @@ pub fn capture_pre_signal_snapshot(
                 b.suspension_status.as_str().to_string(),
             )
         } else {
-            (None, None, None, None, None, "missing_decision_bar".to_string())
+            (
+                None,
+                None,
+                None,
+                None,
+                None,
+                "missing_decision_bar".to_string(),
+            )
         };
 
     let recorder_pre_signal_available = origin_class == DataOriginClass::ForwardRecorded;
@@ -108,7 +116,7 @@ pub fn classify_cohort(rec: &EvaluatedResearchRecord) -> Option<SaksiCohort> {
     );
 
     match (risk_ok, event_ok) {
-        (true, true) => Some(SaksiCohort::PrimaryPassedRiskAndEvent),
+        (true, true) => Some(SaksiCohort::PrimaryPortfolioConstrained),
         (false, true) => Some(SaksiCohort::CounterfactualRiskRejected),
         (true, false) => Some(SaksiCohort::CounterfactualEventLockout),
         (false, false) => Some(SaksiCohort::CounterfactualRiskAndEventRejected),
@@ -153,9 +161,12 @@ pub fn run_saksi_simulation(
 
     let mut abstain_no_setup_count = 0usize;
     let mut abstain_insufficient_data_count = 0usize;
+    let mut evaluation_sequence = 0usize;
     let mut results: Vec<SaksiTradeResult> = Vec::new();
 
-    // Tier-2 Portfolio state strictly for Primary cohort
+    // Tier-2 Portfolio state strictly for Primary Portfolio-Constrained.
+    // Primary Signal Quality is simulated from the same ordered candidates
+    // but never reads or mutates this book.
     let mut equity_idr = initial_equity_idr;
     let mut open_positions: Vec<OpenPortfolioPos> = Vec::new();
     let mut realized_pnl_by_date: BTreeMap<NaiveDate, f64> = BTreeMap::new();
@@ -179,6 +190,7 @@ pub fn run_saksi_simulation(
         let Some(cand) = &rec.research.candidate else {
             continue;
         };
+        evaluation_sequence += 1;
 
         let ticker_key = rec.research.ticker.as_str();
         let empty_bars: Vec<DailyBar> = Vec::new();
@@ -188,8 +200,31 @@ pub fn run_saksi_simulation(
         let pre_snapshot =
             capture_pre_signal_snapshot(rec, ticker_bars, profile, origin_class, received_at);
 
-        if cohort == SaksiCohort::PrimaryPassedRiskAndEvent {
-            // Settle positions that already exited on or before `decision_date`
+        let lot_size = profile.map(|p| p.lot_size).unwrap_or(100).max(1);
+        let sim_lots = if rec.risk.lot_size_calculated >= 1 {
+            rec.risk.lot_size_calculated
+        } else {
+            1 // Reference 1-lot unit for counterfactual R-multiple calculation only
+        };
+        let sim_shares = sim_lots * lot_size;
+
+        if cohort == SaksiCohort::PrimaryPortfolioConstrained {
+            // Isolated signal-quality evaluation: identical candidate, order,
+            // fill contract, sizing, horizon, and cost model; only Tier-2 is absent.
+            let mut quality = simulate_single_candidate(
+                rec,
+                SaksiCohort::PrimarySignalQuality,
+                pre_snapshot.clone(),
+                ticker_bars,
+                cost_model,
+                sim_lots,
+                sim_shares,
+                horizon_bars,
+            );
+            quality.evaluation_sequence = evaluation_sequence;
+            results.push(quality);
+
+            // Settle positions that already exited on or before `decision_date`.
             for pos in &mut open_positions {
                 if !pos.realized {
                     if let Some(ex_d) = pos.exit_date {
@@ -203,7 +238,7 @@ pub fn run_saksi_simulation(
             }
             open_positions.retain(|p| !p.realized);
 
-            // Compute Tier-2 portfolio exposure & daily PnL (realized + floating, using stale_mark if frozen)
+            // Compute the exact pre-decision Tier-2 state.
             let open_alloc: f64 = open_positions.iter().map(|p| p.allocated_capital_idr).sum();
             let realized_today = realized_pnl_by_date
                 .get(&rec.research.decision_date)
@@ -227,46 +262,91 @@ pub fn run_saksi_simulation(
                     (mark - p.fill_price) * p.shares as f64
                 })
                 .sum();
-
             let daily_loss_pct = if equity_idr > 0.0 {
                 (-(realized_today + floating_pnl)).max(0.0) / equity_idr
             } else {
                 1.0
             };
+            let allocation_cap_idr = equity_idr * rules.max_margin_utilization_pct;
+            let conflicting_ticker = open_positions
+                .iter()
+                .any(|p| p.ticker == ticker_key)
+                .then(|| ticker_key.to_string());
 
-            let tier2_block_reason = if daily_loss_pct >= rules.hard_daily_loss_pct {
-                Some(format!(
-                    "Tier-2 HARD daily loss stop active ({:.2}% >= {:.2}%)",
-                    daily_loss_pct * 100.0,
-                    rules.hard_daily_loss_pct * 100.0
+            let portfolio_snapshot = Tier2PortfolioSnapshot {
+                evaluation_sequence,
+                decision_date: rec.research.decision_date,
+                decision_timestamp: pre_snapshot
+                    .source_published_at
+                    .clone()
+                    .unwrap_or_else(|| rec.research.decision_date.to_string()),
+                equity_idr,
+                open_positions_count: open_positions.len(),
+                max_concurrent_positions: rules.max_concurrent_positions,
+                open_tickers: open_positions.iter().map(|p| p.ticker.clone()).collect(),
+                conflicting_ticker,
+                allocated_capital_used_idr: open_alloc,
+                allocated_capital_requested_idr: rec.risk.allocated_capital_idr,
+                allocation_cap_idr,
+                realized_pnl_today_idr: realized_today,
+                floating_pnl_idr: floating_pnl,
+                daily_loss_pct,
+                soft_daily_loss_pct: rules.soft_daily_loss_pct,
+                hard_daily_loss_pct: rules.hard_daily_loss_pct,
+            };
+
+            // Baseline first-blocker order. Do not reorder without a measured
+            // comparison against research/p0-c/tier2-first-blocker-baseline.json.
+            let tier2_block = if daily_loss_pct >= rules.hard_daily_loss_pct {
+                Some((
+                    Tier2SkipReason::HardDailyLoss,
+                    format!(
+                        "Tier-2 HARD daily loss stop active ({:.2}% >= {:.2}%)",
+                        daily_loss_pct * 100.0,
+                        rules.hard_daily_loss_pct * 100.0
+                    ),
                 ))
             } else if daily_loss_pct >= rules.soft_daily_loss_pct {
-                Some(format!(
-                    "Tier-2 SOFT daily loss stop active ({:.2}% >= {:.2}%)",
-                    daily_loss_pct * 100.0,
-                    rules.soft_daily_loss_pct * 100.0
+                Some((
+                    Tier2SkipReason::SoftDailyLoss,
+                    format!(
+                        "Tier-2 SOFT daily loss stop active ({:.2}% >= {:.2}%)",
+                        daily_loss_pct * 100.0,
+                        rules.soft_daily_loss_pct * 100.0
+                    ),
                 ))
             } else if open_positions.len() >= rules.max_concurrent_positions {
-                Some(format!(
-                    "Tier-2 max concurrent positions reached ({}/{})",
-                    open_positions.len(),
-                    rules.max_concurrent_positions
+                Some((
+                    Tier2SkipReason::MaxConcurrentPositions,
+                    format!(
+                        "Tier-2 max concurrent positions reached ({}/{})",
+                        open_positions.len(),
+                        rules.max_concurrent_positions
+                    ),
                 ))
-            } else if open_positions.iter().any(|p| p.ticker == ticker_key) {
-                Some(format!("Tier-2 duplicate open exposure on {ticker_key}"))
-            } else if open_alloc + rec.risk.allocated_capital_idr
-                > equity_idr * rules.max_margin_utilization_pct
-            {
-                Some(format!(
-                    "Tier-2 portfolio capital allocation exhausted (open={open_alloc:.0} + req={:.0} > cap={:.0})",
-                    rec.risk.allocated_capital_idr,
-                    equity_idr * rules.max_margin_utilization_pct
+            } else if portfolio_snapshot.conflicting_ticker.is_some() {
+                Some((
+                    Tier2SkipReason::DuplicateTicker,
+                    format!("Tier-2 duplicate open exposure on {ticker_key}"),
+                ))
+            } else if open_alloc + rec.risk.allocated_capital_idr > allocation_cap_idr {
+                Some((
+                    Tier2SkipReason::AllocationCap,
+                    format!(
+                        "Tier-2 portfolio capital allocation exhausted (open={open_alloc:.0} + req={:.0} > cap={:.0})",
+                        rec.risk.allocated_capital_idr, allocation_cap_idr
+                    ),
                 ))
             } else {
                 None
             };
 
-            if let Some(reason) = tier2_block_reason {
+            let tier2_audit = Tier2Audit {
+                skip_reason: tier2_block.as_ref().map(|(reason, _)| *reason),
+                portfolio_snapshot,
+            };
+
+            if let Some((_, reason)) = tier2_block {
                 results.push(SaksiTradeResult {
                     signal_id: rec.research.signal_id.clone(),
                     cohort,
@@ -275,7 +355,9 @@ pub fn run_saksi_simulation(
                     isin: rec.research.isin.clone(),
                     board: rec.research.board.clone(),
                     decision_date: rec.research.decision_date,
-                    pre_signal_snapshot: pre_snapshot,
+                    evaluation_sequence,
+                    pre_signal_snapshot: pre_snapshot.clone(),
+                    tier2_audit: Some(tier2_audit.clone()),
                     entry_zone_low: cand.entry_zone_low,
                     entry_zone_high: cand.entry_zone_high,
                     stop_loss: cand.stop_loss,
@@ -303,18 +385,41 @@ pub fn run_saksi_simulation(
                 });
                 continue;
             }
+
+            let mut constrained = simulate_single_candidate(
+                rec,
+                cohort,
+                pre_snapshot,
+                ticker_bars,
+                cost_model,
+                sim_lots,
+                sim_shares,
+                horizon_bars,
+            );
+            constrained.evaluation_sequence = evaluation_sequence;
+            constrained.tier2_audit = Some(tier2_audit);
+
+            if constrained.outcome.is_filled_trade() {
+                if let Some(fill_px) = constrained.fill_price {
+                    open_positions.push(OpenPortfolioPos {
+                        ticker: ticker_key.to_string(),
+                        allocated_capital_idr: fill_px * constrained.shares as f64,
+                        shares: constrained.shares,
+                        fill_price: fill_px,
+                        exit_date: constrained.exit_date,
+                        net_pnl_idr: constrained.net_pnl_idr,
+                        realized: false,
+                        frozen_suspended: constrained.outcome
+                            == SaksiOutcome::FrozenSuspendedStaleMark,
+                        stale_mark_price: constrained.stale_mark_price,
+                    });
+                }
+            }
+            results.push(constrained);
+            continue;
         }
 
-        // Simulate candidate under conservative limit-order contract
-        let lot_size = profile.map(|p| p.lot_size).unwrap_or(100).max(1);
-        let sim_lots = if rec.risk.lot_size_calculated >= 1 {
-            rec.risk.lot_size_calculated
-        } else {
-            1 // Reference 1-lot unit for counterfactual R-multiple calculation only
-        };
-        let sim_shares = sim_lots * lot_size;
-
-        let res = simulate_single_candidate(
+        let mut res = simulate_single_candidate(
             rec,
             cohort,
             pre_snapshot,
@@ -324,24 +429,7 @@ pub fn run_saksi_simulation(
             sim_shares,
             horizon_bars,
         );
-
-        // Register filled Primary positions into Tier-2 open portfolio book
-        if cohort == SaksiCohort::PrimaryPassedRiskAndEvent && res.outcome.is_filled_trade() {
-            if let Some(fill_px) = res.fill_price {
-                open_positions.push(OpenPortfolioPos {
-                    ticker: ticker_key.to_string(),
-                    allocated_capital_idr: fill_px * res.shares as f64,
-                    shares: res.shares,
-                    fill_price: fill_px,
-                    exit_date: res.exit_date,
-                    net_pnl_idr: res.net_pnl_idr,
-                    realized: false,
-                    frozen_suspended: res.outcome == SaksiOutcome::FrozenSuspendedStaleMark,
-                    stale_mark_price: res.stale_mark_price,
-                });
-            }
-        }
-
+        res.evaluation_sequence = evaluation_sequence;
         results.push(res);
     }
 
@@ -376,7 +464,15 @@ pub fn run_saksi_simulation(
         total_evaluated_records: records.len(),
         abstain_no_setup_count,
         abstain_insufficient_data_count,
-        primary_cohort: summarize_cohort(SaksiCohort::PrimaryPassedRiskAndEvent, &results),
+        primary_cohort: summarize_cohort(SaksiCohort::PrimaryPortfolioConstrained, &results),
+        primary_signal_quality_cohort: Some(summarize_cohort(
+            SaksiCohort::PrimarySignalQuality,
+            &results,
+        )),
+        primary_portfolio_constrained_cohort: Some(summarize_cohort(
+            SaksiCohort::PrimaryPortfolioConstrained,
+            &results,
+        )),
         counterfactual_risk_rejected: summarize_cohort(
             SaksiCohort::CounterfactualRiskRejected,
             &results,
@@ -393,7 +489,8 @@ pub fn run_saksi_simulation(
             "OHLCV bars do not prove order-book queue priority; limit fills are modeled conservatively on worst-consistent zone price.".to_string(),
             "TP and SL occurring inside the same bar are resolved conservatively as SL-first and explicitly flagged ambiguous (policy, not intra-candle path proof).".to_string(),
             "Suspended bars freeze positions while retaining exposure and recording last valid price as stale_mark (distinguished from economic liquidation).".to_string(),
-            "Primary, Risk-Rejected, and Event-Lockout cohorts are reported strictly separately and never pooled.".to_string(),
+            "Primary Signal Quality, Primary Portfolio-Constrained, Risk-Rejected, and Event-Lockout cohorts are reported strictly separately and never pooled.".to_string(),
+            "Primary Signal Quality is a counterfactual without Portfolio Tier-2; it is not realizable portfolio performance.".to_string(),
         ],
         gate_separation_notice: "Technical PASS != Simulation Assumption Validity != Statistical PASS. Exploratory run on short BEI sample proves deterministic simulator & ledger mechanics only, NOT predictive edge.".to_string(),
     };
@@ -468,7 +565,9 @@ pub fn simulate_single_candidate(
             isin: rec.research.isin.clone(),
             board: rec.research.board.clone(),
             decision_date: rec.research.decision_date,
+            evaluation_sequence: 0,
             pre_signal_snapshot,
+            tier2_audit: None,
             entry_zone_low: cand.entry_zone_low,
             entry_zone_high: cand.entry_zone_high,
             stop_loss: cand.stop_loss,
@@ -535,7 +634,10 @@ pub fn simulate_single_candidate(
         // (and if both SL and TP touched on same bar -> AmbiguousConservativeSlFirst).
         let is_fill_bar = offset == 0;
         let gapped_below_sl = !is_fill_bar
-            && (bar.open.map(|o| o > 0.0 && o < cand.stop_loss).unwrap_or(false)
+            && (bar
+                .open
+                .map(|o| o > 0.0 && o < cand.stop_loss)
+                .unwrap_or(false)
                 || bar_high < cand.stop_loss);
 
         if gapped_below_sl {
@@ -674,7 +776,10 @@ pub fn simulate_single_candidate(
                 mfe_r,
                 mae_r,
                 active_bars_held,
-                format!("horizon timeout after {active_bars_held} active bars at close {:.0}", bar.close),
+                format!(
+                    "horizon timeout after {active_bars_held} active bars at close {:.0}",
+                    bar.close
+                ),
             );
         }
     }
@@ -690,7 +795,9 @@ pub fn simulate_single_candidate(
                 isin: rec.research.isin.clone(),
                 board: rec.research.board.clone(),
                 decision_date: rec.research.decision_date,
+                evaluation_sequence: 0,
                 pre_signal_snapshot,
+                tier2_audit: None,
                 entry_zone_low: cand.entry_zone_low,
                 entry_zone_high: cand.entry_zone_high,
                 stop_loss: cand.stop_loss,
@@ -793,7 +900,9 @@ fn build_closed_result(
         isin: rec.research.isin.clone(),
         board: rec.research.board.clone(),
         decision_date: rec.research.decision_date,
+        evaluation_sequence: 0,
         pre_signal_snapshot,
+        tier2_audit: None,
         entry_zone_low: cand.entry_zone_low,
         entry_zone_high: cand.entry_zone_high,
         stop_loss: cand.stop_loss,
@@ -826,6 +935,7 @@ fn summarize_cohort(cohort: SaksiCohort, results: &[SaksiTradeResult]) -> Cohort
 
     let mut unfilled_expired = 0usize;
     let mut skipped_portfolio_tier2 = 0usize;
+    let mut tier2_breakdown = Tier2Breakdown::default();
     let mut tp_hits = 0usize;
     let mut sl_hits = 0usize;
     let mut ambiguous_conservative_sl_first = 0usize;
@@ -844,7 +954,12 @@ fn summarize_cohort(cohort: SaksiCohort, results: &[SaksiTradeResult]) -> Cohort
     for r in &subset {
         match r.outcome {
             SaksiOutcome::UnfilledExpired => unfilled_expired += 1,
-            SaksiOutcome::SkippedPortfolioTier2Limit => skipped_portfolio_tier2 += 1,
+            SaksiOutcome::SkippedPortfolioTier2Limit => {
+                skipped_portfolio_tier2 += 1;
+                if let Some(reason) = r.tier2_audit.as_ref().and_then(|a| a.skip_reason) {
+                    tier2_breakdown.record(reason);
+                }
+            }
             SaksiOutcome::TakeProfitHit => {
                 filled_trades += 1;
                 tp_hits += 1;
@@ -930,6 +1045,7 @@ fn summarize_cohort(cohort: SaksiCohort, results: &[SaksiTradeResult]) -> Cohort
         filled_trades,
         unfilled_expired,
         skipped_portfolio_tier2,
+        tier2_breakdown,
         tp_hits,
         sl_hits,
         ambiguous_conservative_sl_first,
@@ -967,11 +1083,12 @@ pub fn compute_golden_replay_digest(
     for r in results {
         hasher.update(
             format!(
-                "R|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{:.2}|{:.2}|{:?}\n",
+                "R|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{:.2}|{:.2}|{:?}|{:?}|{:?}\n",
                 r.signal_id,
                 r.cohort.as_str(),
                 r.ticker,
                 r.decision_date,
+                r.evaluation_sequence,
                 r.fill_date,
                 r.fill_price,
                 r.exit_date,
@@ -982,6 +1099,12 @@ pub fn compute_golden_replay_digest(
                 r.net_pnl_idr,
                 r.total_cost_idr,
                 r.r_multiple_net.map(|v| (v * 10_000.0).round() as i64),
+                r.tier2_audit.as_ref().and_then(|a| a.skip_reason),
+                r.tier2_audit.as_ref().map(|a| (
+                    a.portfolio_snapshot.open_positions_count,
+                    (a.portfolio_snapshot.allocated_capital_used_idr * 100.0).round() as i64,
+                    (a.portfolio_snapshot.daily_loss_pct * 1_000_000.0).round() as i64,
+                )),
             )
             .as_bytes(),
         );
@@ -1021,9 +1144,21 @@ mod tests {
             low: Some(low),
             close,
             change: Some(0.0),
-            volume: Some(if status == SuspensionStatus::Active { 100_000 } else { 0 }),
-            value: Some(if status == SuspensionStatus::Active { close * 100_000.0 } else { 0.0 }),
-            frequency: Some(if status == SuspensionStatus::Active { 100 } else { 0 }),
+            volume: Some(if status == SuspensionStatus::Active {
+                100_000
+            } else {
+                0
+            }),
+            value: Some(if status == SuspensionStatus::Active {
+                close * 100_000.0
+            } else {
+                0.0
+            }),
+            frequency: Some(if status == SuspensionStatus::Active {
+                100
+            } else {
+                0
+            }),
             offer: Some(close + 25.0),
             offer_volume: Some(1_000),
             bid: Some(close),
@@ -1110,7 +1245,10 @@ mod tests {
             reasons: vec![],
         };
         let primary = matches!(risk_decision, RiskDecision::Allow | RiskDecision::Reduce)
-            && matches!(event_decision, EventDecision::Clear | EventDecision::Warning);
+            && matches!(
+                event_decision,
+                EventDecision::Clear | EventDecision::Warning
+            );
         EvaluatedResearchRecord {
             research,
             risk,
@@ -1135,11 +1273,35 @@ mod tests {
             10,
         );
         let bars = vec![
-            mk_bar("BBCA", d0, Some(10_100.0), 10_200.0, 10_000.0, 10_100.0, SuspensionStatus::Active),
+            mk_bar(
+                "BBCA",
+                d0,
+                Some(10_100.0),
+                10_200.0,
+                10_000.0,
+                10_100.0,
+                SuspensionStatus::Active,
+            ),
             // Fill bar on d1 (low touches 10_000, stays above SL)
-            mk_bar("BBCA", d0 + Duration::days(1), Some(10_050.0), 10_200.0, 9_950.0, 10_100.0, SuspensionStatus::Active),
+            mk_bar(
+                "BBCA",
+                d0 + Duration::days(1),
+                Some(10_050.0),
+                10_200.0,
+                9_950.0,
+                10_100.0,
+                SuspensionStatus::Active,
+            ),
             // Wild d2 bar hits BOTH SL (9_500) and TP (11_000)
-            mk_bar("BBCA", d0 + Duration::days(2), Some(10_100.0), 11_200.0, 9_400.0, 10_800.0, SuspensionStatus::Active),
+            mk_bar(
+                "BBCA",
+                d0 + Duration::days(2),
+                Some(10_100.0),
+                11_200.0,
+                9_400.0,
+                10_800.0,
+                SuspensionStatus::Active,
+            ),
         ];
         let mut map = BTreeMap::new();
         map.insert("BBCA".to_string(), bars);
@@ -1154,10 +1316,19 @@ mod tests {
             10,
             "2026-12-16T00:00:00Z",
         );
-        assert_eq!(out.results.len(), 1);
-        assert_eq!(out.results[0].outcome, SaksiOutcome::AmbiguousConservativeSlFirst);
-        assert!(out.results[0].is_ambiguous);
-        assert!(out.results[0].net_pnl_idr < 0.0);
+        assert_eq!(out.results.len(), 2);
+        assert_eq!(out.results[0].cohort, SaksiCohort::PrimarySignalQuality);
+        assert_eq!(
+            out.results[1].cohort,
+            SaksiCohort::PrimaryPortfolioConstrained
+        );
+        assert_eq!(out.results[0].outcome, out.results[1].outcome);
+        assert_eq!(
+            out.results[1].outcome,
+            SaksiOutcome::AmbiguousConservativeSlFirst
+        );
+        assert!(out.results[1].is_ambiguous);
+        assert!(out.results[1].net_pnl_idr < 0.0);
         assert_eq!(out.report.primary_cohort.ambiguous_conservative_sl_first, 1);
     }
 
@@ -1176,10 +1347,34 @@ mod tests {
             50,
         );
         let bars = vec![
-            mk_bar("TLKM", d0, Some(3_020.0), 3_050.0, 3_000.0, 3_010.0, SuspensionStatus::Active),
-            mk_bar("TLKM", d0 + Duration::days(1), Some(3_010.0), 3_030.0, 2_990.0, 3_000.0, SuspensionStatus::Active),
+            mk_bar(
+                "TLKM",
+                d0,
+                Some(3_020.0),
+                3_050.0,
+                3_000.0,
+                3_010.0,
+                SuspensionStatus::Active,
+            ),
+            mk_bar(
+                "TLKM",
+                d0 + Duration::days(1),
+                Some(3_010.0),
+                3_030.0,
+                2_990.0,
+                3_000.0,
+                SuspensionStatus::Active,
+            ),
             // Overnight crash opens at 2_600 (well below SL 2_900)
-            mk_bar("TLKM", d0 + Duration::days(2), Some(2_600.0), 2_650.0, 2_550.0, 2_620.0, SuspensionStatus::Active),
+            mk_bar(
+                "TLKM",
+                d0 + Duration::days(2),
+                Some(2_600.0),
+                2_650.0,
+                2_550.0,
+                2_620.0,
+                SuspensionStatus::Active,
+            ),
         ];
         let mut map = BTreeMap::new();
         map.insert("TLKM".to_string(), bars);
@@ -1194,7 +1389,11 @@ mod tests {
             10,
             "2026-12-16T00:00:00Z",
         );
-        let r = &out.results[0];
+        let r = out
+            .results
+            .iter()
+            .find(|r| r.cohort == SaksiCohort::PrimaryPortfolioConstrained)
+            .unwrap();
         assert_eq!(r.outcome, SaksiOutcome::GapThroughSl);
         assert_eq!(r.exit_price, Some(2_600.0));
         assert!(r.actual_simulated_risk_idr > r.planned_risk_idr);
@@ -1216,12 +1415,44 @@ mod tests {
             100,
         );
         let bars = vec![
-            mk_bar("COWL", d0, Some(102.0), 104.0, 100.0, 101.0, SuspensionStatus::Active),
+            mk_bar(
+                "COWL",
+                d0,
+                Some(102.0),
+                104.0,
+                100.0,
+                101.0,
+                SuspensionStatus::Active,
+            ),
             // Filled on d1, closes at 98
-            mk_bar("COWL", d0 + Duration::days(1), Some(100.0), 101.0, 97.0, 98.0, SuspensionStatus::Active),
+            mk_bar(
+                "COWL",
+                d0 + Duration::days(1),
+                Some(100.0),
+                101.0,
+                97.0,
+                98.0,
+                SuspensionStatus::Active,
+            ),
             // Suspended from d2 onward (window ends still suspended)
-            mk_bar("COWL", d0 + Duration::days(2), None, 0.0, 0.0, 98.0, SuspensionStatus::UnverifiedZeroTradeOrNotation),
-            mk_bar("COWL", d0 + Duration::days(3), None, 0.0, 0.0, 98.0, SuspensionStatus::UnverifiedZeroTradeOrNotation),
+            mk_bar(
+                "COWL",
+                d0 + Duration::days(2),
+                None,
+                0.0,
+                0.0,
+                98.0,
+                SuspensionStatus::UnverifiedZeroTradeOrNotation,
+            ),
+            mk_bar(
+                "COWL",
+                d0 + Duration::days(3),
+                None,
+                0.0,
+                0.0,
+                98.0,
+                SuspensionStatus::UnverifiedZeroTradeOrNotation,
+            ),
         ];
         let mut map = BTreeMap::new();
         map.insert("COWL".to_string(), bars);
@@ -1236,7 +1467,11 @@ mod tests {
             10,
             "2026-12-16T00:00:00Z",
         );
-        let r = &out.results[0];
+        let r = out
+            .results
+            .iter()
+            .find(|r| r.cohort == SaksiCohort::PrimaryPortfolioConstrained)
+            .unwrap();
         assert_eq!(r.outcome, SaksiOutcome::FrozenSuspendedStaleMark);
         assert!(r.exposure_retained_while_suspended);
         assert_eq!(r.stale_mark_price, Some(98.0));
@@ -1247,36 +1482,184 @@ mod tests {
     #[test]
     fn oracle_separates_primary_risk_rejected_event_lockout_unfilled_and_sensitivity() {
         let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
-        let r_primary = mk_eval_record("sig-1", "AALI", d0, 10_000.0, 9_500.0, 11_000.0, RiskDecision::Allow, EventDecision::Clear, 10);
-        let r_risk_rej = mk_eval_record("sig-2", "BBRI", d0, 4_000.0, 3_800.0, 4_500.0, RiskDecision::Reject, EventDecision::Clear, 0);
-        let r_evt_lock = mk_eval_record("sig-3", "BMRI", d0, 6_000.0, 5_700.0, 6_600.0, RiskDecision::Allow, EventDecision::Lockout, 10);
-        let r_unfilled = mk_eval_record("sig-4", "ASII", d0, 5_000.0, 4_800.0, 5_500.0, RiskDecision::Allow, EventDecision::Clear, 10);
+        let r_primary = mk_eval_record(
+            "sig-1",
+            "AALI",
+            d0,
+            10_000.0,
+            9_500.0,
+            11_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
+        let r_risk_rej = mk_eval_record(
+            "sig-2",
+            "BBRI",
+            d0,
+            4_000.0,
+            3_800.0,
+            4_500.0,
+            RiskDecision::Reject,
+            EventDecision::Clear,
+            0,
+        );
+        let r_evt_lock = mk_eval_record(
+            "sig-3",
+            "BMRI",
+            d0,
+            6_000.0,
+            5_700.0,
+            6_600.0,
+            RiskDecision::Allow,
+            EventDecision::Lockout,
+            10,
+        );
+        let r_unfilled = mk_eval_record(
+            "sig-4",
+            "ASII",
+            d0,
+            5_000.0,
+            4_800.0,
+            5_500.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
 
         let mut map = BTreeMap::new();
         // AALI fills d1, hits TP d2
-        map.insert("AALI".to_string(), vec![
-            mk_bar("AALI", d0, Some(10_100.0), 10_200.0, 10_000.0, 10_100.0, SuspensionStatus::Active),
-            mk_bar("AALI", d0 + Duration::days(1), Some(10_050.0), 10_200.0, 9_950.0, 10_150.0, SuspensionStatus::Active),
-            mk_bar("AALI", d0 + Duration::days(2), Some(10_200.0), 11_100.0, 10_150.0, 11_050.0, SuspensionStatus::Active),
-        ]);
+        map.insert(
+            "AALI".to_string(),
+            vec![
+                mk_bar(
+                    "AALI",
+                    d0,
+                    Some(10_100.0),
+                    10_200.0,
+                    10_000.0,
+                    10_100.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "AALI",
+                    d0 + Duration::days(1),
+                    Some(10_050.0),
+                    10_200.0,
+                    9_950.0,
+                    10_150.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "AALI",
+                    d0 + Duration::days(2),
+                    Some(10_200.0),
+                    11_100.0,
+                    10_150.0,
+                    11_050.0,
+                    SuspensionStatus::Active,
+                ),
+            ],
+        );
         // BBRI (risk rejected counterfactual) fills d1, hits SL d2
-        map.insert("BBRI".to_string(), vec![
-            mk_bar("BBRI", d0, Some(4_050.0), 4_100.0, 4_000.0, 4_020.0, SuspensionStatus::Active),
-            mk_bar("BBRI", d0 + Duration::days(1), Some(4_020.0), 4_050.0, 3_980.0, 4_000.0, SuspensionStatus::Active),
-            mk_bar("BBRI", d0 + Duration::days(2), Some(3_950.0), 3_960.0, 3_750.0, 3_780.0, SuspensionStatus::Active),
-        ]);
+        map.insert(
+            "BBRI".to_string(),
+            vec![
+                mk_bar(
+                    "BBRI",
+                    d0,
+                    Some(4_050.0),
+                    4_100.0,
+                    4_000.0,
+                    4_020.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "BBRI",
+                    d0 + Duration::days(1),
+                    Some(4_020.0),
+                    4_050.0,
+                    3_980.0,
+                    4_000.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "BBRI",
+                    d0 + Duration::days(2),
+                    Some(3_950.0),
+                    3_960.0,
+                    3_750.0,
+                    3_780.0,
+                    SuspensionStatus::Active,
+                ),
+            ],
+        );
         // BMRI (event lockout counterfactual) fills d1, hits TP d2
-        map.insert("BMRI".to_string(), vec![
-            mk_bar("BMRI", d0, Some(6_050.0), 6_100.0, 6_000.0, 6_025.0, SuspensionStatus::Active),
-            mk_bar("BMRI", d0 + Duration::days(1), Some(6_025.0), 6_100.0, 5_975.0, 6_050.0, SuspensionStatus::Active),
-            mk_bar("BMRI", d0 + Duration::days(2), Some(6_100.0), 6_700.0, 6_050.0, 6_650.0, SuspensionStatus::Active),
-        ]);
+        map.insert(
+            "BMRI".to_string(),
+            vec![
+                mk_bar(
+                    "BMRI",
+                    d0,
+                    Some(6_050.0),
+                    6_100.0,
+                    6_000.0,
+                    6_025.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "BMRI",
+                    d0 + Duration::days(1),
+                    Some(6_025.0),
+                    6_100.0,
+                    5_975.0,
+                    6_050.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "BMRI",
+                    d0 + Duration::days(2),
+                    Some(6_100.0),
+                    6_700.0,
+                    6_050.0,
+                    6_650.0,
+                    SuspensionStatus::Active,
+                ),
+            ],
+        );
         // ASII runs away above limit 5_000 -> UnfilledExpired
-        map.insert("ASII".to_string(), vec![
-            mk_bar("ASII", d0, Some(5_100.0), 5_200.0, 5_050.0, 5_150.0, SuspensionStatus::Active),
-            mk_bar("ASII", d0 + Duration::days(1), Some(5_200.0), 5_400.0, 5_150.0, 5_350.0, SuspensionStatus::Active),
-            mk_bar("ASII", d0 + Duration::days(2), Some(5_400.0), 5_600.0, 5_350.0, 5_550.0, SuspensionStatus::Active),
-        ]);
+        map.insert(
+            "ASII".to_string(),
+            vec![
+                mk_bar(
+                    "ASII",
+                    d0,
+                    Some(5_100.0),
+                    5_200.0,
+                    5_050.0,
+                    5_150.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "ASII",
+                    d0 + Duration::days(1),
+                    Some(5_200.0),
+                    5_400.0,
+                    5_150.0,
+                    5_350.0,
+                    SuspensionStatus::Active,
+                ),
+                mk_bar(
+                    "ASII",
+                    d0 + Duration::days(2),
+                    Some(5_400.0),
+                    5_600.0,
+                    5_350.0,
+                    5_550.0,
+                    SuspensionStatus::Active,
+                ),
+            ],
+        );
 
         let recs = vec![r_primary, r_risk_rej, r_evt_lock, r_unfilled];
         let base_cost = CostModel::idx_exploratory_default();
@@ -1311,6 +1694,22 @@ mod tests {
 
         // Strict cohort separation
         assert_eq!(out1.report.primary_cohort.candidates_total, 2);
+        assert_eq!(
+            out1.report
+                .primary_signal_quality_cohort
+                .as_ref()
+                .unwrap()
+                .candidates_total,
+            2
+        );
+        assert_eq!(
+            out1.report
+                .primary_portfolio_constrained_cohort
+                .as_ref()
+                .unwrap()
+                .candidates_total,
+            2
+        );
         assert_eq!(out1.report.primary_cohort.tp_hits, 1);
         assert_eq!(out1.report.primary_cohort.unfilled_expired, 1);
         assert_eq!(out1.report.counterfactual_risk_rejected.sl_hits, 1);
@@ -1342,16 +1741,63 @@ mod tests {
         let mut rules = RiskMasterRules::idx_exploratory_p0();
         rules.max_concurrent_positions = 1; // Only 1 open position allowed at a time
 
-        let r1 = mk_eval_record("sig-a", "AALI", d0, 10_000.0, 9_500.0, 11_000.0, RiskDecision::Allow, EventDecision::Clear, 10);
-        let r2 = mk_eval_record("sig-b", "BBRI", d0, 4_000.0, 3_800.0, 4_500.0, RiskDecision::Allow, EventDecision::Clear, 10);
+        let r1 = mk_eval_record(
+            "sig-a",
+            "AALI",
+            d0,
+            10_000.0,
+            9_500.0,
+            11_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
+        let r2 = mk_eval_record(
+            "sig-b",
+            "BBRI",
+            d0,
+            4_000.0,
+            3_800.0,
+            4_500.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
 
         let mut map = BTreeMap::new();
         for (t, px) in [("AALI", 10_000.0), ("BBRI", 4_000.0)] {
-            map.insert(t.to_string(), vec![
-                mk_bar(t, d0, Some(px), px + 100.0, px, px, SuspensionStatus::Active),
-                mk_bar(t, d0 + Duration::days(1), Some(px), px + 100.0, px - 50.0, px + 50.0, SuspensionStatus::Active),
-                mk_bar(t, d0 + Duration::days(2), Some(px + 50.0), px + 100.0, px, px + 25.0, SuspensionStatus::Active),
-            ]);
+            map.insert(
+                t.to_string(),
+                vec![
+                    mk_bar(
+                        t,
+                        d0,
+                        Some(px),
+                        px + 100.0,
+                        px,
+                        px,
+                        SuspensionStatus::Active,
+                    ),
+                    mk_bar(
+                        t,
+                        d0 + Duration::days(1),
+                        Some(px),
+                        px + 100.0,
+                        px - 50.0,
+                        px + 50.0,
+                        SuspensionStatus::Active,
+                    ),
+                    mk_bar(
+                        t,
+                        d0 + Duration::days(2),
+                        Some(px + 50.0),
+                        px + 100.0,
+                        px,
+                        px + 25.0,
+                        SuspensionStatus::Active,
+                    ),
+                ],
+            );
         }
 
         let out = run_saksi_simulation(
@@ -1367,5 +1813,39 @@ mod tests {
         );
         assert_eq!(out.report.primary_cohort.filled_trades, 1);
         assert_eq!(out.report.primary_cohort.skipped_portfolio_tier2, 1);
+        assert_eq!(
+            out.report
+                .primary_cohort
+                .tier2_breakdown
+                .max_concurrent_positions,
+            1
+        );
+        assert_eq!(out.report.primary_cohort.tier2_breakdown.total(), 1);
+        let quality = out.report.primary_signal_quality_cohort.as_ref().unwrap();
+        assert_eq!(quality.candidates_total, 2);
+        assert_eq!(quality.filled_trades, 2);
+        assert_eq!(quality.skipped_portfolio_tier2, 0);
+        let skipped = out
+            .results
+            .iter()
+            .find(|r| r.outcome == SaksiOutcome::SkippedPortfolioTier2Limit)
+            .unwrap();
+        assert_eq!(skipped.evaluation_sequence, 2);
+        let audit = skipped.tier2_audit.as_ref().unwrap();
+        assert_eq!(
+            audit.skip_reason,
+            Some(Tier2SkipReason::MaxConcurrentPositions)
+        );
+        assert_eq!(audit.portfolio_snapshot.evaluation_sequence, 2);
+        assert_eq!(audit.portfolio_snapshot.decision_date, d0);
+        assert_eq!(audit.portfolio_snapshot.open_positions_count, 1);
+        assert_eq!(audit.portfolio_snapshot.max_concurrent_positions, 1);
+        assert_eq!(
+            audit.portfolio_snapshot.open_tickers,
+            vec!["AALI".to_string()]
+        );
+        assert!(audit.portfolio_snapshot.allocated_capital_used_idr > 0.0);
+        assert!(audit.portfolio_snapshot.allocated_capital_requested_idr > 0.0);
+        assert!(audit.portfolio_snapshot.allocation_cap_idr > 0.0);
     }
 }

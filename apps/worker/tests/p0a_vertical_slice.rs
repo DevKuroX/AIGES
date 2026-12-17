@@ -388,7 +388,14 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         "Historical EoD sample must explicitly declare pre-signal recorder limitation"
     );
 
-    s1.persist_saksi_run(&sim1.report, &sim1.results).unwrap();
+    assert_eq!(
+        s1.persist_saksi_run(&sim1.report, &sim1.results).unwrap(),
+        aiges_storage::SaksiPersistOutcome::Inserted
+    );
+    assert_eq!(
+        s1.persist_saksi_run(&sim2.report, &sim2.results).unwrap(),
+        aiges_storage::SaksiPersistOutcome::DuplicateIdentical
+    );
     let (ledger_rows, orphans) = s1
         .audit_saksi_ledger_integrity(&sim1.report.manifest.run_id)
         .unwrap();
