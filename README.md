@@ -1,7 +1,7 @@
 <p align="center">
     <img width="240" src=".github/logo.png" title="AIGES logo"><br />
     <img src="https://img.shields.io/badge/status-P0%20Universal%20Foundation-0f766e?style=for-the-badge" title="Project status">
-    <img src="https://img.shields.io/badge/license-Apache--2.0-d6b25e?style=for-the-badge" title="License">
+    <img src="https://img.shields.io/badge/license-Proprietary-d6b25e?style=for-the-badge" title="License">
 </p>
 
 # AIGES
@@ -262,4 +262,4 @@ Lihat juga [`RULES.md`](docs/RULES.md) untuk aturan kerja, [`ROADMAP.md`](docs/r
 
 ## 🎫 License
 
-Proyek ini dilisensikan di bawah [Apache License 2.0](LICENSE).
+Perangkat lunak proprietary. Hak cipta © 2026 DevKuroX, seluruh hak dilindungi. Penggunaan hanya berdasarkan perjanjian lisensi tertulis atau EULA yang menyertai rilis binary. Lihat [LICENSE](LICENSE).
