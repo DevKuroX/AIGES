@@ -6,8 +6,8 @@ Status: dokumen desain / kontrak visual. Dokumen ini adalah spesifikasi, **bukan
 
 Dokumen terkait (tidak diubah oleh dokumen ini):
 
-- `PRD.md` v0.12 — source of truth kebutuhan produk, prioritas P0/P1/P2, dan pagar konten.
-- `ARCHITECTURE.md` v0.11 — source of truth arsitektur sistem; frontend React + TypeScript masih kandidat, belum final.
+- `PRD.md` v0.13 — source of truth kebutuhan produk, fase, dan pagar konten.
+- `ARCHITECTURE.md` v0.12 — source of truth arsitektur; UI adalah client Tauri 2 (Windows, Linux, Android) yang terhubung ke engine lewat Engine API; frontend React + TypeScript masih kandidat (`OD-07`).
 - Prototipe UI artefak `aiges-ui` *(artefak prototipe eksternal di luar repository ini)* — realisasi visual pertama kontrak ini untuk ditinjau pengguna.
 
 ## 1. Sumber Kebenaran Visual dan Aturan "100% Sama"
@@ -366,7 +366,7 @@ Wajib, karena pengguna membuka dari HP. Prinsip: shell yang sama dilipat, bukan 
 
 ## 9. Pagar Konten AIGES
 
-Mengikat semua halaman, mengikuti `PRD.md` v0.12:
+Mengikat semua halaman, mengikuti `PRD.md` v0.13:
 
 - Semua angka contoh **berlabel data contoh prototipe**; tidak ada angka yang menyamar sebagai data pasar nyata.
 - **Berita/sentimen bukan input sinyal sebelum teruji** (konteks/hipotesis out-of-sample). Label itu tampil di halaman terkait.
@@ -407,11 +407,11 @@ Cara verifikasi: screenshot desktop berdampingan dengan referensi + screenshot v
 
 ## 11. Belum Diputuskan
 
-- **Frontend final**: React + TypeScript kandidat, belum final (`ARCHITECTURE.md` v0.11). Kontrak CSS modular Bab 6 berlaku apa pun frontend-nya; nama komponen Bab 5 adalah nama desain, bukan komitmen framework.
+- **Frontend final**: React + TypeScript kandidat, belum final (`OD-07`, ADR-012). Kontrak CSS modular Bab 6 berlaku apa pun frontend-nya; nama komponen Bab 5 adalah nama desain, bukan komitmen framework.
 - **Nilai token persis**: warna dan geometri Bab 2 sudah diukur dari gambar referensi (v0.1.1); yang tersisa [estimasi visual] adalah tipografi, radius, bayangan, dan warna teks. Pengukuran ulang dari screenshot prototipe berdampingan tetap wajib di Bab 10.
 - **Set ikon final**: ikon garis menu/title bar mengikuti gaya referensi; pustaka ikon persisnya belum dipilih.
 - **Font final**: sans-serif/Inter atau setara, belum dikunci.
-- **Topologi pengiriman desktop vs mobile (`OPEN DECISION`):** `ARCHITECTURE.md` v0.11 memilih Tauri 2 sebagai desktop shell (`ADR-002`), sedangkan Bab 8 dokumen ini mensyaratkan tampilan mobile responsive untuk akses dari HP. Cara pengiriman tampilan mobile (mis. local companion web view vs Tauri mobile vs tetap desktop-first) belum diputuskan dan tidak diasumsikan di dokumen ini.
+- **Topologi pengiriman** sudah diputuskan (PRD Bab 15.4, `FR-PLAT-03`): tampilan desktop dan mobile dikirim lewat client Tauri 2 untuk Windows, Linux, dan Android. Bab 8 dokumen ini menjadi kontrak tampilan client Android. Apakah engine boleh berjalan di Android masih `OD-16`.
 - Lebar sidebar/tools terukur ±20% lebar jendela masing-masing pada referensi; apakah dikunci sebagai px tetap atau proporsi pada lebar jendela lain belum diputuskan. Breakpoint tablet target awal, bukan final.
 
 ## Catatan Perubahan

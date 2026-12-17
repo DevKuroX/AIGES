@@ -6,9 +6,9 @@
 |---|---|
 | Produk | AIGES |
 | Jenis dokumen | Product Requirements Document (PRD) |
-| Versi | 0.13 (draft) |
-| Status | **DRAFT — menunggu review owner; belum ter-commit** |
-| Tanggal | 17 Desember 2026 |
+| Versi | 0.13 |
+| Status | **APPROVED** — disetujui owner 18 Desember 2026. Perubahan berikutnya melalui keputusan owner dan menaikkan versi. |
+| Tanggal | 17 Desember 2026 (disetujui 18 Desember 2026) |
 | Lisensi produk | Proprietary — distribusi binary (lihat `LICENSE`) |
 | Otoritas | Source of truth produk. `ARCHITECTURE.md`, `roadmap/ROADMAP.md`, `roadmap/milestones/`, dan `design.md` diturunkan dari dokumen ini dan tidak boleh bertentangan dengannya. |
 
@@ -689,7 +689,7 @@ SAKSI tidak mengirim order nyata, tetapi wajib memiliki spesifikasi simulasi eks
 | FR-BOT-16 | P1 | Koordinasi provider terpusat; ranking provider berdasarkan bukti kualitas data/eksekusi yang tercatat, bukan klaim. | Laporan ranking merujuk metrik tercatat per provider. | PE-24 |
 | FR-BOT-17 | P1 | Kontrak adapter provider seragam (account, quote, bars, positions, orders, submit, cancel, amend, reconciliation) dengan contract test per provider/sekuritas. | Contract test lulus/gagal tercatat per provider sebelum adapter dipakai. | PE-54 |
 | FR-BOT-18 | P2 | Adapter MT5, bila dipilih, dibangun orisinal dengan autentikasi, heartbeat, dan fail-closed; mengakui ketergantungan pada terminal MT5 (di Linux melalui Wine, bukan native) dan tidak diekspos ke internet publik. | Uji putus heartbeat menghasilkan fail-closed; tidak ada listener publik. | FE-41, PE-26 |
-| FR-BOT-19 | P2 | Backend lokal terpisah dari UI dengan health check; teknologi backend dipilih ulang, bukan warisan stack referensi. | Kegagalan backend terdeteksi dan UI menampilkan status jujur. | PE-02 |
+| FR-BOT-19 | P2 | Backend lokal terpisah dari UI dengan health check; teknologi backend dipilih ulang, bukan warisan stack referensi. *Pemisahan engine dan UI sudah diwajibkan lebih awal oleh `FR-PLAT-01` (P0-A) dan `FR-PLAT-02` (P1); requirement ini tersisa untuk health check dan status jujur di UI pada tahap eksekusi.* | Kegagalan backend terdeteksi dan UI menampilkan status jujur. | PE-02 |
 | FR-BOT-20 | P2 | Jalur AI/MCP, bila ada, hanya untuk observasi dan analisis; tidak memiliki otoritas order di luar token Risk. | Permintaan order lewat AI/MCP tanpa token ditolak. | PE-29 |
 | FR-BOT-21 | P1 | Mode Master dan Beginner memakai satu Research Engine, Research Report, evidence, Event Gate, dan Risk Engine yang sama (Bab 7.9). Mode tidak membuat engine kedua, mengubah kesimpulan Research, melonggarkan master rules, atau membuka bypass Event/Risk/order. | Skenario sama pada kedua mode menunjukkan identitas Research/Event/Risk dan evidence yang sama dengan penyajian berbeda; percobaan bypass ditolak tercatat. | Owner |
 | FR-BOT-22 | P2 | Adapter eksekusi pertama adalah **Exness Trader API** resmi. Adapter memakai penandatanganan request sesuai spesifikasi Exness, idempotency key untuk setiap order, pelacakan `operation_id`, dan stream event server; status order yang tidak pasti memicu rekonsiliasi, bukan order ulang. API key disimpan di credential store OS dengan scope dan allowlist IP seminimal mungkin. Kapabilitas data dan eksekusi (riwayat candle, bid/ask, order type, akses demo, rate limit) diperiksa dan dicatat sebelum dipakai. MT4/MT5 (`FR-BOT-18`), Finex, dan OANDA menyusul di belakang kontrak adapter yang sama (`FR-BOT-17`). | Contract test place/cancel/status/rekonsiliasi lulus pada akun uji yang disetujui pengguna; status unknown memicu rekonsiliasi; API key tidak muncul di log atau konfigurasi teks biasa; laporan kapabilitas tercatat. | Owner |
@@ -742,7 +742,7 @@ NFR diberlakukan bertahap (ADR-027):
 | NFR-05 | Tier 1 / `REQUIRED` | P0-C | Setiap keputusan, transisi state, perubahan konfigurasi, dan hasil dapat ditelusuri ke record ledger beridentitas dan bertimestamp. | Sampel keputusan direkonstruksi hanya dari ledger. | FE-10, FE-11 |
 | NFR-06 | Tier 2 / `PHASE_GATED` | P1 | Pemisahan riset dan eksekusi ditegakkan oleh izin, bukan konvensi: komponen riset tidak memiliki kredensial atau jalur order. Gerbang: sebelum permission system/eksekusi. | Pemeriksaan izin komponen riset menunjukkan tidak ada jalur order. | FE-03 |
 | NFR-07 | Tier 1 / `REQUIRED` | P0-A | Kegagalan perekaman harga terdeteksi dan tercatat sebagai gap; gap tidak diisi data karangan. | Simulasi putus feed menghasilkan gap tercatat tanpa data pengisi. | PE-23 |
-| NFR-08 | Tier 2 / `PHASE_GATED` | P2 | Komponen lokal yang melayani UI/adapter hanya mendengarkan antarmuka lokal kecuali ada keputusan eksplisit pengguna dengan autentikasi. Gerbang: sebelum desktop/IPC atau listener dibuka. | Pemeriksaan listener menunjukkan tidak ada paparan publik bawaan. | PE-02, PE-26 |
+| NFR-08 | Tier 2 / `PHASE_GATED` | P1 | Komponen lokal yang melayani UI/adapter hanya mendengarkan antarmuka lokal kecuali ada keputusan eksplisit pengguna dengan autentikasi. Gerbang: sebelum Engine API (`FR-PLAT-02`) atau listener lain dibuka. | Pemeriksaan listener menunjukkan tidak ada paparan publik bawaan. | PE-02, PE-26 |
 | NFR-09 | Tier 2 / `PHASE_GATED` | P1 | Backup dan recovery database/ledger teruji sebelum penggunaan operasional berkelanjutan; backup tidak menimpa evidence dan pemulihan mempertahankan identitas/relasi record. | Latihan restore pada salinan terisolasi membuktikan record, hash/relasi, dan keterbatasan pemulihan. | Owner |
 | NFR-10 | Tier 2 / `PHASE_GATED` | P1 | Retensi raw/normalized/derived dan evidence ditetapkan sebelum recording jangka panjang: kelas data, masa simpan, arsip, penghapusan terotorisasi, dan dampak reproduksibilitas. | Kebijakan retensi berversi dan uji arsip/penghapusan menunjukkan evidence wajib tidak hilang diam-diam. | Owner |
 | NFR-11 | Tier 2 / `PHASE_GATED` | P1 | Batas sumber daya worker (CPU, memori, konkurensi job/adapter, antrean, backpressure) ditetapkan sebelum banyak adapter/job berjalan bersamaan; kelebihan beban ditolak/ditunda tercatat. | Uji beban terkontrol menunjukkan batas, backpressure, dan pencatatan job tertunda/ditolak. | Owner |
@@ -1039,7 +1039,7 @@ Daftar ini mencatat keputusan beserta alasannya agar tidak dibuka ulang saat cod
 
 ## Lampiran A. Peta Perubahan dari v0.12
 
-Peta ini dipakai sementara untuk menyesuaikan `ARCHITECTURE.md` dan `ROADMAP.md`, lalu dapat dihapus. Restrukturisasi v0.13 tidak menghapus requirement. Semua ID `FR-*` dan `NFR-*` v0.12 tetap ada; perubahan isinya tercantum di A.3.
+Peta ini membantu membaca dokumen riset dan arsip yang masih memakai penomoran v0.12. Dokumen aktif (`ARCHITECTURE.md`, `ROADMAP.md`, milestone) sudah memakai ID v0.13. Restrukturisasi v0.13 tidak menghapus requirement. Semua ID `FR-*` dan `NFR-*` v0.12 tetap ada; perubahan isinya tercantum di A.3.
 
 ### A.1 Peta bab
 
@@ -1100,6 +1100,7 @@ Peta ini dipakai sementara untuk menyesuaikan `ARCHITECTURE.md` dan `ROADMAP.md`
 | Model produk: proprietary, distribusi binary, satu operator per instalasi, server lisensi (Bab 4.1, `FR-PLAT-04`/`05`). Menggantikan "personal, bukan produk publik". | Keputusan owner 17 Des 2026. |
 | Fitur pembeda P1/P2 (Bab 7.12): `FR-SAKSI-16` s.d. `19`, `FR-RESEARCH-20`, `FR-BOT-23`, `FR-UX-05`/`06`. | Keputusan owner 17 Des 2026; tidak menambah beban P0. |
 | Requirement baru: `FR-RESEARCH-18`/`19`, `FR-RISK-15`, `FR-BOT-22`, `FR-UX-01` s.d. `04`, `FR-PLAT-01` s.d. `05`. | Keputusan owner 17 Des 2026 (level otomasi, Signal Card, strategy library, platform, Exness, TP setelah biaya). |
+| `NFR-08` dipindah ke P1 sebagai gerbang sebelum Engine API (`FR-PLAT-02`); `FR-BOT-19` diberi catatan bahwa pemisahan engine–UI sudah diwajibkan `FR-PLAT-01`/`02`. | Konsistensi fase, dicatat saat PRD disetujui 18 Des 2026. |
 | Alokasi 30% didefinisikan sebagai batas margin; risiko per trade dan batas rugi dalam persentase (`FR-RISK-03`, Bab 8.5). | Keputusan owner 17 Des 2026. |
 | `FR-RESEARCH-08` memakai `CandidateLifecycle` kanonis dengan pemetaan state lama. | Selaras dengan ADR-025 yang sudah diterima owner. |
 | Urutan headless-first dicatat sebagai keputusan owner (Bab 15.4); `OD-16` kini hanya soal engine di Android. | ARCHITECTURE Bab 17 dan ROADMAP Bab 5 mencatatnya sebagai keputusan yang sudah ditetapkan. |
