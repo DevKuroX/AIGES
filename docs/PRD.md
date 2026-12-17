@@ -1,750 +1,1122 @@
-# Product Requirements Document (PRD) — AIGES
+# Product Requirements Document — AIGES
 
-## Kontrol dokumen
+## Kontrol Dokumen
 
-| Atribut | Keterangan |
+| Atribut | Nilai |
 |---|---|
 | Produk | AIGES |
-| Versi | 0.12 |
-| Status | **SOURCE OF TRUTH — BASELINE LOKAL BELUM TER-COMMIT v0.12 (P0 UNIVERSAL FOUNDATION — TIERED EVIDENCE; CHANGES VIA CHANGE CONTROL)** |
-| Tanggal konsolidasi awal | 15 Desember 2026 |
-| Change control universal-market owner | 16 Desember 2026 |
-| Dokumen arsitektur pasangan | [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.11 |
-| Roadmap pasangan | [`ROADMAP.md`](roadmap/ROADMAP.md) v1.7 |
+| Jenis dokumen | Product Requirements Document (PRD) |
+| Versi | 0.13 (draft) |
+| Status | **DRAFT — menunggu review owner; belum ter-commit** |
+| Tanggal | 17 Desember 2026 |
+| Lisensi produk | Proprietary — distribusi binary (lihat `LICENSE`) |
+| Otoritas | Source of truth produk. `ARCHITECTURE.md`, `roadmap/ROADMAP.md`, `roadmap/milestones/`, dan `design.md` diturunkan dari dokumen ini dan tidak boleh bertentangan dengannya. |
 
-### Status dan otoritas dokumen
+### Porsi dokumen
 
-Status: **SOURCE OF TRUTH — BASELINE LOKAL BELUM TER-COMMIT v0.12 (P0 UNIVERSAL FOUNDATION — TIERED EVIDENCE; CHANGES VIA CHANGE CONTROL)**. Dokumen ini adalah satu-satunya PRD AIGES yang berlaku di working tree lokal dan merupakan kenaikan versi dari PRD v0.11 atas keputusan owner 16 Desember 2026. Pasangan arsitekturnya adalah `ARCHITECTURE.md` v0.11 dan roadmap `ROADMAP.md` v1.7, juga baseline lokal belum ter-commit; ketiganya belum menjadi baseline repository sampai owner mengizinkan commit/push. Dokumen konsep, PRD v0.4/v0.5/v0.6, architecture v0.3/v0.4/v0.5, perbandingan, dan laporan konsolidasi adalah riwayat/arsip/superseded, bukan source of truth. **Keputusan owner yang mengikat:** AIGES dibangun untuk analisis universal **forex, saham global tanpa batasan negara/bursa (IDX hanya salah satu bursa), dan crypto**; tidak ada pair/instrumen yang dikunci sebagai batas produk. Market Discovery mencari peluang dari pasar mana pun yang datanya tersedia dan layak diteliti; perbedaan antar-pasar adalah prioritas pekerjaan, bukan pengabaian. Baseline lokal ini **bukan** klaim semua pasar/provider sudah terimplementasi, Technical PASS, Simulation Assumption Validity, Statistical PASS, edge, atau profit telah terbukti. Bukti minimum P0 mengikuti model bertingkat pada Bab 5 dan FR-EVIDENCE-01 s.d. FR-EVIDENCE-04. Kenaikan versi dokumentasi ini juga bukan izin commit/push.
-
-### Riwayat perubahan
-
-Catatan perubahan v0.11 → v0.12 (16 Desember 2026, keputusan owner Kelompok 2): NFR bertahap `REQUIRED`/`PHASE_GATED`/`SCALE_TRIGGERED`/`VERIFIED`, satu pipeline kanonis, status ADR kanonis, dan batas Master/Beginner ditetapkan tanpa memperluas P0; lihat Bab 1.1, 7.7, 8, dan ARCHITECTURE ADR-027. Riwayat — catatan perubahan v0.10 → v0.11 (16 Desember 2026, keputusan owner): kontrak data universal ditetapkan—identitas instrumen kanonis vs listing/kontrak venue, observasi spesifik sumber, semantik harga, availability terpisah dari kualitas data, Market Profile berversi, raw/normalized/derived, koreksi berelasi, point-in-time, dan capability/limitations adapter eksplisit. Lihat Bab 7.1, Bab 9, dan ARCHITECTURE ADR-026. Riwayat — catatan perubahan v0.9 → v0.10 (16 Desember 2026, keputusan owner Kelompok 2): model kanonis `ResearchDecision`/`RiskDecision`/`EventDecision`, Event Gate universal per profil pasar/venue, dan `CandidateLifecycle` P1.2 ditetapkan; `ABSTAIN_WITH_CANDIDATE`, `QUALIFIED`, `TRIGGERED`, dan `CANCELLED` hanya pemetaan historis/konsep. Lihat Bab 7.2 dan ARCHITECTURE ADR-025. Riwayat — catatan perubahan v0.8 → v0.9 (16 Desember 2026, keputusan owner Kelompok 1): kepemilikan enam crate/worker/desktop, batas Manager P0, kontrak job/report, semantik timestamp/point-in-time, dan matriks traceability kanonis P0 ditetapkan; lihat Bab 7.8 dan ARCHITECTURE ADR-023/ADR-024. Riwayat — catatan perubahan v0.7 → v0.8 (16 Desember 2026, keputusan owner): bukti minimum P0 ditetapkan sebagai **P0 Universal Foundation — Tiered Evidence** melalui FR-EVIDENCE-01 s.d. FR-EVIDENCE-04 dan acceptance Bab 11.1 #9–#10. Tiga kelas pasar wajib jalur operasional nyata; satu adapter berdasarkan kualitas data menjalani pembuktian mendalam; dua kelas lain tidak wajib Statistical PASS/kedalaman SAKSI sama.
-
-Catatan perubahan v0.1 → v0.2 (14 Desember 2026): (1) P0 dipangkas menjadi gerbang sempit pembuktian pertama saham IDX (P0-A s.d. P0-D) — sesi forex, Bot Research, Calibration Lab, partial TP/trailing, replay lab, dan sejumlah requirement operasional turun ke P1, NFR-07 naik ke P0, kontradiksi NFR-04/FR-RISK-14 diselaraskan; (2) kontrak simulator SAKSI dilengkapi secara matematis (Bab 7.3.1) dengan asumsi fill konservatif; (3) acceptance criteria dipisah menjadi Technical PASS dan Statistical PASS, dan kriteria promosi engine menjadi kontrak tertulis (Bab 11.3). Tidak ada scope baru; Reference Harvest Matrix tidak diubah.
-
-Catatan perubahan v0.2 → v0.3 (14 Desember 2026): hanya tujuh titik audit lanjutan — (A) ABSTAIN dibedakan `ABSTAIN_WITH_CANDIDATE` vs `ABSTAIN_NO_SETUP` dengan field `null`/`not_applicable`; (B) kontrak portfolio simulation minimum SAKSI di P0-C; (C) sizing dibedakan `planned_risk`/`stressed_risk`/`actual_simulated_risk` terhadap risiko gap; (D) data cacat dipisah dari suspensi dan corporate action yang sah; (E) satu model order hipotetis entry zone (limit aktif sampai expiry) dan definisi latency; (F) metodologi statistik anti false discovery (penguncian pra-uji, resampling berkelompok, perlindungan multiple testing); (G) momentum sesi dipindah dari kelas event ke lapisan market condition. Tidak ada scope atau requirement baru; angka ambang dan master rules tetap menunggu keputusan pengguna di Bab 14; Reference Harvest Matrix tidak diubah.
-
-Catatan perubahan v0.3 → v0.4 (14 Desember 2026): tiga fitur ditambahkan atas keputusan pengguna dengan batas tegas — Kalender Ekonomi relevan IDX sebagai sumber event detection P0 (kalender global P1), Berita P0 hanya metadata konteks di evidence ledger dan bukan input sinyal (analisis sentimen/reaksi P1 sebagai hipotesis yang diuji SAKSI), Top Mover IDX P0 sebagai scanner konteks pasar/kandidat universe dan bukan pemicu entry (top mover aset lain mengikuti tahap asetnya). Sumber data ketiganya belum dipilih dan masuk Open Decisions; aplikasi pihak ketiga pada referensi visual pengguna tidak diasumsikan dapat dipakai. Reference Harvest Matrix tidak diubah.
-
-Catatan perubahan v0.6 → v0.7 (16 Desember 2026, keputusan owner): cakupan produk menjadi analisis universal forex, saham global tanpa batasan negara/bursa, dan crypto; penguncian universe EURUSD/GBPUSD/USDJPY/XAUUSD, status crypto di luar scope, pembatasan saham ke IDX/lokal, penempatan Market Discovery/Top Mover hanya sebagai ekspansi P1, dan penundaan fondasi Bot Engine Manager/tim pasar hanya ke P1 **digantikan**. Empat instrumen lama tetap dicatat hanya sebagai sampel/contoh validasi yang sudah dikerjakan; IDX tetap contoh adapter bursa saham dan pekerjaan lama. Prioritas implementasi/penelitian ditentukan oleh ketersediaan pasar, alasan penelitian, kualitas data, biaya, peristiwa, kesiapan adapter, dan sumber daya—bukan penguncian cakupan dan bukan pengabaian pasar lain. Tiga keputusan dipisah: pemilihan instrumen, pemilihan peluang, dan keputusan transaksi setelah Event/Risk. Bot Engine Manager mengatur tim forex/saham/crypto dan petugas scanner/discovery, technical, fundamental, news/event, sentiment, serta evaluator di atas layanan bersama; pasar tutup mengubah jenis pekerjaan, crypto berjalan 24/7. Tidak ada klaim implementasi/PASS untuk pasar/provider yang belum dibuktikan.
-
-Riwayat yang digantikan — catatan perubahan v0.5 → v0.6 (16 Desember 2026, change control pengguna): bukti pertama digeser dari saham IDX ke market global dengan universe tetap **EURUSD, GBPUSD, USDJPY, dan XAUUSD** (XAUUSD profil logam tersendiri); H4 menjadi konteks, H1 setup/trigger, long/short dan ABSTAIN sah. IDX tidak dibuang: parser, vertical slice, dan pekerjaan SAKSI IDX yang sudah ada menjadi adapter/ekspansi berikutnya (P1) dengan lot, ARA/ARB, fraksi harga, corporate action, suspensi, IHSG, dan Top Mover IDX pada tahapnya; status historis P0-A IDX lama tetap **belum PASS** dan tidak lagi menjadi blocker/gerbang pertama. ID requirement existing dipertahankan. Perubahan prioritas/isi yang eksplisit: `FR-DATA-03` P1→P0 (bar H4/H1 dari rekaman yang sama), `FR-RESEARCH-16` P0→P1 (Top Mover IDX mengikuti adapter IDX), `FR-EVENT-07` Deferred/P0-IDX→P1 (kalender IDX mengikuti adapter IDX), dan `FR-EVENT-08` P1→P0 (kalender/Event Gate global relevan per instrumen sejak bukti pertama). Requirement lain yang menyebut IDX/forex disesuaikan isinya ke kontrak global P0 atau adapter IDX P1 tanpa menghapus ID-nya. Angka master rules dan ambang Statistical PASS tidak diubah dan tetap menunggu keputusan pengguna.
-
-## Daftar isi
-
-- [Kontrol dokumen](#kontrol-dokumen)
-- [1. Ringkasan Produk](#1-ringkasan-produk)
-- [2. Pernyataan Masalah](#2-pernyataan-masalah)
-- [3. Tujuan dan Ukuran Keberhasilan](#3-tujuan-dan-ukuran-keberhasilan)
-- [4. Pengguna Sasaran](#4-pengguna-sasaran)
-- [5. Ruang Lingkup dan Non-Goals](#5-ruang-lingkup-dan-non-goals)
-- [6. Prinsip Produk](#6-prinsip-produk)
-- [7. Kebutuhan Fungsional](#7-kebutuhan-fungsional)
-- [8. Kebutuhan Non-Fungsional](#8-kebutuhan-non-fungsional)
-- [9. Kebutuhan Data](#9-kebutuhan-data)
-- [10. Integrasi](#10-integrasi)
-- [11. Kriteria Penerimaan](#11-kriteria-penerimaan)
-- [12. Risiko dan Batasan](#12-risiko-dan-batasan)
-- [13. Tahapan Produk Berbasis Gerbang Bukti](#13-tahapan-produk-berbasis-gerbang-bukti)
-- [14. Keputusan Terbuka](#14-keputusan-terbuka)
-- [15. Konsolidasi Konflik dan Keputusan](#15-konsolidasi-konflik-dan-keputusan)
-- [Lampiran A. Source Inventory dan Aturan Konsolidasi](#lampiran-a-source-inventory-dan-aturan-konsolidasi)
-- [Lampiran B. Reference Harvest Matrix dan Kebijakan Warisan](#lampiran-b-reference-harvest-matrix-dan-kebijakan-warisan)
-
-
-## 1. Ringkasan Produk
-
-**AIGES** adalah workspace riset pasar personal yang independen — bukan kelanjutan repo ForexEngine lama dan bukan salinan PEARL. AIGES dibangun untuk analisis universal **forex, saham global tanpa batasan negara/bursa, dan crypto**, menggabungkan Market Discovery, pembacaan technical chart, fundamental, berita/peristiwa, sentimen sebagai hipotesis teruji, dan data aktual. Tidak ada pair, saham, bursa, negara, atau aset crypto tertentu yang dikunci sebagai batas produk. IDX adalah salah satu bursa saham; EURUSD, GBPUSD, USDJPY, dan XAUUSD hanya sampel/contoh validasi yang sudah dikerjakan. Eksekusi adalah lapisan terakhir, bukan pusat produk.
-
-**SAKSI** adalah modul simulator dan evidence di dalam AIGES. SAKSI merekam harga berinterval, mengikuti hidup setiap sinyal bermetadata, dan menilai hasil sinyal dari pergerakan harga sesudah sinyal dibuat — tanpa entry nyata dan tanpa mempertaruhkan modal. SAKSI adalah hakim kualitas sinyal dan research engine: versi engine harus membuktikan dirinya di SAKSI sebelum boleh menyentuh modal.
-
-Pembeda AIGES bukan jumlah pattern atau engine, melainkan integrasinya: analisis taktis, audit sinyal oleh simulator sebelum modal tersentuh, rules berjenjang yang tidak dapat dinegosiasi bot, dan satu workspace yang terkontrol.
-
-### 1.1 Pipeline end-to-end AIGES
-
-Pipeline kanonis AIGES adalah:
-
-```text
-Registry instrumen/listing/venue + Market Profile
-  -> Data provider/Price Recorder
-  -> Raw -> validasi/karantina -> normalized -> derived
-  -> Availability pasar/venue + kualitas data
-  -> Market Discovery dan prioritas penelitian beralasan
-  -> Research Report
-  -> ResearchDecision / ResearchSignal atau ABSTAIN
-  -> EventDecision + RiskDecision
-  -> Trade Proposal hipotetis/non-eksekusi (jalur mendalam P0)
-  -> SAKSI + Evidence Ledger
-  -> Evaluasi statistik dan promosi tahap
-  -> Trade Proposal provider/akun (tahap eksekusi)
-  -> Execution Order -> rekonsiliasi/outcome feedback
-```
-
-Worker/Bot Engine Manager foundation mengoordinasikan job pada pipeline ini; ia bukan tahap logika Research dan tidak mengambil alih kesimpulan Research atau mengubah Event/Risk. Diagram data, lima lapis Research, dan diagram modul adalah rincian pipeline yang sama, bukan pipeline alternatif. Manager lengkap/otomasi multi-agent adalah pendalaman P1; fondasi job/worker P0 mengikuti ADR-023/024.
-
-Tiga keputusan wajib dipisah dan tidak boleh dilebur menjadi satu skor: **(1) pemilihan instrumen** menentukan apa yang layak diteliti; **(2) pemilihan peluang** menentukan apakah ada kandidat yang memenuhi hipotesis; **(3) keputusan transaksi** menentukan apakah kandidat boleh diteruskan setelah Event Gate dan Risk Engine. Prioritas penelitian bukan peringkat keamanan, peluang, atau keuntungan.
-
-Urutan di atas adalah hubungan logis, bukan kewajiban bahwa semua komponen tersedia pada P0. Discovery menghasilkan prioritas, bukan sinyal. Research menghasilkan kandidat atau ABSTAIN. Event/Risk menilai kandidat tanpa mengubah identitas Research. SAKSI menilai kandidat lolos dan counterfactual sebelum modal nyata dipertimbangkan. Trade Proposal hipotetis P0 tidak terhubung ke akun/order; Trade Proposal provider/akun dan Execution Order hanya muncul setelah gerbang promosi. Pasar tutup mengubah jenis job, bukan memutus pipeline evidence.
-
-| Komponen | Input utama | Output utama | Batas tanggung jawab | Fase |
-|---|---|---|---|---|
-| Market Discovery & Data Intelligence | Registry instrumen universal, data provider, kalender/berita, ketersediaan pasar, biaya, kualitas data | Daftar prioritas penelitian beralasan + data tervalidasi/karantina | Prioritas bukan sinyal; gerakan terbesar saja tidak cukup; yang tidak diprioritaskan tetap dicatat | Fondasi P0; cakupan adapter bertahap |
-| Historical Market Repository | Data historis spesifik sumber beridentitas berlapis (bid/ask, trade/last, OHLC, volume/turnover, atau observasi relevan lain hanya bila disediakan), universe berversi, gap dan state pasar | Konteks historis dan dataset riset point-in-time sejauh dapat dibuktikan | Tidak mengarang timestamp ketersediaan historis | P0-A |
-| Price Recorder | Feed/rekaman berinterval dan jadwal sesi | Rekaman harga, gap eksplisit, timestamp sumber/terima | Tidak mengisi gap dengan data karangan | P0-A |
-| Tim pasar & Research Engine | Instrumen terpilih, data tervalidasi, regime, struktur, fundamental, konteks/event | Research Signal/ABSTAIN beserta bukti pendukung dan penentang | Tidak mengirim order; timeframe/hipotesis adalah konfigurasi teruji per pasar/instrumen | Fondasi P0; kedalaman adapter/strategi bertahap |
-| Risk Management & Event Gate | Research Signal, master rules, market condition, kelas event, model biaya | ALLOW/REDUCE/REJECT/HALT, sizing hipotetis, ABSTAIN beralasan | Bot tidak dapat melonggarkan master rules | P0 untuk master rules/Event Gate global; token/kill switch tahap eksekusi |
-| SAKSI | Research Signal, rekaman harga sesudah sinyal, kontrak simulator, model biaya | Hasil simulasi, MFE/MAE, status ambigu/unfilled, evidence | Tidak membuktikan edge pasar nyata hanya dari simulasi | P0-C |
-| Research Evidence & Statistical Evaluation | Evidence ledger, hasil SAKSI, baseline, jendela uji terkunci | Expectancy, ketidakpastian, degradasi, keputusan bukti | Tidak memilih hasil sesudah melihat data uji | P0-D |
-| Bot Engine Manager | Job, tim/petugas, ketersediaan pasar, prioritas, izin, heartbeat, lifecycle | Pembagian pekerjaan forex/saham/crypto dan layanan bersama | Mengatur pekerjaan; tidak melewati Event/Risk dan tidak memaksa sinyal | Fondasi kontrak/orchestration P0; otomasi operasional diperdalam bertahap |
-| Provider/Account/Execution | Trade Proposal terotorisasi, kontrak provider, token Risk | Execution Order, fill, reconciliation, outcome aktual | Tidak tersedia di P0; provider tidak diasumsikan setara | P1/P2 sesuai gerbang |
-
-### 1.2 Tiga objek keputusan yang wajib dipisah
-
-**Kontrak objek keputusan:**
-
-1. **Research Signal** — hasil analisis pasar, tidak terikat akun. Memuat instrumen, arah atau ABSTAIN, entry model/zone, invalidasi, SL/TP bila berkandidat, expiry, versi metode, dan snapshot bukti.
-2. **Trade Proposal** — rencana transaksi untuk provider dan akun tertentu. Memuat equity, allocation cap, risk budget, biaya provider, ukuran posisi, margin, dan verdict Risk Gate. Satu Research Signal dapat menghasilkan proposal berbeda atau penolakan berbeda per akun.
-3. **Execution Order** — perintah aktual ke provider/sekuritas setelah otorisasi. Memuat idempotency key, token, status ack/fill/reject/unknown, dan reconciliation.
-
-ResearchSignal dan Trade Proposal hipotetis/non-eksekusi adalah objek pembuktian P0 sesuai Tiered Evidence. Trade Proposal provider/akun dan Execution Order adalah Deferred Capability tahap multi-account/execution; tidak ada Execution Order nyata pada P0.
-
-## 2. Pernyataan Masalah
-
-1. Sinyal trading umumnya dinilai dari klaim atau dari saldo setelah modal terlanjur dipakai. Tidak ada catatan yang dapat diaudit tentang apa yang sinyal itu hasilkan seandainya diikuti, lengkap dengan biaya realistis.
-2. Aturan risiko sering tidak konsisten: ukuran posisi flat, batas rugi tidak tertulis, dan bot dapat melanggar batas yang seharusnya tidak dapat ditawar.
-3. Timing dan event diabaikan. Sistem yang memaksa sinyal sepanjang waktu masuk di jam sepi, spread lebar, dan sekitar event high risk — kondisi ketika pattern apa pun tidak layak dieksekusi.
-4. Kualitas research engine tidak terukur per versi, pattern, regime, dan sesi, sehingga engine yang memburuk tetap memegang modal dan perubahan strategi tidak dapat dibedakan dari keberuntungan.
-5. Referensi yang ada (ForexEngine lama dan PEARL) tidak dapat diwarisi apa adanya: yang satu belum terverifikasi di kode dan belum terbukti profitable, yang lain adalah produk proprietary dengan klaim yang belum diaudit live serta praktik packaging/keamanan yang tidak boleh ditiru.
-
-## 3. Tujuan dan Ukuran Keberhasilan
-
-Tujuan AIGES adalah membangun kemampuan riset dan audit sinyal yang terbukti, tahap demi tahap, sebelum eksekusi modal nyata dipertimbangkan.
-
-Keberhasilan tahap awal diukur dari **kualitas bukti**, bukan janji profit. Profitabilitas adalah hasil yang harus dibuktikan data; dokumen ini tidak menjanjikannya.
-
-| Metrik | Definisi | Target tahap bukti pertama |
+| Dokumen | Berisi | Tidak berisi |
 |---|---|---|
-| Kelengkapan metadata sinyal | Persentase sinyal (termasuk ABSTAIN) dengan `signal_id`, timestamp, versi engine, jenis keputusan, dan snapshot bukti; field entry zone/SL/TP/trailing terisi untuk sinyal berkandidat dan `null`/`not_applicable` beralasan untuk `ABSTAIN_NO_SETUP` (FR-RESEARCH-07) | 100% |
-| Rekonstruksi hasil SAKSI | Persentase sinyal selesai yang hasilnya (TP/SL/timeout/invalidated) dapat direkonstruksi dari rekaman harga dan metadata | 100% |
-| Expectancy terukur | Expectancy dalam R setelah spread, komisi asumsi provider, swap bila melewati rollover, dan asumsi slippage, per instrumen, versi engine, pattern, regime, dan sesi | Terlaporkan untuk setiap versi engine; tidak ada target nilai yang dijanjikan |
-| Kepatuhan master rules | Jumlah pelanggaran batas alokasi, risiko per trade, RR, dan batas rugi harian dalam simulasi | 0 pelanggaran |
-| Kepatuhan Event Gate | Jumlah sinyal eksekutabel yang diterbitkan saat status lockout high risk | 0 |
-| Integritas data | Persentase record harga/sinyal dengan identitas sumber, instrumen, sesi, dan timestamp lengkap; record cacat masuk karantina | 100% teridentifikasi atau terkarantina |
-| Auditabilitas keputusan | Persentase keputusan yang dapat direkonstruksi dari evidence ledger tanpa informasi di luar ledger | 100% |
+| **PRD** (dokumen ini) | Masalah, visi, scope, fitur dan requirement, fase dan gerbang bukti, kriteria penerimaan, keputusan terbuka | Struktur crate/modul, skema data per field, status progres, jadwal |
+| `ARCHITECTURE.md` | Modul, crate, kontrak teknis, tech stack, pipeline teknis, ADR | Requirement atau scope baru |
+| `ROADMAP.md` + `milestones/` | Urutan pengerjaan, status aktual, evidence per milestone, traceability requirement ke pemilik implementasi | Requirement atau scope baru |
+| `design.md` | Kontrak visual UI | Logika produk |
 
-## 4. Pengguna Sasaran
+Dokumen turunan **merujuk ID requirement** dari PRD (mis. `FR-DATA-01`, `SAKSI-C12`, `TP-07`), bukan menyalin isinya.
 
-Satu operator personal: pemilik proyek yang merancang, mengoperasikan, dan mengendalikan AIGES sendiri. AIGES bukan produk publik atau komersial (FE-52); tidak ada kebutuhan lisensi, trial, pricing, atau multi-user dalam scope dokumen ini.
+Riwayat perubahan dokumen dicatat oleh git. Alasan keputusan penting dicatat di Bab 15.4 dan di ADR (`ARCHITECTURE.md`).
 
-Use case utama operator:
+---
 
-1. Melihat hasil Market Discovery universal dan alasan instrumen forex, saham global, atau crypto diprioritaskan atau tidak diprioritaskan.
-2. Menjalankan research baseline dan melihat alasan Research Signal atau ABSTAIN.
-3. Mengikuti hasil sinyal di SAKSI tanpa entry nyata.
-4. Menilai kualitas engine berdasarkan bukti statistik, bukan klaim winrate.
-5. Mengatur master rules dan melihat mengapa Risk Guard menolak atau mengurangi kandidat.
-6. Pada tahap berikutnya, mengelola worker, provider, akun, Trade Proposal, dan eksekusi hanya setelah gerbang promosi lolos.
+## Daftar Isi
 
-## 5. Ruang Lingkup dan Non-Goals
+1. [Ringkasan Eksekutif](#1-ringkasan-eksekutif)
+2. [Latar Belakang dan Masalah](#2-latar-belakang-dan-masalah)
+3. [Visi, Misi, Tujuan, dan Ukuran Keberhasilan](#3-visi-misi-tujuan-dan-ukuran-keberhasilan)
+4. [Pengguna dan Use Case](#4-pengguna-dan-use-case)
+5. [Ruang Lingkup](#5-ruang-lingkup)
+6. [Prinsip Produk](#6-prinsip-produk)
+7. [Gambaran Solusi](#7-gambaran-solusi)
+8. [Kebutuhan Fungsional](#8-kebutuhan-fungsional)
+9. [Kebutuhan Non-Fungsional](#9-kebutuhan-non-fungsional)
+10. [Kebutuhan Data](#10-kebutuhan-data)
+11. [Integrasi dan Dependensi Eksternal](#11-integrasi-dan-dependensi-eksternal)
+12. [Kriteria Penerimaan](#12-kriteria-penerimaan)
+13. [Fase Produk dan Gerbang Bukti](#13-fase-produk-dan-gerbang-bukti)
+14. [Risiko dan Mitigasi](#14-risiko-dan-mitigasi)
+15. [Asumsi dan Keputusan Terbuka](#15-asumsi-dan-keputusan-terbuka)
+16. [Glosarium](#16-glosarium)
+- [Lampiran A. Peta Perubahan dari v0.12](#lampiran-a-peta-perubahan-dari-v012)
+- [Lampiran B. Sumber Konsolidasi dan Kebijakan Warisan](#lampiran-b-sumber-konsolidasi-dan-kebijakan-warisan)
 
-### 5.1 Ruang lingkup
+---
 
-- **Cakupan produk universal (keputusan owner):** analisis **forex, saham global tanpa batasan negara/bursa, dan crypto**. Tidak ada pair/instrumen tertentu yang dikunci. IDX hanya salah satu bursa saham; saham tidak dibatasi ke Indonesia/lokal.
-- **Market Discovery universal:** sistem mencari instrumen yang layak diteliti dari pasar mana pun yang datanya tersedia, legal digunakan, cukup berkualitas, dan biayanya dapat dinilai. Discovery menghasilkan prioritas penelitian beralasan, bukan sinyal dan bukan perintah transaksi.
-- **Prioritas bukan pengabaian:** urutan pekerjaan ditentukan oleh ketersediaan pasar, alasan penelitian, kualitas data, biaya, peristiwa, kesiapan adapter/provider, dan sumber daya. Pasar/instrumen yang tidak diprioritaskan tetap berada dalam cakupan, dicatat alasannya, dan dapat naik prioritas ketika kondisi berubah.
-- **Sampel lama bukan batas:** EURUSD, GBPUSD, USDJPY, dan XAUUSD adalah sampel/contoh validasi yang sudah dikerjakan (XAUUSD profil logam tersendiri). Pekerjaan IDX lama adalah contoh fondasi adapter bursa saham. Keduanya tidak membatasi universe produk.
-- **Bot Engine Manager dan tim pasar:** Manager mengatur tim forex, saham, dan crypto serta petugas scanner/discovery, technical, fundamental, news/event, sentiment, dan evaluator. Layanan data, kalender/berita, Market Profile, evidence, SAKSI, statistik, Event, dan Risk adalah layanan bersama agar tidak diduplikasi per tim.
-- **Ketersediaan pasar:** pasar buka, tutup, libur, data bermasalah, dan baru dibuka kembali menghasilkan jenis pekerjaan berbeda. Pasar tutup beralih ke evaluasi historis, berita/kalender, dan persiapan sesi berikut; crypto dipantau 24/7 sesuai ketersediaan venue/provider.
-- **Tiga keputusan terpisah:** pemilihan instrumen, pemilihan peluang, dan keputusan transaksi setelah Event/Risk tidak boleh digabung menjadi satu nilai peringkat.
-- SAKSI menilai seluruh sinyal termasuk ABSTAIN dan kandidat yang ditolak Event/Risk.
-- Master rules, Market Clock, dan Event Gate berlaku per pasar/instrumen/venue dengan market condition sebagai lapisan terpisah.
-- Kalender dan berita relevan per pasar/instrumen; berita metadata adalah konteks, sedangkan sentimen/reaksi berita hanya menjadi input sinyal setelah terbukti menambah nilai out-of-sample.
-- Top Mover adalah salah satu masukan Market Discovery, bukan pemicu entry dan bukan satu-satunya alasan prioritas; peringkat gerakan tidak boleh dipakai mengejar harga.
-- Kesiapan adapter/data/provider per pasar dibuktikan bertahap. Urutan implementasi berdasarkan kesiapan bukan penguncian cakupan dan bukan klaim pasar lain sudah terimplementasi/PASS.
-- **P0 Universal Foundation — Tiered Evidence (keputusan owner 16 Desember 2026):** kontrak inti yang sama wajib dibuktikan melalui jalur operasional nyata pada forex, saham, dan crypto, tanpa menyamakan karakteristik pasar dan tanpa membuat tiga sistem terpisah. Setiap kelas wajib membuktikan registry instrumen nyata dan metadata benar, data nyata dari adapter (bukan fixture kosong), availability pasar/data, Discovery beralasan, Research Report bersumber dan berbukti, Event Gate serta Risk Engine sesuai karakteristik pasar, dan evidence yang dapat ditelusuri. Satu adapter dipilih berdasarkan kualitas data sebagai jalur pembuktian mendalam; dua adapter lain wajib membuktikan alur operasional data sampai evidence, tetapi tidak wajib Statistical PASS atau kedalaman SAKSI yang sama. Strategi dan kedalaman analisis antar-kelas tidak harus identik, dan P0 tidak menjadi tiga implementasi penuh/setara.
-- Eksekusi hanya tahap akhir setelah gerbang bukti lolos (Bab 13).
+## 1. Ringkasan Eksekutif
 
-### 5.2 Peta kapabilitas konsep terhadap fase
+**AIGES** adalah workspace analisis pasar dengan **research engine sebagai otak utama**, ditambah bot yang mengeksekusi transaksi secara terkontrol. Tujuannya mempermudah pekerjaan trader: analisis pasar yang presisi, terkontrol, dan lebih cepat daripada analisis manual, dengan menggabungkan technical chart, analisis data, fundamental, berita/peristiwa, dan sentimen dalam satu sistem untuk forex, saham global, dan crypto.
 
-| Kapabilitas konsep | Status konsolidasi | Fase/batas |
+AIGES **bukan bot trading yang memaksa transaksi 24 jam.** Research engine bekerja terus mencari dan menilai peluang; bot trading hanya bekerja ketika ada momen yang didukung bukti. Diam adalah keputusan yang sah.
+
+Cara kerjanya:
+
+1. **Market Discovery** memilih pasar, instrumen, dan momen yang layak diteliti dari seluruh pasar yang datanya tersedia. Tidak ada pair atau pasar yang dikunci, karena kondisi terbaik pasar selalu berubah.
+2. **Bot per-job** yang dikoordinasikan **Bot Engine Manager** mengerjakan tugasnya masing-masing: research per pasar (forex, saham, crypto), explore (data, berita, kalender, dan kondisi pasar terbaru), dan executor (entry, SL, TP, dan pemantauan posisi).
+3. **Research Engine** menghasilkan kandidat sinyal beserta bukti pendukung dan penentang, atau ABSTAIN bila tidak ada setup yang layak.
+4. **Event Gate** dan **Risk Engine** memegang hak veto di bawah **master rules** yang tidak dapat dilonggarkan bot. Lot dihitung dari persentase risiko, setelah fee, spread, dan komisi.
+5. **SAKSI**, modul simulator dan evidence, menguji setiap sinyal terhadap harga sesudah sinyal dengan biaya realistis, tanpa modal, sehingga kualitas setiap strategi terukur.
+6. **Eksekusi** mengikuti **level otomasi** yang dipilih pengguna, dari L0 (research saja) sampai L3 (auto-trade), hanya untuk versi strategi yang lolos gerbang bukti, melalui demo dan canary sebelum live.
+
+AIGES tidak mengklaim dapat memprediksi pasar 100% dan tidak menjamin profit. Yang diperhitungkan lebih dulu adalah risiko dan biaya: rugi maksimum, fee, spread, dan komisi setiap provider. Pembedanya adalah integrasi: discovery lintas pasar, analisis taktis, audit sinyal sebelum modal tersentuh, rules berjenjang yang tidak dapat dinegosiasi bot, dan satu workspace yang dapat diaudit.
+
+AIGES adalah perangkat lunak proprietary yang didistribusikan sebagai binary. Setiap pengguna menjalankan instalasinya sendiri; engine dan kredensial broker tetap di perangkat pengguna, dan server AIGES hanya menangani autentikasi dan lisensi (Bab 4.1).
+
+Status implementasi dan progres setiap fase dicatat di `roadmap/ROADMAP.md`.
+
+---
+
+## 2. Latar Belakang dan Masalah
+
+| ID | Masalah | Dampak |
 |---|---|---|
-| Lima lapisan Research Engine | Proposed Design | Struktur research; hipotesis/timeframe terspesifikasi per pasar/instrumen |
-| Historical Market Repository dan Price Recorder | Confirmed Decision | P0-A |
-| Market Profile per instrumen | Proposed Design | Metadata instrumen; tidak menjadi skor kelayakan tak terkalibrasi |
-| Research Signal lifecycle | Confirmed Decision dengan pemetaan istilah | P0 metadata/keputusan; lifecycle hidup lengkap P1 |
-| Shadow Evaluation | Confirmed Decision sebagai SAKSI | P0-C |
-| Signal Intelligence Scorecard | Proposed Design | Tampilan evidence SAKSI; wajib sampel, periode, biaya, ketidakpastian |
-| Strategy Health Monitor | Proposed Design | Terikat drift/karantina/promosi; operasional penuh P1 |
-| Cross-Market Intelligence | Confirmed Decision sebagai konteks bersama | Hubungan forex/saham/crypto dicatat; penggunaan sebagai syarat sinyal tetap hipotesis berversi yang diuji |
-| Portfolio Risk Aggregator | Deferred Capability sebagian | Portfolio simulation minimum P0-C; lintas akun/provider P1/P2 |
-| Bot Engine Manager, tim pasar, petugas spesialis | Confirmed Decision | Fondasi kontrak, registry job, format laporan, dan prioritas sejak P0; kedalaman otomasi/adapter bertahap; Executor tahap eksekusi |
-| Trade Proposal dan Execution Order | Trade Proposal hipotetis/non-eksekusi adalah bagian jalur mendalam P0; Execution Order Deferred Capability | Proposal P0 hanya untuk evaluasi Event/Risk dan SAKSI, tanpa akun/order nyata; proposal per provider/akun dan Execution Order tahap eksekusi |
+| PB-01 | Sinyal trading umumnya dinilai dari klaim atau dari saldo setelah modal terpakai. Tidak ada catatan yang dapat diaudit tentang hasil sinyal seandainya diikuti, lengkap dengan biaya realistis. | Kualitas sinyal baru diketahui setelah uang hilang. |
+| PB-02 | Aturan risiko tidak konsisten: ukuran posisi flat, batas rugi tidak tertulis, dan bot dapat melanggar batas yang seharusnya mutlak. | Satu kesalahan bot dapat menghabiskan modal. |
+| PB-03 | Timing dan event diabaikan. Sistem yang memaksa sinyal sepanjang waktu masuk di jam sepi, saat spread lebar, dan di sekitar event berisiko tinggi. | Pattern apa pun gagal pada kondisi yang salah. |
+| PB-04 | Kualitas engine tidak terukur per versi, pattern, regime, dan sesi. | Engine yang memburuk tetap memegang modal; perubahan strategi tidak dapat dibedakan dari keberuntungan. |
+| PB-05 | Instrumen dan pasar yang layak selalu berubah. Mengunci satu pair membuat sistem melewatkan peluang di pasar lain atau memaksa sinyal di pasar yang sedang buruk. | Peluang hilang atau risiko dipaksakan. |
+| PB-06 | Referensi yang ada (ForexEngine lama dan PEARL) tidak dapat diwarisi apa adanya: yang satu belum terverifikasi di kode dan belum terbukti profitable, yang lain produk proprietary dengan klaim yang belum diaudit serta praktik packaging/keamanan yang tidak boleh ditiru. | Membangun di atas klaim, bukan bukti. |
+| PB-07 | Analisis manual yang mendalam lambat dan melelahkan: memantau banyak pasar, membaca chart, mengecek berita, serta menghitung lot dan biaya dilakukan berulang setiap hari. | Momen terlewat, atau keputusan diambil tergesa-gesa tanpa perhitungan lengkap. |
+
+---
+
+## 3. Visi, Misi, Tujuan, dan Ukuran Keberhasilan
+
+### 3.1 Visi
+
+Mempermudah pekerjaan trader dengan analisis pasar yang presisi, terkontrol, dan lebih cepat daripada analisis manual, serta hanya bertransaksi ketika bukti mendukung, dan diam ketika tidak.
+
+### 3.2 Misi
+
+- Menemukan peluang dari pasar mana pun yang datanya layak, tanpa mengunci instrumen.
+- Membuktikan kualitas setiap sinyal secara jujur sebelum modal disentuh.
+- Menegakkan risiko secara matematis dan tidak dapat ditawar oleh bot.
+- Membuka eksekusi otomatis bertahap hanya untuk strategi yang lolos gerbang bukti.
+- Memberi setiap pengguna, dari pemula sampai master trader, kendali atas seberapa jauh bot bekerja sendiri.
+
+### 3.3 Tujuan produk
+
+| ID | Tujuan |
+|---|---|
+| G-01 | Bukti sebelum modal: setiap versi engine dinilai SAKSI dengan biaya realistis sebelum alokasi modal dipertimbangkan. |
+| G-02 | Analisis universal: Discovery dan bot per-job mencakup forex, saham global, dan crypto dengan prioritas beralasan. |
+| G-03 | Risiko terkendali: master rules, Event Gate, dan Risk Engine tidak pernah dilewati modul, bot, UI, atau AI. |
+| G-04 | Eksekusi terkontrol: order nyata hanya sesuai level otomasi pengguna, melalui token otorisasi Risk, setelah promosi demo → canary → live. |
+| G-05 | Efisiensi trader: pekerjaan analisis berulang (memindai pasar, membaca chart, menghitung lot dan biaya) dikerjakan engine, dan setiap hasil dapat dijelaskan dan diperiksa. |
+
+### 3.4 Ukuran keberhasilan
+
+Keberhasilan tahap awal diukur dari **kualitas bukti**, bukan janji profit. Profitabilitas harus dibuktikan data.
+
+| ID | Metrik | Definisi | Target tahap bukti pertama |
+|---|---|---|---|
+| KPI-01 | Kelengkapan metadata sinyal | Persentase sinyal (termasuk ABSTAIN) dengan `signal_id`, timestamp, versi engine, jenis keputusan, dan snapshot bukti; field kandidat terisi untuk `SIGNAL_CANDIDATE`, `null`/`not_applicable` beralasan untuk ABSTAIN (`FR-RESEARCH-07`) | 100% |
+| KPI-02 | Rekonstruksi hasil SAKSI | Persentase sinyal selesai yang hasilnya (TP/SL/timeout/invalidated) dapat direkonstruksi dari rekaman harga dan metadata | 100% |
+| KPI-03 | Expectancy terukur | Expectancy dalam R setelah spread, komisi, swap, dan slippage per instrumen, versi engine, pattern, regime, dan sesi | Terlaporkan untuk setiap versi engine; tidak ada target nilai yang dijanjikan |
+| KPI-04 | Kepatuhan master rules | Jumlah pelanggaran batas alokasi, risiko per trade, RR, dan batas rugi harian dalam simulasi | 0 |
+| KPI-05 | Kepatuhan Event Gate | Jumlah sinyal eksekutabel yang terbit saat `LOCKOUT` | 0 |
+| KPI-06 | Integritas data | Persentase record harga/sinyal dengan identitas sumber, instrumen, sesi, dan timestamp lengkap; record cacat dikarantina | 100% teridentifikasi atau terkarantina |
+| KPI-07 | Auditabilitas keputusan | Persentase keputusan yang dapat direkonstruksi hanya dari evidence ledger | 100% |
+
+---
+
+## 4. Pengguna dan Use Case
+
+### 4.1 Model produk
+
+- AIGES adalah perangkat lunak **proprietary** yang didistribusikan sebagai **binary** kepada banyak pengguna berlisensi. Kode sumber tidak didistribusikan.
+- **Satu operator per instalasi.** Engine, data, ledger, dan kredensial broker milik pengguna berada di perangkat atau server milik pengguna.
+- **Server AIGES (VPS) hanya untuk autentikasi dan lisensi.** Server tidak menyimpan API key broker dan tidak mengeksekusi transaksi atas nama pengguna.
+
+### 4.2 Persona
+
+| Persona | Kondisi dan kebutuhan | Yang diberikan AIGES |
+|---|---|---|
+| **Master Trader** | Sudah bisa analisis manual, tetapi lambat dan hanya sanggup memantau sedikit pasar; ingin tahu apakah strateginya benar-benar bagus setelah biaya. | Discovery lintas pasar; mode per tahap yang dapat ditinjau dan dikoreksi; rekam jejak strategi setelah biaya; strategi buatan sendiri yang diuji SAKSI; kalkulasi lot, biaya, dan net RR otomatis; master rules untuk banyak akun; journal lengkap. |
+| **Beginner Trader** | Belum bisa membaca chart dan data pasar; ingin bot yang bekerja sendiri tanpa pusing. | Mode full-auto dengan preset rules konservatif; penjelasan sederhana kenapa sinyal muncul atau sistem diam; risk preview; demo/paper sebagai awal; laporan harian. |
+
+### 4.3 Value proposition
+
+- **Untuk Master Trader:** analisis yang biasanya dikerjakan manual berjam-jam dikerjakan engine lintas forex, saham, dan crypto. AIGES memberi tahu saat setup sesuai kriteria muncul, menampilkan rekam jejak strategi setelah biaya (bukan winrate klaim), menghitung lot sesuai risiko, menjaga disiplin lewat master rules di banyak akun, dan mencatat setiap keputusan. Setiap tahap dapat dikoreksi, dan SAKSI mengukur apakah koreksi itu menambah nilai.
+- **Untuk Beginner Trader:** tidak perlu bisa membaca chart. AIGES menjelaskan kenapa sinyal muncul atau kenapa sistem memilih diam, dalam bahasa sederhana, dan menampilkan risiko sebelum apa pun dijalankan. Bot dapat berjalan full-auto, tetapi mulai dari demo, hanya dengan strategi yang lolos uji, di dalam batas rugi yang diset, dan setelah pengguna sendiri mengaktifkannya.
+- **Untuk keduanya:** tidak ada jaminan profit. Yang dijamin adalah setiap keputusan terkendali, dihitung setelah biaya, dan dapat diperiksa.
+
+### 4.4 Use case
+
+| ID | Use case |
+|---|---|
+| UC-01 | Melihat hasil Market Discovery dan alasan sebuah instrumen forex, saham, atau crypto diprioritaskan atau tidak. |
+| UC-02 | Menjalankan research dan melihat alasan Research Signal atau ABSTAIN, beserta bukti pendukung dan penentang. |
+| UC-03 | Mengikuti hasil sinyal di SAKSI tanpa entry nyata. |
+| UC-04 | Menilai kualitas strategi dari bukti statistik setelah biaya, bukan dari klaim winrate. |
+| UC-05 | Mengatur master rules dan melihat alasan Risk Engine atau Event Gate menolak atau mengurangi kandidat. |
+| UC-06 | Mengelola bot per-job: start, stop, membatasi cakupan, dan melihat status/heartbeat. |
+| UC-07 | Setelah gerbang promosi lolos: mengelola provider, akun, Trade Proposal, dan eksekusi demo → canary → live. |
+| UC-08 | (Beginner) Mengaktifkan mode full-auto lewat setup terpandu, lalu membaca laporan harian tentang apa yang dilakukan bot dan alasannya. |
+| UC-09 | (Master) Meninjau dan mengoreksi hasil Discovery, analisis, sinyal, atau Trade Proposal sebelum eksekusi, lalu membandingkan hasil engine dengan hasil koreksinya di SAKSI. |
+| UC-10 | Membaca Signal Card per akun: provider, akun, pair, entry, SL/TP, lot, biaya, net RR, dan sisa budget harian. |
+
+---
+
+## 5. Ruang Lingkup
+
+### 5.1 Dalam scope
+
+- **Cakupan pasar universal (keputusan owner):** forex, saham global tanpa batasan negara/bursa, dan crypto. Tidak ada pair, saham, bursa, negara, atau aset crypto yang dikunci. IDX hanya salah satu bursa; EURUSD, GBPUSD, USDJPY, dan XAUUSD hanya sampel validasi yang sudah dikerjakan.
+- **Prioritas bukan pengabaian:** urutan pekerjaan ditentukan oleh ketersediaan pasar, alasan penelitian, kualitas data, biaya, peristiwa, kesiapan adapter, dan sumber daya. Pasar yang tidak diprioritaskan tetap dalam cakupan dan dicatat alasannya.
+- **Market Discovery** sebagai fondasi pemilihan instrumen dan momen.
+- **Bot Engine Manager dan bot per-job** di atas layanan bersama.
+- **Ketersediaan pasar:** pasar buka, tutup, libur, data bermasalah, dan baru dibuka mengubah jenis pekerjaan; crypto dipantau 24/7 sesuai venue.
+- **Research Engine, Event Gate, Risk Engine, SAKSI, evidence ledger, evaluasi statistik.**
+- **Kalender dan berita** relevan per pasar/instrumen; berita sebagai metadata konteks, sentimen sebagai hipotesis yang diuji.
+- **Eksekusi** sebagai tahap akhir setelah gerbang bukti (Bab 13), mengikuti **level otomasi L0–L3** per akun dan mode Master/Beginner (Bab 7.9–7.10).
+- **Model distribusi:** proprietary, binary, satu operator per instalasi, server lisensi (Bab 4.1).
+- **Platform:** engine headless 24/7 di Windows/Linux (desktop atau server milik pengguna); UI client untuk Windows, Linux, dan Android (Bab 7.11).
+- **Provider eksekusi pertama: Exness Trader API**; MT4/MT5 lewat bridge terminal, Finex, dan OANDA menyusul (`FR-BOT-22`).
+
+### 5.2 Peta kapabilitas ke fase
+
+| Kapabilitas | Status | Fase |
+|---|---|---|
+| Registry instrumen universal, Historical Market Repository, Price Recorder | Confirmed | P0-A |
+| Market Discovery dan Top Mover sebagai input prioritas | Confirmed | P0-B |
+| Bot Engine Manager, bot per-job, layanan bersama | Confirmed | Fondasi kontrak P0; otomasi lengkap P1 |
+| Lima lapisan Research Engine | Proposed Design | Struktur research; hipotesis per pasar/instrumen |
+| Market Profile per listing/kontrak | Proposed Design | Metadata berversi; bukan skor kelayakan |
+| Research Signal dan keputusan Research/Risk/Event | Confirmed | P0-B |
+| `CandidateLifecycle` | Confirmed | P1.2 |
+| SAKSI (Shadow Evaluation) | Confirmed | P0-C |
+| Signal Intelligence Scorecard | Proposed Design | Tampilan evidence; wajib sampel, periode, biaya, ketidakpastian |
+| Strategy Health Monitor | Proposed Design | P1; terikat drift, karantina, promosi |
+| Cross-Market Intelligence | Confirmed sebagai konteks | Penggunaan sebagai syarat sinyal tetap hipotesis teruji |
+| Portfolio simulation minimum | Confirmed | P0-C |
+| Portfolio Risk Aggregator lintas akun/provider | Deferred | P1/P2 |
+| Trade Proposal hipotetis | Confirmed | P0 jalur mendalam, tanpa akun/order |
+| Trade Proposal per akun dan Execution Order | Deferred | P2 |
 | Enam area workspace | Proposed Design | Kandidat information architecture; frontend belum final |
-| Crypto | Confirmed Decision dalam cakupan universal | Dipantau 24/7 bila venue/data layak; kesiapan adapter/provider dibuktikan bertahap |
+| Mode Master (per tahap) dan Beginner (full-auto) | Confirmed | Mode per tahap P1; full-auto P2 |
+| Level otomasi L0–L3 | Confirmed | L0–L1 P1; L2–L3 P2 |
+| Signal Card | Confirmed | Data P0-B; tampilan P1 |
+| Strategy library dan Strategy Builder | Confirmed | 1–2 strategi awal P0-B; library dan builder P1 |
+| Engine headless dan UI client lokal/jarak jauh | Confirmed | Engine P0-A; API dan UI P1 |
+| Server lisensi dan rilis binary bertanda tangan | Confirmed | P2, sebelum distribusi |
+| Adapter Exness Trader API | Confirmed | Kapabilitas data diperiksa P0-A; eksekusi P2 |
+| Fitur pembeda (Bab 7.12): rekam jejak terverifikasi, cermin trader, nilai dari diam, strategy–market router, edge per provider dan rapor eksekusi, mode belajar, peluang akun bertahan | Confirmed | P1/P2; tidak menambah beban P0 |
 
-### 5.3 Non-goals
+### 5.3 Di luar scope (non-goals)
 
+- Bukan bot yang memaksa transaksi sepanjang waktu.
+- Tidak menjanjikan atau menjamin profit.
+- Bukan layanan yang menjalankan trading pengguna di server AIGES; server tidak menyimpan kredensial broker.
+- Bukan proyek open source; kode sumber tidak didistribusikan.
 - Bukan kelanjutan repo ForexEngine lama; status dan label proyek lama bukan milestone AIGES.
 - Bukan salinan PEARL: kode, profile, parameter, dan aset proprietary PEARL tidak disalin; konsep yang diambil dibangun ulang secara orisinal.
-- Mengunci AIGES ke pair/instrumen, negara, bursa, atau kelas pasar tertentu bertentangan dengan keputusan owner universal; prioritas implementasi tidak boleh disamakan dengan batas cakupan.
-- Aturan/endpoint prop firm di luar scope (FE-50, PE-42 Reject).
-- Dynamic Kelly sebagai otoritas sizing ditolak (PE-17 Reject); reinforcement learning ditolak (PE-16 Reject).
-- Tidak mengarang data ketika provider gagal; kegagalan data menghasilkan status eksplisit dan NO_TRADE/ABSTAIN, bukan nilai pengganti diam-diam.
-- Tidak menganggap semua instrumen berkarakteristik sama; setiap instrumen/venue memiliki Market Profile, kalender, sesi/ketersediaan, arah posisi, likuiditas, dan model biaya sendiri.
-- Tidak ada eksekusi live sebelum gerbang bukti Bab 11 dan Bab 13 lolos.
-- Jumlah engine/profile bukan ukuran kualitas (PE-06, PE-51 Reject).
+- Tidak mengunci AIGES ke pair, negara, bursa, atau kelas pasar tertentu.
+- Aturan/endpoint prop firm (FE-50, PE-42 Reject).
+- Dynamic Kelly sebagai otoritas sizing (PE-17 Reject) dan reinforcement learning (PE-16 Reject).
+- Mengarang data ketika provider gagal; kegagalan data menghasilkan status eksplisit dan NO_TRADE/ABSTAIN.
+- Menganggap semua instrumen berkarakter sama; setiap instrumen/venue punya Market Profile, kalender, sesi, likuiditas, dan model biaya sendiri.
+- Eksekusi live sebelum gerbang bukti Bab 12 dan Bab 13 lolos.
+- Jumlah engine atau profile sebagai ukuran kualitas (PE-06, PE-51 Reject).
+
+---
 
 ## 6. Prinsip Produk
 
-1. **Research-first, risk-first, evidence-driven** (FE-01 Adopt). Riset mencari peluang, Risk Guard memegang veto, eksekusi hanya menjalankan otorisasi.
-2. **HOLD/ABSTAIN adalah keputusan sah** (FE-02 Adopt) dan ikut dinilai SAKSI.
-3. **Pemisahan otoritas Research / Risk / Execution** (FE-03 Adopt); sinyal bukan perintah order.
-4. **Risk Guard berhak veto** (FE-04 Adopt) di bawah master rules pengguna.
-5. **Momentum dan timing di atas frekuensi.** AIGES bukan trading brutal 24/7; diam di jam dan kondisi yang salah adalah perilaku yang benar.
-6. **Master rules tidak dapat dinegosiasi bot.** Rules per bot berada di bawah master rules.
+1. **Research-first, risk-first, evidence-driven** (FE-01). Riset mencari peluang, Risk Engine memegang veto, eksekusi hanya menjalankan otorisasi.
+2. **HOLD/ABSTAIN adalah keputusan sah** (FE-02) dan ikut dinilai SAKSI.
+3. **Pemisahan otoritas Research / Risk / Execution** (FE-03). Sinyal bukan perintah order.
+4. **Risk Engine berhak veto** (FE-04) di bawah master rules pengguna.
+5. **Momentum dan timing di atas frekuensi.** Research engine bekerja terus; bot trading hanya bekerja saat ada momen yang didukung bukti. Diam di jam dan kondisi yang salah adalah perilaku yang benar.
+6. **Master rules tidak dapat dinegosiasi bot.** Rules per bot berada di bawah master rules dan hanya boleh memperketat.
 7. **Bukti sebelum modal.** Versi engine membuktikan kualitasnya di SAKSI sebelum alokasi modal dipertimbangkan.
-8. **Personal first** (FE-52 Adopt); cakupan pasar universal tetap dapat diaudit satu operator melalui prioritas, registry, dan bukti per adapter.
-9. **Prioritas bukan pengabaian.** Pasar yang sedang tidak diprioritaskan atau tutup tetap menjadi tanggung jawab AIGES dengan jenis pekerjaan yang sesuai.
-9. **Discovery bukan sinyal.** Instrumen aktif bergerak belum tentu menarik diteliti, dan instrumen menarik diteliti belum tentu mempunyai peluang atau layak ditransaksikan.
+8. **Satu operator per instalasi** (FE-52, Adapt). Setiap instalasi dikendalikan satu operator; cakupan universal tetap dapat diaudit melalui prioritas, registry, dan bukti per adapter.
+9. **Prioritas bukan pengabaian.** Pasar yang tidak diprioritaskan atau sedang tutup tetap ditangani dengan jenis pekerjaan yang sesuai.
+10. **Discovery bukan sinyal.** Instrumen yang bergerak belum tentu layak diteliti, dan instrumen yang layak diteliti belum tentu punya peluang atau layak ditransaksikan.
 
-## 7. Kebutuhan Fungsional
+---
 
-Setiap requirement memiliki ID, prioritas (P0 = fondasi universal dengan bukti bertingkat tiga kelas pasar dan satu adapter mendalam, P1 = pendalaman cakupan adapter/operasional/kalibrasi, P2 = eksekusi/platform lanjutan), pernyataan yang dapat diuji, cara verifikasi, dan sumbernya. Prioritas fase tidak mengubah cakupan universal. Sumber berupa ID matriks (FE-/PE-) hanya untuk item Adopt/Adapt; sumber "Pengguna" berarti keputusan atau gagasan pengguna dalam rangkuman gagasan. Prioritas PRD v0.4 dapat berbeda dari prioritas matriks: matriks menilai nilai warisan, PRD menilai urutan pembuktian.
+## 7. Gambaran Solusi
 
-P0 membuktikan fondasi universal tanpa mengklaim semua pasar sudah siap dan tanpa tiga implementasi penuh/setara: **jalur operasional nyata forex, saham, dan crypto membuktikan kontrak inti yang sama, sedangkan satu adapter terpilih berdasarkan kualitas data menjalani pembuktian mendalam sampai SAKSI dan evaluasi statistik**. Sampel lama boleh dipakai sebagai contoh validasi, tetapi bukan universe terkunci atau pengganti jalur nyata kelas pasar. P0 dipecah menjadi empat sub-gerbang berurutan; sub-gerbang berikutnya tidak dibuka sebelum bukti sub-gerbang sebelumnya tercatat:
+Bab ini menjelaskan konsep produk. Rincian modul, crate, dan kontrak teknis berada di `ARCHITECTURE.md`.
 
-| Sub-gerbang | Yang dibuktikan | Requirement utama/dependensi yang relevan (kepemilikan utama kanonis: Bab 7.8) |
+### 7.1 Alur kerja sistem
+
+Satu-satunya alur kanonis AIGES:
+
+```text
+Registry instrumen/listing/venue + Market Profile
+  -> Data provider / Price Recorder
+  -> Raw -> validasi/karantina -> normalized -> derived
+  -> Availability pasar/venue + kualitas data
+  -> Market Discovery: prioritas penelitian beralasan
+  -> Research Report
+  -> ResearchDecision: ResearchSignal atau ABSTAIN
+  -> EventDecision + RiskDecision
+  -> Trade Proposal hipotetis (P0, tanpa akun/order)
+  -> SAKSI + Evidence Ledger
+  -> Evaluasi statistik dan promosi tahap
+  -> [Tahap eksekusi] Trade Proposal per provider/akun
+  -> [Tahap eksekusi] Execution Order -> rekonsiliasi -> outcome feedback
+```
+
+- Urutan di atas adalah hubungan logis, bukan kewajiban semua komponen tersedia di P0.
+- Discovery menghasilkan prioritas, bukan sinyal. Research menghasilkan kandidat atau ABSTAIN. Event/Risk menilai kandidat tanpa mengubah identitas Research. SAKSI menilai kandidat yang lolos maupun yang ditolak (counterfactual).
+- Bot Engine Manager mengoordinasikan job di sepanjang alur ini, tetapi bukan tahap logika Research dan tidak mengubah keputusan Event/Risk.
+- Pasar tutup mengubah jenis job, tidak memutus alur evidence.
+
+### 7.2 Tiga keputusan terpisah
+
+Tiga keputusan wajib dipisah dan tidak boleh dilebur menjadi satu skor:
+
+| Keputusan | Menjawab | Pemilik |
 |---|---|---|
-| P0-A Data, registry & integritas universal | Registry dan data nyata satu jalur operasional pada masing-masing forex, saham, dan crypto; Market Profile, availability, biaya relevan, timestamp UTC, gap dan provenance dapat diaudit; adapter mendalam dipilih berdasarkan kualitas data | FR-EVIDENCE-01, FR-EVIDENCE-02, FR-DATA-01 s.d. FR-DATA-06, FR-DATA-09, FR-RESEARCH-01, FR-RESEARCH-02, FR-EVENT-01, FR-EVENT-07, FR-EVENT-08, NFR-01, NFR-02, NFR-04, NFR-07 |
-| P0-B Discovery, tim & research baseline | Tiga kelas pasar menghasilkan Discovery beralasan, Research Report bersumber/berbukti, serta evaluasi Event/Risk sesuai karakteristiknya; adapter mendalam menghasilkan ResearchSignal/ABSTAIN dan Trade Proposal hipotetis | FR-EVIDENCE-01 s.d. FR-EVIDENCE-03, FR-RESEARCH-01 s.d. FR-RESEARCH-10, FR-RESEARCH-16, FR-RESEARCH-17, FR-BOT-01, FR-BOT-02, FR-BOT-04, FR-BOT-05, FR-RISK-01 s.d. FR-RISK-06, FR-RISK-09, FR-EVENT-01 s.d. FR-EVENT-03, FR-EVENT-05, FR-EVENT-07, FR-EVENT-08 |
-| P0-C SAKSI & rekonstruksi hasil | Jalur mendalam dinilai kontrak simulator Bab 7.3.1 termasuk Pre-Signal Observation Snapshot, MFE/MAE, dan expectancy setelah biaya; dua kelas lain membuktikan evidence operasional tanpa kewajiban kedalaman SAKSI sama | FR-EVIDENCE-01, FR-EVIDENCE-03, FR-EVIDENCE-04, FR-SAKSI-01 s.d. FR-SAKSI-07, NFR-05 |
-| P0-D Evaluasi statistik & bukti kualitas | Adapter mendalam dinilai out-of-sample terhadap baseline dengan batas sampel/asumsi simulasi eksplisit; dua kelas lain tidak wajib Statistical PASS pada P0 | FR-EVIDENCE-03, FR-EVIDENCE-04, FR-SAKSI-08 dan Statistical PASS Bab 11.2 |
+| Pemilihan instrumen | Apa yang layak diteliti sekarang? | Market Discovery |
+| Pemilihan peluang | Apakah ada kandidat yang memenuhi hipotesis? | Research Engine |
+| Keputusan transaksi | Bolehkah kandidat diteruskan? | Event Gate + Risk Engine |
 
-P1 memperdalam jumlah/kualitas adapter, otomasi Bot Engine Manager, Calibration Lab, dan operasional; P2 menangani eksekusi. Pendalaman bertahap tidak boleh ditafsirkan sebagai penguncian pair/pasar atau pengabaian pasar yang adapter-nya belum siap.
+Prioritas penelitian bukan peringkat keamanan, peluang, atau keuntungan.
 
-### 7.0 FR-EVIDENCE — Bukti minimum P0 bertingkat
+### 7.3 Objek dan nilai keputusan
 
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
-|---|---|---|---|---|
-| FR-EVIDENCE-01 | P0 | Kontrak inti yang sama dibuktikan melalui satu jalur operasional nyata pada masing-masing kelas forex, saham, dan crypto. Setiap jalur wajib memiliki instrumen nyata terdaftar dengan metadata benar, data nyata dari adapter (bukan fixture kosong), availability pasar/data, Discovery yang menghasilkan prioritas penelitian beralasan, Research Report beserta sumber dan bukti pendukung/penentang, evaluasi Event Gate dan Risk Engine sesuai karakteristik pasar, serta evidence yang dapat ditelusuri dari data sampai keputusan. Strategi dan kedalaman analisis tidak harus identik. | Laporan bukti P0 per kelas menautkan registry, dataset/adapter, availability, prioritas/non-prioritas, Research Report, verdict Event/Risk, dan evidence record yang sama; jalur yang hanya mendaftarkan instrumen atau mengambil harga dinyatakan belum memenuhi requirement. | Keputusan owner 16 Des 2026 |
-| FR-EVIDENCE-02 | P0 | Kontrak universal merepresentasikan perbedaan karakteristik pasar melalui profil/adapter khusus kelas pasar, bukan menyamakan aturan dan bukan membuat tiga sistem terpisah. Contoh minimum yang harus dapat direpresentasikan: sesi dan spread bid/ask forex; bursa, jam perdagangan, corporate action, dan likuiditas saham; perdagangan berkelanjutan serta biaya/likuiditas crypto. Identitas membedakan kelas pasar, instrumen kanonis, listing/kontrak venue, venue, provider, simbol provider, mata uang harga/penyelesaian, dan identitas eksternal; observasi serta semantik harga spesifik sumber; availability pasar/venue terpisah dari kualitas data. | Uji kontrak menunjukkan field dan aturan khusus tiap kelas tersimpan/dievaluasi melalui profil/adapter masing-masing, sementara identitas, provenance, discovery, report, Event/Risk verdict, dan evidence memakai kontrak inti bersama. Underlying sama pada listing/venue berbeda tidak digabung sebagai harga/likuiditas/instrumen yang identik; capability dan keterbatasan adapter dinyatakan eksplisit. | Keputusan owner 16 Des 2026 |
-| FR-EVIDENCE-03 | P0 | Satu adapter dipilih sebagai jalur pembuktian mendalam berdasarkan hasil pemeriksaan kualitas data dan alasan penelitian, bukan kemudahan implementasi semata dan bukan batas produk. Jalur tersebut wajib mencapai ResearchSignal beserta siklus evaluasinya, Pre-Signal Observation Snapshot, Trade Proposal hipotetis/non-eksekusi beserta evaluasi Event/Risk, pencatatan SAKSI, MFE/MAE, expectancy setelah biaya, metrik relevan, dan evaluasi statistik dengan batas sampel serta asumsi simulasi dinyatakan eksplisit. | Catatan pemilihan adapter memuat bukti kualitas data dan alasan penelitian; laporan jalur mendalam menautkan signal, snapshot, proposal, verdict Event/Risk, hasil SAKSI, MFE/MAE, expectancy setelah biaya, dan laporan statistik beserta batas sampel/asumsinya. | Keputusan owner 16 Des 2026 |
-| FR-EVIDENCE-04 | P0 | Dua adapter/kelas pasar di luar jalur mendalam wajib membuktikan alur operasional universal dari data nyata sampai evidence sesuai FR-EVIDENCE-01. Keduanya tidak wajib mencapai Statistical PASS atau kedalaman evaluasi SAKSI yang sama dengan adapter mendalam pada P0, dan ketiadaan kedalaman tersebut tidak boleh dilaporkan sebagai kegagalan Statistical PASS maupun sebagai bukti edge. | Exit P0 membedakan status bukti operasional tiga kelas dari status mendalam/statistik adapter utama; laporan dua kelas lain menunjukkan alur data sampai evidence dan secara eksplisit menyatakan batas kedalaman yang belum dibuktikan. | Keputusan owner 16 Des 2026 |
+**Tiga objek keputusan:**
 
-### 7.1 FR-DATA — Data dan integritas
+| Objek | Isi | Terikat akun? | Fase |
+|---|---|---|---|
+| **Research Signal** | Instrumen, arah atau ABSTAIN, entry model/zone, invalidasi, SL/TP bila berkandidat, expiry, versi metode, snapshot bukti | Tidak | P0 |
+| **Trade Proposal** | Equity, allocation cap, risk budget, biaya provider, ukuran posisi, margin, verdict Risk. Satu Research Signal dapat menghasilkan proposal atau penolakan berbeda per akun. | Ya (hipotetis di P0) | P0 hipotetis; P2 per akun |
+| **Execution Order** | Idempotency key, token otorisasi, status ack/fill/reject/unknown, rekonsiliasi | Ya | P2 |
 
-**Kontrak data universal (keputusan owner 16 Desember 2026; ARCHITECTURE Bab 5–6 dan ADR-026).** Identitas tidak bergantung pada simbol saja: kelas pasar, `canonical_instrument_id`, instrumen kanonis, listing/kontrak venue, venue, provider, simbol asli provider, mata uang harga, mata uang penyelesaian bila berlaku, serta identitas eksternal seperti ISIN atau identitas aset crypto dibedakan. Satu perusahaan dapat memiliki beberapa listing dan satu aset crypto dapat diperdagangkan di banyak venue; underlying yang sama tidak berarti harga, likuiditas, atau instrumen perdagangan identik.
+**Nilai keputusan kanonis (ADR-025):**
 
-Observasi bersifat spesifik sumber: bid/ask hanya bila disediakan; trade/last; OHLC dengan periode dan basis harga; volume/turnover dengan satuan dan definisi; order book dengan kedalaman dan timestamp; funding/open interest hanya untuk instrumen relevan; corporate action, suspensi, dan perubahan kontrak sebagai peristiwa. Nilai yang tidak tersedia tidak diestimasi seolah data asli. `null` berarti belum tersedia/belum diketahui; `not_applicable` berarti memang tidak berlaku dan wajib beralasan. Jenis harga—bid, ask, mid, last, open, high, low, close, adjusted close, dan reference price—tidak dipertukarkan tanpa transformasi tertulis; close dan mid tidak otomatis menjadi harga fill SAKSI.
+| Keputusan | Nilai | Catatan |
+|---|---|---|
+| `ResearchDecision` | `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA` | Field kandidat pada ABSTAIN bernilai `null`/`not_applicable` beralasan, tanpa nilai sintetis. |
+| `RiskDecision` | `ALLOW`, `REDUCE`, `REJECT`, `HALT` | Tier 1 Research Risk Screening dan Tier 2 Portfolio Risk Control (Bab 7.8). |
+| `EventDecision` | `CLEAR`, `WARNING`, `LOCKOUT` | Dinilai menurut profil pasar/venue; sumber yang tidak tersedia tidak otomatis `LOCKOUT`. |
 
-Availability pasar/venue (`OPEN`, `CLOSED`, `HOLIDAY`, `HALT/SUSPENDED`, `MAINTENANCE`, `REOPENING`) adalah dimensi terpisah dari kualitas/ketersediaan data (`FRESH`, `DELAYED`, `STALE`, `GAP`, `INVALID`, `QUARANTINED`, `PROVIDER_UNAVAILABLE`). Market Profile berversi dengan `valid_from`/`valid_to` dan waktu pencatatan; simulasi historis memakai profil yang berlaku saat kejadian. Raw immutable, normalized merujuk raw/provider/versi adapter/timestamp, derived merujuk input dan versi algoritma; koreksi provider adalah record baru berelasi dengan record lama. Keputusan historis hanya memakai data yang benar-benar tersedia pada `decision_time`, dengan waktu kejadian/pengukuran, publikasi sumber, diterima, tersedia, dan keputusan dibedakan untuk mencegah look-ahead pada berita, kalender, corporate action, dan koreksi. Adapter wajib menyatakan capability dan keterbatasannya; tidak semua jenis data wajib tersedia pada setiap adapter P0, tetapi kekurangan tidak boleh ditutup asumsi tersembunyi.
+Kandidat yang ditolak Risk (`REJECT`/`HALT`) atau terkena Event `LOCKOUT` tetap tercatat sebagai `SIGNAL_CANDIDATE` agar dapat dinilai counterfactual oleh SAKSI. Istilah lama `ABSTAIN_WITH_CANDIDATE` bukan nilai aktif; ia dipetakan menjadi `SIGNAL_CANDIDATE` + `RiskDecision` `REJECT`/`HALT` atau `EventDecision` `LOCKOUT`.
 
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
-|---|---|---|---|---|
-| FR-DATA-01 | P0 | Sistem menyimpan data historis spesifik sumber per listing/kontrak venue yang terdaftar/diprioritaskan—bid/ask, trade/last, OHLC, volume/turnover, order book, funding/open interest, atau peristiwa instrumen/venue hanya bila relevan dan disediakan—beserta identitas berlapis, provider/venue, timestamp UTC, availability/kualitas data, dan rentang waktu; data tanpa identitas sumber ditolak masuk riset. Adapter menyatakan capability/keterbatasan dan tidak mengarang observasi yang tidak disediakan. | Impor data tanpa identitas sumber menghasilkan penolakan tercatat; sampel tersimpan dapat ditelusuri ke raw/provider/versi adapter; field tak tersedia berstatus `null` atau `not_applicable` beralasan; dataset mid-only/close-only ditandai tidak cukup untuk klaim fill/hasil setelah biaya tanpa kontrak transformasi dan asumsi eksplisit. | PE-22, keputusan owner 16 Des 2026 |
-| FR-DATA-02 | P0 | Sistem merekam observasi berinterval untuk listing/kontrak yang diprioritaskan mengikuti availability pasar/venue (sesi forex, jam bursa saham global, crypto 24/7 bila venue/data layak), dengan semantik harga, timestamp kejadian/publikasi/diterima/tersedia, dan kualitas data eksplisit. | Rekaman jendela yang dinyatakan eksplisit lengkap tanpa celah tak terjelaskan; `CLOSED`/`HOLIDAY`/`HALT/SUSPENDED`/`MAINTENANCE`/`REOPENING` tidak dicatat sebagai data cacat, sedangkan data hilang saat pasar terbuka menjadi `GAP`/`PROVIDER_UNAVAILABLE` eksplisit, bukan bukti pasar tutup. | PE-23, Pengguna |
-| FR-DATA-03 | P0 | Bar multi-timeframe dibangun dari rekaman yang sama dengan periode, basis harga, batas kalender/sesi/rollover/venue, alignment UTC, satuan/definisi volume-turnover, dan versi algoritma yang eksplisit; pilihan timeframe adalah konfigurasi hipotesis per pasar/instrumen, bukan aturan universal yang dikunci. OHLC tidak dikarang dari satu harga dan volume tidak dikarang dari turnover. | Bar interval besar hasil agregasi sama dengan agregasi manual dari input yang sama pada sampel uji; derived bar menautkan input dan versi algoritma; komponen yang tidak tersedia tetap `null`/`not_applicable` beralasan. | PE-21 |
-| FR-DATA-04 | P0 | Identitas record dibedakan dua jenis. Record market data wajib membawa kelas pasar, `canonical_instrument_id`, listing/kontrak venue, venue, provider, simbol provider, mata uang harga dan penyelesaian bila berlaku, identitas eksternal bila relevan, jenis observasi/harga, serta timestamp kejadian/publikasi/diterima/tersedia—tanpa identitas akun. Record account/order (tahap eksekusi) wajib membawa tambahan provider/sekuritas, `account_id`, mata uang akun, dan environment. Record yang kehilangan identitas wajib jenisnya dikarantina. | Record market data uji tanpa identitas berlapis/timestamp wajib dan record account uji tanpa `account_id` masuk karantina beralasan; listing underlying sama pada venue berbeda tetap terpisah; record market data tanpa akun tidak dikarantina; tidak ada record cacat di dataset riset. | FE-12, FE-37, keputusan owner 16 Des 2026 |
-| FR-DATA-05 | P0 | Validasi data fail-closed mengikuti jenis observasi dan capability adapter: bila quote bid/ask disediakan, crossed/locked quote dan spread tidak masuk akal ditolak; timestamp/semantik harga/satuan tidak valid, data stale untuk klaim yang membutuhkannya, dan nilai tidak masuk akal memicu penolakan, karantina, atau NO_TRADE sesuai kontrak. Ketiadaan bid/ask tidak otomatis invalid bila sumber memang tidak menyediakannya, tetapi membatasi klaim fill/biaya. | Injeksi data stale, bid≥ask, semantik harga tertukar, dan satuan volume/turnover tak dikenal menghasilkan penolakan/karantina/NO_TRADE tercatat; adapter tanpa bid/ask menyatakan keterbatasan tanpa mengarang quote. | FE-13 |
-| FR-DATA-06 | P0 | Availability dan kualitas data adalah dua dimensi independen. Availability: `OPEN`, `CLOSED`, `HOLIDAY`, `HALT/SUSPENDED`, `MAINTENANCE`, `REOPENING`. Kualitas/ketersediaan data: `FRESH`, `DELAYED`, `STALE`, `GAP`, `INVALID`, `QUARANTINED`, `PROVIDER_UNAVAILABLE`. Data invalid dikarantina beralasan, bukan dihapus/diperbaiki diam-diam; state pasar sah bukan data buruk; suspensi, corporate action, dan perubahan kontrak terverifikasi adalah peristiwa sah; adjusted/unadjusted dan reference price dilabeli terpisah; informasi peristiwa tidak lengkap berstatus tidak terverifikasi. Koreksi menjadi record baru berelasi dengan record lama. | Record cacat muncul di karantina; pasar tutup tidak menjadi `INVALID`; data hilang saat pasar terbuka tidak menjadi `CLOSED`; suspensi/corporate action/perubahan kontrak tetap tersedia untuk rekonstruksi; koreksi tidak menimpa raw/normalized lama dan riwayatnya dapat ditelusuri. | FE-08, keputusan owner 16 Des 2026 |
-| FR-DATA-07 | P1 | State, journal, dan audit lokal disimpan append-only untuk evidence; koreksi dilakukan sebagai record baru yang merujuk record lama. *(Batas P0/P1: append-only evidence ledger untuk sinyal dan hasil SAKSI sudah wajib pada P0 melalui FR-SAKSI-06 dan NFR-05; FR-DATA-07 memperluas disiplin append-only ke seluruh state operasional dan journal tahap P1.)* | Percobaan mengubah record evidence lama terdeteksi/ditolak; riwayat koreksi dapat ditelusuri. | FE-49, PE-03 |
-| FR-DATA-08 | P1 | Laboratorium riset offline dapat memutar ulang (replay) data dan keputusan dengan semantics yang sama seperti runtime; perbedaan hasil replay dilaporkan, bukan disembunyikan. *(Batas P0/P1: rekonstruksi deterministik hasil sinyal SAKSI dari ledger sudah wajib pada P0-C melalui Bab 7.3.1 poin 13 dan Bab 11.1 #7; FR-DATA-08 adalah laboratorium replay penuh lintas komponen runtime P1.)* | Replay satu hari sesi menghasilkan keputusan yang sama, atau selisihnya terlaporkan per sinyal. | FE-47 |
+**`CandidateLifecycle` (P1.2, terpisah dari tiga keputusan):**
 
-| FR-DATA-09 | P0 *(Opsional — bukan blocker P0-A/P0-B)* | Berita dicatat hanya sebagai metadata konteks: headline, sumber, waktu kejadian/publikasi/diterima/tersedia, dan instrumen/listing terkait, tersimpan di evidence ledger sebagai konteks event/shock. Berita bukan input sinyal pada P0 dan **bukan blocker P0-A/P0-B**: headline, label sentimen pihak ketiga, dan opini analis tidak boleh memicu, mengarahkan, atau mengubah kandidat sinyal, entry, SL, atau TP. Sumber data berita belum dipilih (Bab 14). | Sinyal uji yang hanya didukung headline berita tanpa pattern terspesifikasi tidak diterbitkan; bila sumber berita tersedia, metadata di ledger memuat identitas dan timestamp lengkap tanpa memengaruhi keputusan sinyal; berita yang baru tersedia sesudah `decision_time` tidak dipakai untuk keputusan historis tersebut. | Pengguna |
+```text
+WATCHLIST -> CANDIDATE -> CONFIRMED -> ARMED -> ACTIVE -> WEAKENED -> INVALIDATED / EXPIRED / CLOSED
+```
 
-### 7.2 FR-RESEARCH — Research engine dan sinyal
+- Pemetaan istilah konsep: `QUALIFIED` → `CONFIRMED`; `TRIGGERED` adalah peristiwa transisi menuju `ACTIVE`, bukan status; `CANCELLED` → `CLOSED` dengan `close_reason=CANCELLED`.
+- Lifecycle hanya status kandidat. Research, Risk, dan Event tetap menyimpan identitas, waktu, dan riwayat keputusannya sendiri.
+- `CLOSED` sendiri tidak membuktikan posisi nyata tertutup; penutupan simulasi dan posisi nyata dibedakan lewat konteks dan evidence.
 
-**Proposed Design — lima lapisan Research Engine.** Dokumen konsep mengusulkan urutan analisis berikut. Urutan ini dipertahankan sebagai struktur konseptual, tetapi tidak mengubah requirement P0 dan tidak mengizinkan voting indikator:
+### 7.4 Bot Engine Manager dan bot per-job
+
+Bot Engine Manager adalah pengatur pekerjaan. Ia membedakan **cakupan pasar** (forex, saham, crypto), **ketersediaan pasar**, **kualitas data**, dan **prioritas pekerjaan**. Prioritas mengubah urutan dan jenis job, bukan mengabaikan pasar.
+
+| Tim / peran | Tanggung jawab | Batas |
+|---|---|---|
+| Tim forex | Discovery dan research pasar mata uang | Memakai layanan bersama |
+| Tim saham | Discovery dan research saham lintas bursa; IDX salah satu contoh | Profil dan kalender per bursa wajib |
+| Tim crypto | Discovery dan research crypto 24/7 bila venue/data layak | Kesiapan venue, likuiditas, fee, dan data wajib |
+| Scanner/Discovery (*explore*) | Prioritas dan non-prioritas instrumen beralasan; mencari data dan kondisi pasar terbaru | Bukan sinyal, bukan pemicu entry |
+| Technical | Harga, struktur, timeframe, fitur | Indikator adalah pengukuran, bukan voting |
+| Fundamental | Fundamental makro/perusahaan/token/venue | Klaim membawa sumber, waktu, ketidakpastian |
+| News/Event (*explore*) | Berita, kalender, referensi kondisi pasar, konteks peristiwa | Sentimen butuh bukti out-of-sample |
+| Sentiment | Positioning/sentimen bila data valid | Hipotesis sampai terbukti |
+| Evaluator | Menggabungkan bukti pendukung/penentang menjadi keputusan peluang | Tidak melewati Event/Risk |
+| Executor | Entry, SL, TP, trailing, dan pemantauan posisi dari Trade Proposal terotorisasi | Hanya pada tahap eksekusi, sesuai level otomasi |
+
+- Layanan bersama dipakai semua tim agar tidak diduplikasi: registry dan Market Profile, data dan recording, kalender/berita, evidence, SAKSI, statistik, Event Gate, Risk Engine.
+- Peran dapat berupa peran logis, worker bersama, atau proses terpisah sesuai beban; jumlah proses bukan tujuan.
+- Saat pasar tutup atau libur, tim beralih ke evaluasi historis, review berita/kalender, pekerjaan kualitas data, dan persiapan sesi berikutnya. Saat pasar dibuka kembali, pemeriksaan gap/spread/data dilakukan sebelum research peluang dilanjutkan.
+- Manager boleh meminta pemeriksaan ulang dan menggabungkan laporan, tetapi tidak mengubah kesimpulan diam-diam, tidak memaksa sinyal, tidak melonggarkan master rules, dan tidak melewati Event/Risk.
+- P0 hanya membutuhkan fondasi job: identitas job, kontrak job/report, status, penjadwalan dasar, idempotency, retry terbatas, timeout, pembatalan, heartbeat, dan pencatatan hasil. Orkestrasi multi-agent yang kompleks adalah pendalaman P1.
+
+### 7.5 Market Discovery
+
+- Memindai registry universal yang datanya tersedia dan layak diteliti.
+- Menghasilkan prioritas penelitian berdasarkan alasan eksplisit: ketersediaan pasar, perubahan/struktur, titik keputusan, peristiwa, kualitas data, biaya/spread, likuiditas, kesiapan adapter, dan sumber daya.
+- Gerakan harga terbesar saja tidak cukup menjadi alasan. **Top Mover** adalah salah satu input, bukan pemicu entry dan bukan satu-satunya alasan.
+- Instrumen yang tidak diprioritaskan tetap dicatat beserta alasannya.
+- Discovery dievaluasi berkala terhadap non-prioritas dan terhadap bias mengejar harga yang sudah bergerak.
+
+### 7.6 Research Engine lima lapisan (Proposed Design)
 
 1. **Market Regime** — trending/ranging, volatilitas, risk-on/risk-off, momentum, kondisi abnormal.
-2. **Market Structure** — swing, support/resistance, breakout/retest, supply/demand, liquidity area.
-3. **Technical & Momentum** — fitur teknikal seperti moving average, RSI, MACD, ATR, volume, VWAP, dan divergence hanya sebagai bukti untuk hipotesis terspesifikasi.
-4. **Context & Event** — kalender relevan per pasar/instrumen, ketersediaan pasar, hubungan lintas pasar, spread/biaya, likuiditas, karakter provider, serta corporate action/suspensi/indeks bursa bila relevan.
-5. **Setup & Decision** — kandidat setup, entry zone, invalidasi, target/stop, estimasi biaya, dan keputusan LONG/SHORT/WAIT/ABSTAIN sesuai aset dan fase.
+2. **Market Structure** — swing, support/resistance, breakout/retest, supply/demand, area likuiditas.
+3. **Technical & Momentum** — fitur seperti MA, RSI, MACD, ATR, volume, VWAP, divergence, hanya sebagai bukti untuk hipotesis terspesifikasi.
+4. **Context & Event** — kalender relevan, ketersediaan pasar, hubungan lintas pasar, spread/biaya, likuiditas, karakter provider, corporate action/suspensi/indeks bila relevan.
+5. **Setup & Decision** — kandidat setup, entry zone, invalidasi, target/stop, estimasi biaya, dan keputusan LONG/SHORT/WAIT/ABSTAIN.
 
-Research Engine tidak disederhanakan menjadi kumpulan indikator. Indikator yang mengukur fenomena sama tidak dihitung sebagai bukti independen. Pattern tetap harus memenuhi FR-RESEARCH-05.
+Research Engine tidak disederhanakan menjadi kumpulan indikator. Indikator yang mengukur fenomena yang sama tidak dihitung sebagai bukti independen, dan pattern tetap wajib memenuhi `FR-RESEARCH-05`. Confidence yang belum terkalibrasi bukan probabilitas menang.
 
-**Pemisahan Keputusan Research, Risk, dan Event (keputusan owner 16 Desember 2026; ARCHITECTURE ADR-025).** Research Engine, Risk Guard, dan Event Gate memiliki tanggung jawab terpisah dan masing-masing menghasilkan objek keputusannya sendiri agar kandidat penelitian yang ditolak risiko/event tidak kehilangan identitas penelitiannya:
+**Strategy library.** Engine mendukung banyak strategi. Setiap strategi adalah hipotesis berversi yang diuji dan dinilai sendiri-sendiri oleh SAKSI per pasar, instrumen, dan regime, lalu naik status (research → shadow → demo → live) hanya lewat bukti. Pengembangannya bertahap:
 
-- **Research Decision:** `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA`. (Kandidat mencakup keputusan masuk langsung vs menunggu level limit terbatas pada kontrak P0, expiry, invalidation, net TP estimasi setelah biaya, serta bukti pendukung & penentang.)
-- **Risk Decision (2 tingkat — Tier-1 Screening & Tier-2 Portfolio):** `ALLOW`, `REDUCE`, `REJECT`, `HALT`. (Tier-1 menyaring kandidat sebelum simulasi; Tier-2 mengevaluasi konsekuensi terhadap seluruh portofolio & posisi terbuka—keduanya tidak saling menggantikan.)
-- **Event Decision:** `CLEAR`, `WARNING`, `LOCKOUT`, dinilai menurut profil pasar/venue: forex (sesi, rollover, kalender mata uang), saham (jam bursa, libur, suspensi, corporate action), dan crypto (availability venue, pemeliharaan, gangguan data, peristiwa relevan). Provider/sumber yang belum tersedia dicatat eksplisit; fail-closed mengikuti kontrak dan jenis keputusan terkait, sehingga ketiadaan informasi tidak otomatis berarti `LOCKOUT`—kondisi yang mengharuskan penguncian dibedakan dari `WARNING` atau `ABSTAIN_INSUFFICIENT_DATA` karena data tidak memadai.
-- **Candidate Lifecycle (terpisah dari 3 keputusan di atas — tetap P1.2):** perkembangan perjalanan kandidat (`WATCHLIST → CANDIDATE → CONFIRMED → ARMED → ACTIVE → WEAKENED → INVALIDATED / EXPIRED / CLOSED`), tidak pernah digabung ke dalam satu enum bersama `ResearchDecision`, `RiskDecision`, atau `EventDecision`. Penetapan istilahnya tidak memajukan implementasi lifecycle dari P1.2.
-
-Istilah historis `ABSTAIN_WITH_CANDIDATE` bukan nilai aktif dan hanya dipetakan sebagai `ResearchDecision::SIGNAL_CANDIDATE` + (`RiskDecision::REJECT`/`HALT` atau `EventDecision::LOCKOUT`); kandidat asli tidak diubah menjadi ABSTAIN Research, sehingga seluruh metadata kandidat utuh untuk evaluasi counterfactual SAKSI. Pemetaan konsep lifecycle: `QUALIFIED` → `CONFIRMED`; `TRIGGERED` adalah peristiwa transisi menuju `ACTIVE`, bukan status; `CANCELLED` → `CLOSED` dengan `close_reason=CANCELLED`. `CLOSED` sendiri tidak membuktikan posisi nyata tertutup; penutupan simulasi dan posisi nyata dibedakan melalui konteks serta evidence. Lifecycle hanya status kandidat, sedangkan Research, Risk, dan Event masing-masing mempertahankan identitas, waktu, dan riwayat keputusannya.
-
-**Market Profile sebagai konteks bersama (berversi & effective-dated).** Market Profile per listing/kontrak venue mencakup tick/pip, lot/contract size, jam perdagangan/kalender, price limit, biaya, swap/funding, aturan venue, dan spesifikasi instrumen yang relevan; likuiditas/volatilitas/spread teramati tidak menyamar sebagai spesifikasi tetap. Profil adalah sumber bersama bagi Research Engine, Risk Guard, SAKSI, dan portfolio accounting—wajib berversi dengan `valid_from`/`valid_to` dan waktu pencatatan perubahan agar simulasi historis memakai profil yang berlaku saat kejadian, bukan spesifikasi terkini secara retrospektif.
-
-Setiap Research Signal wajib memiliki `valid_until`/expiry, `invalidation_condition`, versi metode/strategi, versi Market Profile, dan snapshot bukti. Confidence yang belum terkalibrasi bukan probabilitas menang.
-
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
-|---|---|---|---|---|
-| FR-RESEARCH-01 | P0 | Registry instrumen universal dan berversi mencakup forex, saham global tanpa batasan negara/bursa, dan crypto; registry membedakan instrumen kanonis dari listing/kontrak venue dan mencatat kelas pasar, venue/provider/simbol provider, mata uang harga/penyelesaian, identitas eksternal, Market Profile, availability, kualitas data, biaya, capability/keterbatasan serta kesiapan adapter, dan masa berlaku. Tidak ada pair/instrumen yang dikunci sebagai batas produk; sampel lama hanya contoh validasi. | Instrumen uji dari tiga kelas pasar dapat didaftarkan tanpa mengubah kontrak inti; backtest memakai registry/profile yang berlaku pada tanggal uji dan tidak memakai universe masa depan. | Keputusan owner 16 Des 2026 |
-| FR-RESEARCH-02 | P0 | Market Discovery memindai registry universal yang datanya tersedia dan layak diteliti, lalu menghasilkan prioritas penelitian berdasarkan alasan eksplisit (ketersediaan pasar, perubahan/struktur, titik keputusan, peristiwa, kualitas data, biaya/spread, likuiditas, kesiapan adapter, dan sumber daya), bukan semata gerakan terbesar. Instrumen yang tidak diprioritaskan tetap dicatat beserta alasannya; prioritas bukan sinyal/peluang/keputusan transaksi dan tidak boleh mengejar harga. | Snapshot discovery sampel memuat instrumen prioritas dan non-prioritas beserta alasan/peringatan; instrumen bergerak terbesar tanpa alasan penelitian lain tidak otomatis menjadi kandidat; evaluasi discovery membandingkan hasil prioritas vs non-prioritas. | Keputusan owner 16 Des 2026 |
-| FR-RESEARCH-03 | P1 | Parameter per instrumen/timeframe disimpan sebagai profile berversi dengan metadata validasi; profile tanpa metadata validasi berstatus research dan tidak dapat dipromosikan. | Profile tanpa metrik validasi ditolak saat promosi status. | PE-05, FE-34 |
-| FR-RESEARCH-04 | P0 | Research engine membaca timeframe konteks dan setup/trigger sesuai konfigurasi hipotesis per pasar/instrumen; keputusan utama diambil pada candle close atau titik keputusan eksplisit lain yang tidak memakai data masa depan. | Sinyal uji hanya terbit setelah candle trigger close; timestamp sinyal membuktikannya. | FE-16 |
-| FR-RESEARCH-05 | P0 | Keluarga pattern awal (trend pullback, breakout-retest, range rejection, liquidity sweep reversal, compression expansion, failed breakout) adalah daftar hipotesis, bukan enam engine yang dibangun sekaligus. Setiap pattern yang diaktifkan wajib terspesifikasi tertulis: kondisi pembentukan, kondisi konfirmasi, kondisi invalidasi, parameter yang dapat diuji, kondisi tidak berlaku, horizon evaluasi, dan data yang dibutuhkan. Pattern tanpa spesifikasi lengkap tidak menghasilkan sinyal; keluarga baru hanya masuk setelah terdaftar sebagai hipotesis berversi. | Sinyal dari pattern tanpa spesifikasi hipotesis lengkap ditolak; daftar pattern aktif beserta spesifikasinya dapat diaudit; jumlah pattern aktif P0 dibatasi kebutuhan sampel Bab 11.2, bukan daftar nama. | FE-17 |
-| FR-RESEARCH-06 | P0 | Setiap kandidat sinyal membawa bukti pendukung dan bukti penentang; skor mentah tidak dilabeli probabilitas sebelum terkalibrasi. | Sampel sinyal menampilkan kedua sisi bukti; tidak ada label probabilitas tanpa kalibrasi tercatat. | FE-18 |
-| FR-RESEARCH-07 | P0 | Setiap hasil riset memiliki metadata lengkap yang memisahkan `ResearchDecision` (`SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, `ABSTAIN_INSUFFICIENT_DATA`), `RiskDecision` (`ALLOW`, `REDUCE`, `REJECT`, `HALT`), dan `EventDecision` (`CLEAR`, `WARNING`, `LOCKOUT`), disertai `signal_id`, timestamp, versi engine, versi Market Profile, instrumen, arah, mode entry (`immediate`/`wait_limit`), entry zone, SL, TP (gross & net setelah biaya), trailing, horizon/expiry, invalidation condition, sesi, kelas event, market condition, serta bukti pendukung dan penentang. Untuk `SIGNAL_CANDIDATE` entry/SL/TP/expiry/invalidation wajib terisi; untuk `ABSTAIN_NO_SETUP` / `ABSTAIN_INSUFFICIENT_DATA` field kandidat bernilai `null`/`not_applicable` beralasan tanpa nilai sintetis. | Validator metadata menolak `SIGNAL_CANDIDATE` yang kehilangan entry/SL/TP/expiry, menolak `ABSTAIN_NO_SETUP`/`ABSTAIN_INSUFFICIENT_DATA` dengan nilai sintetis, dan memastikan kandidat yang ditolak Risk/Event tetap menyimpan identitas `SIGNAL_CANDIDATE` untuk counterfactual SAKSI. | FE-20, Pengguna |
-| FR-RESEARCH-08 | P1 | Sinyal adalah state hidup dengan lifecycle tercatat (watching, armed, triggered, active, weakened, invalidated, expired, abstain, blocked, quarantined, closed); setiap transisi state tercatat dengan pemicunya. | Riwayat satu sinyal menunjukkan seluruh transisi beserta pemicu dan timestamp. | FE-20 |
-| FR-RESEARCH-09 | P0 | ABSTAIN dari Research Engine diterbitkan sebagai keputusan eksplisit dengan alasan dan snapshot bukti: `ABSTAIN_NO_SETUP` (tidak ada setup memenuhi metodologi) dan `ABSTAIN_INSUFFICIENT_DATA` (data tidak cukup/cacat/tidak memenuhi prasyarat). Penolakan oleh Risk Guard (`REJECT`/`HALT`) atau Event Gate (`LOCKOUT`) terhadap `SIGNAL_CANDIDATE` dicatat pada objek keputusan Risk/Event tanpa menghapus status `SIGNAL_CANDIDATE` (menggantikan label gabungan `ABSTAIN_WITH_CANDIDATE`). | Kondisi tanpa setup menghasilkan `ABSTAIN_NO_SETUP`, data kurang menghasilkan `ABSTAIN_INSUFFICIENT_DATA` (tanpa parameter sintetis), dan kandidat yang ditolak Risk/Event tetap tercatat sebagai `SIGNAL_CANDIDATE` + `RiskDecision`/`EventDecision` untuk counterfactual. | FE-02 |
-| FR-RESEARCH-10 | P0 | Signal validator menyaring sinyal basi dan duplikat: umur maksimum, dedup, dan cooldown per instrumen/pattern ditegakkan. | Sinyal duplikat dan sinyal melewati umur maksimum pada data uji tersaring tercatat. | PE-36 |
-| FR-RESEARCH-11 | P1 | Penggabungan opini engine memakai bobot out-of-sample per regime; bukti yang konflik menghasilkan ABSTAIN, bukan rata-rata paksa. | Skenario opini konflik pada data uji menghasilkan ABSTAIN beralasan. | FE-19, PE-12 |
-| FR-RESEARCH-12 | P1 | Konteks intermarket lintas forex, saham global, dan crypto (mis. dolar, indeks bursa, dan aset terkait) tercatat pada snapshot sinyal dan dapat dipakai sebagai syarat ABSTAIN hanya sebagai hipotesis berversi. *(Batas P0/P1: korelasi antar-instrumen wajib dicatat dan tidak dihitung bukti independen penuh; penggunaan konteks lintas pasar sebagai syarat sinyal adalah hipotesis berversi.)* | Snapshot sinyal memuat state regime/korelasi yang dipakai; sinyal melawan regime terblokir hanya bila rules hipotesis mensyaratkannya. | PE-19 |
-| FR-RESEARCH-13 | P1 | Keluarga engine tambahan hanya aktif setelah lolos validasi SAKSI per aset/regime/sesi; nama pattern bukan bukti kualitas. | Engine tanpa laporan validasi SAKSI tidak dapat berstatus aktif. | PE-07 |
-| FR-RESEARCH-14 | P1 | Lapisan riset didefinisikan dari kebutuhan AIGES dengan fungsi tiap lapisan tertulis; label warisan tanpa definisi tidak dipakai. | Dokumen desain menyebut fungsi, input, dan output tiap lapisan; tidak ada label tak terdefinisi. | FE-15 |
-
-| FR-RESEARCH-15 | P1 | Analisis sentimen dan reaksi berita hanya masuk sebagai hipotesis berversi yang diuji SAKSI out-of-sample terhadap baseline tanpa berita; sentimen tidak menjadi input sinyal sebelum terbukti menambah edge setelah biaya dan lolos perlindungan multiple testing Bab 11.2. | Laporan uji hipotesis berita membandingkan hasil dengan dan tanpa fitur berita pada data out-of-sample yang sama; fitur tanpa tambahan edge tidak diaktifkan. | Pengguna |
-| FR-RESEARCH-16 | P0 | Top Mover adalah salah satu masukan Market Discovery universal untuk forex, saham global, dan crypto: perubahan harga, volume/aktivitas, likuiditas, spread/biaya, dan jendela waktu dinyatakan eksplisit serta snapshot-nya bertimestamp. Top Mover bukan pemicu entry, tidak mengubah entry zone, dan tidak membenarkan mengejar harga; prioritas akhir wajib mempertimbangkan alasan penelitian lain dan mencatat yang tidak diprioritaskan. | Instrumen peringkat teratas tanpa hipotesis terspesifikasi menghasilkan nol sinyal; snapshot dapat direkonstruksi; audit discovery memeriksa bias mengejar gerakan yang sudah terjadi. | Keputusan owner 16 Des 2026 |
-| FR-RESEARCH-17 | P0 | Alat pemilihan instrumen dievaluasi berkala: hasil instrumen prioritas dibandingkan dengan non-prioritas, alasan prioritas dinilai satu per satu, dan keterlambatan terhadap gerakan harga diukur. Discovery tidak boleh dinilai hanya dari besar gerakan sesudah dipilih. | Laporan evaluasi discovery memuat peluang yang terlewat, kandidat yang dihasilkan, hasil setelah biaya bila tersedia, dan alasan prioritas yang berguna/tidak berguna. | Keputusan owner 16 Des 2026 |
-
-### 7.3 FR-SAKSI — Simulator dan evidence
-
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
-|---|---|---|---|---|
-| FR-SAKSI-01 | P0 | SAKSI mengikuti setiap sinyal sejak timestamp terbitnya memakai rekaman harga sesudah sinyal, tanpa entry nyata, sampai TP, SL, expiry, atau invalidasi tercapai. | Hasil satu sinyal uji direkonstruksi penuh dari rekaman harga dan metadata. | PE-32, Pengguna |
-| FR-SAKSI-02 | P0 | Hasil sinyal dihitung setelah biaya realistis: spread aktual dari bid/ask, komisi asumsi provider, swap bila posisi melewati rollover, dan asumsi slippage yang dinyatakan eksplisit. | Laporan hasil menyebut komponen biaya dan asumsinya; mengubah asumsi komisi/swap/slippage mengubah hasil secara terprediksi pada kasus uji. | FE-32, Pengguna |
-| FR-SAKSI-03 | P0 | SAKSI melaporkan expectancy dalam R, winrate, MFE, MAE, dan waktu mencapai hasil per instrumen, versi engine, pattern, regime, sesi, kelas event, dan market condition; Primary Signal Quality dan Primary Portfolio-Constrained dilaporkan terpisah. | Laporan kualitas terpotong menurut dimensi tersebut dan kedua kohor Primary dari data uji. | FE-33 |
-| FR-SAKSI-04 | P0 | Urutan sentuhan TP vs SL ditentukan dari rekaman interval terkecil yang tersedia; bila urutan tidak dapat ditentukan, hasil ditandai ambigu, bukan ditebak menguntungkan. | Kasus uji TP dan SL dalam satu bar besar menghasilkan status ambigu atau resolusi dari bar kecil. | FE-33 |
-| FR-SAKSI-05 | P0 | Setiap `SIGNAL_CANDIDATE` yang ditolak Risk Guard (`REJECT`/`HALT`) atau Event Gate (`LOCKOUT`) dinilai counterfactual memakai entry/SL/TP kandidatnya dengan kontrak simulator yang sama, dan dilaporkan terpisah dari sinyal yang lolos (`ALLOW`/`REDUCE` + `CLEAR`/`WARNING`). `ABSTAIN_NO_SETUP` dan `ABSTAIN_INSUFFICIENT_DATA` tidak dipaksakan menjadi simulasi trade; keduanya dicatat sebagai frekuensi/konteks abstention. Primary yang lolos Risk Tier-1 dan Event Gate wajib dinilai dalam dua kohor terisolasi dengan input, urutan kandidat, aturan fill, dan biaya yang sama: **Primary Signal Quality** tanpa batas portfolio untuk mengukur kualitas sinyal, dan **Primary Portfolio-Constrained** dengan Tier-2 untuk mengukur hasil di bawah keterbatasan portfolio; perbedaan keduanya hanya penerapan Tier-2. | Laporan memisahkan hasil sinyal lolos, counterfactual kandidat ditolak Risk/Event, serta frekuensi `ABSTAIN_NO_SETUP`/`ABSTAIN_INSUFFICIENT_DATA` tanpa hasil trade sintetis. | FE-33, FE-31 |
-| FR-SAKSI-06 | P0 | Evidence ledger append-only menyimpan snapshot bukti, keputusan, transisi state, dan hasil akhir setiap sinyal; keputusan dapat direkonstruksi hanya dari ledger. | Rekonstruksi keputusan sampel hanya dari ledger menghasilkan keputusan yang sama. | FE-10, FE-11 |
-| FR-SAKSI-07 | P0 | Journal dan metrik hasil terhubung ke evidence ledger melalui `signal_id`; tidak ada hasil tanpa sinyal dan tidak ada sinyal selesai tanpa hasil atau status ambigu. | Pemeriksaan integritas menemukan nol yatim pada kedua arah. | PE-33 |
-| FR-SAKSI-08 | P0 | Validasi strategi memakai pemisahan in-sample/out-of-sample dan walk-forward dengan perlindungan lookahead; parameter yang dipilih dari data uji tidak dinilai pada data yang sama. | Laporan validasi menyebut jendela in/out dan membuktikan tidak ada data masa depan pada keputusan historis sampel. | FE-32 |
-| FR-SAKSI-09 | P1 | Calibration Lab (P1, sesudah baseline P0 terbukti) membandingkan kombinasi parameter berdasarkan hasil out-of-sample, korelasi antar-engine, drawdown, dan degradasi; kombinasi terbaik in-sample tidak otomatis dipromosikan. | Laporan kalibrasi menampilkan degradasi OOS dan alasan pemilihan/penolakan kombinasi. | PE-08 |
-| FR-SAKSI-10 | P1 | Profile/engine memiliki status promosi (research, shadow, demo, live, quarantined) dengan metrik validasi dan tanggal revalidasi; promosi tanpa metrik ditolak. | Percobaan promosi tanpa metrik validasi ditolak tercatat. | FE-34 |
-| FR-SAKSI-11 | P1 | Mode observe dan shadow berjalan sebelum demo/live; tidak ada jalur dari research langsung ke live. | Konfigurasi uji yang melompat ke live ditolak oleh gerbang mode. | FE-31 |
-| FR-SAKSI-12 | P1 | Skenario uji pipeline mencakup penolakan Risk, expiry, replay, crash recovery, dan HOLD; kegagalan skenario memblokir promosi tahap. | Suite skenario dijalankan dan hasilnya tercatat per skenario. | FE-38 |
-| FR-SAKSI-13 | P1 | Monte Carlo dipakai sebagai stress distribusi hasil dan tail risk sesudah walk-forward, bukan penggantinya. | Laporan Monte Carlo merujuk hasil walk-forward yang menjadi dasarnya. | PE-11 |
-| FR-SAKSI-14 | P1 | Strategy Lab menyediakan ruang uji hipotesis yang terhubung ke profile registry; hasil lab tidak mengubah profile aktif tanpa promosi tercatat. | Perubahan parameter di lab tidak mengubah profile aktif pada pengujian. | PE-09 |
-| FR-SAKSI-15 | P1 | Drift monitor membandingkan kualitas berjalan terhadap baseline validasi; engine yang melewati batas drift masuk karantina dan kehilangan alokasi. | Injeksi degradasi hasil pada data uji memicu karantina tercatat. | FE-35, PE-53 |
-
-**Proposed Design — Signal Intelligence Scorecard dan Strategy Health Monitor.** Scorecard boleh menampilkan win rate, net expectancy, profit factor, maximum drawdown, MFE/MAE, signal-to-entry conversion, expiration/unfilled rate, performa per regime/instrumen/timeframe, jumlah sampel, periode pengujian, versi engine, model biaya, proporsi ambigu, dan ketidakpastian. Scorecard tidak boleh menampilkan confidence sebagai probabilitas tanpa kalibrasi. Strategy Health Monitor boleh memakai status `HEALTHY`, `DEGRADING`, `SUSPENDED`, dan `REVALIDATION_REQUIRED` sebagai Proposed Design P1, tetapi transisinya harus terikat pada drift monitor, karantina, dan kontrak promosi Bab 11.3; satu periode buruk tidak otomatis mengubah status atau aturan.
-
-#### 7.3.1 Kontrak simulator SAKSI (P0)
-
-SAKSI tidak mengirim order nyata, tetapi wajib memiliki spesifikasi execution simulation yang lengkap. Prinsipnya: **asumsi fill tidak boleh optimistis; setiap ambiguitas diselesaikan konservatif dan dicatat pada hasil sinyal**. Kontrak ini adalah bagian dari requirement P0-C; perubahan kontrak adalah perubahan versi simulator, dan hasil versi lama tidak ditulis ulang.
-
-1. **Titik keputusan, latency, dan model order hipotetis.** Sinyal diterbitkan pada candle close (FR-RESEARCH-04). Satu-satunya model order hipotetis P0 adalah **limit order yang aktif sejak `timestamp_sinyal + latency` sampai expiry sinyal**; tidak ada model market-entry yang bersaing. Latency adalah parameter asumsi berversi: hanya quote/trade pertama **setelah** `timestamp_sinyal + latency` dan sesudahnya yang dapat mengisi order — latency tidak ditambahkan ke timestamp quote pertama. Harga candle pemicu tidak pernah mengisi order. Slippage dan pembulatan ke tick/pip yang merugikan diterapkan pada harga isi. Long memakai ask untuk entry dan bid untuk exit; short memakai bid untuk entry dan ask untuk exit.
-2. **Entry zone dan bukti fill.** Entry zone adalah rentang [batas bawah, batas atas]; untuk long batas atas adalah harga limit terburuk, untuk short batas bawah adalah harga limit terburuk. Karena modelnya limit aktif sampai expiry, harga pertama sesudah latency yang berada di luar zona (mis. zona 1.000–1.020, harga pertama 1.030) **tidak** membuat sinyal unfilled sejak awal: order tetap aktif, dan bila harga kemudian kembali masuk zona (mis. 1.010) sebelum expiry, entry terjadi pada saat itu. Sebaliknya, sentuhan zona tidak otomatis membuktikan fill: fill hanya diakui bila data membuktikan eksekusi yang masuk akal (quote bid/ask yang dapat dieksekusi mencapai harga limit pada resolusi rekaman yang tersedia). Sentuhan wick sesaat di dalam satu bar OHLC tanpa bukti quote bid/ask yang cukup berstatus **unfilled**, bukan diisi pada harga ideal. Bila fill terbukti tetapi harga isi persisnya tidak, harga isi adalah harga terburuk yang konsisten dengan data (batas atas rentang) kecuali rekaman interval lebih kecil membuktikan harga yang lebih baik. Harga tidak pernah masuk zona dengan bukti fill sampai expiry berarti expired/unfilled dan dilaporkan terpisah dari hasil trade.
-3. **Urutan TP/SL dan keterbatasan OHLCV.** Urutan sentuhan ditentukan dari rekaman interval terkecil yang tersedia. Bila hanya OHLCV dan satu candle menyentuh TP maupun SL, urutan pergerakan di dalam candle tidak diketahui: aturan `TP/SL dalam satu candle → SL terlebih dahulu` adalah **kebijakan konservatif yang deterministik**, bukan bukti bahwa urutan tersebut benar-benar terjadi di pasar. Hasil utama dicatat **ambigu-konservatif** dan ditandai ambigu; analisis sensitivitas boleh melaporkan skenario TP-dulu secara terpisah, tetapi expectancy utama tidak memakai skenario menguntungkan. Asumsi jalur harga intra-candle (mis. open→high→low→close) tidak dipakai untuk menguntungkan hasil.
-4. **Gap melewati SL/TP.** Bila harga membuka/melompat melewati SL, harga keluar adalah harga pertama yang dapat dieksekusi sesudah gap (open bar berikutnya atau quote pertama), bukan harga SL; kerugian dapat melebihi 1R dan dicatat apa adanya. Gap melewati TP diperlakukan simetris konservatif: keuntungan dibatasi pada TP kecuali data interval kecil membuktikan fill lebih baik yang realistis.
-5. **Batas eksekutabilitas per pasar/venue.** Pada P0, sinyal yang entry/SL/TP-nya tidak sesuai tick/pip, contract size, sesi, rollover, atau spread/quote yang dapat dieksekusi ditandai tidak dapat dieksekusi pada titik itu; simulator tidak mengasumsikan fill pada harga yang tidak mungkin diperdagangkan. Pada saham/bursa terkait, batas gerak, fraksi harga, lot, dan antrean/volume memakai ketentuan resmi bursa yang diverifikasi (Bab 9), bukan dari ingatan; ARA/ARB hanya contoh aturan IDX.
-6. **Penghentian kuotasi/perdagangan dan suspensi.** Penutupan pasar, rollover, penghentian kuotasi provider/venue, dan suspensi saham terverifikasi adalah market state yang sah (FR-DATA-06), bukan data cacat. Bila instrumen tidak dapat diperdagangkan saat posisi hipotetis terbuka, posisi dibekukan tanpa fill, TP/SL, atau timeout — namun posisi tidak otomatis hilang dan tidak memiliki harga pasar valid: simulator **wajib mempertahankan exposure**, mencatat harga terakhir sebelum suspensi sebagai **`stale_mark`** (penanda tidak likuid), serta **membedakan ketidakmampuan menjual dari perubahan nilai ekonomi posisi**. Saat perdagangan dibuka kembali, aturan gap (poin 4) berlaku pada harga pertama yang dapat dieksekusi. Sinyal yang terbit saat instrumen tidak dapat diperdagangkan diblokir (`EventDecision::LOCKOUT` / unfilled).
-7. **Kontinuitas harga dan corporate action saham.** Perubahan contract specification provider/venue dicatat effective-dated dan tidak diterapkan retrospektif diam-diam. Pada saham/bursa mana pun, corporate action terverifikasi adalah event yang sah (FR-DATA-06), bukan data cacat; informasi corporate action yang tidak lengkap berstatus tidak terverifikasi dan hasil sinyal yang terdampak ditandai, bukan dihitung seolah lengkap. Harga historis yang disesuaikan (adjusted) dan tidak disesuaikan (unadjusted) disimpan dan dilabeli terpisah. Return sinyal dihitung pada basis yang konsisten: penyesuaian split/dividen/right issue diterapkan pada entry, SL, TP, dan harga penilaian dengan faktor yang sama, atau hasil dihitung dari harga unadjusted ditambah nilai hak/dividen yang benar-benar diterima pemegang hipotetis. Lonjakan harga semu akibat corporate action tidak pernah dihitung sebagai profit/kerugian pattern.
-8. **Biaya transaksi.** Setiap hasil P0 memperhitungkan spread aktual melalui sisi bid/ask yang benar, komisi asumsi provider, swap bila posisi melewati rollover, dan slippage asumsi yang dinyatakan eksplisit per instrumen/sesi. Model biaya berversi (FR-RISK-09) disebut pada setiap laporan; biaya nol hanya bila ketentuan provider membuktikannya. Pada saham/bursa terkait biaya mencakup komisi sekuritas, pajak, dan biaya bursa/kliring bila berlaku. Expectancy utama adalah expectancy setelah seluruh biaya ini.
-9. **Timeout dan expiry.** Sinyal yang tidak terisi sampai expiry berstatus expired/unfilled. Posisi hipotetis yang tidak mencapai TP/SL sampai horizon evaluasi ditutup pada harga pertama yang dapat dieksekusi sesudah horizon (time stop), dikurangi biaya keluar; hasil timeout dilaporkan sebagai kategori tersendiri, bukan digabung diam-diam ke win/loss.
-10. **Primary terpisah, counterfactual ABSTAIN, dan lockout.** Primary Signal Quality dan Primary Portfolio-Constrained memakai kandidat, urutan, fill, horizon, dan biaya yang sama; Signal Quality tidak membaca/mengubah portfolio book dan bukan performa yang dapat direalisasikan, sedangkan Portfolio-Constrained menerapkan seluruh Tier-2. Hasil keduanya tidak digabung. `SIGNAL_CANDIDATE` yang ditolak Risk (`REJECT`/`HALT`) atau terkena Event `LOCKOUT` dinilai dengan kontrak yang sama persis (entry, biaya, gap, ambiguitas) memakai parameter kandidatnya dan dilaporkan terpisah; counterfactual membuktikan apakah penolakan/lockout menyelamatkan modal atau membuang peluang, dan hasilnya tidak pernah digabung ke expectancy sinyal eksekutabel. `ABSTAIN_NO_SETUP` tidak memiliki kandidat sehingga tidak disimulasikan sebagai trade dan tidak diberi parameter sintetis; ia hanya dicatat sebagai abstention tanpa kandidat.
-10. **Partial TP dan trailing sebagai varian.** Exit dasar P0 adalah TP/SL/timeout tunggal. Partial TP dan trailing (FR-RISK-07, P1) hanya dinilai sebagai varian hipotesis terpisah dengan parameter berversi; hasil varian tidak menggantikan hasil dasar dan tidak boleh dipilih sesudah melihat hasil (cherry-picking exit dilarang).
-11. **Kontrak portfolio simulation minimum (P0-C).** Selain perjalanan tiap sinyal, SAKSI mensimulasikan portofolio hipotetis agar master rules dan circuit breaker dapat dibuktikan: (a) beberapa sinyal boleh aktif bersamaan (overlap) selama master rules mengizinkan; sinyal baru dinilai terhadap keadaan portofolio saat itu, bukan dalam ruang hampa; (b) modal tersedia dan exposure agregat dihitung dari seluruh posisi hipotetis terbuka, dan entry baru yang melewati batas alokasi/exposure tetap `SIGNAL_CANDIDATE` dengan `RiskDecision::REJECT` (atau `HALT` bila circuit breaker berlaku); (c) floating PnL posisi terbuka dan realized PnL posisi tertutup dihitung terpisah dan digabungkan untuk daily loss limit; (d) urutan keputusan deterministik berdasarkan timestamp — sinyal bertimestamp sama diproses dalam urutan yang ditetapkan tertulis (mis. urutan `signal_id`) dan urutan itu tercatat di ledger agar rekonstruksi menghasilkan keputusan yang sama; (e) soft stop menghentikan entry baru dan hard stop mengunci hari itu berdasarkan akumulasi kerugian portofolio hari berjalan (FR-RISK-04), termasuk floating loss, bukan hanya kerugian terealisasi per sinyal. Kontrak ini adalah simulasi posisi simultan minimum, bukan portfolio optimizer atau allocation engine.
-12. **Rekonstruksi yang dapat diaudit & Pre-Signal Observation Snapshot (P0-C).** Untuk setiap sinyal, ledger menyimpan: (a) **Pre-Signal Observation Snapshot** yang benar-benar tersedia saat keputusan dibuat (bid/ask & spread, timestamp sumber dan terima, harga terakhir serta candle yang tersedia, kondisi instrumen/sesi, *data freshness*, versi Research Engine & input analisis — berasal dari recorder yang sudah berjalan sebelum sinyal dibuat; bila tidak tersedia, wajib ditandai sebagai keterbatasan evidence, **bukan** dikarang secara retrospektif); (b) metadata sinyal, versi engine dan versi kontrak simulator, model biaya dan versinya, rekaman harga sesudah sinyal (atau rujukan tak berubah), harga isi dan alasan fill/unfilled, urutan kejadian TP/SL/timeout beserta status ambigu, komponen biaya, dan hasil akhir dalam R dan mata uang. Pihak ketiga yang hanya memegang ledger dan rekaman harga harus memperoleh hasil yang sama persis; selisih rekonstruksi adalah cacat Technical PASS.
-
-### 7.4 FR-RISK — Master rules dan risiko
-
-Master rules tertulis sejak awal dokumen ini, meskipun token otorisasi dan kill switch berada pada prioritas P1 tahap eksekusi. Master rules adalah kontrak matematis yang independen dari research engine: research mengusulkan peluang, Risk Guard memegang kendali dua tingkat (bukan sekadar filter sinyal), dan bot tidak dapat mengubah batas kebijakan:
-
-1. **Tingkat 1 — Research Risk Screening (`P0-B`):** menilai kelayakan kandidat, risk budget, `planned_risk`, `stressed_risk`, estimasi biaya, **net TP setelah biaya**, dan net RR (`ALLOW`/`REDUCE`/`REJECT`/`HALT`).
-2. **Tingkat 2 — Portfolio Risk Control (`P0-C` minimum di SAKSI; `P2` lintas akun/provider):** memeriksa seluruh posisi simultan, alokasi modal, exposure, korelasi, daily loss (soft/hard stop), dan batas portofolio.
-
-**Pemisahan variabel wajib:** **capital allocation**, **margin utilization**, dan **maximum loss** adalah tiga variabel yang berbeda (contoh: alokasi modal 30% tidak pernah berarti batas risiko kerugian 30%).
-
-Definisi yang tidak boleh dicampur:
-
-| Parameter | Definisi matematis | Bukan berarti |
+| Tahap | Isi | Fungsi |
 |---|---|---|
-| Capital allocation | Modal yang dialokasikan ke strategi/engine, sebagai persentase saldo | Bukan risiko trade |
+| P0-B | 1–2 strategi awal | Membuktikan seluruh jalur pengujian (data → sinyal → SAKSI → statistik) bekerja jujur |
+| P1 | Keluarga strategi lain dari `FR-RESEARCH-05` | Memperluas library di atas jalur yang sudah terbukti |
+| P1 | Strategy Builder (strategi buatan master trader) | Strategi pengguna diuji dengan kontrak yang sama |
+
+Setiap strategi dan varian yang diuji dicatat di trial registry, karena makin banyak strategi yang dicoba, makin besar peluang satu strategi tampak bagus secara kebetulan (`SP-03`). *Strategi awal* berbeda dari *baseline pembanding* di `SP-03`, yaitu strategi sederhana yang dipakai sebagai patokan.
+
+### 7.7 SAKSI — simulator dan evidence
+
+SAKSI merekam harga berinterval, mengikuti hidup setiap sinyal bermetadata, dan menilai hasilnya dari pergerakan harga sesudah sinyal, tanpa entry nyata dan tanpa mempertaruhkan modal. SAKSI adalah hakim kualitas sinyal: versi engine harus membuktikan dirinya di SAKSI sebelum menyentuh modal.
+
+- Menilai seluruh sinyal, termasuk ABSTAIN (sebagai frekuensi/konteks) dan kandidat yang ditolak Event/Risk (counterfactual).
+- Kandidat yang lolos dinilai dalam dua kohor terisolasi: **Primary Signal Quality** (tanpa batas portfolio) dan **Primary Portfolio-Constrained** (dengan Tier 2).
+- Kontrak simulasinya konservatif: asumsi fill tidak boleh optimistis dan setiap ambiguitas diselesaikan secara konservatif (Bab 8.6.1).
+- **Signal Intelligence Scorecard** (Proposed Design) menampilkan win rate, net expectancy, profit factor, maximum drawdown, MFE/MAE, konversi sinyal ke entry, expiration/unfilled rate, performa per regime/instrumen/timeframe, jumlah sampel, periode, versi engine, model biaya, proporsi ambigu, dan ketidakpastian. Confidence tidak ditampilkan sebagai probabilitas tanpa kalibrasi.
+- **Strategy Health Monitor** (Proposed Design, P1) memakai status `HEALTHY`, `DEGRADING`, `SUSPENDED`, `REVALIDATION_REQUIRED`, dengan transisi terikat drift monitor, karantina, dan kontrak promosi. Satu periode buruk tidak otomatis mengubah status atau aturan.
+- **Signal Quality Registry** mencatat performa per (strategi × timeframe × pasar/instrumen × regime) dan tidak menerbitkan rating bila sampel belum cukup.
+
+### 7.8 Master rules dan kendali risiko
+
+Master rules adalah kontrak matematis yang independen dari Research Engine. Hierarki: **Master Rules > Asset/Account Rules > Bot Rules**. Bot boleh memperketat batas, tidak pernah melonggarkan.
+
+Kendali risiko dua tingkat:
+
+| Tingkat | Fungsi | Fase |
+|---|---|---|
+| Tier 1 — Research Risk Screening | Kelayakan kandidat, risk budget, `planned_risk`, `stressed_risk`, estimasi biaya, net TP dan net RR setelah biaya | P0-B |
+| Tier 2 — Portfolio Risk Control | Posisi simultan, alokasi modal, exposure, korelasi, daily loss soft/hard stop, batas portfolio | P0-C (minimum di SAKSI); P2 lintas akun/provider |
+
+Tier 1 tidak menggantikan Tier 2. Definisi parameter risiko dan rumus sizing ada di Bab 8.5.
+
+### 7.9 Mode Master dan Beginner
+
+Keduanya adalah mode penyajian dan kontrol di atas **satu Research Engine dan evidence yang sama**, bukan dua engine dan bukan dua jalur keputusan (`FR-BOT-21`).
+
+| Aspek | Master | Beginner |
+|---|---|---|
+| Cara kerja | **Mode per tahap:** meninjau, menyetujui, atau mengoreksi setiap tahap — Discovery, analisis, sinyal, eksekusi (`FR-UX-04`) | **Mode full-auto:** cukup jalankan bot; engine mengerjakan Discovery sampai eksekusi di dalam preset rules (`FR-UX-03`) |
+| Evidence/reasoning | Evidence lengkap, bukti pendukung/penentang, counterfactual, audit, keterbatasan | Penjelasan terpandu berbahasa sederhana dengan tautan evidence yang sama |
+| Konfigurasi | Analisis lanjutan, strategi sendiri (`FR-RESEARCH-19`), master rules sendiri | Preset master rules konservatif; pilihan terarah; risk preview wajib |
+| Awal pemakaian | Sesuai pilihan pengguna | Demo/paper; auto-trade live hanya setelah syarat `FR-UX-03` terpenuhi |
+| Larangan bersama | Tidak mengubah kesimpulan Research diam-diam, tidak melonggarkan master rules, tidak melewati Event/Risk, tidak order langsung dari UI | Sama; ditambah tidak menyembunyikan risiko, ketidakpastian, atau status evidence |
+
+**Koreksi oleh master** dicatat sebagai keputusan manusia terpisah beserta alasannya; output engine tidak ditimpa. SAKSI menilai hasil engine dan hasil koreksi secara terpisah, sehingga terlihat apakah koreksi menambah nilai. Koreksi tidak dapat melonggarkan master rules atau melewati Event/Risk.
+
+### 7.10 Level otomasi dan Signal Card
+
+**Level otomasi** ditetapkan per akun (`FR-UX-02`):
+
+| Level | Nama | Perilaku |
+|---|---|---|
+| L0 | Research saja | Engine menganalisis dan mencatat; tidak ada notifikasi atau eksekusi. |
+| L1 | Notifikasi | Pengguna diberi tahu saat ada momen yang lolos rules; pengguna mengeksekusi sendiri. |
+| L2 | Approve | Engine menyiapkan Trade Proposal lengkap; eksekusi setelah pengguna menyetujui. |
+| L3 | Auto-trade | Engine mengeksekusi sendiri di dalam master rules dan batas risiko yang diset pengguna. |
+
+- Akun baru default **L1 di demo**.
+- L2/L3 memerlukan fase eksekusi (P2) dan hanya untuk versi strategi yang lolos promosi (`PR-01`). L3 live hanya dengan aktivasi eksplisit pengguna.
+- Kill switch tersedia di setiap level. Level otomasi tidak pernah melonggarkan master rules.
+
+**Signal Card** adalah format tetap hasil sinyal untuk pengguna. Satu Research Signal menghasilkan satu kartu **per akun**, karena lot, margin, dan budget dihitung dari saldo dan rules masing-masing akun (`FR-UX-01`).
+
+| Bagian | Isi |
+|---|---|
+| Identitas | `signal_id`, waktu sinyal, versi strategi/engine, masa berlaku |
+| Instrumen | Pair/instrumen, kelas pasar, venue |
+| Provider dan akun | Provider, `account_id` |
+| Entry | Arah, mode entry (menunggu entry zone atau harga sekarang), entry zone, harga terburuk |
+| Exit | SL, TP, trailing/partial bila varian aktif |
+| Ukuran | Lot, margin, persentase batas margin yang terpakai |
+| Risiko dan biaya | `planned_risk` (% dan nominal), spread, komisi, swap, net TP, net RR, winrate minimum impas |
+| Budget | Sisa risk budget harian dan sisa batas margin akun |
+| Alasan | Bukti pendukung dan penentang, kondisi pasar, event terdekat |
+| Rekam jejak | Performa strategi ini di SAKSI setelah biaya: jumlah sampel, expectancy, periode |
+| Keputusan | Verdict Event/Risk; alasan bila ditolak |
+
+**Mode entry.** Default-nya menunggu harga masuk entry zone (limit dengan masa berlaku) agar tidak mengejar harga. Entry di harga sekarang hanya untuk strategi yang memang mensyaratkannya (mis. breakout/momentum), dengan spread normal dan harga masih di dalam zona. Harga yang sudah melewati harga terburuk membatalkan entry (`FR-BOT-07`).
+
+### 7.11 Platform, runtime, dan distribusi
+
+- **Engine** (research, bot, SAKSI, recorder) berjalan sebagai proses headless 24/7 yang tidak bergantung pada UI: sebagai service OS di Windows/Linux, di desktop atau di server milik pengguna. Menutup UI tidak menghentikan engine (`FR-PLAT-01`).
+- **UI** (Tauri 2) adalah client untuk Windows, Linux, dan Android, terhubung ke engine lewat satu API berversi yang dapat dipakai lokal maupun jarak jauh dengan TLS dan autentikasi (`FR-PLAT-02`, `FR-PLAT-03`). Android terutama untuk pemantauan, notifikasi, dan approval; menjalankan engine di Android masih keputusan terbuka (`OD-16`).
+- **Server lisensi** di VPS AIGES hanya untuk autentikasi dan validasi lisensi. Lisensi tidak valid atau server tidak terjangkau menghentikan entry baru, tetapi tidak pernah meninggalkan posisi terbuka tanpa pengelolaan (`FR-PLAT-04`).
+- **Rilis** berupa binary bertanda tangan dengan auto-update bertanda tangan, EULA, dan notice lisensi pihak ketiga (`FR-PLAT-05`).
+
+Rincian teknis berada di `ARCHITECTURE.md`.
+
+### 7.12 Fitur pembeda
+
+Fitur-fitur ini memanfaatkan fondasi yang sudah ada (SAKSI, evidence ledger, counterfactual, Discovery, strategy library), sehingga tidak menambah beban P0. Semuanya baru bernilai setelah P0 menghasilkan bukti pertama.
+
+| Fitur | Isi | Requirement | Fase |
+|---|---|---|---|
+| **Rekam jejak terverifikasi** | Setiap sinyal, termasuk yang kalah dan ABSTAIN, di-hash dan diberi cap waktu sebelum hasilnya diketahui, sehingga rekam jejak terbukti tidak diedit atau dipilih-pilih. Kartu performa dapat dibagikan dan diverifikasi pihak lain. | `FR-SAKSI-16` | P1 (lokal), P2 (cap waktu server, kartu bagikan) |
+| **Cermin trader** | SAKSI menilai keputusan dan koreksi manusia seperti menilai engine, lalu menunjukkan polanya: koreksi mana yang menambah nilai dan kebiasaan mana yang merugikan. | `FR-SAKSI-17` | P1 |
+| **Nilai dari diam** | Laporan berapa yang diselamatkan atau dilewatkan oleh ABSTAIN, LOCKOUT, dan penolakan Risk, dari counterfactual SAKSI. | `FR-SAKSI-18` | P1 |
+| **Strategy–market router** | Discovery memilih instrumen sekaligus strategi yang terbukti cocok untuk instrumen, regime, dan sesi saat itu, berdasarkan bukti out-of-sample. | `FR-RESEARCH-20` | P1 |
+| **Edge per provider dan rapor eksekusi** | Expectancy dilaporkan per provider dan tipe akun; fill simulasi dibandingkan dengan fill nyata untuk mengukur slippage dan kualitas eksekusi tiap broker. | `FR-SAKSI-19`, `FR-BOT-23` | P1 (per provider), P2 (rapor eksekusi) |
+| **Mode belajar** | Beginner menebak keputusan (naik, turun, atau diam) sebelum melihat keputusan engine, lalu melihat alasan dan hasilnya di SAKSI; tebakannya dinilai dari waktu ke waktu. | `FR-UX-05` | P1 |
+| **Peluang akun bertahan** | Risiko ditampilkan sebagai peluang akun mengalami drawdown tertentu dalam periode tertentu, dihitung dari statistik strategi dan rules akun. | `FR-UX-06` | P1 |
+
+---
+
+## 8. Kebutuhan Fungsional
+
+**Cara membaca tabel:**
+
+- **Fase** menunjukkan gerbang tempat requirement dibuktikan: `P0-A`, `P0-B`, `P0-C`, `P0-D` (fondasi dan bukti), `P1` (pendalaman), `P2` (eksekusi/platform). Fase tidak mengubah cakupan universal.
+- **Ref** menunjukkan asal requirement: ID Reference Harvest Matrix (`FE-`/`PE-`, hanya Adopt/Adapt), `Owner` (keputusan owner), atau `Pengguna` (gagasan pengguna).
+- Pemilik implementasi dan status setiap requirement dicatat di ROADMAP.
+
+### 8.1 FR-EVIDENCE — Bukti minimum P0 bertingkat (Tiered Evidence)
+
+P0 membuktikan fondasi universal tanpa membangun tiga implementasi penuh yang setara: **jalur operasional nyata forex, saham, dan crypto membuktikan kontrak inti yang sama, sedangkan satu adapter terpilih berdasarkan kualitas data menjalani pembuktian mendalam sampai SAKSI dan evaluasi statistik.**
+
+| ID | Fase | Requirement | Acceptance | Ref |
+|---|---|---|---|---|
+| FR-EVIDENCE-01 | P0-C | Setiap kelas pasar (forex, saham, crypto) membuktikan satu jalur operasional nyata melalui kontrak inti yang sama: instrumen nyata terdaftar dengan metadata benar, data nyata dari adapter (bukan fixture kosong), availability pasar/data, Discovery beralasan, Research Report bersumber dengan bukti pendukung/penentang, evaluasi Event Gate dan Risk Engine sesuai karakter pasar, dan evidence yang tertelusur dari data sampai keputusan. Strategi dan kedalaman analisis tidak harus identik. | Laporan bukti per kelas menautkan registry, dataset/adapter, availability, prioritas/non-prioritas, Research Report, verdict Event/Risk, dan evidence record yang sama. Jalur yang hanya mendaftarkan instrumen atau mengambil harga belum memenuhi. | Owner |
+| FR-EVIDENCE-02 | P0-A | Perbedaan karakter pasar direpresentasikan melalui profil/adapter per kelas, bukan aturan seragam dan bukan tiga sistem terpisah. Contoh minimum: sesi dan spread bid/ask forex; jam bursa, corporate action, dan likuiditas saham; perdagangan berkelanjutan serta biaya/likuiditas crypto. | Uji kontrak menunjukkan aturan khusus tiap kelas tersimpan/dievaluasi lewat profil/adapter, sementara identitas, provenance, discovery, report, verdict Event/Risk, dan evidence memakai kontrak inti bersama. Listing berbeda dengan underlying sama tidak digabung. Capability dan keterbatasan adapter eksplisit. | Owner |
+| FR-EVIDENCE-03 | P0-D | Satu adapter dipilih sebagai jalur pembuktian mendalam berdasarkan pemeriksaan kualitas data dan alasan penelitian, bukan kemudahan implementasi dan bukan batas produk. Jalur ini mencapai ResearchSignal beserta siklus evaluasinya, Pre-Signal Observation Snapshot, Trade Proposal hipotetis dengan evaluasi Event/Risk, pencatatan SAKSI, MFE/MAE, expectancy setelah biaya, metrik relevan, dan evaluasi statistik dengan batas sampel serta asumsi simulasi eksplisit. | Catatan pemilihan adapter memuat bukti kualitas data dan alasan penelitian. Laporan jalur mendalam menautkan signal, snapshot, proposal, verdict Event/Risk, hasil SAKSI, MFE/MAE, expectancy setelah biaya, dan laporan statistik beserta batasnya. | Owner |
+| FR-EVIDENCE-04 | P0-C | Dua kelas di luar jalur mendalam wajib membuktikan alur operasional sesuai `FR-EVIDENCE-01`, tetapi tidak wajib Statistical PASS atau kedalaman SAKSI yang sama. Ketiadaan kedalaman itu tidak dilaporkan sebagai kegagalan Statistical PASS maupun sebagai bukti edge. | Exit P0 membedakan status operasional tiga kelas dari status mendalam adapter utama. Laporan dua kelas lain menyatakan eksplisit batas kedalaman yang belum dibuktikan. | Owner |
+
+### 8.2 FR-DATA — Data dan integritas
+
+**Prinsip kontrak data universal (keputusan owner; rincian teknis di ARCHITECTURE, ADR-026):**
+
+- **Identitas berlapis, tidak bergantung pada simbol saja:** kelas pasar, `canonical_instrument_id`, listing/kontrak venue, venue, provider, simbol asli provider, mata uang harga, mata uang settlement bila berlaku, dan identitas eksternal (ISIN, identitas aset crypto). Satu perusahaan dapat punya beberapa listing dan satu aset crypto dapat diperdagangkan di banyak venue; underlying sama tidak berarti harga, likuiditas, atau instrumen identik.
+- **Observasi spesifik sumber:** bid/ask hanya bila disediakan; trade/last; OHLC dengan periode dan basis harga; volume/turnover dengan satuan dan definisi; order book dengan kedalaman dan timestamp; funding/open interest hanya untuk instrumen relevan; corporate action, suspensi, dan perubahan kontrak sebagai event.
+- **Tidak ada estimasi yang menyamar sebagai data asli.** `null` berarti belum tersedia/belum diketahui; `not_applicable` berarti memang tidak berlaku dan wajib beralasan.
+- **Semantik harga tidak dipertukarkan** (bid, ask, mid, last, open, high, low, close, adjusted close, reference price) tanpa transformasi tertulis dan berversi. Close dan mid tidak otomatis menjadi harga fill SAKSI.
+- **Availability pasar/venue terpisah dari kualitas data.** Availability: `OPEN`, `CLOSED`, `HOLIDAY`, `HALT/SUSPENDED`, `MAINTENANCE`, `REOPENING`. Kualitas data: `FRESH`, `DELAYED`, `STALE`, `GAP`, `INVALID`, `QUARANTINED`, `PROVIDER_UNAVAILABLE`. Pasar tutup bukan data cacat; data hilang saat pasar buka bukan bukti pasar tutup.
+- **Market Profile berversi** dengan `valid_from`/`valid_to` dan waktu pencatatan; simulasi historis memakai profil yang berlaku saat kejadian.
+- **Raw immutable → normalized → derived.** Normalized merujuk raw/provider/versi adapter/timestamp; derived merujuk input dan versi algoritma; koreksi provider adalah record baru yang berelasi dengan record lama.
+- **Point-in-time (PIT):** keputusan historis hanya memakai informasi dengan `available_at <= decision_time` yang masa berlakunya mencakup `decision_time`. Waktu kejadian, publikasi sumber, diterima, tersedia, dan keputusan dibedakan. Data tanpa bukti availability historis dilabeli rekonstruksi terbatas, bukan PIT.
+- **Capability adapter eksplisit:** setiap adapter menyatakan capability dan keterbatasannya. Tidak semua jenis data wajib pada setiap adapter P0, tetapi kekurangannya tidak boleh ditutup asumsi tersembunyi.
+
+| ID | Fase | Requirement | Acceptance | Ref |
+|---|---|---|---|---|
+| FR-DATA-01 | P0-A | Sistem menyimpan data historis spesifik sumber per listing/kontrak yang terdaftar/diprioritaskan, beserta identitas berlapis, provider/venue, timestamp UTC, availability/kualitas data, dan rentang waktu. Data tanpa identitas sumber ditolak masuk riset. | Impor data tanpa identitas sumber ditolak tercatat; sampel tersimpan dapat ditelusuri ke raw/provider/versi adapter; field tak tersedia berstatus `null`/`not_applicable` beralasan; dataset mid-only/close-only ditandai tidak cukup untuk klaim fill/hasil setelah biaya. | PE-22, Owner |
+| FR-DATA-02 | P0-A | Sistem merekam observasi berinterval untuk listing yang diprioritaskan mengikuti availability pasar/venue (sesi forex, jam bursa, crypto 24/7), dengan semantik harga, timestamp kejadian/publikasi/diterima/tersedia, dan kualitas data eksplisit. | Rekaman jendela uji lengkap tanpa celah tak terjelaskan; state `CLOSED`/`HOLIDAY`/`HALT/SUSPENDED`/`MAINTENANCE`/`REOPENING` tidak dicatat sebagai data cacat; data hilang saat pasar buka menjadi `GAP`/`PROVIDER_UNAVAILABLE`. | PE-23, Pengguna |
+| FR-DATA-03 | P0-A | Bar multi-timeframe dibangun dari rekaman yang sama dengan periode, basis harga, batas kalender/sesi/rollover/venue, alignment UTC, satuan volume/turnover, dan versi algoritma eksplisit. Pilihan timeframe adalah konfigurasi hipotesis per pasar/instrumen. OHLC tidak dikarang dari satu harga; volume tidak dikarang dari turnover. | Bar hasil agregasi sama dengan agregasi manual dari input yang sama; derived bar menautkan input dan versi algoritma; komponen tak tersedia tetap `null`/`not_applicable` beralasan. | PE-21 |
+| FR-DATA-04 | P0-A | Identitas record dibedakan dua jenis. Record market data membawa identitas berlapis, jenis observasi/harga, dan timestamp lengkap, tanpa identitas akun. Record account/order (tahap eksekusi) membawa tambahan provider/sekuritas, `account_id`, mata uang akun, dan environment. Record yang kehilangan identitas wajib jenisnya dikarantina. | Record market data tanpa identitas/timestamp wajib dan record account tanpa `account_id` masuk karantina beralasan; listing underlying sama di venue berbeda tetap terpisah; record market data tanpa akun tidak dikarantina. | FE-12, FE-37, Owner |
+| FR-DATA-05 | P0-A | Validasi data fail-closed sesuai jenis observasi dan capability adapter: crossed/locked quote dan spread tidak wajar ditolak bila bid/ask tersedia; timestamp/semantik harga/satuan tidak valid, data stale, dan nilai tidak masuk akal memicu penolakan, karantina, atau NO_TRADE. Ketiadaan bid/ask tidak otomatis invalid, tetapi membatasi klaim fill/biaya. | Injeksi data stale, bid ≥ ask, semantik harga tertukar, dan satuan tak dikenal menghasilkan penolakan/karantina/NO_TRADE tercatat; adapter tanpa bid/ask menyatakan keterbatasan tanpa mengarang quote. | FE-13 |
+| FR-DATA-06 | P0-A | Availability dan kualitas data diperlakukan sebagai dua dimensi independen. Data invalid dikarantina beralasan, bukan dihapus atau diperbaiki diam-diam. Suspensi, corporate action, dan perubahan kontrak terverifikasi adalah peristiwa sah. Harga adjusted, unadjusted, dan reference dilabeli terpisah. Informasi peristiwa tidak lengkap berstatus tidak terverifikasi. Koreksi menjadi record baru berelasi. | Record cacat muncul di karantina; pasar tutup tidak menjadi `INVALID`; data hilang saat pasar buka tidak menjadi `CLOSED`; suspensi/corporate action tersedia untuk rekonstruksi; koreksi tidak menimpa record lama. | FE-08, Owner |
+| FR-DATA-07 | P1 | State, journal, dan audit lokal disimpan append-only; koreksi berupa record baru yang merujuk record lama. *Ledger append-only untuk sinyal dan hasil SAKSI sudah wajib di P0 melalui `FR-SAKSI-06` dan `NFR-05`; requirement ini memperluasnya ke seluruh state operasional.* | Percobaan mengubah record evidence lama terdeteksi/ditolak; riwayat koreksi tertelusur. | FE-49, PE-03 |
+| FR-DATA-08 | P1 | Laboratorium riset offline dapat memutar ulang (replay) data dan keputusan dengan semantik yang sama seperti runtime; perbedaan hasil dilaporkan. *Rekonstruksi deterministik hasil SAKSI dari ledger sudah wajib di P0 melalui `SAKSI-C13` dan `TP-07`.* | Replay satu hari sesi menghasilkan keputusan yang sama atau selisihnya terlaporkan per sinyal. | FE-47 |
+| FR-DATA-09 | P0-A (opsional, bukan blocker P0-A/P0-B) | Berita dicatat hanya sebagai metadata konteks: headline, sumber, waktu kejadian/publikasi/diterima/tersedia, dan instrumen/listing terkait, di evidence ledger. Berita bukan input sinyal di P0: headline, label sentimen pihak ketiga, dan opini analis tidak boleh memicu atau mengubah kandidat, entry, SL, atau TP. | Sinyal uji yang hanya didukung headline tanpa pattern terspesifikasi tidak terbit; metadata berita memuat identitas dan timestamp lengkap tanpa memengaruhi keputusan; berita yang tersedia sesudah `decision_time` tidak dipakai untuk keputusan historis itu. | Pengguna |
+
+### 8.3 FR-RESEARCH — Discovery dan Research Engine
+
+Setiap Research Signal wajib memiliki `valid_until`/expiry, `invalidation_condition`, versi metode/strategi, versi Market Profile, dan snapshot bukti.
+
+**Registry dan Market Discovery**
+
+| ID | Fase | Requirement | Acceptance | Ref |
+|---|---|---|---|---|
+| FR-RESEARCH-01 | P0-A | Registry instrumen universal dan berversi mencakup forex, saham global, dan crypto. Registry membedakan instrumen kanonis dari listing/kontrak venue dan mencatat kelas pasar, venue/provider/simbol provider, mata uang, identitas eksternal, Market Profile, availability, kualitas data, biaya, capability/kesiapan adapter, dan masa berlaku. Tidak ada instrumen yang dikunci sebagai batas produk. | Instrumen uji dari tiga kelas pasar dapat didaftarkan tanpa mengubah kontrak inti; backtest memakai registry/profile yang berlaku pada tanggal uji, tanpa universe masa depan. | Owner |
+| FR-RESEARCH-02 | P0-B | Market Discovery memindai registry yang datanya tersedia dan layak diteliti, lalu menghasilkan prioritas penelitian berdasarkan alasan eksplisit (Bab 7.5), bukan semata gerakan terbesar. Non-prioritas dicatat beserta alasannya. Prioritas bukan sinyal, bukan peluang, bukan keputusan transaksi, dan tidak boleh mengejar harga. | Snapshot discovery memuat prioritas dan non-prioritas dengan alasan/peringatan; instrumen bergerak terbesar tanpa alasan lain tidak otomatis menjadi kandidat; evaluasi membandingkan prioritas vs non-prioritas. | Owner |
+| FR-RESEARCH-16 | P0-B | Top Mover adalah salah satu input Discovery untuk forex, saham global, dan crypto: perubahan harga, volume/aktivitas, likuiditas, spread/biaya, dan jendela waktu eksplisit, dengan snapshot bertimestamp. Volume forex dari broker adalah tick volume, bukan volume pasar, dan dilabeli demikian. Top Mover bukan pemicu entry, tidak mengubah entry zone, dan tidak membenarkan mengejar harga. | Instrumen peringkat teratas tanpa hipotesis terspesifikasi menghasilkan nol sinyal; snapshot dapat direkonstruksi; audit memeriksa bias mengejar gerakan yang sudah terjadi. | Owner |
+| FR-RESEARCH-17 | P0-B | Alat pemilihan instrumen dievaluasi berkala: hasil prioritas dibandingkan dengan non-prioritas, alasan prioritas dinilai satu per satu, dan keterlambatan terhadap gerakan harga diukur. Discovery tidak dinilai hanya dari besar gerakan sesudah dipilih. | Laporan evaluasi memuat peluang terlewat, kandidat yang dihasilkan, hasil setelah biaya bila tersedia, dan alasan prioritas yang berguna/tidak berguna. | Owner |
+
+**Research Engine dan sinyal**
+
+| ID | Fase | Requirement | Acceptance | Ref |
+|---|---|---|---|---|
+| FR-RESEARCH-03 | P1 | Parameter per instrumen/timeframe disimpan sebagai profile berversi dengan metadata validasi; profile tanpa metadata validasi berstatus research dan tidak dapat dipromosikan. | Profile tanpa metrik validasi ditolak saat promosi. | PE-05, FE-34 |
+| FR-RESEARCH-04 | P0-B | Research Engine membaca timeframe konteks dan setup/trigger sesuai konfigurasi hipotesis per pasar/instrumen; keputusan diambil pada candle close atau titik keputusan eksplisit lain yang tidak memakai data masa depan. | Sinyal uji hanya terbit setelah candle trigger close; timestamp sinyal membuktikannya. | FE-16 |
+| FR-RESEARCH-05 | P0-B | Keluarga pattern awal (trend pullback, breakout-retest, range rejection, liquidity sweep reversal, compression expansion, failed breakout) adalah daftar hipotesis, bukan enam engine sekaligus; P0-B dimulai dengan 1–2 strategi awal (`OD-17`). Pattern yang diaktifkan wajib terspesifikasi tertulis: kondisi pembentukan, konfirmasi, invalidasi, parameter yang dapat diuji, kondisi tidak berlaku, horizon evaluasi, dan data yang dibutuhkan. Pattern tanpa spesifikasi lengkap tidak menghasilkan sinyal. | Sinyal dari pattern tanpa spesifikasi lengkap ditolak; daftar pattern aktif dapat diaudit; jumlah pattern aktif P0 dibatasi kebutuhan sampel (`SP-01`). | FE-17 |
+| FR-RESEARCH-06 | P0-B | Setiap kandidat membawa bukti pendukung dan penentang; skor mentah tidak dilabeli probabilitas sebelum terkalibrasi. | Sampel sinyal menampilkan kedua sisi bukti; tidak ada label probabilitas tanpa kalibrasi tercatat. | FE-18 |
+| FR-RESEARCH-07 | P0-B | Setiap hasil riset bermetadata lengkap dan memisahkan `ResearchDecision`, `RiskDecision`, dan `EventDecision`, disertai `signal_id`, timestamp, versi engine, versi Market Profile, instrumen, arah, mode entry (`immediate`/`wait_limit`), entry zone, SL, TP gross dan net setelah biaya, trailing, horizon/expiry, invalidation condition, sesi, kelas event, market condition, serta bukti pendukung dan penentang. `SIGNAL_CANDIDATE` wajib mengisi entry/SL/TP/expiry/invalidation; ABSTAIN memakai `null`/`not_applicable` beralasan tanpa nilai sintetis. | Validator menolak `SIGNAL_CANDIDATE` tanpa entry/SL/TP/expiry, menolak ABSTAIN bernilai sintetis, dan memastikan kandidat yang ditolak Risk/Event tetap menyimpan identitas `SIGNAL_CANDIDATE`. | FE-20, Pengguna |
+| FR-RESEARCH-08 | P1 | Lifecycle kandidat tercatat sebagai state hidup mengikuti `CandidateLifecycle` kanonis (Bab 7.3); setiap transisi tercatat dengan pemicu dan timestamp. *Diselaraskan ke ADR-025 di v0.13. State lama v0.12 dipetakan: watching → `WATCHLIST`; armed → `ARMED`; triggered → peristiwa transisi ke `ACTIVE`; active/weakened/invalidated/expired/closed → nilai kanonis yang sama; abstain → `ResearchDecision` ABSTAIN; blocked → `RiskDecision`/`EventDecision`; quarantined → status karantina data/engine.* | Riwayat satu kandidat menunjukkan seluruh transisi beserta pemicu dan timestamp. | FE-20 |
+| FR-RESEARCH-09 | P0-B | ABSTAIN diterbitkan sebagai keputusan eksplisit dengan alasan dan snapshot bukti: `ABSTAIN_NO_SETUP` (tidak ada setup yang memenuhi metodologi) atau `ABSTAIN_INSUFFICIENT_DATA` (data tidak cukup/cacat). Penolakan Risk (`REJECT`/`HALT`) atau Event (`LOCKOUT`) dicatat pada objek keputusan Risk/Event tanpa menghapus status `SIGNAL_CANDIDATE`. | Kondisi tanpa setup menghasilkan `ABSTAIN_NO_SETUP`; data kurang menghasilkan `ABSTAIN_INSUFFICIENT_DATA`; kandidat yang ditolak tetap tercatat sebagai `SIGNAL_CANDIDATE` + keputusan Risk/Event. | FE-02 |
+| FR-RESEARCH-10 | P0-B | Signal validator menyaring sinyal basi dan duplikat: umur maksimum, dedup, dan cooldown per instrumen/pattern. | Sinyal duplikat dan melewati umur maksimum tersaring tercatat. | PE-36 |
+| FR-RESEARCH-11 | P1 | Penggabungan opini engine memakai bobot out-of-sample per regime; bukti yang konflik menghasilkan ABSTAIN, bukan rata-rata paksa. | Skenario opini konflik menghasilkan ABSTAIN beralasan. | FE-19, PE-12 |
+| FR-RESEARCH-12 | P1 | Konteks intermarket lintas forex, saham global, dan crypto (mis. dolar, indeks bursa, aset terkait) tercatat pada snapshot sinyal dan dapat menjadi syarat ABSTAIN hanya sebagai hipotesis berversi. Korelasi antar-instrumen dicatat dan tidak dihitung sebagai bukti independen penuh. | Snapshot memuat state regime/korelasi; sinyal melawan regime hanya terblokir bila rules hipotesis mensyaratkannya. | PE-19 |
+| FR-RESEARCH-13 | P1 | Keluarga engine tambahan hanya aktif setelah lolos validasi SAKSI per aset/regime/sesi; nama pattern bukan bukti kualitas. | Engine tanpa laporan validasi SAKSI tidak dapat berstatus aktif. | PE-07 |
+| FR-RESEARCH-14 | P1 | Lapisan riset didefinisikan dari kebutuhan AIGES dengan fungsi, input, dan output tertulis; label warisan tanpa definisi tidak dipakai. | Dokumen desain menyebut fungsi, input, dan output tiap lapisan. | FE-15 |
+| FR-RESEARCH-15 | P1 | Analisis sentimen dan reaksi berita hanya masuk sebagai hipotesis berversi yang diuji SAKSI out-of-sample terhadap baseline tanpa berita; tidak menjadi input sinyal sebelum terbukti menambah edge setelah biaya dan lolos perlindungan multiple testing (`SP-03`). | Laporan membandingkan hasil dengan dan tanpa fitur berita pada data out-of-sample yang sama; fitur tanpa tambahan edge tidak diaktifkan. | Pengguna |
+| FR-RESEARCH-18 | P1 | Strategy library: engine menjalankan banyak strategi sebagai hipotesis berversi, masing-masing dengan identitas, parameter, pasar/instrumen yang berlaku, dan status promosi sendiri. Hasil SAKSI dilaporkan per strategi; strategi yang bagus di satu pasar tidak otomatis berlaku di pasar lain. Strategi awal P0-B adalah awal library, bukan batasnya. | Dua strategi atau lebih berjalan pada data yang sama dengan laporan SAKSI terpisah; setiap strategi/varian yang diuji tercatat di trial registry. | Owner |
+| FR-RESEARCH-19 | P1 | Strategy Builder untuk master trader: pengguna mendefinisikan strategi sendiri lewat spesifikasi terstruktur (syarat setup, konfirmasi, invalidasi, entry, SL, TP, horizon). Strategi pengguna diuji SAKSI dengan kontrak yang sama dan tidak dapat dipakai di level otomasi L2/L3 tanpa lolos promosi. | Strategi dengan spesifikasi lengkap menghasilkan laporan SAKSI; spesifikasi tidak lengkap ditolak; strategi tanpa bukti tidak dapat diaktifkan di L2/L3. | Owner |
+| FR-RESEARCH-20 | P1 | Strategy–market router: Discovery memilih instrumen sekaligus strategi yang dijalankan untuknya, berdasarkan bukti SAKSI out-of-sample per kombinasi strategi × instrumen/kelas pasar × regime × sesi. Kombinasi dengan sampel di bawah minimum (`SP-01`) tidak dipakai sebagai dasar routing. Pemilihan oleh router dicatat di trial registry dan dikoreksi untuk multiple testing (`SP-03`). Router tidak memakai data uji yang sama untuk memilih dan menilai. | Snapshot routing menunjukkan alasan pemilihan strategi beserta bukti dan sampelnya; kombinasi di bawah sampel minimum tidak dipilih; evaluasi router memakai data yang tidak dipakai untuk memilih. | Owner |
+
+### 8.4 FR-EVENT — Market Clock dan Event Gate
+
+Event Gate memisahkan empat lapisan yang tidak boleh dicampur:
+
+1. **Event detection** — fakta event dari sumber eksplisit (kalender ekonomi, bank sentral/makro yang relevan per instrumen, keterbukaan emiten dan corporate action pada saham) dengan timestamp sumber dan timestamp terima.
+2. **Event classification** — event diklasifikasikan sebagai **sistemik**, **terjadwal terukur**, atau **shock tak terjadwal** berdasarkan kriteria tertulis (potensi surprise, dampak likuiditas/spread, relevansi ke instrumen, kecepatan harga menemukan arah).
+3. **Market condition** — kondisi pasar yang bukan event, termasuk momentum sesi, regime, dan likuiditas sesi. Momentum sesi adalah market condition, bukan kelas event.
+4. **Strategy response** — ditentukan kombinasi kelas event dan market condition: event sistemik dihindari lalu masuk setelah arah jelas; event terjadwal terukur boleh mengikuti momentum dengan syarat; shock tak terjadwal melarang entry baru; momentum sesi yang sehat mengizinkan perburuan sinyal.
+
+Konflik timestamp antar-sumber, berita terlambat, dan event yang tidak dapat diverifikasi menghasilkan status tidak pasti yang eksplisit: `LOCKOUT` bila kondisi mengharuskan penguncian, `WARNING` bila risiko dapat dinyatakan tanpa penguncian, atau `ABSTAIN_INSUFFICIENT_DATA` bila data Research tidak memadai. Bukan tebakan, dan bukan `LOCKOUT` otomatis.
+
+| ID | Fase | Requirement | Acceptance | Ref |
+|---|---|---|---|---|
+| FR-EVENT-01 | P0-A | Market Clock universal mengetahui ketersediaan setiap pasar/venue/instrumen: buka, tutup, libur, sesi/overlap, rollover, penghentian kuotasi, data bermasalah, dan reopen. Forex mengikuti sesi, saham mengikuti kalender bursa masing-masing, crypto 24/7 sesuai venue. Semua timestamp UTC dengan timezone/DST eksplisit. | Status uji cocok untuk forex, saham dari lebih dari satu bursa/negara, dan crypto, termasuk libur, DST, rollover, dan reopen; pasar tutup tidak menghasilkan kandidat eksekutabel. | Owner |
+| FR-EVENT-02 | P0-B | Event Gate menerapkan empat lapisan di atas. Shock tak terjadwal dideteksi dari anomali terukur (harga/volume/spread melewati ambang berversi tanpa event terjadwal yang menjelaskan), bukan dari label berita sesudah kejadian. | Event uji tiap kelas menghasilkan perilaku gate sesuai kelasnya; momentum sesi tercatat sebagai market condition; event dengan timestamp konflik/terlambat menghasilkan `LOCKOUT`, `WARNING`, atau `ABSTAIN_INSUFFICIENT_DATA` sesuai kontrak; sumber dan kedua timestamp tersimpan di ledger. | PE-37, Pengguna |
+| FR-EVENT-03 | P0-B | Saat `LOCKOUT` berisiko tinggi, tidak ada sinyal eksekutabel yang terbit apa pun kata pattern; sinyal hipotetis tetap dicatat untuk SAKSI. | Sinyal pattern kuat pada jendela lockout tidak eksekutabel tetapi tercatat hipotetis. | Pengguna |
+| FR-EVENT-04 | P1 | Status pasar bernama dan terbaca operator: `OFF`, `WATCH`, `ARMED`, `EVENT_LOCKOUT`, `COOLDOWN`; transisi tercatat dengan pemicunya. | Riwayat status satu hari uji dapat diaudit beserta pemicunya. | PE-37 |
+| FR-EVENT-05 | P0-B | Sesi, jarak ke event terdekat, kelas event, dan market condition tercatat pada metadata sinyal untuk penilaian kualitas per dimensi tersebut. | Sampel sinyal memuat keempat dimensi; laporan SAKSI dapat memotong menurut dimensi tersebut. | Pengguna |
+| FR-EVENT-06 | P1 | SAKSI mengukur dampak kelas event dan market condition terhadap kualitas sinyal, tetapi tidak menentukan fakta event dan tidak mengubah klasifikasi otomatis. Perubahan kriteria klasifikasi atau strategy response adalah perubahan aturan berversi yang diputuskan pengguna dengan rujukan bukti SAKSI. | Perubahan kriteria tanpa versi aturan, keputusan pengguna, dan rujukan bukti ditolak; fakta event historis di ledger tidak berubah. | Pengguna |
+| FR-EVENT-07 | P0-A | Kalender perdagangan dan ekonomi relevan tersedia per pasar/bursa/instrumen yang diprioritaskan: hari bursa, sesi, libur resmi, corporate action/keterbukaan saham, dan peristiwa makro. Setiap event membawa jadwal, timestamp sumber/terima, relevansi, level dampak, dan kelas event. | Kalender uji memblokir hari libur/non-sesi dan mengaitkan event hanya ke instrumen relevan; ketiadaan provider dicatat eksplisit dan fail-closed untuk klaim yang bergantung padanya, tanpa otomatis `LOCKOUT`. | Owner |
+| FR-EVENT-08 | P0-A | Kalender ekonomi/peristiwa universal masuk sejak fondasi dengan relevansi eksplisit per pasar/instrumen; tidak semua event diperlakukan setara. Sampai provider terverifikasi, Event Gate mencatat `deferred_no_provider` secara eksplisit dan fail-closed untuk klaim yang bergantung padanya, menghasilkan `WARNING`, `LOCKOUT`, atau `ABSTAIN_INSUFFICIENT_DATA` sesuai kontrak. | Event uji hanya memengaruhi instrumen relevan; provider belum tersedia menghasilkan status eksplisit, bukan asumsi aman. | Owner |
+
+### 8.5 FR-RISK — Master rules dan manajemen risiko
+
+**Definisi parameter (tidak boleh dicampur):**
+
+| Parameter | Definisi | Bukan berarti |
+|---|---|---|
+| Capital allocation (batas margin) | Batas margin yang boleh terpakai, sebagai persentase equity akun. Keputusan owner: alokasi 30% berarti margin terpakai maksimum 30% equity | Bukan risiko trade dan bukan batas rugi |
 | Exposure | Nilai posisi (harga × contract size × unit/lot) terhadap modal | Bukan kerugian maksimum |
-| Risk per trade | Kerugian bila invalidasi/SL tercapai, termasuk biaya, sebagai persentase saldo; dibedakan menjadi `planned_risk`, `stressed_risk`, dan `actual_simulated_risk` di bawah | Bukan nilai posisi dan bukan jaminan batas kerugian maksimum |
-| Daily loss limit | Batas akumulasi kerugian terealisasi + belum terealisasi dalam satu hari perdagangan, dipecah soft stop dan hard stop | Bukan batas per trade |
-| RR | Jarak TP terhadap entry dibagi jarak entry terhadap SL setelah biaya, dengan tanda arah long/short yang benar | Bukan winrate dan bukan expectancy |
+| Margin utilization | Margin yang sedang terpakai terhadap equity; dibatasi capital allocation | Bukan risiko |
+| Risk per trade | Kerugian bila SL/invalidasi tercapai termasuk biaya, sebagai persentase saldo (keputusan owner: selalu persentase, angkanya `OD-03`) | Bukan nilai posisi dan bukan jaminan batas kerugian maksimum |
+| Daily loss limit | Batas akumulasi kerugian realized + floating dalam satu hari perdagangan, sebagai persentase saldo, dipecah soft stop dan hard stop; sisanya adalah risk budget harian | Bukan batas per trade |
+| RR | Jarak entry–TP dibagi jarak entry–SL setelah biaya, dengan tanda arah yang benar | Bukan winrate dan bukan expectancy |
 
-Ukuran posisi diturunkan dari risk per trade: unit/lot = floor(risk budget / (jarak entry–SL × nilai tick/contract size + biaya per unit)), dibulatkan ke bawah ke increment provider dan dibatasi capital allocation serta exposure maksimum; bila hasilnya nol atau di bawah minimum provider, keputusan adalah ABSTAIN. Pada saham rumus yang sama dibulatkan ke lot/aturan bursa terkait. Rumus itu mengestimasi kerugian pada SL normal, padahal gap dapat membuat harga keluar lebih buruk daripada SL (Bab 7.3.1 poin 4), sehingga SL bukan jaminan batas kerugian maksimum. Tiga angka risiko wajib dibedakan dan dilaporkan terpisah: `planned_risk` (kerugian berdasarkan SL normal ditambah biaya, dasar rumus sizing), `stressed_risk` (estimasi kerugian pada skenario gap dan slippage yang dinyatakan eksplisit), dan `actual_simulated_risk` (kerugian yang benar-benar terjadi dalam rekonstruksi SAKSI, dapat melebihi 1R). Risk Guard membatasi skenario risiko yang disepakati dalam master rules; bila risiko gap tidak dapat dibatasi secara realistis, dokumen dan laporan wajib mengakui eksplisit bahwa risiko aktual dapat melampaui risk budget — pengakuan itu tidak boleh disembunyikan di balik angka `planned_risk`. Angka 30% alokasi, batas rugi harian 5–10%, dan target scalping 2% adalah **asumsi awal pengguna yang wajib divalidasi**, bukan parameter operasional: ketiganya tidak boleh dikunci hanya karena pernah disebut dalam gagasan awal, dan tidak satu pun dipakai sebagai angka final sebelum bukti SAKSI dan keputusan pengguna (Bab 14).
+Contoh: alokasi 30% berarti margin terpakai maksimum 30% equity, tidak pernah berarti batas rugi 30%.
 
-Dokumen konsep menyebut tiga batas yang selaras dengan definisi di atas: **allocation cap** (batas modal/margin yang boleh dipakai), **trade risk cap** (batas kerugian terencana per transaksi termasuk biaya), dan **portfolio/daily loss cap** (batas akumulasi kerugian posisi dan transaksi). Alokasi 30% tidak berarti risiko kerugian 30%. Contoh equity, alokasi, dan batas harian dalam dokumen konsep adalah ilustrasi, bukan angka master rules.
+**Tiga batas utama:** allocation cap (batas modal/margin yang boleh dipakai), trade risk cap (batas kerugian terencana per transaksi termasuk biaya), dan portfolio/daily loss cap (batas akumulasi kerugian posisi dan transaksi).
 
-**Entry model.** Dokumen konsep mempertahankan market, limit, stop, stop-limit, dan conditional sebagai kapabilitas jangka panjang. Batas P0 tidak berubah: satu-satunya model order hipotetis SAKSI P0 adalah limit aktif sampai expiry menurut Bab 7.3.1. Entry model lain adalah Deferred Capability/hipotesis varian tahap berikutnya dan tidak boleh dipilih sesudah melihat hasil. Sinyal yang entry-nya tidak tersentuh adalah `EXPIRED_UNFILLED` atau missed opportunity, bukan WIN/LOSS.
+**Rumus sizing:** `unit/lot = floor(risk budget / (jarak entry–SL × nilai tick/contract size + biaya per unit))`, dibulatkan ke bawah ke increment provider/lot bursa dan dibatasi capital allocation serta exposure maksimum. Bila hasilnya nol atau di bawah minimum provider, keputusannya ABSTAIN; risk budget tidak dinaikkan otomatis.
 
-**Portfolio Risk Aggregator.** Portfolio simulation minimum P0-C tetap mengikat. Aggregator lintas akun/provider/mata uang/sektor/aset adalah Deferred Capability P1/P2 untuk tahap multi-account; dua akun berbeda tidak dianggap independen bila exposure-nya berkorelasi.
+**Contoh ilustrasi** (angka asumsi, bukan rules final): saldo $100, batas margin 30% ($30), risiko per trade 2% ($2), EURUSD 0,01 lot = $0,10/pip, spread 1,2 pip, komisi $0.
 
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
+| Kasus | Hitungan | Hasil |
+|---|---|---|
+| SL 15 pip, TP 30 pip dari struktur | Rugi per 0,01 lot = (15 + 1,2) × 0,10 = $1,62; untung bersih = (30 − 1,2) × 0,10 = $2,88 | Lot 0,01; net RR 1,78; winrate impas 1 ÷ (1 + 1,78) = 36% |
+| SL 30 pip | Rugi per 0,01 lot = (30 + 1,2) × 0,10 = $3,12 > $2 | Di bawah lot minimum → ABSTAIN ("akun terlalu kecil untuk setup ini") |
+| Scalping TP 5 / SL 5 pip | Untung bersih $0,38; rugi $0,62 | Net RR 0,61; winrate impas 62% — biaya memakan sebagian besar target |
+
+Dua akun yang menerima sinyal yang sama dihitung terpisah dari saldo dan rules masing-masing.
+
+**Tiga angka risiko yang dilaporkan terpisah:**
+
+- `planned_risk` — kerugian pada SL normal ditambah biaya; dasar rumus sizing.
+- `stressed_risk` — estimasi kerugian pada skenario gap dan slippage yang dinyatakan eksplisit.
+- `actual_simulated_risk` — kerugian yang benar-benar terjadi dalam rekonstruksi SAKSI; dapat melebihi 1R.
+
+Gap dapat membuat harga keluar lebih buruk daripada SL, sehingga SL bukan jaminan batas kerugian maksimum. Bila risiko gap tidak dapat dibatasi secara realistis, laporan wajib mengakuinya secara eksplisit.
+
+**Entry model:** market, limit, stop, stop-limit, dan conditional dipertahankan sebagai kapabilitas jangka panjang. Di P0 satu-satunya model order hipotetis SAKSI adalah limit aktif sampai expiry (`SAKSI-C01`). Model lain adalah varian hipotesis tahap berikutnya dan tidak boleh dipilih sesudah melihat hasil. Sinyal yang entry-nya tidak tersentuh berstatus `EXPIRED_UNFILLED`, bukan WIN/LOSS.
+
+**Portfolio Risk Aggregator** lintas akun/provider/mata uang/sektor/aset adalah kapabilitas P1/P2. Dua akun tidak dianggap independen bila exposure-nya berkorelasi.
+
+Angka 30% alokasi, batas rugi harian 5–10%, dan target scalping 2% adalah **asumsi awal pengguna yang wajib divalidasi** (Bab 15.1), bukan parameter operasional.
+
+| ID | Fase | Requirement | Acceptance | Ref |
 |---|---|---|---|---|
-| FR-RISK-01 | P0 | Master rules tertulis sebagai konfigurasi berversi yang tidak dapat diubah bot; perubahan master rules hanya oleh pengguna dan tercatat di ledger. | Percobaan bot mengubah master rules ditolak dan tercatat. | Pengguna |
-| FR-RISK-02 | P0 | Ukuran posisi dihitung dari persentase risk budget dan jarak invalidasi (entry ke SL), bukan lot flat; alokasi modal, exposure/margin, `planned_risk`, `stressed_risk` (skenario gap+slippage), dan `actual_simulated_risk` dihitung dan dilaporkan terpisah. Risk Guard membatasi skenario yang disepakati; risiko aktual yang dapat melampaui budget akibat gap diakui eksplisit, bukan dianggap terbatas oleh SL. | Kasus hitung uji cocok dengan rumus; laporan menyebut alokasi, exposure, dan ketiga angka risiko secara terpisah; kasus uji gap melewati SL menunjukkan `actual_simulated_risk` melebihi `planned_risk` dan tercatat apa adanya. | FE-06 |
-| FR-RISK-03 | P0 | Asumsi awal pengguna — alokasi memakai 30% saldo dan 70% aman — diperlakukan sebagai asumsi yang wajib divalidasi SAKSI, bukan angka final; sistem menolak alokasi melewati batas yang sedang berlaku. | Sinyal uji yang melewati batas alokasi aktif ditolak; nilai batas terbaca dari konfigurasi berversi. | Pengguna (asumsi) |
-| FR-RISK-04 | P0 | Batas rugi harian ditegakkan sebagai circuit breaker; asumsi awal pengguna 5–10% per hari wajib divalidasi dan dipecah menjadi soft stop (berhenti entry baru) dan hard stop (kunci hari itu) sebelum angka final ditetapkan. | Simulasi portofolio (Bab 7.3.1 poin 12) dengan posisi overlap mencapai soft stop menghentikan entry baru; mencapai hard stop mengunci hari itu; perhitungan memakai realized + floating PnL seluruh posisi. | Pengguna (asumsi) |
-| FR-RISK-05 | P0 | RR ratio TP/SL setiap sinyal dihitung setelah biaya dan harus berada dalam batas master rules; sinyal di luar batas menjadi ABSTAIN. | Sinyal uji dengan RR di bawah minimum berubah menjadi ABSTAIN beralasan. | Pengguna |
-| FR-RISK-06 | P0 | SL diletakkan pada invalidasi struktur ditambah buffer spread/volatilitas; bila sizing atau RR menjadi tidak layak, keputusan adalah ABSTAIN, bukan menggeser SL agar muat. | Kasus uji SL lebar menghasilkan ABSTAIN, bukan SL yang dipersempit. | FE-22 |
-| FR-RISK-07 | P1 | Partial TP bertahap dan trailing adalah hipotesis exit terpisah yang diuji SAKSI sebagai varian, bukan kewajiban seluruh strategi; bila dipakai, keduanya hanya memperketat risiko; trailing tidak pernah memperlebar SL menjauhi harga. Ambang partial/trailing adalah parameter berversi yang dibuktikan SAKSI. | Urutan trailing pada kasus uji monoton memperketat; ambang tercatat sebagai versi parameter. | FE-23, Pengguna |
-| FR-RISK-08 | P1 | Pemeriksaan operasional sebelum entry: spread, staleness data, latency, dan kesehatan provider/sekuritas; kegagalan salah satu memblokir sinyal eksekutabel. | Injeksi spread abnormal dan data basi memblokir sinyal pada pengujian. | PE-35 |
-| FR-RISK-09 | P0 | Model biaya per provider (spread aktual, komisi asumsi provider, swap rollover, slippage, contract size, dan ketentuan minimum) dinyatakan eksplisit dan dipakai SAKSI maupun sizing; biaya tidak diasumsikan nol. Pada saham/bursa terkait model mencakup komisi sekuritas, pajak, dan biaya bursa/kliring bila berlaku. | Laporan hasil menyebut model biaya dan versinya; biaya nol hanya bila ketentuan provider/sekuritas membuktikannya. | Pengguna |
-| FR-RISK-10 | P1 | Eksekusi hanya dengan token otorisasi single-use yang kedaluwarsa dan terikat pada hash keputusan, akun, simbol, arah, volume maksimum, dan harga terburuk; token dipakai ulang atau kedaluwarsa ditolak. | Uji pemakaian ulang dan expiry token menghasilkan penolakan tercatat. | FE-05 |
-| FR-RISK-11 | P1 | Kill switch manual dan otomatis menghentikan entry baru, mencabut token aktif, dan membutuhkan izin eksplisit pengguna untuk restart. | Aktivasi kill switch pada uji mencabut token dan memblokir entry sampai izin restart. | FE-07 |
+| FR-RISK-01 | P0-B | Master rules tertulis sebagai konfigurasi berversi yang tidak dapat diubah bot; perubahan hanya oleh pengguna dan tercatat di ledger. | Percobaan bot mengubah master rules ditolak dan tercatat. | Pengguna |
+| FR-RISK-02 | P0-B | Ukuran posisi dihitung dari persentase risk budget dan jarak invalidasi, bukan lot flat. Alokasi, exposure/margin, `planned_risk`, `stressed_risk`, dan `actual_simulated_risk` dihitung dan dilaporkan terpisah; risiko aktual yang dapat melampaui budget akibat gap diakui eksplisit. | Kasus hitung cocok dengan rumus; laporan menyebut alokasi, exposure, dan tiga angka risiko terpisah; kasus gap melewati SL menunjukkan `actual_simulated_risk` > `planned_risk` tercatat apa adanya. | FE-06 |
+| FR-RISK-03 | P0-B | Batas margin terpakai dikonfigurasi berversi (keputusan owner: alokasi 30% equity sebagai batas margin, 70% aman); angka 30% tetap asumsi yang divalidasi SAKSI. Entry yang membuat margin terpakai melewati batas ditolak. | Sinyal uji yang membuat margin terpakai melewati batas aktif ditolak (`REJECT`); nilai batas terbaca dari konfigurasi berversi. | Pengguna, Owner |
+| FR-RISK-04 | P0-B | Batas rugi harian ditegakkan sebagai circuit breaker. Asumsi 5–10% per hari wajib divalidasi dan dipecah menjadi soft stop (berhenti entry baru) dan hard stop (kunci hari itu). | Simulasi portfolio dengan posisi overlap (`SAKSI-C12`) mencapai soft stop menghentikan entry baru dan hard stop mengunci hari itu; perhitungan memakai realized + floating PnL. | Pengguna (asumsi) |
+| FR-RISK-05 | P0-B | RR setiap sinyal dihitung setelah biaya dan wajib berada dalam batas master rules; di luar batas menjadi ABSTAIN. | Sinyal uji dengan RR di bawah minimum menjadi ABSTAIN beralasan. | Pengguna |
+| FR-RISK-06 | P0-B | SL diletakkan pada invalidasi struktur ditambah buffer spread/volatilitas. Bila sizing atau RR menjadi tidak layak, keputusannya ABSTAIN, bukan menggeser SL agar muat. | Kasus SL lebar menghasilkan ABSTAIN, bukan SL yang dipersempit. | FE-22 |
+| FR-RISK-07 | P1 | Partial TP dan trailing adalah hipotesis exit terpisah yang diuji SAKSI sebagai varian. Bila dipakai, keduanya hanya memperketat risiko; trailing tidak pernah memperlebar SL. Ambangnya adalah parameter berversi. | Urutan trailing pada kasus uji monoton memperketat; ambang tercatat sebagai versi parameter. | FE-23, Pengguna |
+| FR-RISK-08 | P1 | Pemeriksaan operasional sebelum entry: spread, staleness data, latency, dan kesehatan provider/sekuritas; kegagalan salah satu memblokir sinyal eksekutabel. | Injeksi spread abnormal dan data basi memblokir sinyal. | PE-35 |
+| FR-RISK-09 | P0-B | Model biaya per provider (spread aktual, komisi, swap rollover, slippage, contract size, ketentuan minimum; untuk saham juga komisi sekuritas, pajak, dan biaya bursa/kliring) dinyatakan eksplisit dan berversi, dipakai SAKSI maupun sizing. Biaya tidak diasumsikan nol. | Laporan hasil menyebut model biaya dan versinya; biaya nol hanya bila ketentuan provider membuktikannya. | Pengguna |
+| FR-RISK-10 | P1 | Eksekusi hanya dengan token otorisasi single-use yang kedaluwarsa dan terikat pada hash keputusan, akun, simbol, arah, volume maksimum, dan harga terburuk. | Uji pemakaian ulang dan expiry token menghasilkan penolakan tercatat. | FE-05 |
+| FR-RISK-11 | P1 | Kill switch manual dan otomatis menghentikan entry baru, mencabut token aktif, dan membutuhkan izin eksplisit pengguna untuk restart. | Aktivasi kill switch mencabut token dan memblokir entry sampai izin restart. | FE-07 |
 | FR-RISK-12 | P1 | Emergency exit hanya berjalan di dalam envelope kebijakan yang disetujui pengguna; di luar envelope, sistem berhenti dan meminta keputusan pengguna. | Skenario di luar envelope menghasilkan penghentian dan permintaan keputusan, bukan order. | FE-09 |
-| FR-RISK-13 | P1 | Alokasi modal antar-engine mengikuti bukti SAKSI di bawah master rules; engine terkarantina menerima alokasi nol. | Laporan alokasi menunjukkan nol untuk engine terkarantina. | PE-34 |
-| FR-RISK-14 | P1 | Reconciliation posisi/order antara state lokal dan broker/sekuritas berjalan berkala; mismatch memblokir entry baru sampai terselesaikan. | Injeksi mismatch pada uji memblokir entry dan tercatat. | PE-40 |
+| FR-RISK-13 | P1 | Alokasi modal antar-engine mengikuti bukti SAKSI di bawah master rules; engine terkarantina mendapat alokasi nol. | Laporan alokasi menunjukkan nol untuk engine terkarantina. | PE-34 |
+| FR-RISK-14 | P1 | Reconciliation posisi/order antara state lokal dan broker/sekuritas berjalan berkala; mismatch memblokir entry baru sampai terselesaikan. | Injeksi mismatch memblokir entry dan tercatat. | PE-40 |
+| FR-RISK-15 | P0-B | TP ditentukan dari struktur pasar atau hipotesis strategi (mis. level berikutnya, area likuiditas, volatilitas), bukan dari rasio tetap. Setelah biaya (spread, komisi, swap), TP wajib menghasilkan net RR ≥ minimum master rules; bila tidak, keputusannya ABSTAIN. Net RR dan winrate minimum impas (`1 ÷ (1 + net RR)`) dihitung dan dilaporkan untuk setiap kandidat. | Kasus TP struktur dengan net RR di bawah minimum menghasilkan ABSTAIN; laporan kandidat memuat net RR dan winrate impas; mengubah asumsi spread mengubah net RR sesuai rumus. | Owner |
 
-### 7.5 FR-EVENT — Market Clock dan Event Gate
+### 8.6 FR-SAKSI — Simulator dan evidence
 
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
+| ID | Fase | Requirement | Acceptance | Ref |
 |---|---|---|---|---|
-| FR-EVENT-01 | P0 | Market Clock universal mengetahui ketersediaan setiap pasar/venue/instrumen: buka, tutup, libur, sesi/overlap, rollover, penghentian kuotasi, data bermasalah, dan baru dibuka kembali; forex mengikuti sesi, saham mengikuti kalender bursa masing-masing, crypto berjalan 24/7 sesuai venue. Semua timestamp UTC dengan timezone/DST eksplisit. | Status uji cocok untuk contoh forex, saham dari lebih dari satu bursa/negara, dan crypto termasuk libur, DST, rollover, dan reopen; pasar tutup tidak menghasilkan kandidat eksekutabel. | Keputusan owner 16 Des 2026 |
-| FR-EVENT-02 | P0 | Event Gate memisahkan empat lapisan yang tidak boleh dicampur: (1) event detection — fakta event diperoleh dari sumber yang dinyatakan eksplisit (kalender ekonomi untuk event makro, event bank sentral/makro global yang relevan per instrumen; keterbukaan emiten dan corporate action pada saham/bursa terkait) dengan timestamp sumber dan timestamp terima; (2) event classification — event terdeteksi diklasifikasikan ke kelas sistemik, terjadwal terukur, atau shock tak terjadwal berdasarkan kriteria tertulis (potensi surprise, dampak likuiditas/spread, relevansi ke instrumen, kecepatan harga menemukan arah); (3) market condition — kondisi pasar yang bukan event, termasuk momentum sesi, regime, dan likuiditas sesi, dinilai pada lapisan terpisah dari klasifikasi event; momentum sesi adalah kondisi pasar (ladang utama mengikuti momentum), bukan kelas event, dan tidak memerlukan fakta event untuk dinyatakan; (4) strategy response — perilaku ditentukan kombinasi kelas event dan market condition: event sistemik dihindari lalu masuk setelah arah jelas, event terjadwal terukur boleh mengikuti momentum dengan syarat, shock tak terjadwal dilarang entry baru, dan market condition momentum sesi yang sehat adalah kondisi yang mengizinkan perburuan sinyal. Konflik timestamp antar-sumber, berita yang terlambat diterima, dan event yang tidak dapat diverifikasi menghasilkan status tidak pasti yang eksplisit dan fail-closed sesuai kontraknya: `LOCKOUT` hanya bila kondisi mengharuskan penguncian, `WARNING` bila risiko dapat dinyatakan tanpa penguncian, atau `ABSTAIN_INSUFFICIENT_DATA` bila data Research tidak memadai; bukan tebakan dan bukan `LOCKOUT` otomatis. Shock tak terjadwal dideteksi dari anomali terukur (pergerakan harga/volume/spread melewati ambang berversi tanpa event terjadwal yang menjelaskan), bukan dari label berita sesudah kejadian. | Event uji dari tiap kelas menghasilkan perilaku gate yang sesuai kelasnya; momentum sesi uji tercatat sebagai market condition, bukan event; event uji dengan timestamp konflik atau terlambat menghasilkan `LOCKOUT`, `WARNING`, atau `ABSTAIN_INSUFFICIENT_DATA` tercatat sesuai kontrak kondisi tersebut; sumber dan kedua timestamp event tersimpan di ledger. | PE-37, Pengguna |
-| FR-EVENT-03 | P0 | Saat status lockout high risk, tidak ada sinyal eksekutabel yang diterbitkan apa pun kata pattern; sinyal hipotetis tetap dicatat untuk SAKSI. | Sinyal pattern kuat pada jendela lockout uji tidak menjadi eksekutabel tetapi tercatat hipotetis. | Pengguna |
-| FR-EVENT-04 | P1 | Status pasar bernama dan terbaca operator: OFF, WATCH, ARMED, EVENT_LOCKOUT, COOLDOWN; transisi status tercatat dengan pemicunya. | Riwayat status satu hari uji dapat diaudit beserta pemicu tiap transisi. | PE-37 |
-| FR-EVENT-05 | P0 | Sesi, jarak ke event terdekat, kelas event, dan market condition tercatat pada metadata sinyal untuk penilaian kualitas per sesi/kelas event/market condition. | Sampel sinyal memuat sesi, jarak event, kelas event, dan market condition; laporan SAKSI dapat memotong menurut keduanya. | Pengguna |
-| FR-EVENT-06 | P1 | SAKSI mengukur dampak kelas event dan market condition terhadap kualitas sinyal; SAKSI tidak menentukan fakta bahwa event terjadi dan tidak mengubah klasifikasi secara otomatis. Perubahan kriteria klasifikasi atau strategy response adalah perubahan aturan berversi yang diputuskan pengguna dengan merujuk bukti dampak dari SAKSI, bukan penyesuaian diam-diam dan bukan reaksi atas satu periode buruk. | Perubahan kriteria tanpa versi aturan, keputusan pengguna, dan rujukan bukti dampak ditolak; fakta event historis di ledger tidak berubah oleh perubahan aturan. | Pengguna |
+| FR-SAKSI-01 | P0-C | SAKSI mengikuti setiap sinyal sejak timestamp terbitnya memakai rekaman harga sesudah sinyal, tanpa entry nyata, sampai TP, SL, expiry, atau invalidasi tercapai. | Hasil satu sinyal uji direkonstruksi penuh dari rekaman harga dan metadata. | PE-32, Pengguna |
+| FR-SAKSI-02 | P0-C | Hasil sinyal dihitung setelah biaya realistis: spread aktual dari bid/ask, komisi asumsi provider, swap bila melewati rollover, dan slippage eksplisit. | Laporan menyebut komponen biaya dan asumsinya; mengubah asumsi komisi/swap/slippage mengubah hasil secara terprediksi. | FE-32, Pengguna |
+| FR-SAKSI-03 | P0-C | SAKSI melaporkan expectancy dalam R, winrate, MFE, MAE, dan waktu mencapai hasil per instrumen, versi engine, pattern, regime, sesi, kelas event, dan market condition; kohor Primary Signal Quality dan Primary Portfolio-Constrained dilaporkan terpisah. | Laporan kualitas terpotong menurut dimensi tersebut dan kedua kohor Primary. | FE-33 |
+| FR-SAKSI-04 | P0-C | Urutan sentuhan TP vs SL ditentukan dari rekaman interval terkecil yang tersedia; bila tidak dapat ditentukan, hasil ditandai ambigu, bukan ditebak menguntungkan. | Kasus TP dan SL dalam satu bar besar menghasilkan status ambigu atau resolusi dari bar kecil. | FE-33 |
+| FR-SAKSI-05 | P0-C | Setiap `SIGNAL_CANDIDATE` yang ditolak Risk (`REJECT`/`HALT`) atau Event (`LOCKOUT`) dinilai counterfactual dengan kontrak simulator yang sama dan dilaporkan terpisah dari sinyal yang lolos. ABSTAIN tidak dipaksakan menjadi simulasi trade; ia dicatat sebagai frekuensi/konteks. Kandidat yang lolos dinilai dalam dua kohor terisolasi (Primary Signal Quality dan Primary Portfolio-Constrained) dengan input, urutan, aturan fill, dan biaya yang sama; perbedaannya hanya penerapan Tier 2. | Laporan memisahkan hasil sinyal lolos, counterfactual kandidat ditolak, dan frekuensi ABSTAIN tanpa hasil trade sintetis. | FE-33, FE-31 |
+| FR-SAKSI-06 | P0-C | Evidence ledger append-only menyimpan snapshot bukti, keputusan, transisi state, dan hasil akhir setiap sinyal; keputusan dapat direkonstruksi hanya dari ledger. | Rekonstruksi sampel hanya dari ledger menghasilkan keputusan yang sama. | FE-10, FE-11 |
+| FR-SAKSI-07 | P0-C | Journal dan metrik hasil terhubung ke ledger melalui `signal_id`; tidak ada hasil tanpa sinyal dan tidak ada sinyal selesai tanpa hasil atau status ambigu. | Pemeriksaan integritas menemukan nol yatim pada kedua arah. | PE-33 |
+| FR-SAKSI-08 | P0-D | Validasi strategi memakai pemisahan in-sample/out-of-sample dan walk-forward dengan perlindungan lookahead; parameter yang dipilih dari data uji tidak dinilai pada data yang sama. | Laporan validasi menyebut jendela in/out dan membuktikan tidak ada data masa depan pada keputusan historis sampel. | FE-32 |
+| FR-SAKSI-09 | P1 | Calibration Lab (sesudah baseline P0 terbukti) membandingkan kombinasi parameter berdasarkan hasil out-of-sample, korelasi antar-engine, drawdown, dan degradasi; kombinasi terbaik in-sample tidak otomatis dipromosikan. | Laporan kalibrasi menampilkan degradasi OOS dan alasan pemilihan/penolakan. | PE-08 |
+| FR-SAKSI-10 | P1 | Profile/engine memiliki status promosi (research, shadow, demo, live, quarantined) dengan metrik validasi dan tanggal revalidasi; promosi tanpa metrik ditolak. | Percobaan promosi tanpa metrik validasi ditolak tercatat. | FE-34 |
+| FR-SAKSI-11 | P1 | Mode observe dan shadow berjalan sebelum demo/live; tidak ada jalur dari research langsung ke live. | Konfigurasi yang melompat ke live ditolak gerbang mode. | FE-31 |
+| FR-SAKSI-12 | P1 | Skenario uji pipeline mencakup penolakan Risk, expiry, replay, crash recovery, dan HOLD; kegagalan skenario memblokir promosi. | Suite skenario dijalankan dan hasilnya tercatat per skenario. | FE-38 |
+| FR-SAKSI-13 | P1 | Monte Carlo dipakai sebagai stress distribusi hasil dan tail risk sesudah walk-forward, bukan penggantinya. | Laporan Monte Carlo merujuk hasil walk-forward dasarnya. | PE-11 |
+| FR-SAKSI-14 | P1 | Strategy Lab menyediakan ruang uji hipotesis yang terhubung ke profile registry; hasil lab tidak mengubah profile aktif tanpa promosi tercatat. | Perubahan parameter di lab tidak mengubah profile aktif. | PE-09 |
+| FR-SAKSI-15 | P1 | Drift monitor membandingkan kualitas berjalan terhadap baseline validasi; engine yang melewati batas drift masuk karantina dan kehilangan alokasi. | Injeksi degradasi memicu karantina tercatat. | FE-35, PE-53 |
+| FR-SAKSI-16 | P1 / P2 | Rekam jejak terverifikasi: setiap Research Signal, termasuk ABSTAIN dan kandidat yang ditolak, dicatat sebagai record ber-hash dalam rantai append-only sebelum hasilnya diketahui. P1: rantai hash lokal dan alat verifikasi. P2: cap waktu bertanda tangan dari server AIGES dan kartu performa yang dapat dibagikan. Kartu yang dibagikan wajib memuat jumlah sampel, periode, versi strategi, model biaya, proporsi ambigu, dan pernyataan bahwa kinerja masa lalu bukan jaminan; `account_id`, saldo, dan nominal tidak ditampilkan kecuali pengguna memilihnya. | Mengubah, menghapus, atau menyisipkan record lama terdeteksi oleh verifikasi; kartu yang dibagikan dapat diverifikasi pihak ketiga tanpa akses ke akun pengguna; kartu tanpa sampel/periode/biaya ditolak dibuat. | Owner |
+| FR-SAKSI-17 | P1 | Cermin trader: keputusan manual dan koreksi manusia (`FR-UX-04`) dinilai SAKSI dengan kontrak yang sama seperti engine. Laporan menunjukkan dampak koreksi (dalam R, setelah biaya) dibanding output engine, dipotong per jenis koreksi, sesi, instrumen, dan strategi, dengan jumlah sampel dan ketidakpastian. Pola dengan sampel kurang dari minimum ditandai "bukti belum cukup". | Laporan sampel memisahkan hasil engine, hasil koreksi, dan selisihnya; pola dengan sampel di bawah minimum tidak disajikan sebagai kesimpulan. | Owner |
+| FR-SAKSI-18 | P1 | Nilai dari diam: laporan berkala hasil counterfactual dari ABSTAIN berkandidat, Event `LOCKOUT`, dan Risk `REJECT`/`HALT` — berapa R yang terselamatkan atau terlewat — dipisah per alasan penolakan. Hasil ini tidak pernah digabung ke expectancy sinyal eksekutabel (`SAKSI-C10`). `ABSTAIN_NO_SETUP` hanya dilaporkan sebagai frekuensi. | Laporan memisahkan hasil per alasan penolakan; total expectancy sinyal eksekutabel tidak berubah oleh laporan ini. | Owner |
+| FR-SAKSI-19 | P1 | Edge per provider: expectancy setelah biaya dilaporkan per provider dan tipe akun memakai model biaya masing-masing, sehingga sinyal yang sama dapat dinilai layak di satu akun dan tidak layak di akun lain. | Satu set sinyal yang dinilai dengan dua model biaya provider menghasilkan dua laporan expectancy yang berbeda sesuai biayanya. | Owner |
 
-| FR-EVENT-07 | P0 | Kalender perdagangan dan ekonomi relevan tersedia per pasar/bursa/instrumen yang diprioritaskan, termasuk hari bursa, sesi, libur resmi, corporate action/keterbukaan saham, dan peristiwa makro; IDX hanya salah satu contoh bursa. Setiap event membawa jadwal, timestamp sumber/terima, relevansi, level dampak, dan kelas event. | Kalender uji memblokir hari libur/non-sesi dan mengaitkan event hanya ke instrumen relevan; ketiadaan provider dicatat eksplisit dan fail-closed untuk klaim yang bergantung padanya, tanpa otomatis mengubahnya menjadi `LOCKOUT`. | Keputusan owner 16 Des 2026 |
-| FR-EVENT-08 | P0 | Kalender ekonomi/peristiwa universal masuk sejak fondasi dengan relevansi eksplisit per pasar/instrumen forex, saham global, dan crypto; tidak semua event diperlakukan setara. Provider per pasar belum tentu dipilih; sampai terverifikasi, Event Gate mencatat `deferred_no_provider` secara eksplisit dan fail-closed untuk klaim yang bergantung padanya; ketiadaan provider tidak otomatis berarti `LOCKOUT`, melainkan menghasilkan `WARNING`, `LOCKOUT`, atau `ABSTAIN_INSUFFICIENT_DATA` sesuai kontrak/jenis keputusan terkait. | Event uji hanya memengaruhi instrumen relevan; provider belum tersedia menghasilkan status eksplisit, bukan asumsi aman. | Keputusan owner 16 Des 2026 |
+#### 8.6.1 Kontrak simulator SAKSI (P0-C)
 
-### 7.6 FR-BOT — Bot Engine Manager, tim pasar, dan job desk
+SAKSI tidak mengirim order nyata, tetapi wajib memiliki spesifikasi simulasi eksekusi yang lengkap. Prinsipnya: **asumsi fill tidak boleh optimistis; setiap ambiguitas diselesaikan konservatif dan dicatat pada hasil sinyal.** Perubahan kontrak ini adalah perubahan versi simulator, dan hasil versi lama tidak ditulis ulang.
 
-**Keputusan owner:** Bot Engine Manager adalah fondasi pengatur pekerjaan AIGES, bukan tambahan yang baru dipikirkan setelah pasar dikunci. Manager membedakan **cakupan pasar** (forex, saham global, crypto), **ketersediaan pasar** (buka/tutup/libur/data bermasalah/reopen; crypto 24/7), dan **prioritas pekerjaan** (urutan berdasarkan alasan penelitian, kualitas data, biaya, peristiwa, kesiapan adapter, dan sumber daya). Prioritas tidak mengabaikan pasar lain: pasar tutup beralih ke evaluasi historis, berita/kalender, dan persiapan sesi berikut.
+| ID | Aturan | Isi |
+|---|---|---|
+| SAKSI-C01 | Titik keputusan, latency, model order | Sinyal terbit pada candle close (`FR-RESEARCH-04`). Satu-satunya model order hipotetis P0 adalah **limit order aktif sejak `timestamp_sinyal + latency` sampai expiry**. Latency adalah parameter asumsi berversi: hanya quote/trade pertama sesudah `timestamp_sinyal + latency` yang dapat mengisi order. Harga candle pemicu tidak pernah mengisi order. Slippage dan pembulatan tick/pip yang merugikan diterapkan pada harga isi. Long: entry di ask, exit di bid. Short: entry di bid, exit di ask. |
+| SAKSI-C02 | Entry zone dan bukti fill | Entry zone adalah rentang [batas bawah, batas atas]; untuk long batas atas adalah harga limit terburuk, untuk short batas bawah. Harga pertama di luar zona tidak membuat sinyal unfilled; order tetap aktif sampai expiry dan terisi bila harga kembali masuk zona. Sentuhan zona tidak otomatis membuktikan fill: fill diakui hanya bila quote bid/ask yang dapat dieksekusi mencapai harga limit pada resolusi rekaman yang tersedia. Sentuhan wick dalam satu bar OHLC tanpa bukti quote berstatus **unfilled**. Bila fill terbukti tetapi harga persisnya tidak, dipakai harga terburuk yang konsisten dengan data. Tidak terisi sampai expiry berarti expired/unfilled dan dilaporkan terpisah. |
+| SAKSI-C03 | Urutan TP/SL dan batas OHLCV | Urutan ditentukan dari rekaman interval terkecil. Bila hanya OHLCV dan satu candle menyentuh TP maupun SL, diterapkan kebijakan deterministik konservatif **SL terlebih dahulu**, dicatat ambigu-konservatif. Ini kebijakan, bukan bukti urutan pasar. Skenario TP-dulu boleh dilaporkan terpisah sebagai sensitivitas, tetapi expectancy utama tidak memakainya. Asumsi jalur intra-candle tidak dipakai untuk menguntungkan hasil. |
+| SAKSI-C04 | Gap melewati SL/TP | Bila harga melompati SL, harga keluar adalah harga pertama yang dapat dieksekusi sesudah gap, bukan harga SL; kerugian dapat melebihi 1R. Gap melewati TP diperlakukan simetris konservatif: keuntungan dibatasi pada TP kecuali data interval kecil membuktikan fill lebih baik yang realistis. |
+| SAKSI-C05 | Batas eksekutabilitas per pasar/venue | Sinyal yang entry/SL/TP-nya tidak sesuai tick/pip, contract size, sesi, rollover, atau quote yang dapat dieksekusi ditandai tidak dapat dieksekusi. Pada saham, batas gerak, fraksi harga, lot, dan antrean/volume memakai ketentuan resmi bursa yang diverifikasi, bukan dari ingatan (ARA/ARB hanya contoh IDX). |
+| SAKSI-C06 | Penghentian kuotasi dan suspensi | Penutupan pasar, rollover, penghentian kuotasi, dan suspensi terverifikasi adalah market state sah. Bila instrumen tidak dapat diperdagangkan saat posisi terbuka, posisi dibekukan tanpa fill/TP/SL/timeout, **exposure tetap dipertahankan**, harga terakhir dicatat sebagai **`stale_mark`**, dan ketidakmampuan menjual dibedakan dari perubahan nilai ekonomi. Saat dibuka kembali, `SAKSI-C04` berlaku. Sinyal yang terbit saat instrumen tidak dapat diperdagangkan diblokir (`LOCKOUT`/unfilled). |
+| SAKSI-C07 | Kontinuitas harga dan corporate action | Perubahan contract specification dicatat effective-dated dan tidak diterapkan retrospektif diam-diam. Corporate action terverifikasi adalah event sah; informasi tidak lengkap ditandai tidak terverifikasi dan hasil terdampak ditandai. Harga adjusted dan unadjusted disimpan terpisah. Return dihitung pada basis konsisten: penyesuaian split/dividen/right issue diterapkan sama pada entry, SL, TP, dan harga penilaian, atau dihitung dari harga unadjusted ditambah hak/dividen yang benar-benar diterima. Lonjakan semu akibat corporate action tidak pernah dihitung sebagai profit/kerugian pattern. |
+| SAKSI-C08 | Biaya transaksi | Setiap hasil memperhitungkan spread aktual lewat sisi bid/ask yang benar, komisi, swap bila melewati rollover, dan slippage eksplisit per instrumen/sesi, memakai model biaya berversi (`FR-RISK-09`). Biaya nol hanya bila ketentuan provider membuktikannya. Expectancy utama adalah expectancy setelah seluruh biaya. |
+| SAKSI-C09 | Timeout dan expiry | Sinyal yang tidak terisi sampai expiry berstatus expired/unfilled. Posisi yang tidak mencapai TP/SL sampai horizon evaluasi ditutup pada harga pertama yang dapat dieksekusi sesudah horizon (time stop), dikurangi biaya keluar; hasil timeout dilaporkan sebagai kategori sendiri. |
+| SAKSI-C10 | Kohor Primary dan counterfactual | Primary Signal Quality dan Primary Portfolio-Constrained memakai kandidat, urutan, fill, horizon, dan biaya yang sama; Signal Quality tidak membaca/mengubah portfolio book dan bukan performa yang dapat direalisasikan. Hasil keduanya tidak digabung. Kandidat yang ditolak Risk/Event dinilai dengan kontrak yang sama persis dan dilaporkan terpisah, tidak pernah digabung ke expectancy sinyal eksekutabel. `ABSTAIN_NO_SETUP` tidak disimulasikan sebagai trade. |
+| SAKSI-C11 | Partial TP dan trailing sebagai varian | Exit dasar P0 adalah TP/SL/timeout tunggal. Partial TP dan trailing (`FR-RISK-07`, P1) hanya dinilai sebagai varian terpisah dengan parameter berversi; hasil varian tidak menggantikan hasil dasar dan tidak boleh dipilih sesudah melihat hasil. |
+| SAKSI-C12 | Portfolio simulation minimum | (a) Beberapa sinyal boleh aktif bersamaan selama master rules mengizinkan; sinyal baru dinilai terhadap keadaan portfolio saat itu. (b) Modal tersedia dan exposure agregat dihitung dari seluruh posisi terbuka; entry yang melewati batas tetap `SIGNAL_CANDIDATE` dengan `REJECT` (atau `HALT` bila circuit breaker). (c) Floating dan realized PnL dihitung terpisah lalu digabung untuk daily loss limit. (d) Urutan keputusan deterministik berdasarkan timestamp; sinyal bertimestamp sama diproses dalam urutan tertulis (mis. `signal_id`) yang tercatat di ledger. (e) Soft stop menghentikan entry baru dan hard stop mengunci hari itu berdasarkan akumulasi kerugian portfolio termasuk floating loss. Ini simulasi posisi simultan minimum, bukan portfolio optimizer. |
+| SAKSI-C13 | Rekonstruksi dan Pre-Signal Observation Snapshot | Untuk setiap sinyal, ledger menyimpan: (a) **Pre-Signal Observation Snapshot** yang benar-benar tersedia saat keputusan (bid/ask & spread, timestamp sumber dan terima, harga terakhir dan candle yang tersedia, kondisi instrumen/sesi, data freshness, versi Research Engine dan input), berasal dari recorder yang berjalan sebelum sinyal; bila tidak tersedia, ditandai sebagai keterbatasan evidence, bukan dikarang retrospektif; (b) metadata sinyal, versi engine dan simulator, model biaya dan versinya, rekaman harga sesudah sinyal, harga isi dan alasan fill/unfilled, urutan TP/SL/timeout dan status ambigu, komponen biaya, dan hasil akhir dalam R dan mata uang. Pihak ketiga yang hanya memegang ledger dan rekaman harga harus memperoleh hasil yang sama persis. |
 
-Tim pasar forex, saham, dan crypto memakai layanan bersama untuk data, registry/Market Profile, kalender/berita, evidence, SAKSI, statistik, Event, dan Risk. Petugas scanner/discovery, technical, fundamental, news/event, sentiment, dan evaluator dapat berupa peran logis atau worker terpisah sesuai beban; jumlah proses bukan tujuan. Setiap laporan bersama wajib memuat instrumen/venue, waktu, ketersediaan pasar, alasan prioritas, temuan tiap petugas, bukti pendukung/penentang, hipotesis, invalidasi, masa berlaku, sumber/timestamp, dan hal yang belum diketahui.
+### 8.7 FR-BOT — Bot Engine Manager, bot per-job, dan eksekusi
 
-Manager mengatur tugas, meminta pemeriksaan ulang, dan menggabungkan laporan, tetapi tidak mengubah kesimpulan diam-diam, tidak memaksa sinyal, dan tidak melewati Event Gate/Risk Engine. Executor hanya menerima Trade Proposal terotorisasi pada tahap eksekusi.
-
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
+| ID | Fase | Requirement | Acceptance | Ref |
 |---|---|---|---|---|
-| FR-BOT-01 | P0 | Tim/petugas research forex, saham, dan crypto menjalankan discovery, technical, fundamental, news/event, sentiment sebagai hipotesis, dan evaluator di atas layanan bersama; tidak ada tim/petugas research yang memiliki jalur order. Kedalaman adapter dan otomasi dapat bertahap, tetapi kontrak peran dan format laporan berlaku sejak fondasi. | Laporan sampel dari tiga kelas pasar memakai format bersama; pemeriksaan izin menunjukkan research tidak dapat mengirim order. | Keputusan owner 16 Des 2026 |
-| FR-BOT-02 | P0 | Bot Engine Manager mengatur prioritas, pembagian tugas, jadwal berdasarkan ketersediaan pasar, pemeriksaan ulang, dan koordinasi lintas pasar; pengguna dapat start/stop/membatasi. Manager tidak mengirim order, tidak memaksa sinyal, dan tidak melewati Event/Risk. | Skenario pasar tutup mengubah tugas menjadi evaluasi/persiapan; crypto tetap dapat dipantau 24/7; percobaan Manager melewati lockout/risk ditolak tercatat. | Keputusan owner 16 Des 2026 |
-| FR-BOT-03 | P1 | Bot Trading/Worker menjaga sinyal/posisi sebagai state hidup: watcher, updater, position manager, dan safeguard; averaging melawan posisi, revenge trading, dan mengejar harga dilarang oleh rules worker. | Skenario uji averaging/revenge ditolak worker tercatat. | FE-27 |
-| FR-BOT-04 | P0 | Setiap tim/petugas/bot terdaftar dengan identitas, kelas pasar, cakupan instrumen/venue, izin, heartbeat, lifecycle, versi aturan, dan batas sumber daya; yang tidak terdaftar tidak menerima job. Cakupan universal tidak berarti setiap petugas otomatis berwenang atas semua pasar. | Job uji untuk petugas tak terdaftar/di luar izin ditolak; registry menunjukkan cakupan dan status tiap tim. | Keputusan owner 16 Des 2026 |
-| FR-BOT-05 | P0 | Kontrak job dan laporan antar-tim beridentitas, berversi, berexpiry, membawa hash payload, alasan prioritas, bukti pendukung/penentang, sumber/timestamp, dan referensi evidence; perintah tanpa otorisasi jelas ditolak. | Laporan tanpa alasan/sumber/hash ditolak; laporan lengkap dapat direkonstruksi dari evidence. | Keputusan owner 16 Des 2026 |
-| FR-BOT-06 | P1 | Safeguard berespons bertingkat: watch, block entries, reduce exposure, emergency exit, kill switch; kill switch otomatis tidak menunggu Leader. | Skenario kondisi tidak wajar menaikkan respons bertingkat dan kill switch berjalan tanpa Leader. | FE-30 |
+| FR-BOT-01 | P0-B | Tim/petugas research forex, saham, dan crypto menjalankan discovery, technical, fundamental, news/event, sentiment (sebagai hipotesis), dan evaluator di atas layanan bersama; tidak ada tim/petugas research yang memiliki jalur order. Kontrak peran dan format laporan berlaku sejak fondasi. | Laporan sampel dari tiga kelas memakai format bersama; pemeriksaan izin menunjukkan research tidak dapat mengirim order. | Owner |
+| FR-BOT-02 | P0-B | Bot Engine Manager mengatur prioritas, pembagian tugas, jadwal berdasarkan ketersediaan pasar, pemeriksaan ulang, dan koordinasi lintas pasar; pengguna dapat start/stop/membatasi. Manager tidak mengirim order, tidak memaksa sinyal, dan tidak melewati Event/Risk. | Skenario pasar tutup mengubah tugas menjadi evaluasi/persiapan; crypto tetap dipantau 24/7; percobaan Manager melewati lockout/risk ditolak tercatat. | Owner |
+| FR-BOT-03 | P1 | Bot Trading/Worker menjaga sinyal/posisi sebagai state hidup: watcher, updater, position manager, dan safeguard. Averaging melawan posisi, revenge trading, dan mengejar harga dilarang oleh rules worker. | Skenario averaging/revenge ditolak worker tercatat. | FE-27 |
+| FR-BOT-04 | P0-B | Setiap tim/petugas/bot terdaftar dengan identitas, kelas pasar, cakupan instrumen/venue, izin, heartbeat, lifecycle, versi aturan, dan batas sumber daya; yang tidak terdaftar tidak menerima job. Cakupan universal tidak berarti setiap petugas berwenang atas semua pasar. | Job untuk petugas tak terdaftar/di luar izin ditolak; registry menunjukkan cakupan dan status tiap tim. | Owner |
+| FR-BOT-05 | P0-B | Kontrak job dan laporan antar-tim beridentitas, berversi, berexpiry, membawa hash payload, alasan prioritas, bukti pendukung/penentang, sumber/timestamp, dan referensi evidence; perintah tanpa otorisasi jelas ditolak. Job mendukung idempotency, retry terbatas untuk kegagalan transien, timeout, pembatalan kooperatif, dan heartbeat. | Laporan tanpa alasan/sumber/hash ditolak; kasus idempotency/retry/timeout/cancel lulus; laporan lengkap dapat direkonstruksi dari evidence. | Owner |
+| FR-BOT-06 | P1 | Safeguard berespons bertingkat: watch, block entries, reduce exposure, emergency exit, kill switch; kill switch otomatis tidak menunggu Leader. | Kondisi tidak wajar menaikkan respons bertingkat dan kill switch berjalan tanpa Leader. | FE-30 |
 | FR-BOT-07 | P1 | Entry hanya di dalam entry zone dan tidak melewati harga terburuk yang diizinkan; harga yang sudah lari menghasilkan pembatalan, bukan pengejaran. | Harga uji melewati harga terburuk membatalkan entry. | FE-21 |
-| FR-BOT-08 | P1 | Time stop dan regime invalidation exit menutup tesis yang tidak bergerak dalam horizonnya atau yang regime-nya batal. | Sinyal uji melewati horizon tanpa hasil ditutup oleh time stop tercatat. | FE-24 |
-| FR-BOT-09 | P1 | Startup bersifat fail-closed: menyalakan sistem tidak otomatis mengaktifkan bot atau entry; aktivasi membutuhkan tindakan eksplisit. | Restart uji menghasilkan state non-aktif sampai aktivasi eksplisit. | FE-36 |
-| FR-BOT-10 | P1 | Dry-run integrasi membuktikan tidak ada jalur order yang melewati otorisasi Risk; jalur bypass yang ditemukan memblokir promosi tahap. | Uji bypass pada dry-run terdeteksi dan memblokir promosi. | FE-39 |
-| FR-BOT-11 | P1 | Control center menampilkan status bot, sinyal hidup, alasan accept/reject/ABSTAIN/lockout, risk monitor, dan journal; UI tidak memiliki jalur order langsung. | Operator dapat melihat alasan keputusan sampel; tidak ada kontrol order langsung di UI. | FE-43, PE-52 |
-| FR-BOT-12 | P1 | Alert operator (mis. Telegram/Discord) menyampaikan status safeguard dan kejadian penting; alert bukan otoritas eksekusi. | Kejadian safeguard uji menghasilkan alert tanpa order. | PE-31 |
-| FR-BOT-13 | P1 | Exit planner dan retry terencana: retry tidak membabi buta pada status order unknown; status unknown memicu reconciliation dulu. | Skenario status unknown memicu reconciliation, bukan order ulang. | PE-39 |
-| FR-BOT-14 | P1 | Feature flag kemampuan tercatat dan berversi; mengaktifkan kemampuan adalah perubahan konfigurasi teraudit, bukan mutasi diam-diam. | Aktivasi flag uji tercatat dengan versi dan pelaku. | PE-46 |
+| FR-BOT-08 | P1 | Time stop dan regime invalidation exit menutup tesis yang tidak bergerak dalam horizonnya atau yang regime-nya batal. | Sinyal melewati horizon tanpa hasil ditutup time stop tercatat. | FE-24 |
+| FR-BOT-09 | P1 | Startup fail-closed: menyalakan sistem tidak otomatis mengaktifkan bot atau entry; aktivasi membutuhkan tindakan eksplisit. | Restart uji menghasilkan state non-aktif sampai aktivasi eksplisit. | FE-36 |
+| FR-BOT-10 | P1 | Dry-run integrasi membuktikan tidak ada jalur order yang melewati otorisasi Risk; jalur bypass yang ditemukan memblokir promosi. | Uji bypass terdeteksi dan memblokir promosi. | FE-39 |
+| FR-BOT-11 | P1 | Control center menampilkan status bot, sinyal hidup, alasan accept/reject/ABSTAIN/lockout, risk monitor, dan journal; UI tidak memiliki jalur order langsung. | Operator dapat melihat alasan keputusan; tidak ada kontrol order langsung di UI. | FE-43, PE-52 |
+| FR-BOT-12 | P1 | Alert operator (mis. Telegram/Discord) menyampaikan status safeguard dan kejadian penting; alert bukan otoritas eksekusi. | Kejadian safeguard menghasilkan alert tanpa order. | PE-31 |
+| FR-BOT-13 | P1 | Exit planner dan retry terencana: retry tidak membabi buta pada status order unknown; status unknown memicu reconciliation dulu. | Status unknown memicu reconciliation, bukan order ulang. | PE-39 |
+| FR-BOT-14 | P1 | Feature flag kemampuan tercatat dan berversi; mengaktifkan kemampuan adalah perubahan konfigurasi teraudit. | Aktivasi flag tercatat dengan versi dan pelaku. | PE-46 |
 | FR-BOT-15 | P1 | Preferensi akun/instrumen operator tersimpan tanpa membawa workspace bawaan yang sensitif. | Instalasi bersih tidak memuat akun/preferensi pihak lain. | PE-47 |
 | FR-BOT-16 | P1 | Koordinasi provider terpusat; ranking provider berdasarkan bukti kualitas data/eksekusi yang tercatat, bukan klaim. | Laporan ranking merujuk metrik tercatat per provider. | PE-24 |
 | FR-BOT-17 | P1 | Kontrak adapter provider seragam (account, quote, bars, positions, orders, submit, cancel, amend, reconciliation) dengan contract test per provider/sekuritas. | Contract test lulus/gagal tercatat per provider sebelum adapter dipakai. | PE-54 |
-| FR-BOT-18 | P2 | Adapter MT5, bila dipilih, dibangun orisinal dengan autentikasi, heartbeat, dan fail-closed, mengakui ketergantungan pada terminal MT5 (di Linux melalui Wine, bukan native), dan tidak diekspos ke internet publik. | Uji putus heartbeat menghasilkan fail-closed; tidak ada listener publik. | FE-41, PE-26 |
-| FR-BOT-19 | P2 | Backend lokal terpisah dari UI dengan health check; teknologi backend dipilih ulang, bukan warisan stack referensi. | Kegagalan backend terdeteksi health check dan UI menampilkan status jujur. | PE-02 |
-| FR-BOT-20 | P2 | Jalur AI/MCP, bila ada, hanya untuk observasi dan analisis; tidak memiliki otoritas order di luar token Risk. | Permintaan order melalui jalur AI/MCP tanpa token ditolak. | PE-29 |
-| FR-BOT-21 | P1 | Master Trader dan Beginner Trader memakai satu Research Engine, Research Report, evidence, Event Gate, dan Risk Engine yang sama. Master mendapat evidence/reasoning mendalam, advanced analysis, konfigurasi, dan kontrol penelitian lebih luas. Beginner mendapat guided explanation, risk preview, paper/demo mode, serta approval/kontrol lebih terarah. Mode tidak membuat engine kedua, mengubah kesimpulan Research, melonggarkan master rules, atau membuka bypass Event/Risk/order. | Skenario instrumen/signal yang sama pada kedua mode menunjukkan identitas Research/Event/Risk dan evidence yang sama dengan penyajian/kontrol berbeda; percobaan Beginner/Master melewati Event/Risk atau order langsung ditolak tercatat. | Keputusan owner 16 Des 2026 |
+| FR-BOT-18 | P2 | Adapter MT5, bila dipilih, dibangun orisinal dengan autentikasi, heartbeat, dan fail-closed; mengakui ketergantungan pada terminal MT5 (di Linux melalui Wine, bukan native) dan tidak diekspos ke internet publik. | Uji putus heartbeat menghasilkan fail-closed; tidak ada listener publik. | FE-41, PE-26 |
+| FR-BOT-19 | P2 | Backend lokal terpisah dari UI dengan health check; teknologi backend dipilih ulang, bukan warisan stack referensi. | Kegagalan backend terdeteksi dan UI menampilkan status jujur. | PE-02 |
+| FR-BOT-20 | P2 | Jalur AI/MCP, bila ada, hanya untuk observasi dan analisis; tidak memiliki otoritas order di luar token Risk. | Permintaan order lewat AI/MCP tanpa token ditolak. | PE-29 |
+| FR-BOT-21 | P1 | Mode Master dan Beginner memakai satu Research Engine, Research Report, evidence, Event Gate, dan Risk Engine yang sama (Bab 7.9). Mode tidak membuat engine kedua, mengubah kesimpulan Research, melonggarkan master rules, atau membuka bypass Event/Risk/order. | Skenario sama pada kedua mode menunjukkan identitas Research/Event/Risk dan evidence yang sama dengan penyajian berbeda; percobaan bypass ditolak tercatat. | Owner |
+| FR-BOT-22 | P2 | Adapter eksekusi pertama adalah **Exness Trader API** resmi. Adapter memakai penandatanganan request sesuai spesifikasi Exness, idempotency key untuk setiap order, pelacakan `operation_id`, dan stream event server; status order yang tidak pasti memicu rekonsiliasi, bukan order ulang. API key disimpan di credential store OS dengan scope dan allowlist IP seminimal mungkin. Kapabilitas data dan eksekusi (riwayat candle, bid/ask, order type, akses demo, rate limit) diperiksa dan dicatat sebelum dipakai. MT4/MT5 (`FR-BOT-18`), Finex, dan OANDA menyusul di belakang kontrak adapter yang sama (`FR-BOT-17`). | Contract test place/cancel/status/rekonsiliasi lulus pada akun uji yang disetujui pengguna; status unknown memicu rekonsiliasi; API key tidak muncul di log atau konfigurasi teks biasa; laporan kapabilitas tercatat. | Owner |
+| FR-BOT-23 | P2 | Rapor eksekusi: setiap order nyata dibandingkan dengan fill yang diharapkan SAKSI pada sinyal yang sama (harga, slippage, latency, requote/reject), lalu dirangkum per provider, instrumen, dan sesi. Selisih dipakai untuk mengoreksi model biaya (`FR-RISK-09`) sebagai versi baru, bukan menimpa versi lama. | Laporan memuat selisih fill per order dan ringkasan per provider; koreksi model biaya tercatat sebagai versi baru. | Owner |
 
-### 7.7 Workspace konseptual
+### 8.8 FR-UX — Signal Card, level otomasi, dan mode pengguna
 
-**Market Discovery dan workspace:** prioritas penelitian universal adalah fondasi P0 dan ditampilkan terpisah dari kandidat peluang serta keputusan Event/Risk. **Signal Quality Registry** mencatat performa per `(strategi × timeframe × pasar/instrumen × regime)` dan dilarang menerbitkan rating bila sampel belum cukup.
-
-**Master Trader dan Beginner Trader (`FR-BOT-21`, P1.4, phase-gated sebelum desktop/permission system):** keduanya adalah mode penyajian dan kontrol di atas **satu Research Engine serta evidence yang sama**, bukan dua engine dan bukan dua jalur keputusan.
-
-| Batas | Master Trader | Beginner Trader |
-|---|---|---|
-| Evidence/reasoning | Evidence lengkap, bukti pendukung/penentang, counterfactual, audit, dan keterbatasan | Guided explanation berbahasa sederhana dengan alasan signal/ABSTAIN dan tautan evidence yang sama |
-| Analisis/konfigurasi | Advanced analysis, konfigurasi penelitian, dan kontrol riset lebih luas dalam master rules | Pilihan terarah, risk preview wajib, dan batas konfigurasi lebih sempit |
-| Persetujuan | Approval eksplisit sesuai tahap dan izin | Approval lebih terarah; paper/demo menjadi jalur bawaan sebelum tahap promosi |
-| Larangan bersama | Tidak mengubah kesimpulan Research diam-diam, tidak melonggarkan master rules, tidak melewati Event/Risk, tidak order langsung dari UI | Sama; mode Beginner juga tidak menyembunyikan risiko, ketidakpastian, atau status evidence |
-
-Batas ini wajib ditetapkan sebelum UI/permission dibangun, tetapi bukan blocker P0-A data/registry/Research Engine dan tidak memperluas P0.
-
-### 7.8 Traceability kanonis P0
-
-Matriks berikut adalah **satu-satunya pemetaan kanonis** requirement P0 ke pemilik implementasi dan milestone utama. Tabel sub-gerbang Bab 7 serta daftar requirement pada milestone adalah pandangan dependensi/operasional dan tidak boleh menciptakan kepemilikan utama kedua.
-
-Aturan yang mengikat:
-
-1. Setiap requirement P0 tepat satu baris, satu pemilik implementasi, dan satu milestone utama. Milestone lain hanya boleh mencantumkannya sebagai dependensi.
-2. P1/P2 bukan penyelesaian P0. Pendalaman P1 wajib mempunyai requirement atau sub-tujuan tersendiri dan tidak mengubah status requirement P0.
-3. Requirement tanpa pemilik, milestone utama, acceptance criteria, atau evidence yang wajib belum siap dikerjakan.
-4. Milestone belum selesai sebelum evidence requirement utamanya tersedia dan diperiksa.
-5. Evidence harus dapat diverifikasi sesuai acceptance: identitas/konteks seperti dataset dan rentang, versi kode/commit, versi kontrak/konfigurasi, hasil pengujian, identitas run, serta keterbatasan/asumsi. Nama file atau keberadaan laporan saja tidak cukup; tidak semua atribut wajib untuk setiap requirement.
-6. Status requirement hanya `Belum mulai`, `Sebagian`, `Terverifikasi`, atau `Terhalang`. Status ini terpisah dari status implementasi eksploratif, kelulusan milestone, dan gerbang P0; jumlah requirement `Terverifikasi` bukan kelulusan P0.
-7. Validasi dokumen wajib gagal bila requirement P0 hilang/duplikat, pemilik atau milestone utama ganda/tidak jelas, acceptance/evidence kosong, milestone mengklaim requirement yang bukan utamanya, atau klaim selesai tidak memiliki evidence valid yang sesuai acceptance.
-8. Model ini dapat diperluas ke P1/P2 dalam matriks terpisah per fase tanpa mencampur status antar-fase.
-
-Status awal di bawah jujur terhadap vertical slice IDX yang sudah ada: keberadaan kode/sampel IDX maksimal `Sebagian` untuk requirement universal yang relevan dan tidak pernah menjadi `Terverifikasi` tanpa evidence acceptance universal.
-
-| Requirement ID | Pemilik implementasi | Kontrak Architecture | Milestone utama | Acceptance criteria | Evidence | Status |
-|---|---|---|---|---|---|---|
-| FR-EVIDENCE-01 | apps/worker | Bab 5; ADR-022/023 | P0-C | Bab 11.1 #9; verifikasi FR-EVIDENCE-01 | Run identity tiga kelas; dataset/adapter dan rentang; versi kode/kontrak/konfigurasi; report serta evidence IDs; keterbatasan | Belum mulai |
-| FR-EVIDENCE-02 | domain | Bab 4–6; ADR-022/023/026 | P0-A | Verifikasi FR-EVIDENCE-02; Bab 11.1 #1–#2 | Contract-test tiga kelas; identitas kanonis vs listing/venue; observasi/semantik harga; availability vs kualitas data; versi kontrak/profile; capability/keterbatasan adapter; hasil test | Sebagian |
-| FR-EVIDENCE-03 | saksi-stats | Bab 5, 8; ADR-022/023 | P0-D | Bab 11.1 #10; Bab 11.2; verifikasi FR-EVIDENCE-03 | Catatan pemilihan adapter; dataset/rentang; run identity; signal/snapshot/proposal IDs; hasil SAKSI/statistik; asumsi dan batas sampel | Sebagian |
-| FR-EVIDENCE-04 | apps/worker | Bab 5, 9; ADR-022/023 | P0-C | Bab 11.1 #9; verifikasi FR-EVIDENCE-04 | Run identity dua kelas non-mendalam; dataset/rentang; report/evidence IDs; batas kedalaman eksplisit | Belum mulai |
-| FR-DATA-01 | data | Bab 6; ADR-023/024/026 | P0-A | Verifikasi FR-DATA-01; Bab 11.1 #2 | Dataset/provider/venue dan rentang; identitas berlapis; jenis observasi/harga; raw/normalized refs; versi adapter/kontrak; capability/keterbatasan; hasil impor/penolakan | Sebagian |
-| FR-DATA-02 | data | Bab 6, 9; ADR-023/024/026 | P0-A | Verifikasi FR-DATA-02; Bab 11.1 #2 | Run recorder; jendela pasar; availability dan kualitas data terpisah; timestamp lengkap; gap/provider-unavailable records; versi kode/konfigurasi; hasil test | Sebagian |
-| FR-DATA-03 | data | Bab 6; ADR-023/024/026 | P0-A | Verifikasi FR-DATA-03 | Dataset dan rentang; periode/basis harga; satuan volume/turnover; input refs dan versi algoritma; agregasi pembanding; hasil test | Sebagian |
-| FR-DATA-04 | data | Bab 4, 6; ADR-023/024/026 | P0-A | Verifikasi FR-DATA-04 | Record uji valid/karantina; identitas kanonis/listing/venue/provider/simbol/mata uang/eksternal; versi kontrak; hasil validator; alasan karantina | Sebagian |
-| FR-DATA-05 | data | Bab 6, 12; ADR-023/024/026 | P0-A | Verifikasi FR-DATA-05 | Kasus injeksi stale/crossed quote/semantik harga/satuan; capability adapter; versi validator/konfigurasi; hasil penolakan/karantina/NO_TRADE | Sebagian |
-| FR-DATA-06 | data | Bab 6; ADR-023/024/026 | P0-A | Verifikasi FR-DATA-06 | Record invalid/state sah/corporate action/perubahan kontrak/koreksi; availability vs kualitas data; relasi koreksi; dataset/rentang; versi klasifikasi; hasil test; keterbatasan | Sebagian |
-| FR-DATA-09 | data | Bab 6; ADR-015/023/024/026 | P0-A | Verifikasi FR-DATA-09; Bab 11.1 #8 | Sumber berita dan lisensi; metadata samples; waktu kejadian/publikasi/diterima/tersedia vs decision_time; bukti tidak memengaruhi sinyal | Belum mulai |
-| FR-RESEARCH-01 | data | Bab 5–6; ADR-020/023/026 | P0-A | Verifikasi FR-RESEARCH-01; Bab 11.1 #1 | Registry snapshot tiga kelas; instrumen kanonis vs listing/venue; versi registry/profile dan validitas; capability adapter; hasil uji universe historis | Sebagian |
-| FR-RESEARCH-02 | research | Bab 6–7, 9; ADR-021/023 | P0-B | Verifikasi FR-RESEARCH-02; Bab 11.1 #1, #9 | Snapshot discovery; dataset/registry version; prioritas/non-prioritas dan alasan; run identity; keterbatasan | Belum mulai |
-| FR-RESEARCH-04 | research | Bab 7; ADR-023/024 | P0-B | Verifikasi FR-RESEARCH-04 | Dataset/rentang; konfigurasi timeframe; signal timestamps; versi engine; hasil anti-lookahead test | Sebagian |
-| FR-RESEARCH-05 | research | Bab 7; ADR-023 | P0-B | Verifikasi FR-RESEARCH-05 | Spesifikasi hipotesis berversi; daftar pattern aktif; hasil penolakan pattern tak lengkap | Sebagian |
-| FR-RESEARCH-06 | research | Bab 7; ADR-023 | P0-B | Verifikasi FR-RESEARCH-06 | Sampel Research Report/signal; bukti dua sisi; versi engine; audit label probabilitas | Sebagian |
-| FR-RESEARCH-07 | research | Bab 7; ADR-023/024/025 | P0-B | Verifikasi FR-RESEARCH-07 | Sampel metadata valid/invalid; versi skema/engine/profile; hasil validator; signal IDs | Sebagian |
-| FR-RESEARCH-09 | research | Bab 7; ADR-023/025 | P0-B | Verifikasi FR-RESEARCH-09 | Sampel ABSTAIN dan kandidat ditolak; versi engine; evidence IDs; hasil test counterfactual readiness | Sebagian |
-| FR-RESEARCH-10 | research | Bab 7; ADR-023/024 | P0-B | Verifikasi FR-RESEARCH-10 | Kasus duplikat/stale; konfigurasi umur/cooldown; versi validator; hasil penyaringan | Sebagian |
-| FR-RESEARCH-16 | research | Bab 6–7; ADR-020/021/023 | P0-B | Verifikasi FR-RESEARCH-16 | Snapshot Top Mover tiga kelas; jendela dan timestamp; dataset version; audit bias mengejar harga | Sebagian |
-| FR-RESEARCH-17 | research | Bab 7–8; ADR-021/023 | P0-B | Verifikasi FR-RESEARCH-17 | Laporan evaluasi discovery; periode/dataset; prioritas vs non-prioritas; hasil setelah biaya bila tersedia; keterbatasan | Belum mulai |
-| FR-SAKSI-01 | saksi-stats | Bab 6, 8; ADR-022/023/026 | P0-C | Verifikasi FR-SAKSI-01; Bab 11.1 #10 | Run identity; signal ID; rekaman observasi/semantik harga dan rentang; kontrak fill/biaya/asumsi; versi simulator; rekonstruksi hasil | Sebagian |
-| FR-SAKSI-02 | saksi-stats | Bab 8, 12; ADR-022/023 | P0-C | Verifikasi FR-SAKSI-02 | Model biaya berversi; komponen/asumsi; kasus sensitivitas; run identity; hasil perhitungan | Sebagian |
-| FR-SAKSI-03 | saksi-stats | Bab 8; ADR-019/023 | P0-C | Verifikasi FR-SAKSI-03 | Laporan metrik terpotong; dataset/periode; versi engine/simulator; kohor Primary terpisah | Sebagian |
-| FR-SAKSI-04 | saksi-stats | Bab 8; ADR-023/024 | P0-C | Verifikasi FR-SAKSI-04 | Kasus ambigu/resolusi interval kecil; dataset; versi simulator; hasil test | Sebagian |
-| FR-SAKSI-05 | saksi-stats | Bab 8; ADR-019/023/025 | P0-C | Verifikasi FR-SAKSI-05 | Run identity; kohor lolos/counterfactual/abstention; input/order/fill/biaya; hasil laporan terpisah | Sebagian |
-| FR-SAKSI-06 | storage | Bab 8; ADR-023 | P0-C | Verifikasi FR-SAKSI-06; Bab 11.1 #7 | Ledger snapshot; signal/run IDs; versi skema/kode; rekonstruksi independen; hasil integritas | Sebagian |
-| FR-SAKSI-07 | saksi-stats | Bab 8; ADR-023 | P0-C | Verifikasi FR-SAKSI-07 | Pemeriksaan integritas dua arah; dataset/run identity; versi kode; jumlah orphan dan status ambigu | Sebagian |
-| FR-SAKSI-08 | saksi-stats | Bab 8; ADR-022/023/024 | P0-D | Verifikasi FR-SAKSI-08; Bab 11.2 | Protokol pra-uji; jendela in/out/walk-forward; dataset/rentang; trial registry; hasil statistik dan keterbatasan | Belum mulai |
-| FR-RISK-01 | risk-event | Bab 12; ADR-023 | P0-B | Verifikasi FR-RISK-01 | Konfigurasi master rules berversi; percobaan perubahan bot; ledger record; hasil penolakan | Sebagian |
-| FR-RISK-02 | risk-event | Bab 7–8, 12; ADR-023 | P0-B | Verifikasi FR-RISK-02 | Kasus hitung dan gap; versi rumus/konfigurasi; alokasi/exposure/tiga risiko; hasil test | Sebagian |
-| FR-RISK-03 | risk-event | Bab 12; ADR-023 | P0-B | Verifikasi FR-RISK-03 | Konfigurasi batas berversi; kasus melewati alokasi; verdict; status asumsi belum final | Sebagian |
-| FR-RISK-04 | risk-event | Bab 8, 12; ADR-023 | P0-B | Verifikasi FR-RISK-04 | Simulasi overlap; realized+floating PnL; soft/hard stop records; versi konfigurasi; asumsi angka | Sebagian |
-| FR-RISK-05 | risk-event | Bab 12; ADR-023 | P0-B | Verifikasi FR-RISK-05 | Kasus RR setelah biaya; master rules version; verdict/ABSTAIN reason; hasil test | Sebagian |
-| FR-RISK-06 | risk-event | Bab 7, 12; ADR-023 | P0-B | Verifikasi FR-RISK-06 | Kasus SL lebar; struktur/buffer; sizing/RR; verdict tanpa mempersempit SL | Sebagian |
-| FR-RISK-09 | risk-event | Bab 8, 12; ADR-023 | P0-B | Verifikasi FR-RISK-09 | Model biaya provider/venue berversi; sumber ketentuan; laporan SAKSI/sizing; keterbatasan asumsi | Sebagian |
-| FR-EVENT-01 | data | Bab 6, 9; ADR-020/023/024/025/026 | P0-A | Verifikasi FR-EVENT-01; Bab 11.1 #2, #8 | Kalender/availability samples forex, saham multi-bursa, crypto; availability vs kualitas data; timezone/DST; versi kalender/profile; hasil test | Sebagian |
-| FR-EVENT-02 | risk-event | Bab 6–7; ADR-023/024/025 | P0-B | Verifikasi FR-EVENT-02 | Event samples per kelas; sumber dan timestamp lengkap; market condition terpisah; verdict; hasil test | Sebagian |
-| FR-EVENT-03 | risk-event | Bab 7, 12; ADR-023/025 | P0-B | Verifikasi FR-EVENT-03 | Jendela lockout uji; signal hipotetis ID; verdict; bukti nol sinyal eksekutabel | Sebagian |
-| FR-EVENT-05 | risk-event | Bab 7–8; ADR-023/024/025 | P0-B | Verifikasi FR-EVENT-05 | Sampel metadata sinyal; sesi/jarak event/kelas/kondisi; laporan potongan SAKSI; versi skema | Sebagian |
-| FR-EVENT-07 | data | Bab 6; ADR-020/023/024/025/026 | P0-A | Verifikasi FR-EVENT-07 | Kalender per pasar/bursa; provider/lisensi; event relevance samples; status deferred/fail-closed | Sebagian |
-| FR-EVENT-08 | data | Bab 6; ADR-020/023/024/025/026 | P0-A | Verifikasi FR-EVENT-08; Bab 11.1 #8 | Kalender universal samples; relevansi per listing/instrumen; provider status; waktu kejadian/publikasi/diterima/tersedia; dampak; keterbatasan | Belum mulai |
-| FR-BOT-01 | apps/worker | Bab 9; ADR-020/023/024 | P0-B | Verifikasi FR-BOT-01; Bab 11.1 #9 | Report samples tiga kelas; job/report IDs; versi skema; pemeriksaan izin tanpa jalur order | Belum mulai |
-| FR-BOT-02 | apps/worker | Bab 9; ADR-020/023/024 | P0-B | Verifikasi FR-BOT-02 | Skenario availability/pasar tutup/crypto; job records; percobaan bypass Event/Risk; hasil penolakan | Belum mulai |
-| FR-BOT-04 | apps/worker | Bab 9; ADR-023/024 | P0-B | Verifikasi FR-BOT-04 | Registry tim/petugas; izin/cakupan/heartbeat; job tak terdaftar/di luar izin; hasil penolakan | Belum mulai |
-| FR-BOT-05 | domain | Bab 9; ADR-023/024 | P0-B | Verifikasi FR-BOT-05 | Contract tests job/report; hash/idempotency/retry/timeout/cancel cases; versi skema; evidence refs | Belum mulai |
-| NFR-01 | apps/worker | Bab 12; ADR-023 | P0-A | Verifikasi NFR-01 | Audit workspace/artefak; metode pemindaian; versi kode/artefak; hasil nol secret teks biasa; keterbatasan cakupan | Belum mulai |
-| NFR-02 | apps/desktop | Bab 11, 12; ADR-023 | P0-A | Verifikasi NFR-02 | Daftar isi artefak rilis; checklist packaging; versi artefak; hasil audit duplikasi | Belum mulai |
-| NFR-04 | risk-event | Bab 6, 12; ADR-023/024/026 | P0-A | Verifikasi NFR-04 | Injeksi data basi/provider unavailable/state tak terverifikasi; availability vs kualitas data; verdict/penghentian tercatat; versi konfigurasi; hasil test | Sebagian |
-| NFR-05 | storage | Bab 8, 12; ADR-023/024 | P0-C | Verifikasi NFR-05; Bab 11.1 #7 | Ledger records; keputusan/transisi/konfigurasi samples; rekonstruksi; versi skema/kode | Sebagian |
-| NFR-07 | data | Bab 6, 9; ADR-023/024/026 | P0-A | Verifikasi NFR-07; Bab 11.1 #2 | Simulasi putus feed; gap/provider-unavailable vs pasar tutup; jendela rekaman; versi recorder/konfigurasi; bukti tanpa data pengisi | Sebagian |
-
-## 8. Kebutuhan Non-Fungsional
-
-Model NFR bertahap (`ADR-027`) membedakan waktu pemberlakuan dari status requirement, milestone, dan gerbang:
-
-| Status NFR | Makna |
-|---|---|
-| `REQUIRED` | Kontrak dasar Tier 1 yang sudah berlaku sejak P0 |
-| `PHASE_GATED` | Tier 2; wajib selesai sebelum fase/fitur terkait diaktifkan, bukan blocker P0 sebelum fase itu |
-| `SCALE_TRIGGERED` | Tier 3; baru ditetapkan setelah kebutuhan skala terbukti melalui pengukuran |
-| `VERIFIED` | Acceptance telah dibuktikan dengan evidence yang sesuai; status ini tidak diberikan hanya karena requirement tertulis atau kode tersedia |
-
-Tier 1 mencakup perlindungan secret, fail-closed proporsional, audit keputusan/konfigurasi, gap tanpa data palsu, artefak rilis teraudit, pencatatan error/timeout/retry/cancellation, dan perlindungan data/evidence dari penimpaan diam-diam. Fail-closed dibatasi pada operasi terdampak; keputusan berisiko tidak boleh berjalan dengan state invalid, tetapi kegagalan satu operasi tidak otomatis menghentikan seluruh sistem tanpa alasan.
-
-Target numerik Tier 2/Tier 3 wajib mendokumentasikan workload/dataset, perangkat/lingkungan, versi kode/konfigurasi, metode pengukuran, hasil aktual, target, dan keterbatasan. Tanpa dasar itu target hanya `proposed`, bukan acceptance terbukti. Parquet/DuckDB tidak otomatis wajib; penggunaannya mengikuti workload dan keterbatasan SQLite yang terukur.
-
-| ID | Prioritas | Requirement | Verifikasi | Sumber |
+| ID | Fase | Requirement | Acceptance | Ref |
 |---|---|---|---|---|
-| NFR-01 | P0 | Larangan keamanan eksplisit: secret, token, dan kredensial tidak pernah disimpan sebagai teks biasa di file konfigurasi, tutorial, journal, laporan, atau artefak rilis; tidak ada file token backup di paket. Secret hanya di credential store sistem operasi. | Audit artefak dan workspace menemukan nol secret teks biasa; pemindaian pola kredensial bersih. | PE-45 Reject sebagai larangan, FE-53 |
-| NFR-02 | P0 | Larangan packaging eksplisit: artefak rilis tidak membawa output build terduplikasi (bin/obj, Debug/Release ganda, multi-architecture tak perlu) dan daftar isi artefak dapat diaudit sebelum rilis. | Daftar isi artefak rilis diperiksa terhadap checklist packaging bersih. | PE-44 Reject sebagai larangan |
-| NFR-03 | P1 | Token antarbot berumur pendek dan berscope sempit; secret tidak masuk journal atau laporan. | Token uji kedaluwarsa ditolak; journal sampel bebas secret. | FE-53 |
-| NFR-04 | P0 | Fail-closed proporsional pada data basi dan state tidak terverifikasi: operasi terdampak berhenti/ditolak dan sinyal eksekutabel tidak diterbitkan dari state invalid, bukan menebak; penghentian tidak otomatis meluas ke seluruh sistem tanpa alasan. Mismatch reconciliation adalah perilaku P1 yang selaras dengan FR-RISK-14 dan bukan syarat gerbang P0. | Injeksi data basi dan state tak terverifikasi menghasilkan penghentian tercatat pada jalur P0. | FE-13, PE-35, PE-40 |
-| NFR-05 | P0 | Auditabilitas: setiap keputusan, transisi state, perubahan konfigurasi, dan hasil dapat ditelusuri ke record ledger beridentitas dan bertimestamp. | Sampel keputusan direkonstruksi hanya dari ledger. | FE-10, FE-11 |
-| NFR-06 | P1 | Pemisahan riset dan eksekusi ditegakkan oleh izin, bukan konvensi: komponen riset tidak memiliki kredensial atau jalur order. | Pemeriksaan izin komponen riset menunjukkan tidak ada jalur order. | FE-03 |
-| NFR-07 | P0 | Keandalan perekaman: kegagalan perekaman harga terdeteksi dan tercatat sebagai gap; gap tidak diisi data karangan. | Simulasi putus feed menghasilkan gap tercatat tanpa data pengisi. | PE-23 |
-| NFR-08 | P2 | Komponen lokal yang melayani UI/adapter hanya mendengarkan antarmuka lokal kecuali ada keputusan eksplisit pengguna dengan autentikasi. | Pemeriksaan listener menunjukkan tidak ada paparan publik bawaan. | PE-02, PE-26 |
-| NFR-09 | P1 | Backup dan recovery database/ledger teruji sebelum penggunaan operasional berkelanjutan; backup tidak menimpa evidence dan pemulihan mempertahankan identitas/relasi record. | Latihan restore pada salinan terisolasi membuktikan record, hash/relasi, dan keterbatasan pemulihan. | Keputusan owner 16 Des 2026 |
-| NFR-10 | P1 | Retensi raw/normalized/derived dan evidence ditetapkan sebelum recording jangka panjang, termasuk kelas data, masa simpan, arsip, penghapusan terotorisasi, dan dampak reproduksibilitas. | Kebijakan retensi berversi dan uji arsip/penghapusan menunjukkan evidence yang wajib dipertahankan tidak hilang diam-diam. | Keputusan owner 16 Des 2026 |
-| NFR-11 | P1 | Batas sumber daya worker (CPU, memori, konkurensi job/adapter, antrean, dan backpressure) ditetapkan sebelum banyak adapter/job berjalan bersamaan; kelebihan beban ditolak/ditunda tercatat, bukan menghilangkan job/evidence. | Uji beban terkontrol menunjukkan batas, backpressure, dan pencatatan job tertunda/ditolak. | Keputusan owner 16 Des 2026 |
-| NFR-12 | P1 | Target waktu pemrosesan hanya ditetapkan dari workload P0-A/P0-B terukur; pengukuran awal boleh berjalan paralel dengan P0-A/P0-B, tetapi target tanpa dossier pengukuran bukan acceptance. | Dossier workload/dataset, lingkungan, versi, metode, hasil aktual, target, dan keterbatasan diperiksa. | Keputusan owner 16 Des 2026 |
-| NFR-13 | P1 | Pemulihan job dan ledger setelah crash/restart dibuktikan sebelum worker berjalan tanpa pengawasan; job tidak hilang, tidak berduplikasi sebagai evidence baru, dan status akhir tidak ditulis ulang diam-diam. | Uji crash/restart dan retry menunjukkan idempotency, heartbeat, status, dan rekonstruksi ledger. | Keputusan owner 16 Des 2026 |
-| NFR-14 | P1 | Kebutuhan skala Tier 3 (throughput tick/order book, latensi ujung-ke-ujung, instrumen/venue/job bersamaan, ukuran/query database, Parquet/DuckDB, retensi/biaya, availability/recovery, CPU/memori/jaringan) hanya menjadi requirement terukur setelah pemicu skala dan pengukuran aktual tersedia. | Dossier pemicu dan pengukuran lengkap mendasari target; tanpa dossier tidak ada klaim kapasitas/latensi/availability. | Keputusan owner 16 Des 2026 |
+| FR-UX-01 | P0-B (data) / P1 (tampilan) | Setiap Trade Proposal menghasilkan Signal Card dengan field Bab 7.10, satu kartu per akun. Field yang tidak tersedia ditampilkan `null`/`not_applicable` beralasan, bukan dikarang. | Kartu sampel dari satu sinyal untuk dua akun menunjukkan lot, margin, risiko, dan budget yang dihitung terpisah per akun; semua field terisi atau beralasan. | Owner |
+| FR-UX-02 | P1 (L0–L1) / P2 (L2–L3) | Level otomasi L0–L3 ditetapkan per akun (Bab 7.10). Akun baru default L1 di demo. L2/L3 hanya untuk versi strategi yang lolos promosi (`PR-01`); L3 live hanya setelah aktivasi eksplisit pengguna. Kill switch tersedia di setiap level. Level otomasi tidak melonggarkan master rules dan tidak melewati Event/Risk. | Akun baru berstatus L1 demo; percobaan L3 dengan strategi yang belum dipromosikan ditolak tercatat; kill switch menghentikan entry di semua level. | Owner |
+| FR-UX-03 | P2 | Mode full-auto Beginner: setup terpandu, preset master rules konservatif, pernyataan risiko yang wajib disetujui, mulai di demo, hanya strategi yang lolos promosi, daily stop aktif, dan laporan harian sederhana tentang apa yang dilakukan bot dan alasannya. Beginner dapat menghentikan bot kapan saja. | Setup tidak dapat dilewati tanpa persetujuan risiko; preset tidak dapat melebihi master rules; laporan harian menautkan setiap transaksi ke evidence. | Owner |
+| FR-UX-04 | P1 | Mode per tahap Master: pengguna dapat meninjau, menyetujui, atau mengoreksi hasil Discovery, analisis, sinyal, dan Trade Proposal. Koreksi dicatat sebagai keputusan manusia terpisah beserta alasannya, tanpa menimpa output engine. SAKSI melaporkan hasil engine dan hasil yang dikoreksi secara terpisah. Koreksi tidak dapat melonggarkan master rules atau melewati Event/Risk. | Koreksi sampel tersimpan sebagai record terpisah yang merujuk output engine; laporan SAKSI menampilkan dua hasil; koreksi yang melanggar master rules ditolak. | Owner |
+| FR-UX-05 | P1 | Mode belajar: pengguna dapat menebak keputusan (naik, turun, atau diam) sebelum melihat keputusan engine, lalu melihat alasan engine dan hasil SAKSI. Tebakan disimpan terpisah, dinilai dari waktu ke waktu, dan tidak pernah memengaruhi keputusan engine atau eksekusi. | Tebakan tersimpan sebagai record terpisah; keputusan engine pada sinyal yang sama tidak berubah; laporan perkembangan tebakan tersedia. | Owner |
+| FR-UX-06 | P1 | Peluang akun bertahan: dari distribusi hasil out-of-sample strategi aktif dan rules akun, sistem menampilkan estimasi peluang akun mengalami drawdown tertentu dalam periode tertentu (`FR-SAKSI-13`). Estimasi selalu disertai asumsi, jumlah sampel, dan pernyataan bahwa itu bukan jaminan. Tanpa sampel yang cukup, estimasi tidak ditampilkan. | Mengubah risiko per trade mengubah estimasi sesuai simulasi; estimasi tanpa sampel cukup tidak tampil; asumsi tercantum. | Owner |
 
+### 8.9 FR-PLAT — Platform, runtime, dan distribusi
 
-### 8.1 Tata kelola NFR bertahap
+| ID | Fase | Requirement | Acceptance | Ref |
+|---|---|---|---|---|
+| FR-PLAT-01 | P0-A | Engine berjalan headless tanpa UI dan tetap bekerja saat UI ditutup: recording, research, job, dan SAKSI tidak bergantung pada proses UI. | Menutup/membuka UI tidak menghentikan rekaman atau job; tidak ada gap rekaman akibat UI. | Owner |
+| FR-PLAT-02 | P1 | UI terhubung ke engine hanya lewat satu API berversi yang dapat dipakai lokal maupun jarak jauh. Akses jarak jauh wajib TLS dan autentikasi; default hanya lokal (`NFR-08`). UI tidak mengakses database atau logika internal engine secara langsung. | UI lokal dan jarak jauh memakai API yang sama; koneksi jarak jauh tanpa autentikasi ditolak. | Owner |
+| FR-PLAT-03 | P1 / P2 | Target platform: engine di Windows dan Linux (desktop atau server milik pengguna, sebagai service OS); UI client di Windows, Linux, dan Android. | Build dan smoke test per platform target tercatat; engine kembali berjalan setelah restart OS sebagai service. | Owner |
+| FR-PLAT-04 | P2 | Server lisensi: binary memvalidasi lisensi ke server AIGES. Server hanya menyimpan data akun pengguna dan lisensi, tidak pernah kredensial broker atau data trading. Lisensi tidak valid atau server tidak terjangkau menghentikan entry baru setelah masa tenggang yang ditetapkan, tetapi tidak meninggalkan posisi terbuka tanpa pengelolaan. | Uji lisensi kedaluwarsa menghentikan entry baru tanpa meninggalkan posisi terbuka; audit server tidak menemukan kredensial broker. | Owner |
+| FR-PLAT-05 | P2 | Rilis binary ditandatangani (code signing Windows, APK signing Android); auto-update hanya menerima paket bertanda tangan; setiap rilis menyertakan EULA dan notice lisensi pihak ketiga. | Paket tanpa tanda tangan valid ditolak updater; artefak rilis memuat EULA dan notice lisensi. | Owner |
 
-| ID | Tier/status awal | Pemilik implementasi | Milestone utama | Gerbang pemberlakuan | Evidence wajib |
+---
+
+## 9. Kebutuhan Non-Fungsional
+
+NFR diberlakukan bertahap (ADR-027):
+
+| Status | Makna |
+|---|---|
+| `REQUIRED` (Tier 1) | Kontrak dasar yang berlaku sejak P0. |
+| `PHASE_GATED` (Tier 2) | Wajib selesai sebelum fase/fitur terkait diaktifkan; bukan blocker P0 sebelum fase itu. |
+| `SCALE_TRIGGERED` (Tier 3) | Ditetapkan setelah kebutuhan skala terbukti melalui pengukuran. |
+| `VERIFIED` | Acceptance terbukti dengan evidence yang diperiksa; tidak diberikan hanya karena requirement tertulis atau kode tersedia. |
+
+- Fail-closed bersifat proporsional: keputusan berisiko tidak boleh berjalan dengan state invalid, tetapi kegagalan satu operasi tidak otomatis menghentikan seluruh sistem tanpa alasan.
+- Target numerik Tier 2/Tier 3 wajib didukung dossier pengukuran: workload/dataset, lingkungan, versi kode/konfigurasi, metode, hasil aktual, target, dan keterbatasan. Tanpa dossier, target hanya `proposed`.
+- Parquet/DuckDB tidak otomatis wajib; penggunaannya mengikuti workload dan keterbatasan SQLite yang terukur.
+
+| ID | Tier / status | Fase | Requirement | Acceptance | Ref |
 |---|---|---|---|---|---|
-| NFR-01, NFR-02, NFR-04, NFR-07 | Tier 1 / `REQUIRED` | Sesuai matriks Bab 7.8 | P0-A | Sejak P0 | Sesuai matriks Bab 7.8 |
-| NFR-05 | Tier 1 / `REQUIRED` | `storage` | P0-C | Sejak P0 | Sesuai matriks Bab 7.8 |
-| NFR-03 | Tier 2 / `PHASE_GATED` | `apps/worker` | P1 | Sebelum Manager multi-agent/execution | Uji token kedaluwarsa/scope dan journal bebas secret |
-| NFR-06 | Tier 2 / `PHASE_GATED` | `apps/worker` | P1 | Sebelum permission system/execution | Audit izin research/UI tanpa kredensial/jalur order |
-| NFR-08 | Tier 2 / `PHASE_GATED` | `apps/desktop` | P2 | Sebelum desktop/IPC atau listener dibuka | Audit listener dan autentikasi |
-| NFR-09 | Tier 2 / `PHASE_GATED` | `storage` | P1 | Sebelum operasional berkelanjutan | Latihan backup/restore terisolasi |
-| NFR-10 | Tier 2 / `PHASE_GATED` | `storage` | P1 | Sebelum recording jangka panjang | Kebijakan retensi berversi dan uji arsip/penghapusan |
-| NFR-11 | Tier 2 / `PHASE_GATED` | `apps/worker` | P1 | Sebelum banyak adapter/job bersamaan | Uji beban/backpressure terkontrol |
-| NFR-12 | Tier 2 / `PHASE_GATED` | `apps/worker` | P1 | Setelah workload P0-A/P0-B terukur | Dossier pengukuran dan target |
-| NFR-13 | Tier 2 / `PHASE_GATED` | `storage` | P1 | Sebelum worker tanpa pengawasan | Uji crash/restart/retry/rekonstruksi |
-| NFR-14 | Tier 3 / `SCALE_TRIGGERED` | `apps/worker` | P1 | Setelah pemicu skala terbukti | Dossier pemicu, pengukuran, target, keterbatasan |
-| FR-BOT-21 | `PHASE_GATED` | `apps/desktop` | P1 | Sebelum desktop/permission system | Skenario dua mode, evidence/keputusan sama, bypass ditolak |
+| NFR-01 | Tier 1 / `REQUIRED` | P0-A | Secret, token, dan kredensial tidak pernah disimpan sebagai teks biasa di konfigurasi, tutorial, journal, laporan, atau artefak rilis; tidak ada file token backup di paket. Secret hanya di credential store sistem operasi. | Audit artefak dan workspace menemukan nol secret teks biasa; pemindaian pola kredensial bersih. | PE-45 (larangan), FE-53 |
+| NFR-02 | Tier 1 / `REQUIRED` | P0-A | Artefak rilis tidak membawa output build terduplikasi (bin/obj, Debug/Release ganda, multi-architecture tak perlu) dan daftar isinya dapat diaudit sebelum rilis. | Daftar isi artefak diperiksa terhadap checklist packaging bersih. | PE-44 (larangan) |
+| NFR-03 | Tier 2 / `PHASE_GATED` | P1 | Token antarbot berumur pendek dan berscope sempit; secret tidak masuk journal atau laporan. Gerbang: sebelum Manager multi-agent/eksekusi. | Token kedaluwarsa ditolak; journal sampel bebas secret. | FE-53 |
+| NFR-04 | Tier 1 / `REQUIRED` | P0-A | Fail-closed proporsional pada data basi dan state tidak terverifikasi: operasi terdampak berhenti/ditolak dan sinyal eksekutabel tidak terbit dari state invalid. Mismatch reconciliation adalah perilaku P1 (`FR-RISK-14`), bukan syarat gerbang P0. | Injeksi data basi dan state tak terverifikasi menghasilkan penghentian tercatat. | FE-13, PE-35, PE-40 |
+| NFR-05 | Tier 1 / `REQUIRED` | P0-C | Setiap keputusan, transisi state, perubahan konfigurasi, dan hasil dapat ditelusuri ke record ledger beridentitas dan bertimestamp. | Sampel keputusan direkonstruksi hanya dari ledger. | FE-10, FE-11 |
+| NFR-06 | Tier 2 / `PHASE_GATED` | P1 | Pemisahan riset dan eksekusi ditegakkan oleh izin, bukan konvensi: komponen riset tidak memiliki kredensial atau jalur order. Gerbang: sebelum permission system/eksekusi. | Pemeriksaan izin komponen riset menunjukkan tidak ada jalur order. | FE-03 |
+| NFR-07 | Tier 1 / `REQUIRED` | P0-A | Kegagalan perekaman harga terdeteksi dan tercatat sebagai gap; gap tidak diisi data karangan. | Simulasi putus feed menghasilkan gap tercatat tanpa data pengisi. | PE-23 |
+| NFR-08 | Tier 2 / `PHASE_GATED` | P2 | Komponen lokal yang melayani UI/adapter hanya mendengarkan antarmuka lokal kecuali ada keputusan eksplisit pengguna dengan autentikasi. Gerbang: sebelum desktop/IPC atau listener dibuka. | Pemeriksaan listener menunjukkan tidak ada paparan publik bawaan. | PE-02, PE-26 |
+| NFR-09 | Tier 2 / `PHASE_GATED` | P1 | Backup dan recovery database/ledger teruji sebelum penggunaan operasional berkelanjutan; backup tidak menimpa evidence dan pemulihan mempertahankan identitas/relasi record. | Latihan restore pada salinan terisolasi membuktikan record, hash/relasi, dan keterbatasan pemulihan. | Owner |
+| NFR-10 | Tier 2 / `PHASE_GATED` | P1 | Retensi raw/normalized/derived dan evidence ditetapkan sebelum recording jangka panjang: kelas data, masa simpan, arsip, penghapusan terotorisasi, dan dampak reproduksibilitas. | Kebijakan retensi berversi dan uji arsip/penghapusan menunjukkan evidence wajib tidak hilang diam-diam. | Owner |
+| NFR-11 | Tier 2 / `PHASE_GATED` | P1 | Batas sumber daya worker (CPU, memori, konkurensi job/adapter, antrean, backpressure) ditetapkan sebelum banyak adapter/job berjalan bersamaan; kelebihan beban ditolak/ditunda tercatat. | Uji beban terkontrol menunjukkan batas, backpressure, dan pencatatan job tertunda/ditolak. | Owner |
+| NFR-12 | Tier 2 / `PHASE_GATED` | P1 | Target waktu pemrosesan hanya ditetapkan dari workload P0-A/P0-B terukur; pengukuran awal boleh berjalan paralel. | Dossier pengukuran diperiksa. | Owner |
+| NFR-13 | Tier 2 / `PHASE_GATED` | P1 | Pemulihan job dan ledger setelah crash/restart dibuktikan sebelum worker berjalan tanpa pengawasan; job tidak hilang, tidak berduplikasi sebagai evidence baru, dan status akhir tidak ditulis ulang diam-diam. | Uji crash/restart dan retry menunjukkan idempotency, heartbeat, status, dan rekonstruksi ledger. | Owner |
+| NFR-14 | Tier 3 / `SCALE_TRIGGERED` | P1 | Kebutuhan skala (throughput tick/order book, latensi ujung-ke-ujung, jumlah instrumen/venue/job bersamaan, ukuran/query database, Parquet/DuckDB, retensi/biaya, availability/recovery, CPU/memori/jaringan) hanya menjadi requirement terukur setelah pemicu skala dan pengukuran aktual tersedia. | Dossier pemicu dan pengukuran mendasari target; tanpa dossier tidak ada klaim kapasitas/latensi/availability. | Owner |
 
-`VERIFIED` hanya menggantikan status pemberlakuan setelah acceptance dan evidence diperiksa. NFR `PHASE_GATED`/`SCALE_TRIGGERED` yang belum waktunya tidak dihitung sebagai kegagalan P0; prasyarat keselamatan/integritas tetap wajib selesai sebelum fitur terkait diaktifkan.
+---
 
-## 9. Kebutuhan Data
+## 10. Kebutuhan Data
 
-1. **Data universal (fondasi P0):** registry dan jalur data forex, saham global, dan crypto yang diprioritaskan mengikuti kontrak Bab 7.1/ADR-026. Sampel EURUSD, GBPUSD, USDJPY, XAUUSD hanya contoh validasi lama, bukan kewajiban bid/ask untuk semua adapter atau batas produk. Setiap adapter menyatakan observasi yang disediakan, semantik harga, satuan volume/turnover, kedalaman order book bila ada, capability, dan keterbatasan. Mid-only/close-only tidak cukup untuk klaim fill/hasil setelah biaya tanpa transformasi serta asumsi eksplisit. Provider final belum dipilih dan wajib diverifikasi lisensi, kelengkapan, gap, timezone/DST, timestamp, serta kualitas observasi/biaya sebelum dataset dinyatakan layak P0-A.
-2. **Saham global:** data historis dan perekaman berinterval untuk listing bursa yang diprioritaskan tanpa batasan negara; IDX adalah salah satu contoh adapter. Instrumen kanonis/perusahaan dibedakan dari listing tiap bursa; ISIN, simbol provider, mata uang harga/penyelesaian, volume/turnover bersatuan, sesi, lot, fraksi harga, batas harga, indeks bursa, serta corporate action/suspensi/perubahan kontrak dicatat sesuai profil venue. Pekerjaan parser/vertical slice IDX yang sudah ada dipertahankan sebagai fondasi adapter; status historis pekerjaan IDX lama tetap belum PASS dan bukan batas saham global. Sumber resmi/berlisensi dan ketentuan tiap bursa wajib diverifikasi sebelum adapter-nya dinyatakan siap.
-3. **Kualitas data:** setiap dataset menyebut sumber, rentang, interval/periode, basis harga, satuan, zona waktu asal, capability/keterbatasan adapter, dan status kelengkapan. Availability pasar/venue terpisah dari kualitas data. Data hilang saat pasar terbuka adalah `GAP`/`PROVIDER_UNAVAILABLE`; pasar tutup bukan data cacat. Bid/ask/mid/last/OHLC/adjusted close/reference price tidak dipertukarkan tanpa transformasi tertulis; `null` dan `not_applicable` beralasan dibedakan (FR-DATA-06).
-4. **Identitas dan lapisan record:** market data dan account data dibedakan sesuai FR-DATA-04. Raw immutable; normalized merujuk raw/provider/versi adapter/timestamp; derived merujuk input/versi algoritma; koreksi adalah record baru berelasi dengan record lama. Record market data tidak diwajibkan membawa identitas akun.
-5. **Retensi evidence:** snapshot bukti, metadata sinyal, transisi state, dan hasil SAKSI disimpan append-only agar kualitas engine dapat dinilai ulang di masa depan.
+| ID | Kebutuhan |
+|---|---|
+| DR-01 | **Data universal:** registry dan jalur data forex, saham global, dan crypto yang diprioritaskan mengikuti kontrak data (Bab 8.2). Setiap adapter menyatakan observasi yang disediakan, semantik harga, satuan volume/turnover, kedalaman order book bila ada, capability, dan keterbatasan. Mid-only/close-only tidak cukup untuk klaim fill atau hasil setelah biaya. Provider wajib diverifikasi lisensi, kelengkapan, gap, timezone/DST, timestamp, dan kualitas observasi/biaya sebelum dataset dinyatakan layak P0-A. Volume forex dari broker adalah tick volume dan dilabeli demikian. |
+| DR-02 | **Saham global:** data historis dan rekaman untuk listing bursa yang diprioritaskan tanpa batasan negara. Instrumen kanonis/perusahaan dibedakan dari listing tiap bursa; ISIN, simbol provider, mata uang, volume/turnover bersatuan, sesi, lot, fraksi harga, batas harga, indeks bursa, serta corporate action/suspensi/perubahan kontrak dicatat sesuai profil venue. Parser/vertical slice IDX yang sudah ada dipertahankan sebagai fondasi adapter, statusnya belum PASS. Ketentuan tiap bursa diverifikasi dari sumber resmi. |
+| DR-03 | **Kualitas data:** setiap dataset menyebut sumber, rentang, interval/periode, basis harga, satuan, zona waktu asal, capability/keterbatasan adapter, dan status kelengkapan. |
+| DR-04 | **Identitas dan lapisan record:** market data dan account data dibedakan (`FR-DATA-04`); raw immutable, normalized dan derived berelasi, koreksi berupa record baru. |
+| DR-05 | **Retensi evidence:** snapshot bukti, metadata sinyal, transisi state, dan hasil SAKSI disimpan append-only agar kualitas engine dapat dinilai ulang. |
+| DR-06 | **Kalender universal:** event bank sentral, makro, bursa, emiten, dan crypto yang relevan per pasar/listing, dengan jadwal, waktu kejadian/publikasi/diterima/tersedia/validitas, level dampak, relevansi, dan kelas event (`FR-EVENT-07`, `FR-EVENT-08`). Koreksi jadwal tidak menimpa versi yang tersedia pada keputusan historis. |
+| DR-07 | **Berita (metadata konteks P0):** headline, sumber, waktu kejadian/publikasi/diterima/tersedia, dan instrumen/listing terkait (`FR-DATA-09`). Isi/opini berita bukan data sinyal P0. Lisensi redistribusi/penyimpanan headline wajib diverifikasi. |
+| DR-08 | **Market Discovery/Top Mover:** prioritas penelitian beralasan dan peringkat konteks untuk tiga kelas pasar dalam jendela eksplisit dengan snapshot bertimestamp (`FR-RESEARCH-16`, `FR-RESEARCH-17`). |
 
-6. **Kalender universal (fondasi P0):** event bank sentral, makro, bursa, emiten, dan crypto yang relevan per pasar/listing, masing-masing dengan jadwal serta waktu kejadian/publikasi/diterima/tersedia/validitas, level dampak, relevansi, dan kelas event (FR-EVENT-08). Koreksi jadwal tidak menimpa versi yang tersedia pada keputusan historis. Sumber data belum dipilih; akses API, lisensi, dan kualitas timestamp wajib diverifikasi. Kalender tiap bursa mengikuti FR-EVENT-07; IDX hanya salah satu contoh.
-7. **Berita (P0 metadata konteks):** headline, sumber, waktu kejadian/publikasi/diterima/tersedia, dan instrumen/listing terkait untuk evidence ledger (FR-DATA-09). Berita yang baru tersedia sesudah `decision_time` tidak boleh masuk keputusan historis tersebut. Isi/opini berita bukan data sinyal P0. Sumber data belum dipilih; lisensi redistribusi/penyimpanan headline dan kualitas timestamp masuk Open Decisions.
-8. **Market Discovery/Top Mover (fondasi P0):** prioritas penelitian beralasan dan peringkat konteks untuk forex, saham global, dan crypto dalam jendela eksplisit beserta snapshot bertimestamp (FR-RESEARCH-16, FR-RESEARCH-17). Top Mover bukan pemicu entry dan bukan satu-satunya alasan prioritas.
+---
 
-## 10. Integrasi
+## 11. Integrasi dan Dependensi Eksternal
 
-- **Skill `market-intelligence`** yang sudah terpasang di workspace Muse adalah kemampuan pendukung riset (routing aset, data teknikal, metodologi makro/thesis), bukan produk AIGES dan bukan pengganti PRD ini. Keterbatasannya dicatat jujur: data Yahoo Finance publik unofficial, forex tanpa bid/ask, layer berita/makro belum teruji live.
-- **Provider data per pasar:** belum semuanya dipilih/dibuktikan. Kandidat dan status bukti awal: Dukascopy baru lolos probe akses/decoding satu jam 15 Desember 2026 12:00 UTC untuk EURUSD (5.256 tick, median spread 0,2 pip), GBPUSD (5.393 tick, 0,6 pip), USDJPY (5.125 tick, 0,4 pip), dan XAUUSD (14.062 tick, median spread USD 0,40); probe ini bukan validasi dataset, lisensi, kelengkapan, atau gap. OANDA adalah pembanding candle bid/ask/mid yang membutuhkan akun/token dan terikat provider; HistData adalah pembanding tick bid/ask dengan timezone EST tanpa DST, tanpa warranty/sertifikasi, dan keterbatasan lisensi yang harus dicatat; Yahoo hanya mid/last sehingga tidak cukup untuk spread/fill atau klaim setelah biaya.
-- **Provider data saham/sekuritas per bursa:** dipilih dan diverifikasi per adapter, termasuk IDX sebagai salah satu contoh; integrasi eksekusi adalah tahap akhir (Bab 13).
-- **Provider eksekusi forex/logam:** dipilih ulang dengan contract test akun demo pada tahapnya; daftar provider lama bukan roadmap bawaan (FE-40 Defer).
-- **Adapter MT5** bersifat opsional dan tahap kemudian (FR-BOT-18), dengan ketergantungan terminal yang dinyatakan eksplisit.
-- **Provider kalender, berita, dan discovery per pasar:** belum semuanya dipilih/dibuktikan. Pemilihan wajib memverifikasi akses API, lisensi pemakaian/penyimpanan, dan kualitas timestamp sumber; tidak ada asumsi bahwa aplikasi pihak ketiga yang menjadi referensi visual pengguna menyediakan akses yang boleh dipakai.
-- **Alert operator** (Telegram/Discord) untuk status dan safeguard, bukan otoritas eksekusi (FR-BOT-12).
-- **AI/MCP** hanya observasi/analisis bila kelak dipakai (FR-BOT-20).
+| Integrasi | Status | Catatan |
+|---|---|---|
+| Provider data forex | Belum dipilih | Dukascopy baru lolos probe akses/decoding satu jam (15 Des 2026 12:00 UTC): EURUSD 5.256 tick (median spread 0,2 pip), GBPUSD 5.393 tick (0,6 pip), USDJPY 5.125 tick (0,4 pip), XAUUSD 14.062 tick (median spread USD 0,40). Probe ini bukan validasi dataset, lisensi, kelengkapan, atau gap. OANDA: pembanding candle bid/ask/mid, butuh akun/token. HistData: pembanding tick bid/ask, timezone EST tanpa DST, tanpa warranty, lisensi terbatas. Yahoo: hanya mid/last, tidak cukup untuk spread/fill. |
+| Provider data saham per bursa | Belum dipilih | Dipilih dan diverifikasi per adapter, termasuk IDX sebagai salah satu contoh. |
+| Provider data crypto per venue | Belum dipilih | Venue, likuiditas, fee, dan kualitas data dibuktikan per adapter. |
+| Provider kalender, berita, discovery | Belum dipilih | Wajib verifikasi akses API, lisensi pemakaian/penyimpanan, dan kualitas timestamp. Aplikasi pihak ketiga pada referensi visual pengguna tidak diasumsikan boleh dipakai. |
+| **Exness Trader API** | Provider eksekusi pertama (P2); kandidat data live | API resmi Exness: request bertanda tangan, idempotency key, `operation_id`, event lewat WebSocket, riwayat candle, pending order; API key dibatasi per akun, IP, dan scope. Belum terverifikasi: kedalaman riwayat dan bid/ask untuk riset, order type lengkap, akses demo, rate limit, ketentuan pemakaian (`FR-BOT-22`, `OD-05`). |
+| Provider eksekusi lain | Setelah Exness | MT4/MT5 lewat bridge terminal (`FR-BOT-18`), Finex, OANDA; masing-masing lewat contract test (`FR-BOT-17`). Daftar provider lama bukan roadmap bawaan (FE-40 Defer). |
+| Server lisensi (VPS AIGES) | P2 | Autentikasi dan lisensi saja; tidak menyimpan kredensial broker (`FR-PLAT-04`). |
+| Adapter MT5 | Opsional, P2 | `FR-BOT-18`; ketergantungan terminal dinyatakan eksplisit. |
+| Alert operator (Telegram/Discord) | P1 | `FR-BOT-12`; bukan otoritas eksekusi. |
+| AI/MCP | P2, opsional | `FR-BOT-20`; hanya observasi/analisis. |
+| Skill `market-intelligence` (workspace Muse) | Pendukung riset | Bukan produk AIGES dan bukan pengganti PRD. Keterbatasan: data Yahoo Finance publik unofficial, forex tanpa bid/ask, layer berita/makro belum teruji live. |
 
-## 11. Kriteria Penerimaan
+---
 
-Ada tiga jenis kelulusan yang tidak boleh disamakan:
+## 12. Kriteria Penerimaan
+
+### 12.1 Tiga jenis kelulusan
 
 | Kelulusan | Yang dibuktikan | Yang tidak dibuktikan |
 |---|---|---|
 | **Technical PASS** | Data, simulator, ledger, dan perhitungan berjalan benar | Pattern memiliki nilai prediktif |
-| **Simulation Assumption Validity** | Asumsi fill, latency, biaya, resolusi data, gap, suspensi, corporate action, dan ambiguitas dinyatakan eksplisit, berversi, konservatif, dan diuji sensitivitasnya | Asumsi tersebut pasti sama dengan eksekusi pasar nyata |
+| **Simulation Assumption Validity** | Asumsi fill, latency, biaya, resolusi data, gap, suspensi, corporate action, dan ambiguitas eksplisit, berversi, konservatif, dan diuji sensitivitasnya | Asumsi tersebut pasti sama dengan eksekusi nyata |
 | **Statistical PASS** | Strategi memiliki bukti edge yang cukup kuat dan stabil setelah biaya | Profit masa depan terjamin |
 
-Pipeline yang berjalan sempurna dengan pattern tanpa edge adalah Technical PASS dan Statistical FAIL. Simulasi yang rapi dengan asumsi fill optimistis dapat lulus teknis tetapi gagal Simulation Assumption Validity. Hasil simulasi tidak otomatis membuktikan edge di pasar nyata. Urutan wajib: Technical PASS dan Simulation Assumption Validity dulu, baru penilaian Statistical PASS bermakna.
+Pipeline sempurna dengan pattern tanpa edge adalah Technical PASS dan Statistical FAIL. Simulasi rapi dengan asumsi fill optimistis dapat lulus teknis tetapi gagal Simulation Assumption Validity. **Urutan wajib:** Technical PASS dan Simulation Assumption Validity lebih dulu, baru Statistical PASS bermakna.
 
-### 11.1 Technical PASS — gerbang P0-A s.d. P0-C
+### 12.2 Technical PASS — gerbang P0-A s.d. P0-C
 
-1. Registry universal forex/saham global/crypto terdefinisi dan berversi dengan instrumen kanonis terpisah dari listing/kontrak venue; masing-masing kelas mempunyai instrumen nyata dengan metadata benar dan data nyata dari adapter, bukan fixture kosong; capability/keterbatasan adapter eksplisit; discovery mencatat prioritas/non-prioritas beralasan (FR-EVIDENCE-01, FR-EVIDENCE-02, FR-RESEARCH-01, FR-RESEARCH-02).
-2. Availability dan data nyata tiga kelas terbukti sesuai karakteristiknya—termasuk sesi/spread bid/ask forex bila disediakan, bursa/jam/corporate action/likuiditas saham, serta perdagangan berkelanjutan/biaya/likuiditas crypto—dengan identitas berlapis, observasi/semantik harga spesifik sumber, availability terpisah dari kualitas data, timestamp PIT lengkap, raw/normalized/derived berelasi, dan gap eksplisit, bukan data karangan (FR-EVIDENCE-01, FR-EVIDENCE-02, FR-DATA-01 s.d. FR-DATA-06, NFR-07). Smoke test teknis bukan validasi dataset historis atau statistik.
-3. Seluruh sinyal bermetadata lengkap menurut jenis keputusannya dan masuk evidence ledger: sinyal berkandidat—termasuk `SIGNAL_CANDIDATE` yang ditolak Risk atau terkena Event `LOCKOUT`—membawa entry zone/SL/TP kandidat, `ABSTAIN_NO_SETUP` membawa field `null`/`not_applicable` beralasan tanpa nilai sintetis (FR-RESEARCH-07, FR-RESEARCH-09, FR-SAKSI-05, FR-SAKSI-06).
-4. Hasil setiap sinyal selesai direkonstruksi SAKSI dari rekaman harga menurut kontrak Bab 7.3.1, setelah model biaya provider yang dinyatakan eksplisit, termasuk kasus uji long/short, gap melewati SL, TP/SL satu candle, rollover/swap, penghentian kuotasi, dan unfilled; Primary Signal Quality dan Primary Portfolio-Constrained terisolasi (FR-SAKSI-01, FR-SAKSI-02, FR-SAKSI-04).
-5. Nol pelanggaran master rules dan nol sinyal eksekutabel saat lockout selama periode uji teknis, dibuktikan pada level portofolio: posisi overlap, modal tersedia, exposure agregat, floating+realized PnL, urutan deterministik sinyal bertimestamp sama, dan soft/hard stop daily loss limit bekerja menurut kontrak portfolio simulation (FR-RISK-01 s.d. FR-RISK-06, FR-RISK-09, FR-EVENT-03, Bab 7.3.1 poin 12).
-6. Audit keamanan/packaging bersih: nol secret teks biasa dan nol artefak build terduplikasi (NFR-01, NFR-02).
-7. Rekonstruksi independen dari ledger menghasilkan hasil yang sama persis untuk sampel sinyal yang diaudit (Bab 7.3.1 poin 13).
-8. Batas konteks P0 terbukti per kelas pasar: availability, kalender/event, dan biaya relevan dievaluasi sesuai profil pasar/venue atau berstatus `deferred_no_provider` secara eksplisit dan fail-closed sesuai kontraknya tanpa `LOCKOUT` otomatis (FR-EVIDENCE-01, FR-EVIDENCE-02, FR-EVENT-01, FR-EVENT-08); Berita Metadata bersifat opsional P0 di ledger tanpa pernah menjadi input sinyal (FR-DATA-09); Top Mover bukan pemicu entry.
-9. **Exit operasional tiga kelas:** forex, saham, dan crypto masing-masing membuktikan alur registry → data nyata → availability → Discovery beralasan → Research Report bersumber/berbukti → Event/Risk → evidence yang dapat ditelusuri. Mengambil harga atau mendaftarkan instrumen saja tidak cukup (FR-EVIDENCE-01, FR-EVIDENCE-04).
-10. **Exit mendalam adapter utama:** adapter terpilih berdasarkan kualitas data membuktikan ResearchSignal dan siklus evaluasinya, Pre-Signal Observation Snapshot, Trade Proposal hipotetis/non-eksekusi beserta evaluasi Event/Risk, pencatatan SAKSI, MFE/MAE, expectancy setelah biaya, dan metrik relevan (FR-EVIDENCE-03). Exit ini terpisah dari exit operasional dua kelas lain.
+| ID | Kriteria | Requirement terkait |
+|---|---|---|
+| TP-01 | Registry universal terdefinisi dan berversi dengan instrumen kanonis terpisah dari listing; tiap kelas punya instrumen nyata dengan metadata benar dan data nyata dari adapter; capability adapter eksplisit; discovery mencatat prioritas/non-prioritas beralasan. | FR-EVIDENCE-01, FR-EVIDENCE-02, FR-RESEARCH-01, FR-RESEARCH-02 |
+| TP-02 | Availability dan data nyata tiga kelas terbukti sesuai karakternya, dengan identitas berlapis, semantik harga spesifik sumber, availability terpisah dari kualitas data, timestamp PIT lengkap, raw/normalized/derived berelasi, dan gap eksplisit. Smoke test teknis bukan validasi dataset historis. | FR-EVIDENCE-01, FR-EVIDENCE-02, FR-DATA-01 s.d. 06, NFR-07 |
+| TP-03 | Seluruh sinyal bermetadata lengkap menurut jenis keputusannya dan masuk ledger: kandidat (termasuk yang ditolak Risk/Event) membawa entry zone/SL/TP; ABSTAIN membawa `null`/`not_applicable` beralasan. | FR-RESEARCH-07, FR-RESEARCH-09, FR-SAKSI-05, FR-SAKSI-06 |
+| TP-04 | Hasil setiap sinyal selesai direkonstruksi SAKSI menurut kontrak Bab 8.6.1 setelah model biaya eksplisit, termasuk kasus long/short, gap melewati SL, TP/SL satu candle, rollover/swap, penghentian kuotasi, dan unfilled; kohor Primary terisolasi. | FR-SAKSI-01, FR-SAKSI-02, FR-SAKSI-04 |
+| TP-05 | Nol pelanggaran master rules dan nol sinyal eksekutabel saat lockout selama periode uji, dibuktikan di level portfolio: posisi overlap, modal tersedia, exposure agregat, floating+realized PnL, urutan deterministik, dan soft/hard stop. | FR-RISK-01 s.d. 06, FR-RISK-09, FR-EVENT-03, SAKSI-C12 |
+| TP-06 | Audit keamanan/packaging bersih: nol secret teks biasa dan nol artefak build terduplikasi. | NFR-01, NFR-02 |
+| TP-07 | Rekonstruksi independen dari ledger menghasilkan hasil yang sama persis untuk sampel yang diaudit. | SAKSI-C13, FR-SAKSI-06, NFR-05 |
+| TP-08 | Batas konteks P0 terbukti per kelas: availability, kalender/event, dan biaya dievaluasi sesuai profil pasar atau berstatus `deferred_no_provider` eksplisit tanpa `LOCKOUT` otomatis; berita metadata opsional dan tidak pernah menjadi input sinyal; Top Mover bukan pemicu entry. | FR-EVIDENCE-01, FR-EVIDENCE-02, FR-EVENT-01, FR-EVENT-08, FR-DATA-09 |
+| TP-09 | **Exit operasional tiga kelas:** forex, saham, dan crypto masing-masing membuktikan alur registry → data nyata → availability → Discovery → Research Report → Event/Risk → evidence. Mengambil harga atau mendaftarkan instrumen saja tidak cukup. | FR-EVIDENCE-01, FR-EVIDENCE-04 |
+| TP-10 | **Exit mendalam adapter utama:** ResearchSignal dan siklus evaluasinya, Pre-Signal Observation Snapshot, Trade Proposal hipotetis dengan Event/Risk, SAKSI, MFE/MAE, expectancy setelah biaya, dan metrik relevan. Terpisah dari exit operasional. | FR-EVIDENCE-03 |
 
-### 11.2 Statistical PASS — gerbang P0-D
+### 12.3 Simulation Assumption Validity — gerbang P0-C
 
-Statistical PASS pada P0 dinilai untuk jalur mendalam adapter utama per kombinasi versi engine × pattern, dan dilaporkan terpotong per regime dan sesi/availability yang relevan. Dua kelas pasar lain tidak wajib Statistical PASS pada P0 sesuai FR-EVIDENCE-04; hasil operasionalnya tidak boleh digabung untuk mengklaim Statistical PASS lintas kelas. Metodologi anti false discovery berikut mengikat sebelum angka ambang apa pun ditetapkan: **hipotesis pattern, baseline pembanding, jendela in-sample/out-of-sample, dan metode statistik (termasuk metode confidence interval dan koreksi multiple testing) dikunci tertulis sebelum pengujian dimulai**; perubahan sesudah melihat hasil menciptakan pengujian baru yang wajib memakai data out-of-sample yang belum tersentuh. Semakin banyak kombinasi pattern × regime × sesi yang diuji, semakin besar peluang satu kombinasi tampak profitable secara kebetulan, sehingga pemilihan pattern/regime/sesi sesudah melihat hasil tanpa koreksi multiple testing dilarang. Seluruh kriteria berikut wajib terpenuhi; angka ambang yang belum diputuskan pengguna ditandai **[menunggu keputusan]** dan menjadi kontrak Bab 11.3 sebelum demo/canary:
+| ID | Kriteria |
+|---|---|
+| SAV-01 | Setiap asumsi fill, latency, biaya, resolusi data, gap, rollover/swap, suspensi (`stale_mark` dengan exposure dipertahankan), corporate action, dan kebijakan TP/SL ambigu dinyatakan eksplisit dan berversi sesuai `SAKSI-C01` s.d. `C13`. |
+| SAV-02 | Asumsi bersifat konservatif: tidak ada aturan yang memilih skenario menguntungkan saat data ambigu. |
+| SAV-03 | Sensitivitas hasil terhadap asumsi utama (latency, slippage, komisi, swap, kebijakan TP/SL ambigu) diuji dan dilaporkan. |
 
-1. **Sampel minimum:** jumlah sinyal selesai (terisi, bukan unfilled) per pattern ≥ **[menunggu keputusan]**, dan per regime/sesi yang diklaim ≥ **[menunggu keputusan]**. Kombinasi di bawah sampel minimum berstatus "bukti belum cukup", bukan PASS dan bukan FAIL.
-2. **Expectancy setelah biaya:** expectancy dalam R menurut kontrak Bab 7.3.1 positif, dengan confidence interval yang batas bawahnya > 0 pada tingkat kepercayaan **[menunggu keputusan]**. Metode interval wajib memperhitungkan ketergantungan antar-sinyal (mis. block-bootstrap per tanggal/periode perdagangan), bukan bootstrap per trade yang mengasumsikan sinyal saling bebas dan menghasilkan interval terlalu optimistis. Winrate saja tidak pernah cukup.
-3. **Baseline pembanding dan multiple testing:** expectancy dan drawdown lebih baik daripada baseline sederhana yang dikunci sebelum pengujian (mis. baseline pasif/arah sederhana pada universe yang sama dan/atau pattern acak dengan frekuensi sama); baseline tidak dipilih atau diganti sesudah melihat hasil. Klaim atas kombinasi pattern × regime × sesi wajib melewati perlindungan multiple testing yang dikunci pra-uji (koreksi atas seluruh kombinasi yang diuji, bukan hanya kombinasi yang dilaporkan); kombinasi terbaik dari banyak pengujian tanpa koreksi bukan bukti edge.
-4. **Stabilitas antarperiode:** hasil tidak bergantung pada satu periode; expectancy per sub-periode walk-forward dilaporkan dan tidak ada sub-periode yang menyumbang lebih dari **[menunggu keputusan]**% total profit.
-5. **Degradasi out-of-sample:** expectancy out-of-sample tidak turun lebih dari **[menunggu keputusan]**% terhadap in-sample, dan tetap positif setelah biaya (FR-SAKSI-08).
-6. **Drawdown:** maximum drawdown kurva R kumulatif dan kerugian beruntun terpanjang berada dalam batas **[menunggu keputusan]** yang konsisten dengan daily loss limit master rules.
-7. **Kejujuran ambiguitas:** proporsi hasil ambigu-konservatif dan unfilled dilaporkan; Statistical PASS tidak boleh bergantung pada pengecualian hasil ambigu dari perhitungan.
-8. **Multi-periode dan multi-regime:** penilaian memakai data multi-periode yang mencakup lebih dari satu kondisi regime global dan dilaporkan per instrumen/sesi/regime/versi; korelasi USD antar-instrumen tidak dihitung sebagai bukti independen penuh dan ketergantungan antar-sinyal wajib tercermin pada metode interval/resampling. Satu sesi atau satu bulan baik tidak pernah menjadi Statistical PASS.
+### 12.4 Statistical PASS — gerbang P0-D
+
+Statistical PASS di P0 dinilai untuk jalur mendalam adapter utama per kombinasi versi engine × pattern, dilaporkan per regime dan sesi/availability. Dua kelas lain tidak wajib Statistical PASS di P0, dan hasil operasionalnya tidak boleh digabung untuk mengklaim Statistical PASS lintas kelas.
+
+**Metodologi anti false discovery (mengikat):** hipotesis pattern, baseline pembanding, jendela in-sample/out-of-sample, dan metode statistik (termasuk metode confidence interval dan koreksi multiple testing) **dikunci tertulis sebelum pengujian**. Perubahan sesudah melihat hasil menciptakan pengujian baru yang wajib memakai data out-of-sample yang belum tersentuh. Pemilihan pattern/regime/sesi sesudah melihat hasil tanpa koreksi multiple testing dilarang.
+
+Seluruh kriteria wajib terpenuhi. Angka bertanda **[menunggu keputusan]** ditetapkan pengguna (`OD-08`).
+
+| ID | Kriteria |
+|---|---|
+| SP-01 | **Sampel minimum:** sinyal selesai (terisi) per pattern ≥ [menunggu keputusan], dan per regime/sesi yang diklaim ≥ [menunggu keputusan]. Di bawah minimum berstatus "bukti belum cukup", bukan PASS dan bukan FAIL. |
+| SP-02 | **Expectancy setelah biaya:** expectancy dalam R positif dengan confidence interval yang batas bawahnya > 0 pada tingkat kepercayaan [menunggu keputusan]. Metode interval memperhitungkan ketergantungan antar-sinyal (mis. block-bootstrap per tanggal/periode), bukan bootstrap per trade. Winrate saja tidak pernah cukup. |
+| SP-03 | **Baseline dan multiple testing:** expectancy dan drawdown lebih baik daripada baseline sederhana yang dikunci sebelum pengujian (mis. baseline pasif/arah sederhana pada universe yang sama, atau pattern acak dengan frekuensi sama). Klaim atas kombinasi pattern × regime × sesi wajib melewati koreksi multiple testing atas seluruh kombinasi yang diuji. |
+| SP-04 | **Stabilitas antarperiode:** expectancy per sub-periode walk-forward dilaporkan; tidak ada sub-periode yang menyumbang lebih dari [menunggu keputusan]% total profit. |
+| SP-05 | **Degradasi out-of-sample:** expectancy OOS tidak turun lebih dari [menunggu keputusan]% terhadap in-sample dan tetap positif setelah biaya (`FR-SAKSI-08`). |
+| SP-06 | **Drawdown:** maximum drawdown kurva R kumulatif dan kerugian beruntun terpanjang berada dalam batas [menunggu keputusan] yang konsisten dengan daily loss limit. |
+| SP-07 | **Kejujuran ambiguitas:** proporsi hasil ambigu-konservatif dan unfilled dilaporkan; Statistical PASS tidak bergantung pada pengecualian hasil ambigu. |
+| SP-08 | **Multi-periode dan multi-regime:** data mencakup lebih dari satu kondisi regime dan dilaporkan per instrumen/sesi/regime/versi; korelasi antar-instrumen (mis. USD) tidak dihitung sebagai bukti independen penuh. Satu sesi atau satu bulan baik tidak pernah menjadi Statistical PASS. |
 
 Statistical PASS membuktikan bukti edge historis yang cukup kuat untuk dipertimbangkan ke tahap promosi. Statistical PASS **tidak** membuktikan profitabilitas masa depan dan tidak otomatis mengizinkan eksekusi live.
 
-### 11.3 Kontrak promosi engine
+### 12.5 Kontrak promosi engine
 
-Kriteria promosi bukan lagi sekadar Open Decision; strukturnya adalah kontrak berikut. Angka yang ditandai **[menunggu keputusan]** wajib ditetapkan pengguna sebelum demo/canary dibuka; selama angka belum ditetapkan, promosi dilarang.
+Angka bertanda [menunggu keputusan] wajib ditetapkan pengguna sebelum demo/canary dibuka; selama belum ditetapkan, promosi dilarang.
 
-1. Versi engine hanya dapat naik tahap (research → shadow → demo → canary → live) bila Technical PASS dan Statistical PASS untuk versi persis itu tercatat di ledger.
-2. Setiap kenaikan tahap membutuhkan: sampel minimum tahap itu, expectancy setelah biaya dengan confidence interval sesuai Bab 11.2, batas drawdown tahap itu, dan periode observasi minimum tahap itu — seluruhnya **[menunggu keputusan]** per tahap.
-3. Perubahan parameter, pattern, model biaya, atau kontrak simulator menciptakan versi baru yang mengulang pembuktian dari shadow; versi lama tidak mewariskan kelulusan.
-4. Engine yang kualitas berjalannya menembus batas drift **[menunggu keputusan]** masuk karantina, alokasi nol, dan hanya dapat kembali melalui pembuktian ulang.
-5. Promosi ke canary/live juga mensyaratkan master rules final ditetapkan pengguna, token otorisasi dan kill switch terbukti (FR-RISK-10, FR-RISK-11), reconciliation terbukti (FR-RISK-14), dan dry-run anti-bypass lulus (FR-BOT-10).
-6. Keputusan promosi adalah keputusan pengguna yang tercatat dengan rujukan laporan SAKSI; tidak ada promosi otomatis oleh bot, Leader, atau Calibration Lab.
+| ID | Ketentuan |
+|---|---|
+| PR-01 | Versi engine hanya naik tahap (research → shadow → demo → canary → live) bila Technical PASS dan Statistical PASS untuk versi persis itu tercatat di ledger. |
+| PR-02 | Setiap kenaikan tahap membutuhkan sampel minimum, expectancy setelah biaya dengan confidence interval sesuai `SP-02`, batas drawdown, dan periode observasi minimum tahap itu — semuanya [menunggu keputusan] per tahap. |
+| PR-03 | Perubahan parameter, pattern, model biaya, atau kontrak simulator menciptakan versi baru yang mengulang pembuktian dari shadow; versi lama tidak mewariskan kelulusan. |
+| PR-04 | Engine yang kualitasnya menembus batas drift [menunggu keputusan] masuk karantina dengan alokasi nol dan hanya kembali melalui pembuktian ulang. |
+| PR-05 | Promosi ke canary/live juga mensyaratkan master rules final, token otorisasi dan kill switch terbukti (`FR-RISK-10`, `FR-RISK-11`), reconciliation terbukti (`FR-RISK-14`), dan dry-run anti-bypass lulus (`FR-BOT-10`). |
+| PR-06 | Keputusan promosi adalah keputusan pengguna yang tercatat dengan rujukan laporan SAKSI; tidak ada promosi otomatis oleh bot, Leader, atau Calibration Lab. |
 
-### 11.4 Kriteria per kelompok (P1/P2)
+### 12.6 Kriteria per kelompok (P1/P2)
 
 - **FR-DATA:** bar multi-interval dan replay laboratorium konsisten atau selisihnya terlaporkan.
-- **FR-RESEARCH:** profile registry, lifecycle sinyal lengkap, penggabungan opini berbobot OOS menghasilkan ABSTAIN saat konflik; konteks regime tercatat pada snapshot; hipotesis sentimen/reaksi berita hanya aktif bila terbukti menambah edge out-of-sample (FR-RESEARCH-15); Market Discovery/Top Mover universal berstatus prioritas penelitian, bukan pemicu entry (FR-RESEARCH-02, FR-RESEARCH-16, FR-RESEARCH-17).
+- **FR-RESEARCH:** profile registry, lifecycle kandidat lengkap, penggabungan opini berbobot OOS menghasilkan ABSTAIN saat konflik, konteks regime tercatat pada snapshot, hipotesis sentimen hanya aktif bila terbukti menambah edge OOS, dan Discovery/Top Mover tetap prioritas penelitian, bukan pemicu entry.
 - **FR-SAKSI:** Calibration Lab, status promosi, skenario pipeline lengkap, drift memicu karantina; Monte Carlo dan Strategy Lab tidak mengubah profile aktif tanpa promosi.
 - **FR-RISK:** partial TP/trailing terbukti sebagai varian atau ditolak; token single-use/expiry, kill switch, emergency exit dalam envelope, dan reconciliation mismatch terbukti pada dry-run/demo.
-- **FR-EVENT:** kalender/sesi IDX adapter (FR-EVENT-07) dan perubahan kriteria klasifikasi global hanya dengan versi aturan, keputusan pengguna, dan bukti dampak SAKSI.
-- **FR-BOT:** Bot Research dan job desk, registry, kontrak antarbot, safeguard bertingkat, dan dry-run anti-bypass terbukti; UI tanpa jalur order langsung.
+- **FR-EVENT:** status pasar bernama; perubahan kriteria klasifikasi hanya dengan versi aturan, keputusan pengguna, dan bukti dampak SAKSI.
+- **FR-BOT:** job desk, registry, kontrak antarbot, safeguard bertingkat, dan dry-run anti-bypass terbukti; UI tanpa jalur order langsung.
 
-## 12. Risiko dan Batasan
+---
 
-| Risiko/batasan | Dampak | Mitigasi dalam PRD ini |
+## 13. Fase Produk dan Gerbang Bukti
+
+### 13.1 Urutan gerbang
+
+Tahap berikutnya hanya dibuka oleh bukti tahap sebelumnya, bukan oleh tanggal:
+
+```text
+data valid -> research valid -> sinyal valid -> SAKSI valid -> edge terbukti
+  -> risk promotion -> demo -> canary -> live
+```
+
+Penjabaran operasional, status, dan evidence per milestone berada di `roadmap/ROADMAP.md` dan `roadmap/milestones/`.
+
+### 13.2 Fase dan requirement utama
+
+| Fase | Tujuan | Requirement utama |
 |---|---|---|
-| Sumber data global final belum dipilih dan kualitas/kelengkapan observasi historis dan capability adapter belum terverifikasi; probe Dukascopy satu jam bukan validasi dataset | Hasil SAKSI dapat bias oleh data buruk | Validasi dataset, lisensi, gap, timezone/DST, serta observasi/semantik harga/satuan/capability provider sebelum P0-A dinyatakan layak (Bab 9, Bab 14) |
-| Korelasi USD membuat empat instrumen tampak lebih independen daripada kenyataannya | Bukti statistik terlalu optimistis | Laporan per instrumen/sesi/regime dan resampling yang memperhitungkan ketergantungan antar-sinyal |
-| Regulasi bursa/venue (batas gerak, fraksi harga, biaya/pajak/fee) berubah atau salah diingat | Sinyal tidak dapat dieksekusi; biaya salah hitung | Angka regulasi diverifikasi dari sumber resmi, tidak ditulis dari ingatan |
-| Overfitting pattern dan parameter | Kualitas semu yang runtuh out-of-sample | Walk-forward, purged validation, degradasi OOS, promosi bergerbang (FR-SAKSI-08 s.d. FR-SAKSI-10) |
-| Biaya transaksi menghabiskan target scalping kecil | Expectancy negatif meski winrate tinggi | Model biaya eksplisit per provider/sekuritas; expectancy setelah biaya sebagai metrik utama |
-| Angka asumsi pengguna (30%, 5–10%, 2%) diperlakukan sebagai final | Risiko modal tidak sesuai bukti | Ditulis sebagai asumsi wajib validasi; angka final di Open Decisions |
-| Warisan referensi belum terverifikasi (source ForexEngine lama belum diperiksa; PEARL hanya inspeksi statis) | Requirement mengontrakkan hal yang belum terbukti | Gerbang Adopt/Adapt/Reject/Defer; status bukti dicatat di matriks |
-| Kebocoran secret dan packaging kotor meniru referensi | Kompromi akun dan artefak | Larangan eksplisit NFR-01 dan NFR-02 dengan audit |
-| Menganggap cakupan universal berarti semua adapter/provider sudah siap atau mengejar cakupan tanpa bukti data | Fokus bukti pertama buyar, overfitting | Registry universal + prioritas kesiapan adapter; klaim PASS per pasar/provider terpisah |
-| Discovery/berita/Top Mover berubah menjadi pemicu entry atau alat mengejar harga | Bias opini analis terimpor ke sinyal; harga yang sudah bergerak dikejar | Berita P0 hanya metadata konteks (FR-DATA-09), sentimen P1 sebagai hipotesis teruji SAKSI (FR-RESEARCH-15); Discovery hanya prioritas beralasan, mencatat non-prioritas, dan dievaluasi terhadap bias gerakan (FR-RESEARCH-02, FR-RESEARCH-16, FR-RESEARCH-17) |
-| Sumber kalender/berita/discovery tidak berlisensi atau timestamp-nya buruk | Event Gate dan rekonstruksi SAKSI tidak sah | Sumber belum dipilih dan wajib diverifikasi akses, lisensi, dan kualitas timestamp-nya (Bab 9, Bab 14) |
-| Eksekusi live sebelum gerbang bukti | Modal menanggung kualitas engine yang belum terbukti | Roadmap bergerbang Bab 13; mode observe/shadow/demo sebelum live |
+| **P0-A — Data, registry & integritas** | Satu jalur data nyata pada masing-masing forex, saham, dan crypto; identitas berlapis, semantik harga, Market Profile berversi, availability vs kualitas data, raw/normalized/derived, PIT, capability adapter, provenance; pemilihan adapter mendalam berdasarkan kualitas data. | FR-EVIDENCE-02, FR-DATA-01 s.d. 06, FR-DATA-09, FR-RESEARCH-01, FR-EVENT-01, FR-EVENT-07, FR-EVENT-08, FR-PLAT-01, NFR-01, NFR-02, NFR-04, NFR-07 |
+| **P0-B — Discovery, bot & research baseline** | Tiga kelas menghasilkan Discovery beralasan, Research Report, dan evaluasi Event/Risk; adapter mendalam menghasilkan ResearchSignal/ABSTAIN dan Trade Proposal hipotetis. | FR-RESEARCH-02, 04, 05, 06, 07, 09, 10, 16, 17; FR-RISK-01 s.d. 06, FR-RISK-09, FR-RISK-15; FR-EVENT-02, 03, 05; FR-BOT-01, 02, 04, 05; FR-UX-01 (data) |
+| **P0-C — SAKSI valid** | Jalur mendalam dinilai kontrak simulator Bab 8.6.1 termasuk snapshot, MFE/MAE, expectancy setelah biaya, kohor Primary, dan rekonstruksi. Dua kelas lain menyelesaikan bukti operasional sampai evidence. Tanpa entry nyata. | FR-EVIDENCE-01, FR-EVIDENCE-04, FR-SAKSI-01 s.d. 07, NFR-05 |
+| **P0-D — Edge terbukti** | Adapter mendalam dievaluasi out-of-sample terhadap baseline menurut Statistical PASS. "Edge tidak terbukti" adalah keluaran sah. | FR-EVIDENCE-03, FR-SAKSI-08 |
+| **Risk promotion** | Angka kontrak promosi ditetapkan; token otorisasi, kill switch, reconciliation, dan dry-run anti-bypass dibuktikan. | FR-RISK-10, 11, 14; FR-BOT-10; Bab 12.5 |
+| **P1 — Pendalaman cakupan & operasional** | Menambah/memperdalam adapter forex, bursa saham global, dan crypto berdasarkan kesiapan data; otomasi Manager, lifecycle (P1.2), Calibration Lab, drift, mode Master/Beginner (P1.4), kontrol keselamatan. Kualitas tiap pasar dinilai SAKSI terpisah; pola satu pasar tidak otomatis sah di pasar lain. | Requirement berfase P1 di Bab 8–9 |
+| **P2 — Eksekusi & platform** | Broker/sekuritas adapter terisolasi dan teruji kontrak, Trade Proposal per akun, Execution Order bertoken Risk, demo → canary → live. | Requirement berfase P2 di Bab 8–9 |
+| **Demo / canary** | Hanya untuk versi engine yang memenuhi kontrak promosi. | Bab 12.5 |
+| **Live** | Tujuan akhir produk, hanya dibuka setelah gerbang demo/canary lolos dan master rules final ditetapkan pengguna. Live tidak pernah dibuka otomatis. | Bab 12.5 |
 
-## 13. Tahapan Produk Berbasis Gerbang Bukti
+Fase P0 tidak dibuka sebelum bukti sub-gerbang sebelumnya tercatat. Fase tidak membatasi cakupan pasar: pendalaman bertahap tidak boleh ditafsirkan sebagai penguncian pasar atau pengabaian pasar yang adapter-nya belum siap.
 
-Tahap berikutnya hanya dibuka oleh bukti tahap sebelumnya, bukan oleh tanggal. Urutan yang mengikat: **data valid → research valid → sinyal valid → SAKSI valid → edge terbukti → risk promotion → demo → live**. Penjabaran operasional per tahap dan kriteria masuk/keluarnya berada di [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) dan [`roadmap/milestones/`](roadmap/milestones/) (keduanya tunduk pada PRD ini).
+### 13.3 Aturan progresi
 
-1. **P0-A Data, registry & integritas universal:** satu jalur data nyata pada masing-masing forex, saham, dan crypto; identitas kanonis vs listing/venue, observasi/semantik harga spesifik sumber, Market Profile berversi, availability vs kualitas data, raw/normalized/derived, PIT, capability adapter, provenance, dan pemilihan adapter mendalam berdasarkan kualitas data; sampel lama bukan batas.
-2. **P0-B Discovery, tim & research baseline:** tiga kelas menghasilkan Discovery beralasan, Research Report, dan evaluasi Event/Risk; adapter mendalam menghasilkan ResearchSignal/ABSTAIN dan Trade Proposal hipotetis.
-3. **P0-C — SAKSI valid:** jalur mendalam dinilai kontrak simulator Bab 7.3.1 termasuk snapshot, MFE/MAE, expectancy setelah biaya, pemisahan Primary, dan rekonstruksi hasil. Dua kelas lain menyelesaikan bukti operasional sampai evidence tanpa kewajiban kedalaman SAKSI sama. Tanpa entry nyata.
-4. **P0-D — Edge terbukti:** adapter mendalam dievaluasi out-of-sample terhadap baseline menurut Statistical PASS (Bab 11.2), dengan batas sampel/asumsi eksplisit. Keluaran yang sah termasuk "edge tidak terbukti"; hasil negatif menghentikan promosi, bukan memicu penambahan fitur.
-5. **Risk promotion:** kontrak promosi Bab 11.3 dilengkapi angkanya oleh pengguna; token otorisasi, kill switch, reconciliation, dan dry-run anti-bypass dibuktikan (P1).
-6. **P1 Pendalaman cakupan & operasional:** menambah/memperdalam adapter forex, bursa saham global, dan crypto berdasarkan kesiapan data; Calibration Lab, otomasi Manager, lifecycle, dan kontrol keselamatan. Kualitas tiap pasar/instrumen dinilai SAKSI terpisah; pola satu pasar tidak otomatis sah di pasar lain.
-7. **Demo/canary:** hanya untuk versi engine yang memenuhi kontrak promosi.
-8. **Live:** hanya setelah gerbang demo/canary lolos dan master rules final ditetapkan pengguna. Live bukan tujuan otomatis roadmap ini.
+1. **Tidak ada progresi administratif:** menyelesaikan dokumen atau kompilasi kode tidak membuka fase berikutnya.
+2. **Urutan tiga kelulusan tidak dapat dibalik:** Technical PASS dan Simulation Assumption Validity wajib lulus di P0-C sebelum Statistical PASS di P0-D bermakna.
+3. **Hasil negatif adalah hasil sah:** bila P0-D menghasilkan FAIL atau INCONCLUSIVE, promosi berhenti; hipotesis dievaluasi ulang pada data yang bersih dari kebocoran, bukan menambah fitur eksekusi atau menggeser threshold post-hoc.
+4. **Exit P0 bertingkat:** exit operasional tiga kelas dan exit mendalam/statistik adapter utama dinilai terpisah. Kegagalan satu jalur operasional menghalangi klaim fondasi universal; ketiadaan Statistical PASS pada dua kelas non-mendalam bukan kegagalan P0.
+5. **Keputusan terbuka mengikat sebagai gerbang:** fase yang bergantung pada keputusan terbuka (Bab 15) tidak menutup gerbang sebelum keputusan itu ditetapkan pengguna.
 
-Jangan membangun trading system yang terlihat canggih sebelum research engine terbukti memiliki edge. Penyederhanaan P0 membatasi apa yang wajib dibangun sebelum ada bukti, bukan membatasi kemampuan akhir AIGES.
+Jangan membangun sistem trading yang terlihat canggih sebelum Research Engine terbukti memiliki edge. Penyederhanaan P0 membatasi apa yang wajib dibangun sebelum ada bukti, bukan membatasi kemampuan akhir AIGES.
 
-## 14. Keputusan Terbuka
+---
 
-Keputusan owner universal bukan open decision: forex, saham global tanpa batasan negara/bursa, dan crypto adalah cakupan produk; yang terbuka adalah provider/adapter, urutan prioritas implementasi, rumus discovery, dan bukti kesiapan tiap pasar.
+## 14. Risiko dan Mitigasi
 
-Keputusan berikut belum diambil pengguna. Item Defer dari matriks masuk di sini beserta gerbang pembukanya; tidak satu pun menjadi requirement sebelum diputuskan.
+| ID | Risiko | Dampak | Mitigasi |
+|---|---|---|---|
+| R-01 | Sumber data final belum dipilih; kualitas observasi historis dan capability adapter belum terverifikasi; probe Dukascopy satu jam bukan validasi dataset | Hasil SAKSI bias oleh data buruk | Validasi dataset, lisensi, gap, timezone/DST, semantik harga, dan capability sebelum P0-A dinyatakan layak (Bab 10, `OD-05`) |
+| R-02 | Korelasi antar-instrumen (mis. USD) membuat instrumen tampak lebih independen | Bukti statistik terlalu optimistis | Laporan per instrumen/sesi/regime dan resampling yang memperhitungkan ketergantungan (`SP-08`) |
+| R-03 | Regulasi bursa/venue (batas gerak, fraksi harga, biaya/pajak) berubah atau salah diingat | Sinyal tidak dapat dieksekusi; biaya salah hitung | Angka regulasi diverifikasi dari sumber resmi (`SAKSI-C05`) |
+| R-04 | Overfitting pattern dan parameter | Kualitas semu yang runtuh out-of-sample | Walk-forward, purged validation, degradasi OOS, promosi bergerbang (`FR-SAKSI-08` s.d. `10`) |
+| R-05 | Biaya transaksi menghabiskan target scalping kecil | Expectancy negatif meski winrate tinggi | Model biaya eksplisit; expectancy setelah biaya sebagai metrik utama |
+| R-06 | Angka asumsi pengguna (30%, 5–10%, 2%) diperlakukan sebagai final | Risiko modal tidak sesuai bukti | Dicatat sebagai asumsi wajib validasi (Bab 15.1) |
+| R-07 | Warisan referensi belum terverifikasi (source ForexEngine lama belum diperiksa; PEARL hanya inspeksi statis) | Requirement mengontrakkan hal yang belum terbukti | Gerbang Adopt/Adapt/Reject/Defer (Lampiran B) |
+| R-08 | Kebocoran secret dan packaging kotor meniru referensi | Kompromi akun dan artefak | `NFR-01`, `NFR-02` dengan audit |
+| R-09 | Cakupan universal dianggap berarti semua adapter siap, atau cakupan dikejar tanpa bukti data | Fokus bukti pertama buyar | Registry universal + prioritas kesiapan adapter; klaim PASS per pasar/provider terpisah (Tiered Evidence) |
+| R-10 | Discovery/berita/Top Mover berubah menjadi pemicu entry atau alat mengejar harga | Bias opini masuk ke sinyal; harga yang sudah bergerak dikejar | Berita P0 hanya metadata (`FR-DATA-09`); sentimen P1 sebagai hipotesis (`FR-RESEARCH-15`); Discovery dievaluasi terhadap bias gerakan (`FR-RESEARCH-02`, `16`, `17`) |
+| R-11 | Sumber kalender/berita/discovery tidak berlisensi atau timestamp-nya buruk | Event Gate dan rekonstruksi SAKSI tidak sah | Verifikasi akses, lisensi, dan kualitas timestamp (`OD-06`) |
+| R-12 | Eksekusi live sebelum gerbang bukti | Modal menanggung engine yang belum terbukti | Gerbang Bab 13; observe/shadow/demo/canary sebelum live |
+| R-13 | Pengguna pemula memakai full-auto tanpa memahami risiko | Kerugian modal pengguna | Default demo, preset konservatif, persetujuan risiko wajib, hanya strategi terpromosi, daily stop (`FR-UX-03`) |
+| R-14 | Server lisensi down atau lisensi bermasalah saat posisi terbuka | Posisi tidak terkelola | Masa tenggang; hanya entry baru yang dihentikan (`FR-PLAT-04`) |
+| R-15 | Perubahan API, ketentuan, atau kebijakan provider (mis. Exness) | Adapter rusak; akun dibatasi | Hanya API resmi; contract test; adapter lain di belakang kontrak yang sama (`FR-BOT-17`, `FR-BOT-22`) |
+| R-16 | Distribusi software auto-trading ke pihak lain dapat diatur regulasi di beberapa yurisdiksi | Risiko hukum | EULA dan disclaimer, tanpa jaminan profit, server tidak mengeksekusi atas nama pengguna, konsultasi hukum (`OD-20`) |
 
-### 14.1 Keputusan produk yang terbuka
+---
 
-1. Pemilihan instrumen contoh tiap kelas dan satu adapter mendalam berdasarkan pemeriksaan kualitas data, likuiditas, biaya, peristiwa, dan alasan penelitian; provider/instrumen belum ditetapkan dalam keputusan Tiered Evidence dan contoh terpilih tidak menjadi batas produk.
-2. Batas otoritas koordinasi Bot Leader terhadap Risk Guard (catatan konflik: `RULES.md` Bab 5 dan PRD Bab 6 #6 melarang bot melonggarkan master rules; keputusan terbuka adalah ruang koordinasi Bot Leader *di bawah* atau *sejajar* batas veto Risk Guard, bukan izin melanggar master rules).
-3. Angka final master rules: alokasi modal, risiko per trade, batas rugi harian bertingkat (soft/hard stop), RR minimum/maksimum. Asumsi awal 30% alokasi dan max rugi harian 5–10% menunggu validasi SAKSI.
-4. Definisi target scalping: 2% per trade, per hari, atau per sesi; skema partial TP dan ambang trailing.
-5. Provider data historis/real-time per pasar/venue, termasuk validasi dataset/lisensi/gap/timezone/DST, kualitas harga, dan model biaya.
-6. Sumber data kalender, berita, dan discovery per pasar: penyedia, akses API, lisensi pemakaian dan penyimpanan, serta kualitas timestamp sumber. Aplikasi pihak ketiga pada referensi visual pengguna tidak diasumsikan tersedia atau boleh dipakai; fitur terkait tidak dapat dinyatakan terbukti sebelum sumbernya dipilih dan diverifikasi.
-7. Tech stack dan bentuk workspace AIGES.
-8. Angka ambang kontrak promosi Bab 11.3 dan Statistical PASS Bab 11.2: sampel minimum per pattern/regime/sesi, tingkat kepercayaan confidence interval, batas konsentrasi profit antarperiode, batas degradasi out-of-sample, batas drawdown, periode observasi per tahap, dan batas drift karantina. Struktur kontraknya sudah tertulis; angkanya menunggu keputusan pengguna dan promosi dilarang sebelum ditetapkan.
+## 15. Asumsi dan Keputusan Terbuka
 
-### 14.2 Defer gerbang A — keputusan stack/bentuk workspace
+Cakupan universal forex, saham global, dan crypto adalah keputusan owner, bukan keputusan terbuka. Yang terbuka adalah provider/adapter, urutan prioritas implementasi, rumus discovery, angka-angka aturan, dan bukti kesiapan tiap pasar. Tidak satu pun item di bawah menjadi requirement sebelum diputuskan.
 
-FE-45 Rust daemon, FE-46 Tauri+React, PE-01 desktop shell, PE-04 PostgreSQL, FE-48 DuckDB+Parquet. Dibuka oleh keputusan tech stack dan pengukuran volume data perekaman SAKSI.
+### 15.1 Asumsi awal pengguna (wajib divalidasi)
 
-### 14.3 Defer gerbang B — bukti pertama SAKSI lolos dulu
-
-PE-14 sentiment, PE-15 ML, PE-18 factors/physics, PE-20 order flow, PE-30 AI copilot, PE-49 profile NAS100. XAUUSD adalah contoh instrumen/profil logam dalam registry universal, bukan profile PEARL yang diwarisi. Dibuka oleh bukti bahwa fitur menambah edge out-of-sample di atas baseline pattern, atau scope melebar atas keputusan pengguna.
-
-### 14.4 Defer gerbang C — jalur provider/eksekusi dipilih dan diuji kontraknya
-
-FE-40 daftar provider lama, FE-42 OANDA v20, PE-10 Lean/VectorBT, PE-25 banyak venue adapter, PE-28 cTrader bridge, PE-38 execution routing/TWAP, PE-41 terminal detector. Dibuka oleh pemilihan provider forex/sekuritas dan contract test akun demo.
-
-## 15. Konsolidasi Konflik dan Keputusan
-
-| Perbedaan sumber | Jenis | Penyelesaian konsolidasi |
+| ID | Asumsi | Status |
 |---|---|---|
-| Konsep menggambarkan multi-asset, multi-account, execution; PRD v0.5 mengunci P0 IDX | Perbedaan visi vs fase yang diselesaikan keputusan owner universal dan Tiered Evidence 16 Desember 2026 | Cakupan universal forex/saham global/crypto; P0 membuktikan jalur operasional tiga kelas dan satu adapter mendalam, bukan universe tetap atau tiga implementasi setara; execution tetap tahap akhir |
-| Bot Engine Manager/tim pasar vs worker sederhana lama | Keputusan owner menggantikan penundaan fondasi | Fondasi Manager/tim/layanan bersama sejak P0; Executor tahap eksekusi |
-| Lifecycle konsep vs lifecycle PRD | Konflik istilah yang diselesaikan keputusan owner 16 Desember 2026 | `CandidateLifecycle` P1.2 kanonis; `QUALIFIED` → `CONFIRMED`, `TRIGGERED` peristiwa transisi ke `ACTIVE`, `CANCELLED` → `CLOSED` dengan `close_reason=CANCELLED` (ADR-025) |
-| Entry model beragam vs limit hipotetis P0 | Perbedaan kapabilitas jangka panjang vs kontrak P0 | Model lain Deferred Capability/varian; P0 tetap limit aktif sampai expiry |
-| Contoh alokasi/risiko konsep vs asumsi PRD | Ilustrasi vs angka belum final | Tidak ada angka konsep yang menjadi master rule |
-| Berita/explore/cross-market vs batas berita P0 | Potensi konflik jalur input sinyal | Berita P0 hanya metadata; sentimen P1 hipotesis teruji SAKSI |
-| Market Discovery universal vs penguncian universe lama | Keputusan owner menggantikan batas lama | Registry universal; prioritas beralasan; Top Mover bukan pemicu entry; non-prioritas dicatat |
-| Enam area workspace vs frontend belum final | Proposed Design vs Open Decision | Dipertahankan sebagai kandidat information architecture |
-| Master Risk Controller vs Risk Guard/master rules/Leader | Perbedaan istilah dan otoritas | Master rules + Risk Guard + Event Gate mengikat; otoritas Leader tetap Open Decision |
-| Crypto dalam cakupan universal vs kesiapan adapter | Keputusan owner 16 Des 2026 | Crypto resmi dalam cakupan dan dipantau 24/7 bila data/venue layak; implementasi/PASS tetap bertahap |
-| Model data seragam bid/ask/OHLCV vs karakteristik pasar | Keputusan owner 16 Des 2026 | Kontrak universal spesifik sumber (ADR-026): identitas berlapis, observasi/semantik harga eksplisit, availability vs kualitas data, profil berversi, raw/normalized/derived, PIT, capability adapter; tidak semua data wajib pada tiap adapter P0 |
+| AS-01 | Batas margin terpakai 30% equity, 70% aman. Makna 30% sebagai batas margin adalah keputusan owner; angkanya tetap asumsi | Wajib divalidasi SAKSI (`FR-RISK-03`) |
+| AS-02 | Batas rugi harian 5–10% saldo | Wajib divalidasi dan dipecah soft/hard stop (`FR-RISK-04`) |
+| AS-03 | Target scalping 2% | Definisinya belum ditetapkan (`OD-04`) |
 
-Open Decision tambahan dari konsolidasi:
+Contoh equity, alokasi, dan batas harian dalam dokumen konsep adalah ilustrasi, bukan angka master rules.
 
-10. Bentuk proses petugas discovery/technical/fundamental/news-event/sentiment/evaluator: peran logis, worker bersama, atau proses terpisah berdasarkan beban dan bukti kebutuhan.
-11. Bentuk kontrak Trade Proposal dan Execution Order untuk tahap multi-account/provider.
-12. Status dan ambang Strategy Health Monitor.
-13. Bentuk final Signal Intelligence Scorecard dan enam area workspace.
-13. Entry model selain limit hipotetis yang akan diuji sebagai varian, beserta perlindungan multiple testing-nya.
-14. Status News Metadata (`FR-DATA-09`, Bab 11.1 #8) sebagai blocker wajib Technical PASS P0 versus opsional/P1, dievaluasi ulang sesudah verifikasi provider data dan kalender per pasar (`EXTERNAL EVIDENCE REQUIRED`).
-15. Model asumsi fill konservatif SAKSI pada resolusi OHLCV (`Bab 7.3.1 poin 2`), termasuk batas sensitivitas dan pengakuan eksplisit bahwa bar OHLC tidak membuktikan urutan quote intrabar (`OPEN DECISION` / `EXTERNAL EVIDENCE REQUIRED`).
-16. Model eksekusi awal P0: apakah P0 dimulai secara headless (CLI + recorder di atas SQLite) sebelum Tauri 2 Desktop dan dual-process local IPC (`ADR-002`, `ADR-004` vs Defer Gerbang A), serta keselarasan target desktop Tauri 2 dengan kebutuhan mobile responsive pada [`design.md`](design.md) Bab 8.
-17. Spesifikasi matematis 1–2 hipotesis pattern baseline P0-B (`FR-RESEARCH-05`) beserta definisi operasional komposisi lima lapisan Research Engine.
+### 15.2 Keputusan terbuka
 
-## Lampiran A. Source Inventory dan Aturan Konsolidasi
+| ID | Keputusan | Fase terdampak |
+|---|---|---|
+| OD-01 | Pemilihan instrumen contoh tiap kelas dan satu adapter jalur mendalam berdasarkan kualitas data, likuiditas, biaya, peristiwa, dan alasan penelitian. Contoh terpilih bukan batas produk. | P0-A |
+| OD-02 | Batas otoritas koordinasi Bot Leader terhadap Risk Engine: di bawah atau sejajar batas veto Risk Engine. Ini bukan izin melanggar master rules (`RULES.md` Bab 5, Prinsip 6). | P1 |
+| OD-03 | Angka final master rules: batas margin, risiko per trade (%), batas rugi harian soft/hard (%), net RR minimum, dan preset konservatif untuk Beginner. | P0-B / P0-C |
+| OD-04 | Definisi target scalping (2% per trade, per hari, atau per sesi), skema partial TP, dan ambang trailing. | P1 |
+| OD-05 | Provider data historis/real-time per pasar/venue, termasuk validasi dataset, lisensi, gap, timezone/DST, kualitas harga, dan model biaya. Untuk BEI/TICMI: konfirmasi tertulis lisensi individual, kedalaman backfill, dan retensi delisted masih diperlukan. Untuk Exness Trader API: kedalaman riwayat candle, bid/ask, order type, akses demo, rate limit, dan ketentuan pemakaian. | P0-A |
+| OD-06 | Sumber kalender, berita, dan discovery per pasar: penyedia, akses API, lisensi pemakaian/penyimpanan, kualitas timestamp. | P0-A / P0-B |
+| OD-07 | Framework frontend dan bentuk workspace. Tech stack inti sudah ditetapkan (Bab 15.4). | P1 / UI |
+| OD-08 | Angka ambang Statistical PASS dan kontrak promosi: sampel minimum per pattern/regime/sesi, tingkat kepercayaan CI, batas konsentrasi profit, batas degradasi OOS, batas drawdown, periode observasi per tahap, dan batas drift karantina. | P0-D / promosi |
+| OD-09 | Bentuk proses petugas spesialis: peran logis, worker bersama, atau proses terpisah berdasarkan beban dan bukti kebutuhan. | P1 |
+| OD-10 | Bentuk kontrak Trade Proposal dan Execution Order untuk tahap multi-account/provider. | P2 |
+| OD-11 | Status dan ambang Strategy Health Monitor. | P1 |
+| OD-12 | Bentuk final Signal Intelligence Scorecard dan enam area workspace. | P1 |
+| OD-13 | Entry model selain limit hipotetis yang akan diuji sebagai varian, beserta perlindungan multiple testing-nya. | P1 |
+| OD-14 | Status News Metadata (`FR-DATA-09`, `TP-08`) sebagai blocker wajib Technical PASS versus opsional/P1, dievaluasi ulang sesudah verifikasi provider. | P0-A |
+| OD-15 | Model asumsi fill konservatif SAKSI pada resolusi OHLCV (`SAKSI-C02`, `SAKSI-C03`), termasuk batas sensitivitas dan pengakuan bahwa bar OHLC tidak membuktikan urutan quote intrabar. | P0-C |
+| OD-16 | Apakah engine boleh berjalan di perangkat Android, atau Android hanya sebagai client (pemantauan, notifikasi, approval). Android membatasi proses latar belakang sehingga engine 24/7 di Android tidak terjamin. | P1 / UI |
+| OD-17 | Pemilihan dan spesifikasi matematis 1–2 strategi awal P0-B (`FR-RESEARCH-05`), definisi operasional komposisi lima lapisan Research Engine, serta rumus/alasan Market Discovery P0-B. | P0-B |
+| OD-18 | Kebijakan dataset historis per pasar: rekonstruksi berlabel vs forward recorder append-only, dan batas keterbatasan provider. | P0-A |
+| OD-19 | Kebijakan penjadwalan dan sumber daya Bot Engine Manager di dalam pagar Event/Risk. | P1 |
+| OD-20 | Isi EULA, disclaimer, dan kepatuhan regulasi untuk distribusi software trading dan auto-trading ke pengguna lain, per yurisdiksi target. | P2 |
 
-| Sumber | Versi/tanggal | Status sumber | Peran dalam konsolidasi | Arsip |
-|---|---|---|---|---|
-| Dokumen konsep AIGES (`rangkuman_0_3jcc.md`) | Dibagikan 15 Desember 2026 | Rancangan konseptual; secara eksplisit belum mengubah PRD, arsitektur, roadmap, atau kontrak P0 | Sumber utama visi, filosofi, pipeline end-to-end, dan kapabilitas jangka panjang | `archive/2026-12-15-pre-consolidation/CONCEPT-AIGES-source.md` |
-| PRD AIGES | v0.4, 14 Desember 2026 | Dokumen kebutuhan produk; 91 requirement | Sumber requirement, scope, fase, acceptance criteria, dan open decisions | `archive/2026-12-15-pre-consolidation/PRD-AIGES-v0.4.md` |
-| architecture.md | v0.3 revised draft, 14 Desember 2026 | Proposed Architecture, bukan baseline final | Sumber batas komponen, process boundary, stack preferensi, dan fase arsitektur | `archive/2026-12-15-pre-consolidation/architecture-v0.3.md` |
+### 15.3 Item yang ditunda beserta gerbang pembukanya
+
+| Gerbang | Item | Dibuka oleh |
+|---|---|---|
+| **A — Stack/bentuk workspace** | Bagian React dari FE-46, PE-04 PostgreSQL, FE-48 DuckDB+Parquet. (FE-45 Rust daemon, Tauri dari FE-46, dan PE-01 desktop shell sudah ditetapkan, Bab 15.4.) | Keputusan framework frontend (`OD-07`) dan pengukuran volume data perekaman SAKSI |
+| **B — Bukti pertama SAKSI lolos** | PE-14 sentiment, PE-15 ML, PE-18 factors/physics, PE-20 order flow, PE-30 AI copilot, PE-49 profile NAS100. (XAUUSD adalah contoh instrumen/profil logam dalam registry, bukan profile PEARL yang diwarisi.) | Bukti fitur menambah edge out-of-sample di atas baseline, atau keputusan pengguna memperluas scope |
+| **C — Provider/eksekusi dipilih dan diuji kontraknya** | FE-40 daftar provider lama, FE-42 OANDA v20, PE-10 Lean/VectorBT, PE-25 banyak venue adapter, PE-28 cTrader bridge, PE-38 execution routing/TWAP, PE-41 terminal detector | Pemilihan provider forex/sekuritas dan contract test akun demo |
+
+### 15.4 Keputusan owner yang sudah ditetapkan
+
+Daftar ini mencatat keputusan beserta alasannya agar tidak dibuka ulang saat coding. Rincian teknis keputusan arsitektur ada di ADR.
+
+| Keputusan | Alasan | Dampak |
+|---|---|---|
+| Cakupan universal forex, saham global, dan crypto; tidak ada pair terkunci | Kondisi pasar terbaik selalu berubah; Discovery yang memilih | Registry universal; Discovery sebagai fondasi (ADR-020/021) |
+| P0 Tiered Evidence | Membuktikan kontrak universal tanpa tiga implementasi setara | `FR-EVIDENCE-01` s.d. `04` (ADR-022) |
+| Research engine sebagai otak utama; bot pendukung | Bukan bot 24 jam; trading hanya saat momen didukung bukti | Bab 1, Prinsip 5 |
+| Tech stack inti Rust + Tauri 2 | Satu core untuk Windows, Linux, dan Android tanpa runtime; kontrak antar-modul ditegakkan type system | ADR-001/002 |
+| Engine headless lebih dulu; UI menyusul | Engine harus berjalan 24/7 tanpa UI; core dibuktikan sebelum UI | `FR-PLAT-01`, Bab 13 |
+| Produk proprietary, distribusi binary, server lisensi | Banyak pengguna berlisensi tanpa membuka kode sumber | Bab 4.1, `FR-PLAT-04`/`05`, `LICENSE` |
+| Provider eksekusi pertama Exness Trader API | API resmi tersedia; MT5 butuh bridge terminal | `FR-BOT-22` |
+| Alokasi 30% berarti batas margin terpakai | Memisahkan pemakaian margin dari risiko rugi | Bab 8.5, `FR-RISK-03` |
+| Risiko per trade dan batas rugi selalu dalam persentase saldo | Lot mengikuti saldo, bukan flat | `FR-RISK-02`/`04`, `OD-03` |
+| Level otomasi L0–L3; Beginner full-auto, Master per tahap dengan koreksi | Satu produk untuk pemula dan master tanpa engine ganda | Bab 7.9–7.10, `FR-UX-02` s.d. `04` |
+| Strategy library: 1–2 strategi awal di P0-B, library dan Strategy Builder di P1 | Jalur pengujian dibuktikan dulu, lalu strategi diperbanyak di atasnya | Bab 7.6, `FR-RESEARCH-18`/`19` |
+| Tujuh fitur pembeda masuk P1/P2, tidak menambah beban P0 | Pembeda utama AIGES adalah kepercayaan yang dapat diverifikasi; fitur ini memakai fondasi P0 | Bab 7.12 |
+
+---
+
+## 16. Glosarium
+
+| Istilah | Arti |
+|---|---|
+| **EA (Expert Advisor)** | Sistem trading otomatis yang menganalisis dan, setelah otorisasi, mengeksekusi transaksi. |
+| **SAKSI** | Modul simulator dan evidence AIGES; menilai sinyal tanpa entry nyata. |
+| **ABSTAIN** | Keputusan sah untuk tidak menerbitkan kandidat (`ABSTAIN_NO_SETUP` atau `ABSTAIN_INSUFFICIENT_DATA`). |
+| **Market Discovery** | Layanan yang memilih instrumen yang layak diteliti dengan alasan eksplisit; menghasilkan prioritas, bukan sinyal. |
+| **Top Mover** | Peringkat instrumen dengan pergerakan/aktivitas terbesar; salah satu input Discovery. |
+| **Bot per-job** | Tim atau petugas dengan tugas spesifik (pasar atau jenis analisis) yang dikoordinasikan Bot Engine Manager. |
+| **Market Profile** | Spesifikasi berversi per listing/kontrak: tick/pip, lot, jam perdagangan, batas harga, biaya, swap/funding, aturan venue. |
+| **Point-in-time (PIT)** | Prinsip bahwa keputusan historis hanya memakai informasi yang benar-benar tersedia saat keputusan dibuat. |
+| **Tiered Evidence** | Model bukti P0: jalur operasional untuk tiga kelas pasar dan satu jalur mendalam sampai statistik. |
+| **Technical PASS** | Bukti bahwa data, simulator, ledger, dan perhitungan berjalan benar. |
+| **Simulation Assumption Validity** | Bukti bahwa asumsi simulasi eksplisit, berversi, konservatif, dan diuji sensitivitasnya. |
+| **Statistical PASS** | Bukti edge historis yang kuat dan stabil setelah biaya. |
+| **R** | Satuan hasil relatif terhadap risiko terencana; 1R = kerugian bila SL tercapai. |
+| **MFE / MAE** | Maximum Favorable / Adverse Excursion: pergerakan terbaik / terburuk selama posisi terbuka. |
+| **Counterfactual** | Penilaian kandidat yang ditolak Risk/Event seolah-olah diambil, untuk menilai apakah penolakan itu tepat. |
+| **Primary Signal Quality / Portfolio-Constrained** | Dua kohor penilaian kandidat yang lolos: tanpa dan dengan batas portfolio Tier 2. |
+| **Master rules** | Aturan risiko tertinggi yang ditetapkan pengguna; bot hanya boleh memperketat. |
+| **Event Gate** | Komponen yang menilai kondisi event dan pasar (`CLEAR`/`WARNING`/`LOCKOUT`). |
+| **Risk Engine / Risk Guard** | Komponen yang menilai risiko kandidat (`ALLOW`/`REDUCE`/`REJECT`/`HALT`) dan memegang veto. |
+| **Trade Proposal** | Rencana transaksi per provider/akun; hipotetis di P0. |
+| **Execution Order** | Perintah nyata ke provider setelah otorisasi; tahap eksekusi. |
+| **`stale_mark`** | Harga terakhir sebelum instrumen tidak dapat diperdagangkan, ditandai tidak likuid. |
+| **Fail-closed** | Bila data atau state tidak terverifikasi, tindakan berisiko dihentikan, bukan ditebak. |
+| **Level otomasi (L0–L3)** | Seberapa jauh bot bekerja sendiri per akun: research saja, notifikasi, approve, atau auto-trade. |
+| **Signal Card** | Format tetap hasil sinyal per akun: provider, akun, pair, entry, SL/TP, lot, biaya, net RR, budget. |
+| **Batas margin** | Persentase equity yang boleh terpakai sebagai margin (keputusan owner: alokasi 30%). |
+| **Net RR** | Rasio untung terhadap rugi setelah spread, komisi, dan swap. |
+| **Winrate minimum impas** | Winrate minimum agar strategi tidak rugi pada net RR tertentu: `1 ÷ (1 + net RR)`. |
+| **Strategy library / Strategy Builder** | Kumpulan strategi berversi yang diuji SAKSI; builder untuk strategi buatan pengguna. |
+| **Strategi awal vs baseline pembanding** | Strategi awal adalah strategi pertama yang diuji; baseline pembanding adalah strategi sederhana sebagai patokan. |
+| **Rekam jejak terverifikasi** | Catatan sinyal ber-hash dan bercap waktu sebelum hasilnya diketahui, sehingga tidak dapat diedit atau dipilih-pilih. |
+| **Strategy–market router** | Bagian Discovery yang memilih strategi berdasarkan bukti kecocokannya dengan instrumen, regime, dan sesi. |
+| **Tick volume** | Jumlah perubahan harga yang tercatat broker; bukan volume transaksi pasar forex. |
+
+---
+
+## Lampiran A. Peta Perubahan dari v0.12
+
+Peta ini dipakai sementara untuk menyesuaikan `ARCHITECTURE.md` dan `ROADMAP.md`, lalu dapat dihapus. Restrukturisasi v0.13 tidak menghapus requirement. Semua ID `FR-*` dan `NFR-*` v0.12 tetap ada; perubahan isinya tercantum di A.3.
+
+### A.1 Peta bab
+
+| v0.12 | v0.13 |
+|---|---|
+| Kontrol dokumen dan catatan perubahan panjang | Kontrol Dokumen; riwayat dicatat git; alasan keputusan di Bab 15.4 |
+| Bab 1 Ringkasan, 1.1 Pipeline | Bab 1 dan Bab 7.1 |
+| Bab 1.2 Objek keputusan | Bab 7.3 |
+| Bab 2 Masalah | Bab 2 (ditambah PB-05) |
+| Bab 3 Tujuan dan ukuran | Bab 3.3–3.4 |
+| Bab 4 Pengguna | Bab 4 (model produk, persona, value proposition, use case) |
+| Bab 5.1–5.3 Scope | Bab 5.1–5.3 |
+| Bab 6 Prinsip (penomoran ganda "9") | Bab 6 (prinsip 1–10) |
+| Bab 7 tabel sub-gerbang | Bab 13.2 |
+| Bab 7.0 FR-EVIDENCE | Bab 8.1 |
+| Bab 7.1 FR-DATA | Bab 8.2 |
+| Bab 7.2 FR-RESEARCH | Bab 7.3, 7.6, 8.3 |
+| Bab 7.3 FR-SAKSI | Bab 8.6 |
+| Bab 7.3.1 Kontrak simulator (penomoran ganda "10") | Bab 8.6.1 dengan ID `SAKSI-C01` s.d. `C13` |
+| Bab 7.4 FR-RISK | Bab 7.8 dan 8.5 |
+| Bab 7.5 FR-EVENT | Bab 8.4 |
+| Bab 7.6 FR-BOT | Bab 7.4 dan 8.7 |
+| Bab 7.7 Workspace, Master/Beginner | Bab 7.7 dan 7.9 |
+| Bab 7.8 Matriks traceability | Fase dan milestone utama → Bab 13.2 dan kolom Fase. Pemilik implementasi (crate) dan rincian evidence → dipindah ke ARCHITECTURE dan ROADMAP saat dokumen itu direstrukturisasi; sementara tetap tersedia di PRD v0.12 (riwayat git). |
+| Bab 8 NFR, 8.1 Tata kelola | Bab 9 |
+| Bab 9 Kebutuhan data | Bab 10 (`DR-01` s.d. `DR-08`) |
+| Bab 10 Integrasi | Bab 11 |
+| Bab 11 Kriteria penerimaan | Bab 12 (`TP-`, `SAV-`, `SP-`, `PR-`) |
+| Bab 12 Risiko | Bab 14 (`R-01` s.d. `R-12`) |
+| Bab 13 Tahapan | Bab 13 |
+| Bab 14 Keputusan terbuka, Defer A/B/C | Bab 15.2–15.3 (`OD-01` s.d. `OD-08`) |
+| Bab 15 tabel konsolidasi konflik | Penyelesaiannya sudah tertuang di bab terkait; daftar keputusan terbuka tambahan → `OD-09` s.d. `OD-17` (penomoran ganda "13" diperbaiki) |
+| — (dari ROADMAP Bab 5) | `OD-18`, `OD-19` |
+| Lampiran A Source inventory | Lampiran B.1 |
+| Lampiran B Harvest Matrix | Lampiran B.2 |
+
+### A.2 Rujukan lama ke ID baru
+
+| Rujukan v0.12 | ID v0.13 |
+|---|---|
+| Bab 7.3.1 poin 1–9 | `SAKSI-C01` s.d. `SAKSI-C09` |
+| Bab 7.3.1 poin 10 (Primary/counterfactual) | `SAKSI-C10` |
+| Bab 7.3.1 poin "10" kedua (partial TP/trailing) | `SAKSI-C11` |
+| Bab 7.3.1 poin 12 (portfolio simulation) | `SAKSI-C12` |
+| Bab 7.3.1 poin 13 (rekonstruksi/snapshot) | `SAKSI-C13` |
+| Bab 11.1 #1 s.d. #10 | `TP-01` s.d. `TP-10` |
+| Bab 11.2 kriteria 1–8 | `SP-01` s.d. `SP-08` |
+| Bab 11.3 poin 1–6 | `PR-01` s.d. `PR-06` |
+| Bab 14 #1–#8 | `OD-01` s.d. `OD-08` |
+| Bab 15 #10–#15, #17 | `OD-09` s.d. `OD-15`, `OD-17` |
+| Bab 15 #16 (headless-first, topologi UI) | Diputuskan (Bab 15.4); sisa pertanyaan Android → `OD-16` |
+
+### A.3 Perubahan isi yang perlu diketahui
+
+| Perubahan | Alasan |
+|---|---|
+| AIGES diposisikan sebagai workspace analisis dengan research engine sebagai otak utama dan bot pendukung, bukan bot 24 jam; tanpa jaminan profit. Menggantikan framing "research workspace personal". | Keputusan owner 17 Des 2026. Aturan keselamatan tidak berubah: live tidak pernah dibuka otomatis. |
+| Model produk: proprietary, distribusi binary, satu operator per instalasi, server lisensi (Bab 4.1, `FR-PLAT-04`/`05`). Menggantikan "personal, bukan produk publik". | Keputusan owner 17 Des 2026. |
+| Fitur pembeda P1/P2 (Bab 7.12): `FR-SAKSI-16` s.d. `19`, `FR-RESEARCH-20`, `FR-BOT-23`, `FR-UX-05`/`06`. | Keputusan owner 17 Des 2026; tidak menambah beban P0. |
+| Requirement baru: `FR-RESEARCH-18`/`19`, `FR-RISK-15`, `FR-BOT-22`, `FR-UX-01` s.d. `04`, `FR-PLAT-01` s.d. `05`. | Keputusan owner 17 Des 2026 (level otomasi, Signal Card, strategy library, platform, Exness, TP setelah biaya). |
+| Alokasi 30% didefinisikan sebagai batas margin; risiko per trade dan batas rugi dalam persentase (`FR-RISK-03`, Bab 8.5). | Keputusan owner 17 Des 2026. |
+| `FR-RESEARCH-08` memakai `CandidateLifecycle` kanonis dengan pemetaan state lama. | Selaras dengan ADR-025 yang sudah diterima owner. |
+| Urutan headless-first dicatat sebagai keputusan owner (Bab 15.4); `OD-16` kini hanya soal engine di Android. | ARCHITECTURE Bab 17 dan ROADMAP Bab 5 mencatatnya sebagai keputusan yang sudah ditetapkan. |
+| Ditambah masalah PB-05 (instrumen terbaik selalu berubah). | Alasan owner untuk Discovery universal, konsisten dengan ADR-020. |
+| Ditambah kriteria eksplisit Simulation Assumption Validity (`SAV-01` s.d. `03`). | v0.12 mendefinisikan gerbang ini tanpa daftar kriteria; isinya diambil dari definisi yang sudah ada, tanpa aturan baru. |
+
+---
+
+## Lampiran B. Sumber Konsolidasi dan Kebijakan Warisan
+
+### B.1 Sumber konsolidasi awal
+
+| Sumber | Versi/tanggal | Peran | Arsip |
+|---|---|---|---|
+| Dokumen konsep AIGES (`rangkuman_0_3jcc.md`) | 15 Des 2026 | Visi, filosofi, pipeline end-to-end, kapabilitas jangka panjang | `archive/2026-12-15-pre-consolidation/CONCEPT-AIGES-source.md` |
+| PRD AIGES | v0.4, 14 Des 2026 (91 requirement) | Requirement, scope, fase, acceptance, open decisions | `archive/2026-12-15-pre-consolidation/PRD-AIGES-v0.4.md` |
+| architecture.md | v0.3 revised draft, 14 Des 2026 | Batas komponen, process boundary, stack, fase | `archive/2026-12-15-pre-consolidation/architecture-v0.3.md` |
 
 Hash SHA-256 sumber saat konsolidasi:
 
@@ -752,28 +1124,13 @@ Hash SHA-256 sumber saat konsolidasi:
 - PRD v0.4: `866fcfbd3ba68ed336f62a87edb62b6f1808d4e3cd16e31d22e159d530b79639`
 - architecture.md v0.3: `20be00da64af113ce62d440202c0f9dc5acb916a460e7ad8d36888231c9cd218`
 
-Label status yang dipakai dalam dokumen ini:
+Label status yang dipakai: **Confirmed** (keputusan eksplisit), **Proposed Design** (rancangan yang belum baseline final), **Deferred** (dipertahankan dalam visi, menunggu fase), **Open Decision** (belum ditentukan dan tidak boleh diisi asumsi), **Implementation Constraint** (batas teknis/data/provider/keselamatan yang mengikat).
 
-- **Confirmed Decision** — keputusan eksplisit yang sudah disepakati.
-- **Proposed Design** — rancangan dari dokumen konsep atau architecture yang belum menjadi baseline final.
-- **Deferred Capability** — kapabilitas dipertahankan dalam visi, tetapi implementasinya menunggu fase/gerbangnya.
-- **Open Decision** — keputusan belum dapat ditentukan dari sumber dan tidak boleh diisi asumsi.
-- **Implementation Constraint** — batas teknis, data, provider, atau keselamatan yang mengikat desain.
+Requirement hanya berasal dari keputusan/gagasan pengguna dan item matriks berstatus Adopt/Adapt. Item Reject tidak menjadi requirement, kecuali PE-44 dan PE-45 yang menjadi larangan (`NFR-02`, `NFR-01`). Item Defer masuk Bab 15.3. Usulan asisten yang belum diputuskan pengguna masuk Bab 15, bukan requirement.
 
-Konsolidasi ini mempertahankan seluruh requirement PRD v0.4 beserta ID dan prioritasnya. Kapabilitas konsep yang belum masuk P0 tidak dihapus, tetapi ditempatkan sebagai Proposed Design atau Deferred Capability sesuai fase. Tidak ada fitur yang dipindahkan ke P0 hanya karena dijelaskan dalam konsep.
+### B.2 Reference Harvest Matrix
 
-Sumber penyusunan: `research/RANGKUMAN-GAGASAN-AIGES.md`, `research/REFERENCE-HARVEST-MATRIX.md` (107 item: Adopt 17, Adapt 57, Reject 14, Defer 19), dan brief keputusan Reject/Defer.
-
-Konvensi status dalam dokumen ini:
-
-- **Keputusan pengguna** — ditetapkan pengguna dan menjadi requirement atau batasan.
-- **Asumsi awal** — angka atau gagasan pengguna yang wajib divalidasi sebelum menjadi angka final.
-- **Usulan asisten** — belum diputuskan pengguna; tempatnya di Bab 14 Open Decisions, bukan requirement.
-- Requirement hanya berasal dari keputusan/gagasan pengguna dan item matriks berstatus **Adopt/Adapt**. Item **Reject** tidak menjadi requirement (kecuali PE-44/PE-45 yang menjadi larangan eksplisit di Bab 8). Item **Defer** masuk Open Decisions beserta gerbang pembukanya.
-
-## Lampiran B. Reference Harvest Matrix dan Kebijakan Warisan
-
-Inventaris lengkap 107 item beserta status bukti, alasan, dan prioritasnya berada di `research/REFERENCE-HARVEST-MATRIX.md`. Ringkasannya:
+Inventaris lengkap 107 item ada di `research/REFERENCE-HARVEST-MATRIX.md`.
 
 | Keputusan | ForexEngine lama | PEARL | Total |
 |---|---:|---:|---:|
@@ -783,14 +1140,14 @@ Inventaris lengkap 107 item beserta status bukti, alasan, dan prioritasnya berad
 | Defer | 5 | 14 | 19 |
 | **Total** | **53** | **54** | **107** |
 
-Prioritas matriks: P0 = 36 item, P1 = 36 item, P2 = 35 item.
+Prioritas matriks: P0 = 36 item, P1 = 36 item, P2 = 35 item. Prioritas matriks menilai nilai warisan; fase PRD menilai urutan pembuktian.
 
-Kebijakan warisan AIGES:
+**Kebijakan warisan:**
 
 - **Adopt** — prinsip/kontrak diambil apa adanya menjadi requirement.
-- **Adapt** — konsep diambil dan dibangun ulang dengan cara AIGES; requirement adalah hasil adaptasinya, bukan salinan referensi.
-- **Reject** — ditolak dengan alasan tertulis dan tidak menjadi requirement. Dua pengecualian berbentuk larangan: PE-44 dan PE-45 menjadi NFR-02 dan NFR-01.
-- **Defer** — ditunda di Bab 14 sampai gerbang pembukanya terpenuhi.
-- Konsep PEARL dibangun ulang secara orisinal; kode, profile, parameter, dan aset proprietary PEARL tidak disalin. Tidak ada item PEARL yang di-Adopt sebagai kode/profile.
-- ForexEngine lama adalah proyek pengguna dan boleh dipakai ulang bila source-nya tersedia dan terverifikasi; sampai saat itu statusnya adalah klaim sumber, bukan baseline terverifikasi.
+- **Adapt** — konsep diambil dan dibangun ulang dengan cara AIGES.
+- **Reject** — ditolak dengan alasan tertulis dan tidak menjadi requirement.
+- **Defer** — ditunda sampai gerbang pembukanya terpenuhi (Bab 15.3).
+- Konsep PEARL dibangun ulang secara orisinal; kode, profile, parameter, dan aset proprietary PEARL tidak disalin.
+- ForexEngine lama adalah proyek pengguna dan boleh dipakai ulang bila source-nya tersedia dan terverifikasi; sampai saat itu statusnya klaim sumber, bukan baseline terverifikasi.
 - Naik menjadi requirement tidak sama dengan terbukti bekerja. Setiap requirement tetap wajib diverifikasi, dan kualitas sinyal/engine tetap harus dibuktikan SAKSI sebelum menyentuh modal.
