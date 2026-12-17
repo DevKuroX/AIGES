@@ -22,7 +22,7 @@ Per 18 Desember 2026, berdasarkan dokumen dan audit kode ([`dev-notes/2026-12-18
 
 | Area | Status | Dasar |
 |---|---|---|
-| Dokumentasi | PRD v0.13 APPROVED; ARCHITECTURE v0.12 ACTIVE dengan ADR-029 s.d. ADR-037 `PROPOSED` | Repository |
+| Dokumentasi | PRD v0.13 APPROVED; ARCHITECTURE v0.12 ACTIVE; ADR-030 s.d. ADR-034 diterima owner 18 Des 2026; ADR-029 dan ADR-035 s.d. ADR-037 masih `PROPOSED` | Repository |
 | Kode | Vertical slice eksploratif IDX: ingest BEI, research pullback IDX, Risk/Event, SAKSI, ledger. Build bersih, 21 test lulus | Audit kode |
 | Kesesuaian kode dengan kontrak universal | **Belum sesuai**: identitas, observasi, availability/kualitas data, long-only, biaya, rules sebagai konstanta, worker belum daemon | Audit kode |
 | P0-A Data Foundation | NOT STARTED — sampel/probe lama saja | Belum ada jalur data nyata tiga kelas |
@@ -59,7 +59,7 @@ Audit menunjukkan kode dibentuk untuk IDX sebelum kontrak data universal ditetap
 
 | Langkah | Isi | Prasyarat |
 |---|---|---|
-| 0.1 | Putuskan ADR-030, ADR-031, ADR-032, ADR-033, ADR-034 (`TO-01`) | Owner |
+| 0.1 | Putuskan ADR-030, ADR-031, ADR-032, ADR-033, ADR-034 — **selesai**, diterima owner 18 Des 2026 | Owner |
 | 0.2 | Refactor `domain` ke kontrak universal: identitas berlapis, observasi dan semantik harga, availability terpisah dari kualitas data, timestamp lengkap bertipe UTC, arah long/short, tipe desimal, profile spesifikasi vs nilai teramati | 0.1 |
 | 0.3 | Master rules dan model biaya dibaca dari konfigurasi berversi; alokasi 30% sebagai batas margin | 0.1 |
 | 0.4 | Trait `MarketDataAdapter` + capability declaration; parser BEI dipindah menjadi satu adapter | 0.2 |
@@ -186,7 +186,7 @@ Isi setiap keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Fase yang berg
 
 | Fase | Keputusan produk (PRD) | Keputusan teknis (ARCHITECTURE) |
 |---|---|---|
-| Tahap 0 | — | `TO-01`, `TO-03` |
+| Tahap 0 | — | `TO-01` (ADR-037), `TO-03` |
 | P0-A | `OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` | `TO-02` |
 | P0-B | `OD-03`, `OD-17` | — |
 | P0-C | `OD-03`, `OD-15` | — |
