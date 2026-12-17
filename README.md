@@ -15,7 +15,7 @@ Penjelasan lengkap tentang masalah, fitur, dan cara kerja ada di [`docs/PRD.md`]
 
 | | |
 |---|---|
-| Dokumentasi | PRD v0.13 (APPROVED) · ARCHITECTURE v0.12 · ROADMAP v1.8 |
+| Dokumentasi | PRD v0.13 (APPROVED) · ARCHITECTURE v0.12 · ROADMAP v1.9 |
 | Fase | P0-A belum dimulai; kode yang ada adalah vertical slice eksploratif IDX |
 | Kondisi kode | Lihat audit terbaru di [`docs/dev-notes/`](docs/dev-notes/) |
 | Aplikasi client | Belum dibangun (P1) |
@@ -76,7 +76,7 @@ Data mentah provider disimpan di `data/` yang diabaikan git.
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Modul, kontrak teknis, runtime, tech stack, ADR |
 | [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md) | Posisi proyek, urutan kerja, traceability |
 | [`docs/roadmap/milestones/`](docs/roadmap/milestones/) | Rincian per milestone (P0-A s.d. P2) |
-| [`docs/design.md`](docs/design.md) | Kontrak visual UI |
+| [`docs/design.md`](docs/design.md) | Kontrak visual UI dan panduan pengguna per halaman (semua platform) |
 | [`docs/RULES.md`](docs/RULES.md) | Aturan kerja dan governance |
 | [`AGENTS.md`](AGENTS.md) | Entry point coding agent |
 | [`docs/dev-notes/`](docs/dev-notes/) | Audit kode dan catatan teknis |

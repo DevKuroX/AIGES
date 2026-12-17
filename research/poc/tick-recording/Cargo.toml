@@ -1,0 +1,14 @@
+[package]
+name = "poc-tick-recording"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone PoC: not a member of the AIGES workspace.
+[workspace]
+
+[dependencies]
+rusqlite = { version = "=0.32.1", features = ["bundled"] }
+
+[profile.release]
+opt-level = 3

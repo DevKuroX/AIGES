@@ -1,8 +1,8 @@
 # AIGES — Design Specification (design.md)
 
-Tanggal: 14 Desember 2026
-Versi: 0.1.1
-Status: dokumen desain / kontrak visual. Dokumen ini adalah spesifikasi, **bukan** perintah coding atau implementasi. Instruksi pengguna yang berlaku: belum ada coding/implementasi sampai perintah eksplisit. Potongan CSS di dokumen ini adalah ilustrasi kontrak, bukan implementasi penuh.
+Tanggal: 18 Desember 2026
+Versi: 0.2
+Status: source of truth UI — kontrak visual dan kontrak panduan pengguna untuk semua platform client (Windows, Linux, Android). Dokumen ini adalah spesifikasi, **bukan** perintah coding atau implementasi. Instruksi pengguna yang berlaku: belum ada coding/implementasi sampai perintah eksplisit. Potongan CSS di dokumen ini adalah ilustrasi kontrak, bukan implementasi penuh.
 
 Dokumen terkait (tidak diubah oleh dokumen ini):
 
@@ -29,7 +29,7 @@ Artinya:
 - **Shell tidak boleh diimprovisasi.** Sidebar, title bar/header, footer/status bar, struktur menu, kartu chart, dan panel tools indikator harus sama persis secara visual dengan referensi: proporsi, urutan, jarak, warna, radius, dan perilaku state aktif/nonaktif.
 - **Yang berbeda hanya isi konten**: nama aplikasi AIGES, instrumen universal forex/saham global/crypto, mata uang/venue sesuai Market Profile, menu fitur AIGES (Bab 4), dan data contoh berlabel prototipe.
 - Mengambil "pola umumnya saja" lalu berimprovisasi adalah pelanggaran kontrak ini. Itu kesalahan yang sudah terjadi sekali dan dikoreksi pengguna; tidak diulang.
-- **Penyimpangan apa pun** dari referensi — sekecil apa pun, termasuk demi kenyamanan teknis — harus dicatat sebagai keputusan eksplisit di Bab 11 atau catatan perubahan dokumen ini, dengan alasan. Penyimpangan diam-diam dilarang.
+- **Penyimpangan apa pun** dari referensi — sekecil apa pun, termasuk demi kenyamanan teknis — harus dicatat sebagai keputusan eksplisit di Bab 11 dengan alasan (riwayatnya tercatat di git). Penyimpangan diam-diam dilarang.
 - Satu-satunya penyesuaian yang sudah disetujui pengguna di luar referensi desktop adalah **mobile responsive** (Bab 8), karena pengguna membuka dari HP. Di desktop, shell sama persis referensi; di ponsel, shell yang sama dilipat (drawer, bottom navigation, sheet), bukan didesain ulang menjadi tampilan lain.
 
 ### 1.3 Karakter visual
@@ -169,7 +169,7 @@ Grup, urutan, dan rasa menu mengikuti referensi sedekat mungkin karena menu itu 
 | Portfolio | SAKSI Paper Simulation | Simulator/evidence SAKSI (paper, tanpa modal) |
 | Portfolio | Watchlists | Registry universal dan prioritas discovery beralasan |
 | Intelligence | Scenario Lab | Varian hipotesis, diuji SAKSI |
-| Intelligence | Predictions | Kandidat sinyal BUY/ABSTAIN |
+| Intelligence | Predictions | Kandidat sinyal LONG/SHORT/ABSTAIN dan Signal Card per akun |
 | Intelligence | Macro Intel | Konteks lintas pasar dan regime per pasar/instrumen |
 | Intelligence | Event Gate | Status gate, kelas event, lockout |
 | Intelligence | Evidence Ledger | Ledger bukti dan lineage keputusan |
@@ -403,6 +403,20 @@ Verifikasi dengan screenshot berdampingan prototipe vs gambar referensi, per ite
 - [ ] Status bar ringkas dapat diperluas.
 - [ ] Target sentuh cukup besar; teks terbaca tanpa zoom.
 
+### 10.3 Checklist panduan pengguna (setiap halaman)
+
+- [ ] Spesifikasi panduan halaman (Bab 12.2) tertulis di Bab 12.4 sebelum halaman dibangun.
+- [ ] Tujuan halaman terbaca di header tanpa membuka bantuan.
+- [ ] Maksimal tiga highlight tampil di atas lipatan.
+- [ ] Tips muncul pada kunjungan pertama, dapat ditutup, dan dapat dibuka lagi lewat ikon bantuan.
+- [ ] Setiap istilah teknis punya penjelasan dari glosarium PRD Bab 16.
+- [ ] Status kosong, loading, error, dan engine terputus punya tampilan dan teks sendiri.
+- [ ] ABSTAIN, LOCKOUT, dan penolakan Risk tampil sebagai keputusan beralasan, bukan sebagai error.
+- [ ] Aksi berisiko menampilkan risk preview dan konfirmasi.
+- [ ] Versi Master dan Beginner diperiksa dengan data yang sama.
+- [ ] Aksesibilitas Bab 12.5 terpenuhi.
+- [ ] Diperiksa di Windows, Linux, dan Android sesuai Bab 12.6.
+
 Cara verifikasi: screenshot desktop berdampingan dengan referensi + screenshot viewport ponsel sekitar 390px, diperiksa item per item terhadap checklist ini. Lulus berarti semua item tercentang atau penyimpangannya tercatat sebagai keputusan eksplisit.
 
 ## 11. Belum Diputuskan
@@ -412,9 +426,84 @@ Cara verifikasi: screenshot desktop berdampingan dengan referensi + screenshot v
 - **Set ikon final**: ikon garis menu/title bar mengikuti gaya referensi; pustaka ikon persisnya belum dipilih.
 - **Font final**: sans-serif/Inter atau setara, belum dikunci.
 - **Topologi pengiriman** sudah diputuskan (PRD Bab 15.4, `FR-PLAT-03`): tampilan desktop dan mobile dikirim lewat client Tauri 2 untuk Windows, Linux, dan Android. Bab 8 dokumen ini menjadi kontrak tampilan client Android. Apakah engine boleh berjalan di Android masih `OD-16`.
+- **Bahasa UI**: Indonesia sebagai bahasa awal; dukungan bahasa lain belum diputuskan. Teks UI tetap disimpan terpisah dari komponen agar dapat diterjemahkan.
+- **Halaman pengaturan master rules, akun, dan level otomasi** belum ada di menu Bab 4; posisinya di menu belum diputuskan.
+- **Cakupan fitur di Android**: apakah halaman kompleks (Strategy Builder, Scenario Lab) tampil penuh atau ringkas di Android belum diputuskan.
 - Lebar sidebar/tools terukur ±20% lebar jendela masing-masing pada referensi; apakah dikunci sebagai px tetap atau proporsi pada lebar jendela lain belum diputuskan. Breakpoint tablet target awal, bukan final.
 
-## Catatan Perubahan
+## 12. Panduan Pengguna per Halaman
 
-- v0.1 (14 Desember 2026): dokumen dibuat atas perintah pengguna setelah prototipe `aiges-ui` dibangun ulang mengikuti gambar referensi. Kontrak: shell 100% sama dengan referensi, hanya konten yang berbeda; CSS modular sebagai arsitektur wajib; mobile responsive wajib. Bukan perintah coding.
-- v0.1.1 (14 Desember 2026): token warna dan geometri Bab 2 diganti dari estimasi visual menjadi hasil pengukuran piksel gambar referensi pengguna (1415×860). Koreksi terbesar: kartu dan latar sama warna `#101318` (pemisahan lewat border), biru aktif `#2457ca`, oranye SMA redup `±#b08d57`, candle pastel, sidebar dan TOOLS sama-sama ±20% lebar jendela (bukan 240/320px), shell berupa kartu melayang inset. Batasan JPEG dicatat di Bab 2. Prototipe belum diselaraskan ke token terukur.
+Bab ini mengatur bagaimana UI dibuat mudah dipahami, termasuk oleh pemula. Panduan hidup **di dalam area konten dan memakai komponen yang ada**; ia tidak mengubah shell yang dikunci Bab 1.2.
+
+### 12.1 Prinsip
+
+1. **Lima detik pertama** — setiap halaman menjawab: ini halaman apa, apa yang sedang terjadi, dan apa yang bisa saya lakukan.
+2. **Bahasa sederhana dulu** — istilah teknis tetap dipakai, tetapi selalu bisa dijelaskan lewat glosarium PRD Bab 16.
+3. **Tidak ada angka tanpa konteks** — angka hasil dan risiko selalu disertai satuan, periode, jumlah sampel, dan asumsi biaya.
+4. **Diam bukan error** — ABSTAIN, LOCKOUT, dan penolakan Risk ditampilkan sebagai keputusan beralasan.
+5. **Risiko terlihat sebelum aksi** — setiap aksi yang memengaruhi risiko menampilkan risk preview dan meminta konfirmasi.
+6. **Konsisten** — pola panduan, posisi tombol bantuan, dan format status sama di semua halaman.
+
+### 12.2 Kontrak panduan per halaman
+
+Setiap halaman wajib punya spesifikasi panduan berikut sebelum dibangun:
+
+| Elemen | Isi | Tampil di |
+|---|---|---|
+| Tujuan | Satu kalimat tentang fungsi halaman | Subjudul header konten |
+| Highlight | Maksimal tiga hal terpenting yang harus dilihat | Kartu ringkas teratas di area konten |
+| Tips | 2–4 tips kontekstual | Panel tips yang muncul pada kunjungan pertama, dapat ditutup, dan dibuka lagi lewat ikon bantuan |
+| Istilah | Daftar istilah di halaman beserta penjelasannya | Tooltip pada istilah bergaris bawah titik |
+| Status kosong | Kenapa kosong dan langkah berikutnya | Area konten utama |
+| Loading | Apa yang sedang dikerjakan engine | Skeleton + teks singkat |
+| Error | Apa yang gagal, dampaknya, dan langkah pemulihan; tanpa pesan teknis mentah | Area konten utama |
+| Engine terputus | Status koneksi dan waktu data terakhir | Banner di atas konten + status bar |
+| Master vs Beginner | Apa yang diringkas, disembunyikan, atau dijelaskan lebih banyak di Beginner | Spesifikasi halaman |
+| Aksi berisiko | Aksi yang butuh risk preview dan konfirmasi | Spesifikasi halaman |
+
+### 12.3 Onboarding
+
+- **Setup pertama** terpandu: hubungkan client ke engine, pilih mode Master atau Beginner, mulai di akun demo, dan pilih preset master rules. Persetujuan risiko tidak dapat dilewati (`FR-UX-03`).
+- **Tur singkat per halaman**: maksimal lima langkah, dapat dilewati, dan dapat diulang dari menu bantuan.
+- **Mode belajar** (`FR-UX-05`) dapat diakses dari halaman Predictions dan SAKSI.
+
+### 12.4 Spesifikasi awal per halaman
+
+Spesifikasi berikut adalah titik awal dan dilengkapi sebelum halaman dibangun (kolom Master vs Beginner dan aksi berisiko diisi per halaman saat P1).
+
+| Halaman | Tujuan | Highlight | Contoh tips | Contoh status kosong |
+|---|---|---|---|---|
+| Research Desk | Melihat apa yang sedang diteliti engine dan hasilnya | Kandidat aktif, ABSTAIN terbaru, pasar yang sedang diteliti | "ABSTAIN berarti engine memilih tidak masuk; klik untuk melihat alasannya." | "Belum ada hasil riset. Pasar sedang tutup atau data belum lengkap." |
+| Charts | Membaca harga dan struktur pasar satu instrumen | Harga terakhir, perubahan, level penting | "Garis oranye adalah SMA; atur indikator di panel TOOLS." | "Pilih instrumen dari Watchlists untuk menampilkan chart." |
+| Run History | Melihat riwayat run research dan simulator | Run terakhir, status, versi | "Setiap run dapat diulang dengan hasil yang sama." | "Belum ada run." |
+| SAKSI Paper Simulation | Menilai kualitas sinyal tanpa modal | Expectancy setelah biaya, jumlah sampel, drawdown | "Winrate saja tidak cukup; lihat expectancy setelah biaya." | "Belum ada sinyal yang selesai dinilai." |
+| Watchlists | Melihat instrumen yang diprioritaskan Discovery dan alasannya | Prioritas teratas, non-prioritas, alasan | "Prioritas bukan sinyal; ini daftar yang layak diteliti." | "Discovery belum berjalan untuk sesi ini." |
+| Scenario Lab | Menguji varian hipotesis | Varian aktif, hasil vs dasar | "Varian tidak menggantikan hasil dasar." | "Belum ada varian." |
+| Predictions | Melihat kandidat sinyal dan Signal Card per akun | Kandidat terbaru, net RR, sisa budget harian | "Lot dihitung dari risiko per trade, bukan jumlah tetap." | "Tidak ada kandidat. Engine sedang menunggu momen yang memenuhi rules." |
+| Macro Intel | Melihat konteks lintas pasar dan regime | Regime per pasar, korelasi utama | "Konteks bukan pemicu entry." | "Data konteks belum tersedia." |
+| Event Gate | Melihat status event dan lockout | Status CLEAR/WARNING/LOCKOUT, event terdekat | "LOCKOUT melindungi dari kondisi berisiko; sinyal tetap dicatat untuk SAKSI." | "Tidak ada event relevan dalam jendela ini." |
+| Evidence Ledger | Menelusuri bukti setiap keputusan | Keputusan terbaru, integritas ledger | "Semua keputusan dapat ditelusuri dari sini." | "Ledger belum berisi keputusan." |
+| Kalender Ekonomi | Melihat jadwal pasar dan event | Event hari ini, pasar buka/tutup | "Kalender mengikuti zona waktu Anda; UTC tersedia." | "Sumber kalender belum dipilih untuk pasar ini." |
+| Berita | Melihat berita sebagai konteks | Headline terkait instrumen aktif | "Berita belum dipakai sebagai input sinyal." | "Belum ada berita terkait." |
+| Market Discovery / Top Mover | Melihat alasan instrumen diprioritaskan | Top Mover, alasan prioritas | "Bergerak besar belum tentu layak dimasuki." | "Discovery belum berjalan." |
+| Data Recorder | Memantau perekaman dan kualitas data | Status feed, gap, karantina | "Gap dicatat apa adanya; tidak diisi." | "Recorder belum aktif." |
+
+### 12.5 Aksesibilitas
+
+- Kontras teks memenuhi WCAG 2.1 AA (minimal 4,5:1 untuk teks normal) terhadap token warna Bab 2.
+- Warna bukan satu-satunya penanda: naik/turun dan status juga memakai ikon, tanda (+/−), atau label.
+- Target sentuh di Android mengikuti Bab 8 (sekitar 52px).
+- Desktop dapat dioperasikan dengan keyboard, dengan fokus yang terlihat.
+- Teks dapat diperbesar tanpa merusak layout.
+- Waktu ditampilkan dalam zona waktu pengguna dengan opsi UTC; format angka mengikuti locale.
+
+### 12.6 Perbedaan per platform
+
+| Aspek | Desktop (Windows, Linux) | Android |
+|---|---|---|
+| Layout | Shell penuh Bab 3 | Shell dilipat Bab 8 |
+| Koneksi engine | Lokal atau jarak jauh lewat Engine API | Jarak jauh lewat Engine API dengan pairing (ADR-029) |
+| Fokus utama | Analisis, konfigurasi, review | Pemantauan, notifikasi, approval, Signal Card |
+| Notifikasi | Notifikasi OS | Push notification; membuka layar konfirmasi, tidak pernah mengeksekusi langsung dari notifikasi |
+| Kill switch | Selalu terlihat di status bar | Selalu satu ketukan dari layar utama |
+| Panduan | Panel tips dan tooltip hover | Panel tips dan tooltip tekan-lama |
