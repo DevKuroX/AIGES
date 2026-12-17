@@ -6,7 +6,7 @@
 |---|---|
 | Dokumen | System Architecture |
 | Versi | 0.12 |
-| Status | **ACTIVE** — ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` menunggu keputusan owner dan belum boleh menjadi dasar klaim implementasi |
+| Status | **ACTIVE** — ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 s.d. ADR-037, dan ADR lama yang ditandai) menunggu keputusan owner |
 | Tanggal | 18 Desember 2026 |
 | Mengikuti | [`PRD.md`](PRD.md) v0.13 (APPROVED) |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
@@ -301,7 +301,7 @@ Setiap adapter mendeklarasikan `CapabilityDeclaration`: field identitas yang did
 
 ### 7.8 Tipe numerik (ADR-031)
 
-Harga, ukuran posisi, dan uang memakai tipe desimal (`rust_decimal` atau setara), bukan `f64`, agar pembulatan ke tick, lot, dan nilai uang deterministik lintas platform. Statistik (expectancy, CI) boleh memakai `f64`.
+Harga, ukuran posisi, dan uang memakai tipe desimal (`rust_decimal`), bukan `f64`, agar pembulatan ke tick, lot, dan nilai uang deterministik lintas platform. Statistik (expectancy, CI) boleh memakai `f64`.
 
 ---
 
@@ -491,11 +491,11 @@ Status pemberlakuan setiap NFR (`REQUIRED`, `PHASE_GATED`, `SCALE_TRIGGERED`) ad
 | Bahasa core | Rust (edition 2021) | ACCEPTED (ADR-001) |
 | Client | Tauri 2 (Windows, Linux, Android) | ACCEPTED (ADR-002) |
 | Frontend client | React + TypeScript | PROPOSED (ADR-012, `OD-07`) |
-| Async runtime | Tokio, hanya di lapisan I/O | PROPOSED (ADR-030) |
+| Async runtime | Tokio, hanya di lapisan I/O | ACCEPTED (ADR-030) |
 | Database | SQLite (rusqlite, bundled), WAL | ACCEPTED (ADR-005) |
 | Analitik | DuckDB, Parquet | Ditunda (ADR-006, ADR-007) |
-| Numerik uang/harga | `rust_decimal` atau setara | PROPOSED (ADR-031) |
-| Serialisasi | Serde (JSON; TOML untuk konfigurasi) | ACCEPTED / PROPOSED (ADR-032) |
+| Numerik uang/harga | `rust_decimal` | ACCEPTED (ADR-031) |
+| Serialisasi | Serde (JSON; TOML untuk konfigurasi) | ACCEPTED (ADR-032) |
 | Engine API | HTTP/JSON + WebSocket | PROPOSED (ADR-029) |
 | Logging | `tracing` | ACCEPTED |
 | CLI | `clap` | ACCEPTED (sudah dipakai) |
@@ -544,11 +544,11 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 | ADR-027 | Satu pipeline kanonis, NFR bertahap, batas Master/Beginner | ACCEPTED |
 | ADR-028 | Engine headless sebagai daemon; UI sebagai client lewat Engine API | ACCEPTED |
 | ADR-029 | Transport Engine API: HTTP/JSON + WebSocket, loopback default, TLS + token untuk remote | PROPOSED |
-| ADR-030 | Core sinkron dan murni; Tokio hanya di lapisan I/O | PROPOSED |
-| ADR-031 | Tipe desimal untuk harga, ukuran, dan uang | PROPOSED |
-| ADR-032 | Master rules, model biaya, dan profile sebagai konfigurasi berversi ber-hash | PROPOSED |
-| ADR-033 | Kontrak adapter data dan eksekusi dengan capability declaration | PROPOSED |
-| ADR-034 | Strategy interface dan registry | PROPOSED |
+| ADR-030 | Core sinkron dan murni; Tokio hanya di lapisan I/O | ACCEPTED |
+| ADR-031 | Tipe desimal untuk harga, ukuran, dan uang | ACCEPTED |
+| ADR-032 | Master rules, model biaya, dan profile sebagai konfigurasi berversi ber-hash | ACCEPTED |
+| ADR-033 | Kontrak adapter data dan eksekusi dengan capability declaration | ACCEPTED |
+| ADR-034 | Strategy interface dan registry | ACCEPTED |
 | ADR-035 | Penyimpanan secret di credential store OS | PROPOSED |
 | ADR-036 | Lisensi client, server lisensi, dan update bertanda tangan | PROPOSED (P2) |
 | ADR-037 | SQLite WAL satu writer, migrasi berversi, Evidence Ledger berbentuk hash chain | PROPOSED |
@@ -571,15 +571,15 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 
 **ADR-029 — Transport API (PROPOSED).** HTTP/JSON + WebSocket dipilih karena didukung langsung oleh webview Tauri di semua platform dan mudah diuji. Alternatif gRPC menambah toolchain dan kurang ramah webview; Tauri IPC tidak bisa dipakai jarak jauh.
 
-**ADR-030 — Core sinkron (PROPOSED).** Research, Risk, dan SAKSI tetap sinkron dan murni agar deterministik dan mudah di-replay; Tokio hanya di lapisan I/O. Alternatif async di seluruh core menyulitkan determinisme dan pengujian.
+**ADR-030 — Core sinkron (ACCEPTED 18 Des 2026).** Research, Risk, dan SAKSI tetap sinkron dan murni agar deterministik dan mudah di-replay; Tokio hanya di lapisan I/O. Alternatif async di seluruh core menyulitkan determinisme dan pengujian.
 
-**ADR-031 — Desimal (PROPOSED).** Pembulatan tick/lot dan nilai uang dengan `f64` dapat berbeda hasil di kasus tepi dan tidak cocok untuk rekonsiliasi dengan broker. Biaya: konversi di batas statistik.
+**ADR-031 — Desimal (ACCEPTED 18 Des 2026).** Pembulatan tick/lot dan nilai uang dengan `f64` dapat berbeda hasil di kasus tepi dan tidak cocok untuk rekonsiliasi dengan broker. Biaya: konversi di batas statistik.
 
-**ADR-032 — Konfigurasi berversi (PROPOSED).** Master rules, model biaya, dan profile dibaca dari file konfigurasi (TOML) berversi; hash-nya dicatat di setiap assessment dan manifest. Alternatif konstanta di kode ditolak karena tidak dapat diubah pengguna tanpa build ulang dan tidak teraudit.
+**ADR-032 — Konfigurasi berversi (ACCEPTED 18 Des 2026).** Master rules, model biaya, dan profile dibaca dari file konfigurasi (TOML) berversi; hash-nya dicatat di setiap assessment dan manifest. Alternatif konstanta di kode ditolak karena tidak dapat diubah pengguna tanpa build ulang dan tidak teraudit.
 
-**ADR-033 — Kontrak adapter (PROPOSED).** Trait data dan eksekusi dipisah; capability eksplisit; modul klien bersama per provider. Adapter in-process secara default; subprocess hanya bila ADR-009 membenarkannya (mis. bridge MT5).
+**ADR-033 — Kontrak adapter (ACCEPTED 18 Des 2026).** Trait data dan eksekusi dipisah; capability eksplisit; modul klien bersama per provider. Adapter in-process secara default; subprocess hanya bila ADR-009 membenarkannya (mis. bridge MT5).
 
-**ADR-034 — Strategy interface (PROPOSED).** Trait murni dengan `StrategySpec`; registry compile-time di P0-B; spesifikasi deklaratif untuk Strategy Builder di P1. Alternatif skrip bebas (mis. bahasa skrip tertanam) ditunda karena menyulitkan determinisme dan audit.
+**ADR-034 — Strategy interface (ACCEPTED 18 Des 2026).** Trait murni dengan `StrategySpec`; registry compile-time di P0-B; spesifikasi deklaratif untuk Strategy Builder di P1. Alternatif skrip bebas (mis. bahasa skrip tertanam) ditunda karena menyulitkan determinisme dan audit.
 
 **ADR-035 — Secret (PROPOSED).** Credential store OS. Untuk server headless tanpa Secret Service, pilihan terbuka antara file terenkripsi dengan kunci dari credential mekanisme service manager (mis. systemd credentials) atau passphrase saat start (`TO-02`).
 
@@ -595,7 +595,7 @@ Keputusan produk terbuka ada di PRD Bab 15.2. Keputusan teknis berikut belum dit
 
 | ID | Keputusan | Terkait |
 |---|---|---|
-| TO-01 | Penerimaan ADR `PROPOSED` (ADR-029 s.d. ADR-037), terutama ADR-030, ADR-031, ADR-032, ADR-033, dan ADR-034 yang memengaruhi refactor Tahap 0 | ROADMAP Tahap 0 |
+| TO-01 | Penerimaan ADR-029, ADR-036, dan ADR-037. (ADR-030 s.d. ADR-034 diterima owner 18 Des 2026; ADR-035 dibahas di `TO-02`.) | ROADMAP Tahap 0, P1, P2 |
 | TO-02 | Penyimpanan secret di server headless (ADR-035) | `NFR-01` |
 | TO-03 | Pustaka migrasi SQLite (bawaan sendiri atau pustaka) | ADR-037 |
 | TO-04 | Format spesifikasi deklaratif Strategy Builder | ADR-034, `FR-RESEARCH-19` |

@@ -118,7 +118,7 @@ Aturan klaim:
 - Crypto resmi dalam cakupan universal dan dipantau 24/7 bila venue/data layak; execution tetap tahap akhir setelah gerbang bukti.
 - Secret tidak disimpan sebagai teks biasa di konfigurasi, tutorial, journal, laporan, atau artefak rilis.
 - AIGES adalah perangkat lunak proprietary. Data mentah atau berlisensi dari provider tidak di-commit ke repository.
-- Master rules, model biaya, dan Market Profile dibaca dari konfigurasi berversi, bukan konstanta di kode (ADR-032 bila diterima).
+- Master rules, model biaya, dan Market Profile dibaca dari konfigurasi berversi, bukan konstanta di kode (ADR-032).
 - Satu pipeline kanonis berlaku; diagram data/Research/modul adalah rincian tahap yang sama. ADR aktif hanya `PROPOSED`, `ACCEPTED`, `SUPERSEDED`, `DEPRECATED`, atau `REJECTED`; requirement aktif hanya bergantung pada ADR `ACCEPTED`.
 - NFR Tier 1 `REQUIRED` sejak P0, Tier 2 `PHASE_GATED`, Tier 3 `SCALE_TRIGGERED`, dan `VERIFIED` hanya dengan evidence acceptance. Target numerik tanpa dossier pengukuran hanya proposed.
 - Master/Beginner memakai satu Research Engine/evidence yang sama dan tidak membuka bypass Event/Risk/order.
