@@ -30,7 +30,7 @@ Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITE
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Modul, engine, tech stack, workflow, pipeline, batas sistem | Source of truth teknis |
 | [`RULES.md`](RULES.md) | Aturan kerja dan governance | Mengikat cara bekerja |
 | [`AGENTS.md`](../AGENTS.md) | Navigasi dan instruksi coding agent | Entry point agent |
-| [`design.md`](design.md) | Kontrak visual UI | Acuan UI, tunduk pada PRD/ARCHITECTURE |
+| [`design.md`](design.md) | Kontrak visual UI dan panduan pengguna per halaman | Source of truth UI, tunduk pada PRD/ARCHITECTURE |
 | [`ROADMAP.md`](roadmap/ROADMAP.md) & `roadmap/milestones/` | Posisi proyek, urutan kerja, traceability requirement ke pemilik dan milestone, evidence | Representasi operasional, tunduk pada PRD/ARCHITECTURE |
 | `dev-notes/` | Catatan teknis kerja: audit kode, temuan, rencana perbaikan | Pendukung, bukan source of truth |
 | Dokumen pendukung | Bukti, inventarisasi, analisis, hasil uji | Bukan source of truth |
@@ -89,6 +89,23 @@ Aturan klaim:
 - Angka, threshold, parameter risiko, dan acceptance criteria tidak boleh dikarang.
 - Klaim performa harus menyebut data, periode, biaya, versi engine, jumlah sampel, dan ketidakpastian.
 - Confidence yang belum terkalibrasi bukan probabilitas menang.
+
+### 4.1 Standar evidence
+
+Test yang lulus adalah syarat minimum, bukan jaminan tidak ada bug tersembunyi. Evidence sebuah task atau milestone dipilih dari jenis berikut sesuai risikonya, dan milestone menyebut jenis yang wajib:
+
+| Jenis | Isi |
+|---|---|
+| Test otomatis | Unit, integrasi, dan contract test; hasil `cargo test`/`clippy` beserta commit |
+| Golden replay | Output identik dari input dan versi yang sama, dibandingkan lewat digest |
+| Mutation test | Kode sengaja dirusak (mis. aturan SL-first dibalik, biaya dinolkan); test wajib gagal |
+| Kasus tepi | Daftar kasus tepi tertulis dan hasilnya (gap, DST, suspensi, data kosong, short, lot minimum) |
+| PoC | Program atau eksperimen dengan metode, lingkungan, hasil, keterbatasan, dan kriteria lulus di `research/poc/<nama>/` |
+| Demo | Rekaman langkah atau log run yang dapat diulang owner |
+| Bukti UI | Screenshot setiap halaman dan status (normal, kosong, error, loading) di setiap platform target, dicek terhadap checklist `design.md`; disimpan di `docs/evidence/ui/<milestone>/` dengan tanggal, platform, dan commit |
+| Review | Checklist review kode/desain yang ditandatangani reviewer dengan temuan dan tindak lanjutnya |
+
+Hasil PoC dari sandbox atau lingkungan non-target berstatus `Sebagian` sampai diulang di perangkat target.
 
 ## 5. Aturan khusus AIGES
 

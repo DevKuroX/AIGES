@@ -11,9 +11,13 @@
 
 Memperdalam cakupan adapter, research, evidence, operasional, client, dan kontrol keselamatan di atas fondasi P0 yang sudah terbukti (PRD Bab 13.2).
 
-## 2. Gelombang dan requirement
+## 2. MVP
 
-Gelombang dikerjakan berurutan. Pemetaan requirement ke gelombang ada di ROADMAP Bab 6 dan diulang di sini sebagai daftar kerja:
+Client Tauri di Windows dan Android menampilkan Discovery, Signal Card, dan laporan SAKSI dari engine lewat Engine API, dengan level otomasi L0–L1 dan mode per tahap Master; dry-run anti-bypass lulus. Belum ada order nyata.
+
+## 3. Gelombang dan requirement
+
+Gelombang dikerjakan berurutan. Pemetaan requirement ke gelombang ada di ROADMAP Bab 8 dan diulang di sini sebagai daftar kerja:
 
 | Gelombang | Fokus | Requirement |
 |---|---|---|
@@ -25,16 +29,38 @@ Gelombang dikerjakan berurutan. Pemetaan requirement ke gelombang ada di ROADMAP
 
 NFR phase-gated (`NFR-03`, `06`, `09`–`14`) diselesaikan sebelum fitur terkaitnya aktif.
 
-## 3. Keputusan yang harus ditutup
+## 4. Keputusan yang harus ditutup
 
 `OD-02`, `OD-04`, `OD-07`, `OD-09`, `OD-11`, `OD-12`, `OD-13`, `OD-16`, `OD-19`; `TO-04`, `TO-05`, `TO-06`. Angka kontrak promosi (`PR-02`, `PR-04`) sebelum demo.
 
-## 4. Entry criteria
+## 5. Entry criteria
 
 - Gerbang P0 lulus dan tercatat.
 - Prioritas adapter berikutnya dan keputusan terbuka gelombang yang akan dikerjakan sudah ditetapkan.
 
-## 5. Deliverables per gelombang
+## 6. Task
+
+ROADMAP Bab 4.6: epic `P1-E1` s.d. `P1-E5`, dipecah menjadi task S/M/L saat P1 dibuka.
+
+## 7. Boleh dan tidak boleh
+
+**Boleh:**
+
+- Membangun Engine API, client, notifikasi, dan approval yang belum mengirim order nyata.
+- Menambah adapter dan strategi sesuai gelombang.
+- Menguji hipotesis baru dengan trial registry.
+
+**Tidak boleh:**
+
+- Mengirim order nyata atau mengaktifkan L2/L3.
+- Membiarkan UI mengakses database atau logika internal engine secara langsung.
+- Memberi komponen riset atau UI kredensial broker atau jalur order.
+- Mengaktifkan hipotesis yang tidak menambah edge out-of-sample.
+- Membangun halaman UI tanpa spesifikasi panduan pengguna di design.md Bab 12.
+
+Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
+
+## 8. Deliverables per gelombang
 
 1. **P1.1:** adapter dengan contract test dan laporan SAKSI per pasar.
 2. **P1.2:** lifecycle kandidat, library dengan ≥2 strategi berlaporan terpisah, spesifikasi Strategy Builder, router dengan snapshot alasan, laporan uji hipotesis sentimen/varian.
@@ -42,27 +68,36 @@ NFR phase-gated (`NFR-03`, `06`, `09`–`14`) diselesaikan sebelum fitur terkait
 4. **P1.4:** Engine API berversi, client Tauri (Windows, Linux, Android), Control Center tanpa jalur order, level otomasi L0–L1, mode per tahap Master, mode belajar.
 5. **P1.5:** laporan dry-run anti-bypass dan kontrol keselamatan.
 
-## 6. Validasi dan evidence
+## 9. PoC wajib
+
+- PoC-03 build core Android (sebelum `P1-E4`).
+- PoC-04 client Tauri Android ↔ engine dan notifikasi (sebelum `P1-E4`).
+
+## 10. Validasi dan evidence
 
 Mengikuti acceptance setiap requirement di PRD dan kriteria kelompok PRD Bab 12.6. Hasil uji hipotesis yang tidak menambah edge out-of-sample dicatat sebagai hasil sah.
 
-## 7. Exit criteria
+**Jenis evidence wajib** (RULES Bab 4.1): test otomatis, contract test Engine API, bukti UI, demo alur pengguna, dry-run anti-bypass, review desain.
+
+**Bukti UI:** Wajib. Screenshot setiap halaman dalam status normal, kosong, error, dan loading, di Windows, Linux, dan Android, untuk mode Master dan Beginner. Dicek terhadap checklist design.md Bab 10 dan Bab 12, disimpan sesuai RULES Bab 4.1.
+
+## 11. Exit criteria
 
 1. Kontrol keselamatan pra-eksekusi (P1.5) lulus tanpa celah.
 2. Fitur yang diaktifkan lulus acceptance-nya dan tidak melanggar pemisahan riset–eksekusi.
 3. Tidak ada strategi aktif yang melewati kontrak promosi (`PR-01` s.d. `PR-06`).
 
-## 8. Kondisi gagal
+## 12. Kondisi gagal
 
 - **BLOCKED:** gerbang P0 belum lulus atau adapter gagal contract test.
 - **FAIL:** jalur order melewati Risk; token kedaluwarsa/duplikat diterima; kill switch gagal; komponen riset atau UI memegang kredensial atau jalur order; hipotesis tanpa tambahan edge diaktifkan.
 - **INCONCLUSIVE:** sampel belum cukup untuk kesimpulan.
 
-## 9. Ditunda
+## 13. Ditunda
 
 Eksekusi nyata, L2–L3, full-auto Beginner, server lisensi, rilis bertanda tangan, adapter Exness/MT5 (M-P2).
 
-## 10. Definition of Done
+## 14. Definition of Done
 
 - [ ] Gerbang P0 lulus.
 - [ ] Gelombang P1.1–P1.5 selesai dengan evidence per requirement.

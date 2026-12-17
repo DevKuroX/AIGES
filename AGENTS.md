@@ -1,6 +1,6 @@
 # AIGES — Coding Agent Entry Point
 
-**Status:** ACTIVE — PRD v0.13 (APPROVED) · ARCHITECTURE v0.12 · ROADMAP v1.8
+**Status:** ACTIVE — PRD v0.13 (APPROVED) · ARCHITECTURE v0.12 · ROADMAP v1.9
 
 File ini adalah titik masuk wajib bagi coding agent. Isinya navigasi, bukan salinan dokumentasi.
 
@@ -33,9 +33,9 @@ Jangan menganggap ringkasan percakapan sebagai sumber kebenaran. Verifikasi ke d
 | [`README.md`](README.md) | Pengenalan dan cara build |
 | [`docs/PRD.md`](docs/PRD.md) | Apa dan kenapa: requirement, fase, acceptance, keputusan owner |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Bagaimana: modul, kontrak teknis, runtime, ADR |
-| [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md) | Kapan dan status: posisi proyek, urutan, traceability |
-| [`docs/roadmap/milestones/`](docs/roadmap/milestones/) | Entry/exit, deliverable, dan evidence per milestone |
-| [`docs/design.md`](docs/design.md) | Kontrak visual UI |
+| [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md) | Backlog berprioritas, PoC wajib, posisi proyek, traceability |
+| [`docs/roadmap/milestones/`](docs/roadmap/milestones/) | Per fase: tujuan, MVP, task, boleh/tidak boleh, deliverable, PoC, validasi, gerbang |
+| [`docs/design.md`](docs/design.md) | Kontrak visual UI dan panduan pengguna per halaman (semua platform) |
 | [`docs/RULES.md`](docs/RULES.md) | Aturan kerja dan governance |
 | [`docs/dev-notes/`](docs/dev-notes/) | Audit kode dan catatan teknis kerja |
 | [`docs/research/`](docs/research/) | Riset dan inventaris historis; dapat memakai penomoran PRD lama (peta di PRD Lampiran A) |
@@ -48,7 +48,7 @@ Dokumen turunan merujuk ID PRD dan tidak menyalin isi requirement.
 | Jenis task | Rujukan |
 |---|---|
 | Fitur produk | PRD Bab 7–8 + ARCHITECTURE bab terkait + milestone terkait |
-| Implementasi modul | ARCHITECTURE Bab 4 (kepemilikan) + requirement PRD + ROADMAP Bab 5 (pemilik dan milestone) |
+| Implementasi modul | ARCHITECTURE Bab 4 (kepemilikan) + requirement PRD + ROADMAP Bab 4 (backlog) dan Bab 7 (pemilik dan milestone) |
 | Data pipeline | PRD Bab 8.2, 10 + ARCHITECTURE Bab 7–8 + [`P0-A_DATA_FOUNDATION.md`](docs/roadmap/milestones/P0-A_DATA_FOUNDATION.md) |
 | Research / strategi | PRD Bab 7.5–7.6, 8.3 + ARCHITECTURE Bab 9 + [`P0-B_RESEARCH_BASELINE.md`](docs/roadmap/milestones/P0-B_RESEARCH_BASELINE.md) |
 | Risk / Event | PRD Bab 8.4–8.5 + ARCHITECTURE Bab 10 |

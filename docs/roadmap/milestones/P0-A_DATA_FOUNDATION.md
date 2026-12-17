@@ -4,28 +4,57 @@
 |---|---|
 | Fase | P0-A |
 | Status | **NOT STARTED** — sampel/probe lama saja |
-| Dependensi milestone | Tidak ada (gerbang pembuka); Tahap 0 penyelarasan kode diusulkan lebih dulu ([`ROADMAP.md`](../ROADMAP.md) Bab 3.1) |
+| Dependensi milestone | Tidak ada (gerbang pembuka); Tahap 0 penyelarasan kode diusulkan lebih dulu ([`ROADMAP.md`](../ROADMAP.md) Bab 4.1) |
 | Acuan | PRD Bab 8.1, 8.2, 8.4, 8.9, 9, 10, 13.2 · ARCHITECTURE Bab 5, 7, 8, 10.4 |
 
 ## 1. Tujuan
 
 Membuktikan satu jalur data nyata pada masing-masing forex, saham, dan crypto di atas kontrak data universal, dan memilih satu adapter jalur mendalam berdasarkan kualitas data (PRD Bab 13.2).
 
-## 2. Requirement
+## 2. MVP
+
+Engine headless merekam data nyata minimal satu instrumen per kelas pasar (forex, saham, crypto) ke database dengan identitas berlapis, availability dan kualitas data terpisah, serta gap eksplisit; laporan validasi provider dan pilihan adapter jalur mendalam tersedia.
+
+## 3. Requirement
 
 - **Utama:** `FR-EVIDENCE-02`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-DATA-09` (opsional), `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`, `FR-PLAT-01`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
 - **Dependensi (bukan klaim milestone ini):** `FR-EVIDENCE-01`, `FR-EVIDENCE-03`, `FR-RESEARCH-02`
 
-## 3. Keputusan yang harus ditutup
+## 4. Keputusan yang harus ditutup
 
 `OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02` (ARCHITECTURE Bab 17). Tahap 0 membutuhkan `TO-01`.
 
-## 4. Entry criteria
+## 5. Entry criteria
 
-- Keputusan di Bab 3 yang dibutuhkan jalur data yang dipilih sudah ditetapkan owner.
-- Bila owner menyetujui Tahap 0: langkah 0.1–0.4, 0.6, 0.7 selesai, sehingga kode memakai kontrak data universal.
+- Keputusan di Bab 4 yang dibutuhkan jalur data yang dipilih sudah ditetapkan owner.
+- Bila owner menyetujui Tahap 0: task `T0-03` s.d. `T0-17` selesai (ROADMAP Bab 4.1), sehingga kode memakai kontrak data universal.
 
-## 5. Deliverables
+## 6. Task
+
+ROADMAP Bab 4.2: `A-01` s.d. `A-13`. Prasyarat: Tahap 0 (Bab 4.1) bila disetujui owner.
+
+## 7. Boleh dan tidak boleh
+
+**Boleh:**
+
+- Membangun adapter, registry, kalender, dan Price Recorder.
+- Memakai data provider berlisensi yang disimpan lokal di `data/`.
+- Memakai fixture sintetis untuk test.
+- Mendaftarkan instrumen sebanyak apa pun di registry.
+
+**Tidak boleh:**
+
+- Meng-commit data mentah atau berlisensi provider.
+- Mengisi observasi yang tidak tersedia, atau mengisi gap.
+- Mengklaim data rekonstruksi sebagai point-in-time.
+- Membangun sinyal atau research (milik M-P0-B).
+- Menulis master rules, biaya, atau profile sebagai konstanta kode.
+- Menyimpan API key provider sebagai teks biasa.
+- Memakai data mid-only/close-only untuk klaim fill atau hasil setelah biaya.
+
+Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
+
+## 8. Deliverables
 
 1. Laporan validasi kandidat provider per kelas pasar: lisensi, capability declaration, semantik harga dan satuan, kelengkapan, gap, timezone/DST, availability, kualitas timestamp, biaya. Termasuk laporan kapabilitas data Exness Trader API.
 2. Catatan pemilihan adapter jalur mendalam beserta bukti kualitas data dan alasan penelitian.
@@ -35,7 +64,13 @@ Membuktikan satu jalur data nyata pada masing-masing forex, saham, dan crypto di
 6. Price Recorder berjalan di engine headless untuk instrumen contoh, dengan gap tercatat.
 7. Audit secret dan packaging.
 
-## 6. Validasi dan evidence
+## 9. PoC wajib
+
+- PoC-01 diulang di perangkat target (A-11).
+- PoC-05 kapabilitas Exness Trader API (A-04).
+- PoC-08 baca-tulis bersamaan (A-11).
+
+## 10. Validasi dan evidence
 
 | Kriteria | Evidence |
 |---|---|
@@ -47,27 +82,31 @@ Membuktikan satu jalur data nyata pada masing-masing forex, saham, dan crypto di
 
 Setiap evidence menyebut keterbatasan point-in-time dan lisensi datasetnya.
 
-## 7. Exit criteria
+**Jenis evidence wajib** (RULES Bab 4.1): test otomatis, contract test adapter, kasus tepi (DST, libur, gap, suspensi, data kosong), PoC, demo run engine headless.
+
+**Bukti UI:** Tidak ada UI di milestone ini. Bukti berupa log run engine, laporan validasi, dan hasil query database.
+
+## 11. Exit criteria
 
 1. Tiga jalur kelas pasar memenuhi `TP-01` dan `TP-02` dengan evidence tersimpan.
 2. Adapter jalur mendalam terpilih dengan catatan kualitas data.
 3. `TP-06` bersih; `TP-08` terpenuhi untuk tiga kelas.
 
-## 8. Kondisi gagal
+## 12. Kondisi gagal
 
-- **BLOCKED:** provider belum dipilih atau lisensinya belum jelas; keputusan Bab 3 belum ditetapkan.
+- **BLOCKED:** provider belum dipilih atau lisensinya belum jelas; keputusan Bab 4 belum ditetapkan.
 - **FAIL:** data mid-only/close-only dipakai untuk klaim fill atau setelah biaya; observasi tak tersedia diisi; listing berbeda digabung; availability dan kualitas data dicampur; gap diisi; raw/koreksi ditimpa; rekonstruksi diklaim point-in-time.
 - **INCONCLUSIVE:** validasi belum mencakup tiga kelas, DST, atau periode yang cukup.
 
-## 9. Ditunda
+## 13. Ditunda
 
 Replay lab penuh (`FR-DATA-08`, P1), adapter tambahan (P1.1), DuckDB/Parquet (ADR-006/007), sentimen berita (`FR-RESEARCH-15`, P1).
 
-## 10. Definition of Done
+## 14. Definition of Done
 
 - [x] Probe Dukascopy satu jam untuk empat instrumen tercatat beserta batas buktinya (bukan validasi dataset).
 - [ ] Provider tiga jalur dipilih dan divalidasi; kapabilitas data Exness terverifikasi.
 - [ ] Kontrak data universal diterapkan pada tiga jalur.
 - [ ] Adapter jalur mendalam terpilih dengan catatan kualitas data.
 - [ ] `TP-01`, `TP-02`, `TP-06`, `TP-08` terpenuhi dengan evidence tersimpan.
-- [ ] Status requirement utama di ROADMAP Bab 5 diperbarui dengan rujukan evidence.
+- [ ] Status requirement utama di ROADMAP Bab 7 diperbarui dengan rujukan evidence.

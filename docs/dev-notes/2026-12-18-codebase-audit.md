@@ -11,7 +11,7 @@
 
 Kode saat ini adalah **vertical slice eksploratif IDX** yang dibangun sebelum kontrak data universal (ADR-026) dan keputusan owner 17 Desember 2026. Disiplin keputusan dan SAKSI-nya sudah baik dan sejalan dengan PRD. Namun model data, identitas, biaya, rules, kalender, dan runtime masih berbentuk IDX dan belum memenuhi kontrak universal.
 
-Kesimpulan: **kode belum sesuai PRD untuk membuka P0-A.** Menambah adapter forex atau crypto di atas model saat ini akan memaksa penulisan ulang. Disarankan Tahap 0 — penyelarasan kode — sebelum P0-A (ROADMAP Bab 3.1).
+Kesimpulan: **kode belum sesuai PRD untuk membuka P0-A.** Menambah adapter forex atau crypto di atas model saat ini akan memaksa penulisan ulang. Disarankan Tahap 0 — penyelarasan kode — sebelum P0-A (ROADMAP Bab 4.1).
 
 ## 2. Lingkungan dan hasil pemeriksaan
 
@@ -71,7 +71,7 @@ Severity: **Tinggi** = memblokir P0-A atau memaksa penulisan ulang bila ditunda;
 
 ## 5. Rekomendasi urutan perbaikan (Tahap 0)
 
-Urutan ini sama dengan ROADMAP Bab 3.1 dan membutuhkan keputusan ADR lebih dulu (`TO-01`).
+Urutan ini sama dengan ROADMAP Bab 4.1 dan membutuhkan keputusan ADR lebih dulu (`TO-01`).
 
 1. **Putuskan ADR-030, ADR-031, ADR-032, ADR-033, ADR-034.** Kelima keputusan ini menentukan bentuk tipe dan modul; mengubahnya setelah refactor berarti refactor ulang.
 2. **`domain`:** identitas berlapis (G-01), observasi dan semantik harga (G-02), `Availability` dan `DataQuality` (G-03), `Direction::Short` (G-04), timestamp lengkap bertipe UTC (G-14), tipe desimal (G-13), Market Profile sebagai spesifikasi (G-15).
