@@ -266,7 +266,7 @@ Kode legacy di `risk-event`:
 
 - Soft 3% dan hard 5% harian berbasis equity, PnL realized + floating (`PortfolioState`).
 - `capital_allocation_cap_pct` diartikan per posisi dan `max_margin_utilization_pct = 1.0`, bertentangan dengan keputusan owner soal batas margin (G-10).
-- Nilai konstanta di kode, bukan konfigurasi berversi (G-10, `T0-09`/`T0-10`).
+- Nilai konstanta di kode, bukan konfigurasi berversi (G-10, `T0-10`).
 - Kegagalan sizing sudah menghasilkan `REJECT`, sejalan dengan RK-08.
 - `f64`, bukan desimal (G-13, `T0-08`).
 
