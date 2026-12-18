@@ -1,13 +1,13 @@
 # AIGES — Design Specification (design.md)
 
 Tanggal: 18 Desember 2026
-Versi: 0.2
-Status: **LOCKED** (baseline dokumen v1, `RULES.md` Bab 9). Source of truth UI — kontrak visual dan kontrak panduan pengguna untuk semua platform client (Windows, Linux, Android). Dokumen ini adalah spesifikasi, **bukan** perintah coding atau implementasi. Instruksi pengguna yang berlaku: belum ada coding/implementasi sampai perintah eksplisit. Potongan CSS di dokumen ini adalah ilustrasi kontrak, bukan implementasi penuh.
+Versi: 0.3
+Status: **Kandidat baseline dokumen v2** (v0.2 terkunci di baseline v1; v0.3 menyelaraskan PRD v0.14, terkunci setelah review owner, `RULES.md` Bab 9). Source of truth UI — kontrak visual dan kontrak panduan pengguna untuk semua platform client (Windows, Linux, Android). Dokumen ini adalah spesifikasi, **bukan** perintah coding atau implementasi. Instruksi pengguna yang berlaku: belum ada coding/implementasi sampai perintah eksplisit. Potongan CSS di dokumen ini adalah ilustrasi kontrak, bukan implementasi penuh.
 
 Dokumen terkait (tidak diubah oleh dokumen ini):
 
-- `PRD.md` v0.13 — source of truth kebutuhan produk, fase, dan pagar konten.
-- `ARCHITECTURE.md` v0.13 — source of truth arsitektur; UI adalah client Tauri 2 (Windows, Linux, Android) yang terhubung ke engine lewat Engine API; frontend React + TypeScript masih kandidat (`OD-07`).
+- `PRD.md` v0.14 — source of truth kebutuhan produk, fase, dan pagar konten.
+- `ARCHITECTURE.md` v0.14 — source of truth arsitektur; UI adalah client Tauri 2 (Windows, Linux, Android) yang terhubung ke engine lewat Engine API; frontend React + TypeScript masih kandidat (`OD-07`).
 - Prototipe UI artefak `aiges-ui` *(artefak prototipe eksternal di luar repository ini)* — realisasi visual pertama kontrak ini untuk ditinjau pengguna.
 
 ## 1. Sumber Kebenaran Visual dan Aturan "100% Sama"
@@ -366,7 +366,7 @@ Wajib, karena pengguna membuka dari HP. Prinsip: shell yang sama dilipat, bukan 
 
 ## 9. Pagar Konten AIGES
 
-Mengikat semua halaman, mengikuti `PRD.md` v0.13:
+Mengikat semua halaman, mengikuti `PRD.md` v0.14:
 
 - Semua angka contoh **berlabel data contoh prototipe**; tidak ada angka yang menyamar sebagai data pasar nyata.
 - **Berita/sentimen bukan input sinyal sebelum teruji** (konteks/hipotesis out-of-sample). Label itu tampil di halaman terkait.
@@ -479,14 +479,16 @@ Spesifikasi berikut adalah titik awal dan dilengkapi sebelum halaman dibangun (k
 | SAKSI Paper Simulation | Menilai kualitas sinyal tanpa modal | Expectancy setelah biaya, jumlah sampel, drawdown | "Winrate saja tidak cukup; lihat expectancy setelah biaya." | "Belum ada sinyal yang selesai dinilai." |
 | Watchlists | Melihat instrumen yang diprioritaskan Discovery dan alasannya | Prioritas teratas, non-prioritas, alasan | "Prioritas bukan sinyal; ini daftar yang layak diteliti." | "Discovery belum berjalan untuk sesi ini." |
 | Scenario Lab | Menguji varian hipotesis | Varian aktif, hasil vs dasar | "Varian tidak menggantikan hasil dasar." | "Belum ada varian." |
-| Predictions | Melihat kandidat sinyal dan Signal Card per akun | Kandidat terbaru, net RR, sisa budget harian | "Lot dihitung dari risiko per trade, bukan jumlah tetap." | "Tidak ada kandidat. Engine sedang menunggu momen yang memenuhi rules." |
+| Predictions | Melihat kandidat sinyal dan Signal Card per akun | Kandidat terbaru, status promosi strategi, asal instrumen, net RR, `stressed_risk`, sisa budget harian; tombol "Pakai sinyal" (L1: salin parameter; L2: kirim ke persetujuan) | "Lot dihitung dari risiko per trade, bukan jumlah tetap. Strategi berstatus research belum terbukti." | "Tidak ada kandidat. Engine sedang menunggu momen yang memenuhi rules." |
 | Macro Intel | Melihat konteks lintas pasar dan regime | Regime per pasar, korelasi utama | "Konteks bukan pemicu entry." | "Data konteks belum tersedia." |
 | Event Gate | Melihat status event dan lockout | Status CLEAR/WARNING/LOCKOUT, event terdekat | "LOCKOUT melindungi dari kondisi berisiko; sinyal tetap dicatat untuk SAKSI." | "Tidak ada event relevan dalam jendela ini." |
 | Evidence Ledger | Menelusuri bukti setiap keputusan | Keputusan terbaru, integritas ledger | "Semua keputusan dapat ditelusuri dari sini." | "Ledger belum berisi keputusan." |
 | Kalender Ekonomi | Melihat jadwal pasar dan event | Event hari ini, pasar buka/tutup | "Kalender mengikuti zona waktu Anda; UTC tersedia." | "Sumber kalender belum dipilih untuk pasar ini." |
 | Berita | Melihat berita sebagai konteks | Headline terkait instrumen aktif | "Berita belum dipakai sebagai input sinyal." | "Belum ada berita terkait." |
 | Market Discovery / Top Mover | Melihat alasan instrumen diprioritaskan | Top Mover, alasan prioritas | "Bergerak besar belum tentu layak dimasuki." | "Discovery belum berjalan." |
-| Data Recorder | Memantau perekaman dan kualitas data | Status feed, gap, karantina | "Gap dicatat apa adanya; tidak diisi." | "Recorder belum aktif." |
+| Data Recorder | Memantau perekaman dan kualitas data | Status feed, gap, karantina, tingkat rekaman (Universe/Active/Discovery), kapasitas watchlist | "Gap dicatat apa adanya; tidak diisi." | "Recorder belum aktif." |
+| Worker (Master) | Menjalankan Discovery atau Research langsung, di luar controller | Worker, input, Scope Configuration, provenance hasil | "Hasil worker yang dipanggil langsung dinilai dengan aturan yang sama." | "Belum ada worker yang dijalankan." |
+| Mulai satu klik (Beginner) | Menjalankan alur otomatis Beginner | Syarat kelayakan: pernyataan risiko, demo, preset konservatif, strategi yang lolos promosi | "Sebelum ada strategi yang lolos bukti, mode ini hanya berjalan di demo dengan notifikasi." | "Belum ada strategi yang lolos promosi." |
 
 ### 12.5 Aksesibilitas
 

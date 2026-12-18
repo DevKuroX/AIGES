@@ -3,7 +3,7 @@
 | Atribut | Nilai |
 |---|---|
 | Tanggal | 18 Desember 2026 |
-| Status | **Dikunci sebagai suite v1** (keputusan owner, 18 Des 2026). Semantik eksekusi O-1 s.d. O-16 sudah diputuskan (Bab 9). Expected result resmi dihasilkan evaluator referensi ([`tests/saksi_reference/`](../../tests/saksi_reference/README.md)) dan ada di [`EXPECTED.md`](../../tests/saksi_reference/EXPECTED.md). Perubahan aturan, fixture atau expected result memerlukan keputusan owner, lalu `run.py` dijalankan ulang. Implementasi SAKSI belum diizinkan |
+| Status | **Dikunci sebagai suite v1** (keputusan owner, 18 Des 2026). Semantik eksekusi O-1 s.d. O-16 sudah diputuskan (Bab 9). Expected result resmi dihasilkan evaluator referensi ([`tests/saksi_reference/`](../../tests/saksi_reference/README.md)) dan ada di [`EXPECTED.md`](../../tests/saksi_reference/EXPECTED.md). Perubahan aturan, fixture atau expected result memerlukan keputusan owner, lalu `run.py` dijalankan ulang. Implementasi SAKSI belum diizinkan. Semantiknya dicatat di PRD v0.14 `SAKSI-C01` s.d. `C15` |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |
 | Dasar | Poin 5, BS-12 ([catatan](2026-12-18-baseline-strategy-decisions.md)); kontrak `SAKSI-C01` s.d. `SAKSI-C13` (PRD Bab 8.6.1); keputusan SM-01 s.d. SM-11 ([catatan](2026-12-18-simulator-decisions.md)); RK-01 s.d. RK-09 ([catatan](2026-12-18-risk-decisions.md)) |
 | Milestone terkait | P0-C (SAKSI), P0-D (statistik) |

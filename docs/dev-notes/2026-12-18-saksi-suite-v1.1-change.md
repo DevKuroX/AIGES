@@ -3,7 +3,7 @@
 | Atribut | Nilai |
 |---|---|
 | Tanggal | 18 Desember 2026 |
-| Status | **Proposed Change.** Keputusan isi disetujui owner, 18 Des 2026. Belum menggantikan suite v1 |
+| Status | **Proposed Change.** Keputusan isi disetujui owner, 18 Des 2026. Belum menggantikan suite v1. D-04a dicatat di PRD v0.14 Bab 8.5 dan `FR-RISK-19`; pertanyaan S-1 s.d. S-4 menjadi `OD-22` |
 | Suite dasar | v1, terkunci ([rancangan suite](2026-12-18-saksi-synthetic-suite-design.md), commit `4467a64`, PR #20). Dokumen v1 tidak diubah oleh catatan ini |
 | Evaluator | [`tests/saksi_reference/`](../../tests/saksi_reference/README.md); hasil P-11 bertanda `suite_version: 1.1-proposed` di [`EXPECTED.md`](../../tests/saksi_reference/EXPECTED.md) |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |

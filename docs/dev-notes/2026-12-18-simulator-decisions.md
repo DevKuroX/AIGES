@@ -4,7 +4,7 @@
 |---|---|
 | Tanggal | 18 Desember 2026 |
 | Peserta | Owner dan agent |
-| Status | **Disepakati dalam diskusi sebagai arah konseptual, belum berlaku.** Belum mengubah dokumen terkunci. Spesifikasi teknis final menunggu PoC-10 (Bab 5). Usulan perubahan dokumen di Bab 7 diterapkan sekaligus setelah seri diskusi selesai, atas keputusan owner (RULES Bab 9.2) |
+| Status | **Diterapkan ke PRD v0.14, ARCHITECTURE v0.14, dan ROADMAP v1.11 (kandidat baseline v2, 18 Des 2026; peta di PRD Lampiran C). Catatan ini tetap dokumen pendukung: alasan dan pembahasan, bukan source of truth.** Bukan persetujuan implementasi |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |
 | Bukti | [`docs/research/2026-12-18-riset-domain-trading.md`](../research/2026-12-18-riset-domain-trading.md) (bagian simulator), [`research/poc/tick-recording/`](../../research/poc/tick-recording/README.md) (PoC-01) |
 | Seri diskusi | Poin 1: Research Engine ([catatan](2026-12-18-research-engine-decisions.md)). Poin 2: Simulator (catatan ini). Poin berikutnya: bot management, risk |
@@ -200,7 +200,7 @@ Estimasi di Bab 2, termasuk rasio kompresi, tidak dianggap terbukti sampai PoC-1
 
 Kode SAKSI legacy saat ini berbasis bar harian dan mengisi order saat wick menyentuh harga (G-12 di audit kode). Perubahan fill dikerjakan di `C-01` setelah `OD-15`. Tidak ada perubahan kode dari catatan ini sebelum dokumen diperbarui dan PoC-10 selesai.
 
-## 7. Usulan perubahan dokumen (belum diterapkan)
+## 7. Usulan perubahan dokumen (diterapkan di PRD v0.14)
 
 | Dokumen | Bagian | Usulan |
 |---|---|---|

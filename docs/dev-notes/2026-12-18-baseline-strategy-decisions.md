@@ -4,7 +4,7 @@
 |---|---|
 | Tanggal | 18 Desember 2026 |
 | Peserta | Owner dan agent |
-| Status | **Proposed / Accepted Direction.** Arah disetujui owner. Ini **bukan** keputusan final `OD-01` maupun `OD-17`. Belum mengubah dokumen terkunci dan belum menjadi persetujuan implementasi strategi |
+| Status | **Proposed / Accepted Direction.** Arah disetujui owner. Ini **bukan** keputusan final `OD-01` maupun `OD-17`. Arahnya dicatat di PRD v0.14 (`OD-01`, `OD-17`, `FR-RISK-15`, `FR-RESEARCH-22`, Bab 12.4; Lampiran C). Bukan persetujuan implementasi |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |
 | Bukti | [`docs/research/2026-12-18-riset-domain-trading.md`](../research/2026-12-18-riset-domain-trading.md) (bagian strategi baseline dan backtesting) |
 | Seri diskusi | Poin 1: Research Engine ([catatan](2026-12-18-research-engine-decisions.md)). Poin 2: Simulator ([catatan](2026-12-18-simulator-decisions.md)). Poin 3: Bot management ([catatan](2026-12-18-bot-management-decisions.md)). Poin 4: Risk ([catatan](2026-12-18-risk-decisions.md)). Poin 5: Baseline strategy (catatan ini) |

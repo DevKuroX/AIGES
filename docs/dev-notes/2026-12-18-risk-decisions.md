@@ -4,7 +4,7 @@
 |---|---|
 | Tanggal | 18 Desember 2026 |
 | Peserta | Owner dan agent |
-| Status | **Disepakati dalam diskusi sebagai arah konseptual, belum berlaku.** Belum mengubah dokumen terkunci dan belum menjadi persetujuan implementasi. Catatan ini memisahkan tiga hal: aturan yang disepakati (Bab 3), definisi yang harus dilengkapi (Bab 4), dan parameter yang menunggu validasi (Bab 5). PRD dan kode tidak diubah sebelum ketiganya jelas |
+| Status | **Diterapkan ke PRD v0.14, ARCHITECTURE v0.14, dan ROADMAP v1.11 (kandidat baseline v2, 18 Des 2026; peta di PRD Lampiran C). Catatan ini tetap dokumen pendukung: alasan dan pembahasan, bukan source of truth.** Bukan persetujuan implementasi |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |
 | Bukti | [`docs/research/2026-12-18-riset-domain-trading.md`](../research/2026-12-18-riset-domain-trading.md) (bagian risk layer dan broker) |
 | Seri diskusi | Poin 1: Research Engine ([catatan](2026-12-18-research-engine-decisions.md)). Poin 2: Simulator ([catatan](2026-12-18-simulator-decisions.md)). Poin 3: Bot management ([catatan](2026-12-18-bot-management-decisions.md)). Poin 4: Risk (catatan ini) |
@@ -272,7 +272,7 @@ Kode legacy di `risk-event`:
 
 Tidak ada perubahan kode dari catatan ini sebelum PRD diperbarui. Task Tahap 0 yang sudah ada tidak berubah.
 
-## 8. Usulan perubahan dokumen (belum diterapkan)
+## 8. Usulan perubahan dokumen (diterapkan di PRD v0.14)
 
 | Dokumen | Bagian | Usulan |
 |---|---|---|
