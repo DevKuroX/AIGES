@@ -111,7 +111,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 | T0-14 | Market Clock dari kalender di database | High | M | T0-05, T0-15 | G-06 | Belum mulai |
 | T0-15 | Skema SQLite universal dengan migrasi berversi | High | L | T0-03 s.d. T0-07, T0-21 | G-16; ADR-037 | Belum mulai |
 | T0-16 | Engine host: job runner, kontrak job/report, mode daemon | High | L | T0-15 | G-08; ADR-024, ADR-028 | Belum mulai |
-| T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | Medium | S | T0-12 | G-18 | Belum mulai |
+| T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | Medium | S | T0-12 | G-18 | Belum mulai — prasyarat jalur sampel E2E BEI via `AIGES_BEI_SAMPLES_DIR` dan pesan `SKIPPED` jelas selesai (PR #26); fixture sintetis belum dibuat |
 | T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | High | S | T0-16 | PoC-02 | Belum mulai |
 | T0-19 | PoC-03 build core untuk target Android | Medium | S | T0-08 | PoC-03 | Belum mulai |
 | T0-20 | CI otomatis: build, test, clippy | Medium | S | — | RULES Bab 4 | Belum mulai |
