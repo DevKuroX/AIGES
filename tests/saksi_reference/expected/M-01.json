@@ -1,0 +1,4 @@
+{
+  "expected_pnl_per_trade": "0",
+  "condition": "zero spread, zero cost, bounded holding (optional stopping)"
+}

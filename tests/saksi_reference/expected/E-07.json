@@ -1,0 +1,29 @@
+{
+  "status": "FILLED_CLOSED",
+  "fill_t": "2025-01-06T00:00:00.600Z",
+  "fill_price": 110040,
+  "fill_kind": "marketable_at_activation",
+  "exit_t": "2025-01-12T22:00:01.000Z",
+  "exit_price": 110500,
+  "exit_reason": "TP",
+  "ambiguous": false,
+  "stale_mark": 110300,
+  "notes": [
+    "position frozen during non-tradable interval; exposure kept (SAKSI-C06)"
+  ],
+  "money": {
+    "price_pnl": "46.00",
+    "commission": "-0.70",
+    "swap": "0.00",
+    "total_pnl": "45.30",
+    "planned_risk_budget": "25.90",
+    "planned_risk_at_fill": "24.90",
+    "R_budget": "1.7490",
+    "R_at_fill": "1.8193",
+    "actual_simulated_risk": "0.00",
+    "spread_cost_entry": "0.50",
+    "slippage_points_entry": 0,
+    "slippage_points_exit": 0,
+    "conversion": "none"
+  }
+}

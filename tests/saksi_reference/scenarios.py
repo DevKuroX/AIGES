@@ -1,0 +1,212 @@
+"""Raw fixtures for the SAKSI synthetic suite.
+
+Inputs only. No expected values live here: they are computed by the reference
+evaluator (run.py) and, for deterministic scenarios, checked against hand
+derivations in test_ref.py. Values are test fixtures, not policy.
+"""
+
+from __future__ import annotations
+
+import copy
+
+from ref_core import iso, ts
+
+T0 = "2025-01-06T00:00:00.000Z"          # Monday, daily bar close
+T0_MS = ts(T0)
+H = 3_600_000
+DAY = 24 * H
+
+
+def at(ms_offset: int) -> int:
+    return T0_MS + ms_offset
+
+
+SYN_A = {"symbol": "SYN.A", "digits": 5, "contract_size": "100000", "lot_step": "0.01",
+         "lot_min": "0.01", "base_ccy": "EUR", "quote_ccy": "USD"}
+SYN_C = {"symbol": "SYN.C", "digits": 5, "contract_size": "100000", "lot_step": "0.01",
+         "lot_min": "0.01", "base_ccy": "USD", "quote_ccy": "CHF"}
+
+PARAMS = {"latency_ms": 500, "slippage_points": 2, "commission_per_lot_side": "3.50", "lots": "0.10"}
+
+SIG_L = {"signal_id": "SIG-L", "direction": "long", "t0": T0, "entry_type": "limit",
+         "entry_zone": [110000, 110050], "sl": 109800, "tp": None,
+         "expiry": iso(at(DAY)), "timeout": iso(at(20 * DAY))}
+
+TK_L = [
+    [at(0), 0, 110020, 110030],      # signal time: must not fill
+    [at(300), 1, 110010, 110020],    # before latency: must not fill
+    [at(600), 2, 110030, 110040],    # first quote after latency
+]
+
+WEEKEND_1 = ["2025-01-10T22:00:00.000Z", "2025-01-12T22:00:00.000Z"]
+T5 = "2025-01-08T00:00:00.000Z"
+T5_MS = ts(T5)
+
+
+def base(sid: str, **over) -> dict:
+    sc = {"id": sid, "instrument": SYN_A, "account_ccy": "USD", "params": copy.deepcopy(PARAMS),
+          "signal": copy.deepcopy(SIG_L), "ticks": copy.deepcopy(TK_L)}
+    sc.update(over)
+    return sc
+
+
+def sig_tp(tp: int = 110500) -> dict:
+    s = copy.deepcopy(SIG_L)
+    s["signal_id"] = "SIG-L-TP"
+    s["tp"] = tp
+    return s
+
+
+def execution() -> list[dict]:
+    out = []
+    out.append(base("E-01"))
+    out.append(base("E-02", ticks=[[at(0), 0, 110020, 110030]]))
+    out.append(base("E-03", ticks=[
+        [at(600), 0, 110070, 110080],          # outside the zone
+        [at(2 * H), 1, 110035, 110045],        # back inside (resting order crossed)
+    ]))
+    out.append(base("E-04", ticks=[], bars=[
+        {"open_t": T0, "close_t": iso(at(DAY)), "open": 110100, "high": 110120, "low": 110000, "close": 110090}]))
+    out.append(base("E-05", ticks=TK_L + [[at(H), 3, 109800, 109810]]))
+    out.append(base("E-06", ticks=TK_L + [
+        [ts("2025-01-10T20:00:00.000Z"), 3, 109900, 109910],
+        [ts("2025-01-12T22:00:01.000Z"), 4, 109500, 109510]], non_tradable=[WEEKEND_1]))
+    out.append(base("E-07", signal=sig_tp(), ticks=TK_L + [
+        [ts("2025-01-10T20:00:00.000Z"), 3, 110300, 110310],
+        [ts("2025-01-12T22:00:01.000Z"), 4, 110700, 110710]], non_tradable=[WEEKEND_1]))
+    out.append(base("E-08", signal=sig_tp(), bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 110100, "high": 110600, "low": 109700, "close": 110200}]))
+    out.append(base("E-09", signal=sig_tp(), ticks=TK_L + [
+        [at(H), 3, 110510, 110520],            # TP traded through first
+        [at(2 * H), 4, 109790, 109800]]))      # SL level later
+    ev1 = {"event_id": "X1", "signal_id": "SIG-L", "seq": 1, "t": T5}
+    out.append(base("E-10", ticks=TK_L + [
+        [T5_MS, 3, 110290, 110300],            # at event time: before latency
+        [T5_MS + 600, 4, 110300, 110310]], exit_events=[ev1]))
+    out.append(base("E-11", ticks=TK_L + [
+        [T5_MS + 600, 3, 110300, 110310],
+        [T5_MS + 2 * H, 4, 110350, 110360]], exit_events=[
+        ev1,
+        dict(ev1),                                                        # duplicate id
+        {"event_id": "X2", "signal_id": "SIG-L", "seq": 2, "t": iso(T5_MS + H)},   # after close
+        {"event_id": "X3", "signal_id": "SIG-L", "seq": 1, "t": iso(T5_MS + H)},   # out of order
+        {"event_id": "Y1", "signal_id": "OTHER", "seq": 1, "t": T5}]))
+    out.append(base("E-12", ticks=TK_L + [[T5_MS + 600, 3, 109790, 109800]], exit_events=[ev1]))
+    out.append(base("E-13", ticks=TK_L + [
+        [at(10 * DAY), 3, 110080, 110090],
+        [at(20 * DAY) + 1000, 4, 110100, 110110]]))
+    out.append(base("E-14", ticks=[[at(600), 0, 109990, 110040], [at(H), 1, 109800, 109810]]))
+    out.append(base("E-15", ticks=TK_L + [[at(H), 3, 109800, 109810]]))
+    # Swap: open Monday 10:00, close Thursday 10:00 by exit event.
+    t16 = "2025-01-06T10:00:00.000Z"
+    t16_ms = ts(t16)
+    s16 = copy.deepcopy(SIG_L)
+    s16["t0"] = t16
+    s16["expiry"] = iso(t16_ms + DAY)
+    s16["timeout"] = iso(t16_ms + 20 * DAY)
+    swap = {"long_points_per_lot": "-7", "short_points_per_lot": "-3", "rollover_time_utc": "21:00",
+            "multipliers": {"Mon": 1, "Tue": 1, "Wed": 3, "Thu": 1, "Fri": 1, "Sat": 0, "Sun": 0},
+            "source": "observed"}
+    ticks16 = [[t16_ms + 600, 0, 110030, 110040], [ts("2025-01-09T10:00:00.600Z"), 1, 110100, 110110]]
+    ev16 = [{"event_id": "X16", "signal_id": "SIG-L", "seq": 1, "t": "2025-01-09T10:00:00.000Z"}]
+    p16 = dict(copy.deepcopy(PARAMS), swap=swap)
+    out.append(base("E-16", signal=s16, ticks=ticks16, exit_events=ev16, params=p16))
+    p16f = dict(copy.deepcopy(PARAMS), swap=dict(swap, swap_free=True))
+    out.append(base("E-16b", signal=s16, ticks=ticks16, exit_events=ev16, params=p16f))
+    p17 = dict(copy.deepcopy(PARAMS), swap=dict(swap, source="estimated"))
+    out.append(base("E-17", signal=s16, ticks=ticks16, exit_events=ev16, params=p17))
+    s18 = copy.deepcopy(SIG_L)
+    s18["sl"] = "1.098005"
+    out.append(base("E-18", signal=s18))
+    out.append(base("E-19", ticks=TK_L + [
+        [at(H), 3, 109950, 109960],
+        [ts("2025-01-08T02:00:01.000Z"), 4, 109700, 109710]],
+        non_tradable=[["2025-01-06T02:00:00.000Z", "2025-01-08T02:00:00.000Z"]]))
+    out.append(base("E-20", non_tradable=[["2025-01-05T22:00:00.000Z", "2025-01-06T02:00:00.000Z"]]))
+    s21 = {"signal_id": "SIG-C", "direction": "long", "t0": T0, "entry_type": "limit",
+           "entry_zone": [89950, 90050], "sl": 89750, "tp": None,
+           "expiry": iso(at(DAY)), "timeout": iso(at(20 * DAY))}
+    out.append(base("E-21", instrument=SYN_C, signal=s21,
+                    conversion={"pair": "SYN.C"},
+                    ticks=[[at(0), 0, 89990, 90000], [at(600), 1, 90020, 90030],
+                           [T5_MS + 600, 2, 90330, 90340]],
+                    exit_events=[{"event_id": "XC", "signal_id": "SIG-C", "seq": 1, "t": T5}]))
+    out.append(base("E-22", ticks=[[at(499), 0, 110030, 110040], [at(500), 1, 110031, 110041]]))
+    return out
+
+
+def quality() -> list[dict]:
+    qp = dict(copy.deepcopy(PARAMS), max_feed_gap_ms=H, reference_spread_points=10,
+              spread_spike_multiple=20, max_clock_skew_ms=2000)
+    out = []
+    out.append(base("Q-01", params=qp, ticks=TK_L + [
+        [at(H), 3, 109900, 109910],
+        [at(5 * H), 4, 109700, 109710]]))      # 4h outage, SL 109800 lies in between
+    out.append(base("Q-02", params=qp, ticks=TK_L + [
+        [at(2 * H), 3, 110040, 110050],
+        [at(H), 4, 110000, 110010],            # earlier than previous: out of order
+        [at(3 * H), 5, 110045, 110055]]))
+    out.append(base("Q-03", params=qp, ticks=TK_L + [
+        [at(H), 3, 110040, 110050],
+        [at(H), 3, 110040, 110050]]))          # exact duplicate
+    out.append(base("Q-04", params=qp, ticks=TK_L + [
+        [at(H), 3, 110050, 110050],            # bid == ask
+        [at(H) + 1, 4, 0, 110050],             # non-positive
+        [at(2 * H), 5, 110040, 110050]]))
+    out.append(base("Q-05", params=qp, ticks=TK_L + [[at(H), 3, 109900, 110150]]))   # 250-point spread
+    out.append(base("Q-06", params=qp, ticks=TK_L + [[at(H), 3, 110040, 110050, at(H) + 5000]]))
+    return out
+
+
+def portfolio() -> dict:
+    """Inputs for P-01..P-12. Limits are fixture values, not policy."""
+    hourly = lambda h: iso(ts("2025-01-06T10:00:00.000Z") + h * H)
+    return {
+        "P-01": {   # three long SYN.A positions, 1 lot each, entered at 110000; bid path
+            "equity_start": "10000", "soft": "300", "hard": "500",
+            "positions": 3, "entry": 110000, "lots": "1",
+            "bid_path": [[hourly(0), 110000], [hourly(1), 109950], [hourly(2), 109900],
+                         [hourly(3), 109850], [hourly(4), 109830]],
+            "boundary": {"tz": "America/New_York", "local_time": "17:00"},
+        },
+        "P-02": {   # DST: US DST starts 2025-03-09; boundary NY 17:00
+            "soft": "300", "hard": "500",
+            "equity_path": [["2025-03-10T18:00:00.000Z", "10000"],
+                            ["2025-03-10T20:30:00.000Z", "9750"],
+                            ["2025-03-10T21:30:00.000Z", "9500"]],
+            "boundary": {"tz": "America/New_York", "local_time": "17:00"},
+        },
+        "P-03": {"equity_start": "10000", "equity_now": "9800", "hard": "500",
+                 "open_forward": ["150"], "planned_new": ["200", "140"]},
+        "P-04": {"position": {"direction": "long", "lots": "1", "entry": 110000, "current_bid": 109800,
+                              "current_ask": 109810, "sl": 109500, "exit_slippage_points": 2,
+                              "commission_per_lot_side": "3.50"}},
+        "P-05": {"equity": "1000", "cap": "10", "contract": "100000", "price": "1.10000", "requested": "1",
+                 "broker_leverage": "2000", "margin_cap_pct": "30"},
+        "P-06": {"equity": "1000", "contract": "100000", "price": "1.10000", "requested": "1",
+                 "broker_leverage": "100", "margin_cap_pct": "30"},
+        "P-07": {"open": [
+                    {"direction": "long", "lots": "1", "contract": "100000", "base": "EUR", "quote": "USD", "price": "1.10000"},
+                    {"direction": "long", "lots": "1", "contract": "100000", "base": "GBP", "quote": "USD", "price": "1.27000"}],
+                 "new": {"direction": "short", "lots": "1", "contract": "100000", "base": "USD", "quote": "CHF", "price": "0.90000"},
+                 "ccy": "USD", "side": "short", "cap": "300000"},
+        "P-09": {"risk_pct": "1", "accounts": {"A": "50", "B": "10000"},
+                 "entry_worst": 110050, "sl": 109800, "exit_slip": 2, "commission_per_lot_side": "3.50"},
+        "P-10": {"candidates": [
+                    {"id": "C1", "pnl": "25.10", "tier2": "ALLOW"},
+                    {"id": "C2", "pnl": "-24.90", "tier2": "ALLOW"},
+                    {"id": "C3", "pnl": "45.30", "tier2": "REJECT"},
+                    {"id": "C4", "pnl": "-24.90", "tier2": "ALLOW"},
+                    {"id": "C5", "pnl": "-54.90", "tier2": "REJECT"}]},
+        "P-12": {"signals": [{"signal_id": "SIG-B", "t": T0}, {"signal_id": "SIG-A", "t": T0}]},
+    }
+
+
+def market() -> dict:
+    return {
+        "M-02": {"spread_points": 10, "slippage_points": 2, "lots": "0.10", "commission_per_lot_side": "3.50",
+                 "mc_trades": 2000, "mc_ticks_per_trade": 50, "mc_step_points": 5, "mc_seed_base": 20251218},
+        "M-05": {"d": 0.05, "n": 2500, "alpha": 0.05},
+        "M-06": {"seed": 42, "start": 110000, "regimes": [[200, 20], [200, -20]], "noise_step": 30},
+        "M-03": {"seeds": 1000, "alpha": 0.05},
+    }

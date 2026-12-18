@@ -1,0 +1,10 @@
+{
+  "status": "EXPIRED_UNFILLED",
+  "fill_t": null,
+  "fill_price": null,
+  "fill_kind": null,
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false
+}

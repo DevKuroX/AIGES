@@ -1,0 +1,12 @@
+{
+  "per_lot_planned_risk": "259.00",
+  "A": {
+    "lots": "0",
+    "decision": "REJECT",
+    "reason": "below minimum lot"
+  },
+  "B": {
+    "lots": "0.38",
+    "decision": "ALLOW"
+  }
+}

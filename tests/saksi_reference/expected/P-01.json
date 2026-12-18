@@ -1,0 +1,15 @@
+{
+  "events": [
+    {
+      "t": "2025-01-06T12:00:00.000Z",
+      "event": "SOFT_STOP",
+      "loss": "300"
+    },
+    {
+      "t": "2025-01-06T14:00:00.000Z",
+      "event": "HARD_STOP",
+      "loss": "510"
+    }
+  ],
+  "final_state": "HARD_STOP"
+}

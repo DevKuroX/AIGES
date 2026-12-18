@@ -1,0 +1,70 @@
+{
+  "id": "E-16",
+  "instrument": {
+    "symbol": "SYN.A",
+    "digits": 5,
+    "contract_size": "100000",
+    "lot_step": "0.01",
+    "lot_min": "0.01",
+    "base_ccy": "EUR",
+    "quote_ccy": "USD"
+  },
+  "account_ccy": "USD",
+  "params": {
+    "latency_ms": 500,
+    "slippage_points": 2,
+    "commission_per_lot_side": "3.50",
+    "lots": "0.10",
+    "swap": {
+      "long_points_per_lot": "-7",
+      "short_points_per_lot": "-3",
+      "rollover_time_utc": "21:00",
+      "multipliers": {
+        "Mon": 1,
+        "Tue": 1,
+        "Wed": 3,
+        "Thu": 1,
+        "Fri": 1,
+        "Sat": 0,
+        "Sun": 0
+      },
+      "source": "observed"
+    }
+  },
+  "signal": {
+    "signal_id": "SIG-L",
+    "direction": "long",
+    "t0": "2025-01-06T10:00:00.000Z",
+    "entry_type": "limit",
+    "entry_zone": [
+      110000,
+      110050
+    ],
+    "sl": 109800,
+    "tp": null,
+    "expiry": "2025-01-07T10:00:00.000Z",
+    "timeout": "2025-01-26T10:00:00.000Z"
+  },
+  "ticks": [
+    [
+      1736157600600,
+      0,
+      110030,
+      110040
+    ],
+    [
+      1736416800600,
+      1,
+      110100,
+      110110
+    ]
+  ],
+  "exit_events": [
+    {
+      "event_id": "X16",
+      "signal_id": "SIG-L",
+      "seq": 1,
+      "t": "2025-01-09T10:00:00.000Z"
+    }
+  ]
+}

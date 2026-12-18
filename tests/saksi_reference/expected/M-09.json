@@ -1,0 +1,4 @@
+{
+  "expected_pnl_per_trade": "= -(cost per trade) as M-02",
+  "statistics": "FAIL or INCONCLUSIVE; PASS rate <= M-03 bound"
+}

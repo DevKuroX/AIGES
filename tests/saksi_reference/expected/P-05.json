@@ -1,0 +1,8 @@
+{
+  "lots": "0.09",
+  "decision": "REDUCE",
+  "margin": "55.00000",
+  "margin_pct_of_equity": "5.50000",
+  "margin_cap_passes": true,
+  "effective_leverage_requested": "110.00000"
+}

@@ -1,0 +1,21 @@
+{
+  "status": "INCOMPLETE",
+  "fill_t": "2025-01-06T00:00:00.600Z",
+  "fill_price": 110040,
+  "fill_kind": "marketable_at_activation",
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "notes": [
+    "feed gap 2025-01-06T01:00:00.000Z -> 2025-01-06T05:00:00.000Z spans a protective level; order of events unknown"
+  ],
+  "quality": {
+    "feed_gaps": [
+      [
+        "2025-01-06T01:00:00.000Z",
+        "2025-01-06T05:00:00.000Z"
+      ]
+    ]
+  }
+}

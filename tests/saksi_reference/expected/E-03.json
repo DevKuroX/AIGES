@@ -1,0 +1,10 @@
+{
+  "status": "OPEN_AT_END",
+  "fill_t": "2025-01-06T02:00:00.000Z",
+  "fill_price": 110050,
+  "fill_kind": "resting_crossed",
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false
+}

@@ -1,0 +1,13 @@
+{
+  "status": "NOT_EXECUTABLE",
+  "fill_t": null,
+  "fill_price": null,
+  "fill_kind": null,
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "notes": [
+    "price 1.098005 is not on the 5-digit grid"
+  ]
+}
