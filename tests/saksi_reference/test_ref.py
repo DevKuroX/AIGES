@@ -160,6 +160,46 @@ class Risk(unittest.TestCase):
         self.assertEqual(ref_risk.decision_for_account_state({"equity_valid": False}), "HALT")
 
 
+class StressV11(unittest.TestCase):
+    """Suite v1.1 (proposed), D-04a and RK-02 aggregate stress."""
+
+    def p11(self, key):
+        return ref_risk.size_with_stress(scenarios.p11()[key], D(1))
+
+    def test_planned_binding(self):
+        # budget 1% of 10000 = 100; planned/lot (250+2)+7 = 259 -> 0.386 -> 0.38;
+        # G=0: stressed/lot 259, stress budget 2*100 = 200 -> 0.77
+        r = self.p11("P-11a planned binding")
+        self.assertEqual((r["decision"], r["lots"], r["binding"]), ("ALLOW", D("0.38"), "planned"))
+
+    def test_stressed_binding_long_and_short(self):
+        # G=300: stressed/lot 250+300+2+7 = 559 -> 200/559 = 0.357 -> 0.35
+        for k in ("P-11b stressed binding", "P-11b' stressed binding short"):
+            r = self.p11(k)
+            self.assertEqual((r["lots"], r["binding"], r["stressed_per_lot"]), (D("0.35"), "stressed", D("559.00")))
+
+    def test_below_minimum_is_reject(self):
+        # G=20000: 200/20259 = 0.0098 -> 0.00 < 0.01
+        self.assertEqual(self.p11("P-11c below minimum")["decision"], "REJECT")
+
+    def test_aggregate_binding(self):
+        # each open: (109900-109800 + 300 + 2)*0.30 + 0.30*3.50 = 120.60 + 1.05 = 121.65; x3 = 364.95
+        # remaining 500 - 0 - 364.95 = 135.05 -> /559 = 0.2416 -> 0.24
+        r = self.p11("P-11d aggregate binding")
+        self.assertEqual(r["open_stressed_forward"], D("364.95"))
+        self.assertEqual((r["lots"], r["binding"]), (D("0.24"), "aggregate"))
+
+    def test_floating_loss_counted_once(self):
+        # current loss 90 (equity) + forward from current price 364.95 -> remaining 45.05 -> 0.08.
+        # Counting from entry instead would give 3*151.65 = 454.95 -> remaining < 0 -> REJECT.
+        r = self.p11("P-11d' aggregate with floating loss")
+        self.assertEqual((r["remaining_stress_budget"], r["lots"]), (D("45.05"), D("0.08")))
+
+    def test_fail_closed(self):
+        self.assertEqual(self.p11("P-11e new profile expired")["decision"], "REJECT")
+        self.assertEqual(self.p11("P-11f open position profile missing")["decision"], "HALT")
+
+
 class Market(unittest.TestCase):
     def test_splitmix_is_deterministic(self):
         g1, g2 = ref_market.SplitMix64(7), ref_market.SplitMix64(7)

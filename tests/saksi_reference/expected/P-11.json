@@ -1,4 +1,100 @@
 {
-  "status": "BLOCKED",
-  "question": "D-04: stress scenario methodology not defined"
+  "suite_version": "1.1-proposed",
+  "P-11a planned binding": {
+    "planned_per_lot": "259.00",
+    "stressed_per_lot": "259.00",
+    "gap_points": 0,
+    "profile_version": "syn-1",
+    "limits": {
+      "planned": "0.38",
+      "stressed": "0.77"
+    },
+    "binding": "planned",
+    "decision": "ALLOW",
+    "lots": "0.38"
+  },
+  "P-11b stressed binding": {
+    "planned_per_lot": "259.00",
+    "stressed_per_lot": "559.00",
+    "gap_points": 300,
+    "profile_version": "syn-1",
+    "limits": {
+      "planned": "0.38",
+      "stressed": "0.35"
+    },
+    "binding": "stressed",
+    "decision": "ALLOW",
+    "lots": "0.35"
+  },
+  "P-11b' stressed binding short": {
+    "planned_per_lot": "259.00",
+    "stressed_per_lot": "559.00",
+    "gap_points": 300,
+    "profile_version": "syn-1",
+    "limits": {
+      "planned": "0.38",
+      "stressed": "0.35"
+    },
+    "binding": "stressed",
+    "decision": "ALLOW",
+    "lots": "0.35"
+  },
+  "P-11c below minimum": {
+    "planned_per_lot": "259.00",
+    "stressed_per_lot": "20259.00",
+    "gap_points": 20000,
+    "profile_version": "syn-1",
+    "limits": {
+      "planned": "0.38",
+      "stressed": "0.00"
+    },
+    "binding": "stressed",
+    "decision": "REJECT",
+    "lots": "0",
+    "reason": "below minimum lot"
+  },
+  "P-11d aggregate binding": {
+    "current_loss": "0",
+    "open_stressed_forward": "364.9500",
+    "remaining_stress_budget": "135.0500",
+    "planned_per_lot": "259.00",
+    "stressed_per_lot": "559.00",
+    "gap_points": 300,
+    "profile_version": "syn-1",
+    "limits": {
+      "planned": "0.38",
+      "stressed": "0.35",
+      "aggregate": "0.24"
+    },
+    "binding": "aggregate",
+    "decision": "ALLOW",
+    "lots": "0.24"
+  },
+  "P-11d' aggregate with floating loss": {
+    "current_loss": "90",
+    "open_stressed_forward": "364.9500",
+    "remaining_stress_budget": "45.0500",
+    "planned_per_lot": "259.00",
+    "stressed_per_lot": "559.00",
+    "gap_points": 300,
+    "profile_version": "syn-1",
+    "limits": {
+      "planned": "0.38",
+      "stressed": "0.35",
+      "aggregate": "0.08"
+    },
+    "binding": "aggregate",
+    "decision": "ALLOW",
+    "lots": "0.08"
+  },
+  "P-11e new profile expired": {
+    "decision": "REJECT",
+    "lots": "0",
+    "reason": "stress profile unavailable for SYN.E"
+  },
+  "P-11f open position profile missing": {
+    "decision": "HALT",
+    "lots": "0",
+    "reason": "stress profile unavailable for open position D"
+  }
 }
