@@ -1,34 +1,35 @@
 use aiges_domain::{
-    CorporateActionEvent, CostModel, DailyBar, EvaluatedResearchRecord, EventAssessment,
+    CorporateActionEvent, CostModel, DailyBar, Decimal, EvaluatedResearchRecord, EventAssessment,
     EventDecision, MarketProfile, ResearchDecision, ResearchOutput, RiskAssessment, RiskDecision,
     RiskMasterRules,
 };
 use chrono::{Datelike, NaiveDate, Weekday};
+use rust_decimal_macros::dec;
 
 /// Portfolio snapshot for Tier 2 Portfolio Risk Control (used in P0-C SAKSI and P2).
 #[derive(Debug, Clone)]
 pub struct PortfolioState {
-    pub equity_idr: f64,
-    pub open_allocated_capital_idr: f64,
-    pub open_planned_risk_idr: f64,
+    pub equity_idr: Decimal,
+    pub open_allocated_capital_idr: Decimal,
+    pub open_planned_risk_idr: Decimal,
     pub open_tickers: Vec<String>,
-    pub realized_daily_pnl_idr: f64,
-    pub floating_daily_pnl_idr: f64,
+    pub realized_daily_pnl_idr: Decimal,
+    pub floating_daily_pnl_idr: Decimal,
 }
 
 impl PortfolioState {
-    pub fn empty(equity_idr: f64) -> Self {
+    pub fn empty(equity_idr: Decimal) -> Self {
         Self {
             equity_idr,
-            open_allocated_capital_idr: 0.0,
-            open_planned_risk_idr: 0.0,
+            open_allocated_capital_idr: Decimal::ZERO,
+            open_planned_risk_idr: Decimal::ZERO,
             open_tickers: Vec::new(),
-            realized_daily_pnl_idr: 0.0,
-            floating_daily_pnl_idr: 0.0,
+            realized_daily_pnl_idr: Decimal::ZERO,
+            floating_daily_pnl_idr: Decimal::ZERO,
         }
     }
 
-    pub fn total_daily_pnl_idr(&self) -> f64 {
+    pub fn total_daily_pnl_idr(&self) -> Decimal {
         self.realized_daily_pnl_idr + self.floating_daily_pnl_idr
     }
 }
@@ -50,16 +51,16 @@ pub fn evaluate_risk(
     let mut reasons = Vec::new();
 
     // Tier 2 portfolio daily loss circuit breakers take precedence (Master Risk Controller).
-    let daily_loss_pct = if equity > 0.0 {
-        (-portfolio.total_daily_pnl_idr()).max(0.0) / equity
+    let daily_loss_pct = if equity > Decimal::ZERO {
+        (-portfolio.total_daily_pnl_idr()).max(Decimal::ZERO) / equity
     } else {
-        1.0
+        Decimal::ONE
     };
     if daily_loss_pct >= rules.hard_daily_loss_pct {
         reasons.push(format!(
             "Tier-2 HARD daily loss limit breached ({:.2}% >= {:.2}%)",
-            daily_loss_pct * 100.0,
-            rules.hard_daily_loss_pct * 100.0
+            (daily_loss_pct * dec!(100)).round_dp(2),
+            (rules.hard_daily_loss_pct * dec!(100)).round_dp(2)
         ));
         return empty_risk_assessment(
             RiskDecision::Halt,
@@ -74,8 +75,8 @@ pub fn evaluate_risk(
     if daily_loss_pct >= rules.soft_daily_loss_pct {
         reasons.push(format!(
             "Tier-2 SOFT daily loss limit reached ({:.2}% >= {:.2}%): blocking new entries",
-            daily_loss_pct * 100.0,
-            rules.soft_daily_loss_pct * 100.0
+            (daily_loss_pct * dec!(100)).round_dp(2),
+            (rules.soft_daily_loss_pct * dec!(100)).round_dp(2)
         ));
         return empty_risk_assessment(
             RiskDecision::Reject,
@@ -161,22 +162,25 @@ pub fn evaluate_risk(
         );
     }
 
-    let lot_size = profile.lot_size.max(1);
+    let lot_size = profile.lot_size.max(Decimal::ONE);
     let est_cost_per_share_at_sl =
-        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, 1);
-    let risk_per_lot = (sl_dist + est_cost_per_share_at_sl) * lot_size as f64;
-    let capital_per_lot = cand.entry_price * lot_size as f64;
+        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, Decimal::ONE);
+    let risk_per_lot = (sl_dist + est_cost_per_share_at_sl) * lot_size;
+    let capital_per_lot = cand.entry_price * lot_size;
 
-    let remaining_equity_for_alloc =
-        (equity * rules.max_margin_utilization_pct - portfolio.open_allocated_capital_idr).max(0.0);
+    let remaining_equity_for_alloc = (equity * rules.max_margin_utilization_pct
+        - portfolio.open_allocated_capital_idr)
+        .max(Decimal::ZERO);
     let effective_alloc_cap = capital_allocation_cap_idr.min(remaining_equity_for_alloc);
 
-    let lots_by_risk = (max_trade_risk_budget_idr / risk_per_lot).floor() as i64;
-    let lots_by_alloc = (effective_alloc_cap / capital_per_lot).floor() as i64;
+    let lots_by_risk = (max_trade_risk_budget_idr / risk_per_lot).floor();
+    let lots_by_alloc = (effective_alloc_cap / capital_per_lot).floor();
 
-    if lots_by_risk < 1 {
+    if lots_by_risk < Decimal::ONE {
         reasons.push(format!(
-            "1 lot risk ({risk_per_lot:.0} IDR) exceeds max trade risk budget ({max_trade_risk_budget_idr:.0} IDR); SL is NOT tightened"
+            "1 lot risk ({:.0} IDR) exceeds max trade risk budget ({:.0} IDR); SL is NOT tightened",
+            risk_per_lot.round_dp(0),
+            max_trade_risk_budget_idr.round_dp(0)
         ));
         return empty_risk_assessment(
             RiskDecision::Reject,
@@ -188,9 +192,11 @@ pub fn evaluate_risk(
             reasons,
         );
     }
-    if lots_by_alloc < 1 {
+    if lots_by_alloc < Decimal::ONE {
         reasons.push(format!(
-            "1 lot notional ({capital_per_lot:.0} IDR) exceeds available capital allocation cap ({effective_alloc_cap:.0} IDR)"
+            "1 lot notional ({:.0} IDR) exceeds available capital allocation cap ({:.0} IDR)",
+            capital_per_lot.round_dp(0),
+            effective_alloc_cap.round_dp(0)
         ));
         return empty_risk_assessment(
             RiskDecision::Reject,
@@ -213,30 +219,32 @@ pub fn evaluate_risk(
     };
 
     let shares = final_lots * lot_size;
-    let allocated_capital_idr = shares as f64 * cand.entry_price;
-    let margin_utilization_pct = if equity > 0.0 {
+    let allocated_capital_idr = shares * cand.entry_price;
+    let margin_utilization_pct = if equity > Decimal::ZERO {
         (portfolio.open_allocated_capital_idr + allocated_capital_idr) / equity
     } else {
-        0.0
+        Decimal::ZERO
     };
 
     let cost_at_tp =
         cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.take_profit_gross, shares);
     let cost_at_sl = cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares);
     let net_tp_idr =
-        dir.pnl_per_unit(cand.entry_price, cand.take_profit_gross) * shares as f64 - cost_at_tp;
-    let planned_risk_idr = sl_dist * shares as f64 + cost_at_sl;
-    let stressed_risk_idr = sl_dist * rules.gap_stress_multiplier * shares as f64 + cost_at_sl;
-    let net_rr = if planned_risk_idr > 0.0 {
+        dir.pnl_per_unit(cand.entry_price, cand.take_profit_gross) * shares - cost_at_tp;
+    let planned_risk_idr = sl_dist * shares + cost_at_sl;
+    let stressed_risk_idr = sl_dist * rules.gap_stress_multiplier * shares + cost_at_sl;
+    let net_rr = if planned_risk_idr > Decimal::ZERO {
         net_tp_idr / planned_risk_idr
     } else {
-        0.0
+        Decimal::ZERO
     };
 
-    if net_tp_idr <= 0.0 || net_rr < rules.min_net_rr {
+    if net_tp_idr <= Decimal::ZERO || net_rr < rules.min_net_rr {
         reasons.push(format!(
-            "net RR after costs ({net_rr:.2}) below min_net_rr ({:.2}); net_tp_idr={net_tp_idr:.0}",
-            rules.min_net_rr
+            "net RR after costs ({:.2}) below min_net_rr ({:.2}); net_tp_idr={:.0}",
+            net_rr.round_dp(2),
+            rules.min_net_rr.round_dp(2),
+            net_tp_idr.round_dp(0)
         ));
         return RiskAssessment {
             risk_decision: RiskDecision::Reject,
@@ -262,7 +270,8 @@ pub fn evaluate_risk(
         RiskDecision::Reduce
     } else {
         reasons.push(format!(
-            "passed Tier-1 screening & Tier-2 portfolio limits: {final_lots} lots, net_rr={net_rr:.2}"
+            "passed Tier-1 screening & Tier-2 portfolio limits: {final_lots} lots, net_rr={:.2}",
+            net_rr.round_dp(2)
         ));
         RiskDecision::Allow
     };
@@ -325,17 +334,21 @@ pub fn evaluate_event_gate(
         }
 
         // Unscheduled shock detection from measurable price move (>= 15% single-day move or >= 18% range)
-        if let Some(prev) = bar.prev_close.filter(|&p| p > 0.0) {
-            let abs_move_pct = ((bar.close - prev) / prev).abs() * 100.0;
-            if abs_move_pct >= 15.0 {
+        if let Some(prev) = bar.prev_close.filter(|&p| p > Decimal::ZERO) {
+            let abs_move_pct = ((bar.close - prev) / prev).abs() * dec!(100);
+            if abs_move_pct >= dec!(15) {
                 decision = EventDecision::Lockout;
                 reasons.push(format!(
-                    "unscheduled shock move detected ({abs_move_pct:.2}% >= 15.0%)"
+                    "unscheduled shock move detected ({:.2}% >= 15.0%)",
+                    abs_move_pct.round_dp(2)
                 ));
             }
         }
         if let (Some(h), Some(l)) = (bar.high, bar.low) {
-            if l > 0.0 && ((h - l) / l) * 100.0 >= 18.0 && decision != EventDecision::Lockout {
+            if l > Decimal::ZERO
+                && ((h - l) / l) * dec!(100) >= dec!(18)
+                && decision != EventDecision::Lockout
+            {
                 decision = EventDecision::Warning;
                 reasons.push("elevated intraday range volatility (>= 18%)".to_string());
             }
@@ -423,9 +436,9 @@ fn empty_risk_assessment(
     decision: RiskDecision,
     rules: &RiskMasterRules,
     cost_model: &CostModel,
-    equity_idr: f64,
-    capital_allocation_cap_idr: f64,
-    max_trade_risk_budget_idr: f64,
+    equity_idr: Decimal,
+    capital_allocation_cap_idr: Decimal,
+    max_trade_risk_budget_idr: Decimal,
     reasons: Vec<String>,
 ) -> RiskAssessment {
     RiskAssessment {
@@ -434,16 +447,16 @@ fn empty_risk_assessment(
         cost_model_version: cost_model.version.clone(),
         equity_idr,
         capital_allocation_cap_idr,
-        allocated_capital_idr: 0.0,
-        margin_utilization_pct: 0.0,
+        allocated_capital_idr: Decimal::ZERO,
+        margin_utilization_pct: Decimal::ZERO,
         max_trade_risk_budget_idr,
-        planned_risk_idr: 0.0,
-        stressed_risk_idr: 0.0,
-        estimated_roundtrip_cost_idr: 0.0,
-        net_tp_idr: 0.0,
-        net_rr: 0.0,
-        lot_size_calculated: 0,
-        shares_calculated: 0,
+        planned_risk_idr: Decimal::ZERO,
+        stressed_risk_idr: Decimal::ZERO,
+        estimated_roundtrip_cost_idr: Decimal::ZERO,
+        net_tp_idr: Decimal::ZERO,
+        net_rr: Decimal::ZERO,
+        lot_size_calculated: Decimal::ZERO,
+        shares_calculated: Decimal::ZERO,
         reasons,
     }
 }
@@ -455,8 +468,9 @@ mod tests {
         Direction, EntryMode, ListingId, MarketContextSnapshot, MarketRegimeState,
         ResearchCandidate, Symbol, VenueSegment,
     };
+    use rust_decimal_macros::dec;
 
-    fn sample_candidate_output(entry: f64, sl: f64, tp: f64) -> ResearchOutput {
+    fn sample_candidate_output(entry: Decimal, sl: Decimal, tp: Decimal) -> ResearchOutput {
         let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
         ResearchOutput {
             signal_id: "sig-test".to_string(),
@@ -476,7 +490,7 @@ mod tests {
                 direction: Direction::Long,
                 entry_mode: EntryMode::WaitLimitLevel,
                 entry_price: entry,
-                entry_zone_low: entry - 25.0,
+                entry_zone_low: entry - dec!(25),
                 entry_zone_high: entry,
                 stop_loss: sl,
                 take_profit_gross: tp,
@@ -489,8 +503,8 @@ mod tests {
             market_context: MarketContextSnapshot {
                 trade_date: d,
                 decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
-                ihsg_close: Some(6150.0),
-                ihsg_sma: Some(6050.0),
+                ihsg_close: Some(dec!(6150)),
+                ihsg_sma: Some(dec!(6050)),
                 ihsg_regime: MarketRegimeState::Uptrend,
                 top_movers_derived: vec![],
                 context_note: "test".to_string(),
@@ -507,35 +521,35 @@ mod tests {
             Symbol::new("BBCA").unwrap(),
             None,
             NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            Some(200_000_000_000.0),
-            Some(0.02),
-            10.0,
+            Some(dec!(200_000_000_000)),
+            Some(dec!(0.02)),
+            dec!(10),
             false,
         );
 
         // Equity 100M IDR -> 30% allocation cap = 30M IDR, 1% risk budget = 1M IDR (distinct!)
-        let port = PortfolioState::empty(100_000_000.0);
+        let port = PortfolioState::empty(dec!(100_000_000));
 
         // Tight 2.0 gross RR on 2.9% stop: 60 bps IDX round-trip costs drag net RR to ~1.49 < 1.50 -> REJECT!
-        let tight_gross = sample_candidate_output(34_000.0, 33_000.0, 36_000.0);
+        let tight_gross = sample_candidate_output(dec!(34_000), dec!(33_000), dec!(36_000));
         let tight_risk = evaluate_risk(&tight_gross, &profile, &rules, &cost, &port);
         assert_eq!(tight_risk.risk_decision, RiskDecision::Reject);
         assert!(tight_risk.net_rr < rules.min_net_rr);
 
         // Net-positive target (36,500): net RR ~1.90 >= 1.50 -> ALLOW
-        let research = sample_candidate_output(34_000.0, 33_000.0, 36_500.0);
+        let research = sample_candidate_output(dec!(34_000), dec!(33_000), dec!(36_500));
         let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
-        assert_eq!(risk.capital_allocation_cap_idr, 30_000_000.0);
-        assert_eq!(risk.max_trade_risk_budget_idr, 1_000_000.0);
+        assert_eq!(risk.capital_allocation_cap_idr, dec!(30_000_000));
+        assert_eq!(risk.max_trade_risk_budget_idr, dec!(1_000_000));
         assert_eq!(risk.risk_decision, RiskDecision::Allow);
-        assert!(risk.lot_size_calculated >= 1);
+        assert!(risk.lot_size_calculated >= Decimal::ONE);
         assert!(risk.stressed_risk_idr > risk.planned_risk_idr);
-        assert!(risk.net_tp_idr > 0.0);
+        assert!(risk.net_tp_idr > Decimal::ZERO);
         assert!(risk.net_rr >= rules.min_net_rr);
 
         // Wide SL: 1 lot risk = 15,000 * 100 = 1.5M IDR > 1M risk budget -> REJECT (never tighten SL)
         // AND combined record preserves SIGNAL_CANDIDATE + counterfactual_eligible = true!
-        let wide_sl_research = sample_candidate_output(34_000.0, 19_000.0, 64_000.0);
+        let wide_sl_research = sample_candidate_output(dec!(34_000), dec!(19_000), dec!(64_000));
         let wide_risk = evaluate_risk(&wide_sl_research, &profile, &rules, &cost, &port);
         assert_eq!(wide_risk.risk_decision, RiskDecision::Reject);
         let ev = EventAssessment {
@@ -565,13 +579,13 @@ mod tests {
             NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
             None,
             None,
-            10.0,
+            dec!(10),
             false,
         );
-        let mut port = PortfolioState::empty(100_000_000.0);
-        port.realized_daily_pnl_idr = -3_500_000.0;
-        port.floating_daily_pnl_idr = -2_000_000.0; // -5.5% >= 5% hard stop
-        let research = sample_candidate_output(34_000.0, 33_000.0, 36_000.0);
+        let mut port = PortfolioState::empty(dec!(100_000_000));
+        port.realized_daily_pnl_idr = dec!(-3_500_000);
+        port.floating_daily_pnl_idr = dec!(-2_000_000); // -5.5% >= 5% hard stop
+        let research = sample_candidate_output(dec!(34_000), dec!(33_000), dec!(36_000));
         let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
         assert_eq!(risk.risk_decision, RiskDecision::Halt);
     }
@@ -585,24 +599,24 @@ mod tests {
             Symbol::new("BBCA").unwrap(),
             None,
             NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            Some(200_000_000_000.0),
-            Some(0.02),
-            10.0,
+            Some(dec!(200_000_000_000)),
+            Some(dec!(0.02)),
+            dec!(10),
             false,
         );
-        let port = PortfolioState::empty(100_000_000.0);
-        let as_short = |entry: f64, sl: f64, tp: f64| {
+        let port = PortfolioState::empty(dec!(100_000_000));
+        let as_short = |entry: Decimal, sl: Decimal, tp: Decimal| {
             let mut r = sample_candidate_output(entry, sl, tp);
             let c = r.candidate.as_mut().unwrap();
             c.direction = Direction::Short;
             c.entry_zone_low = entry;
-            c.entry_zone_high = entry + 25.0;
+            c.entry_zone_high = entry + dec!(25);
             r
         };
 
         // Short: SL above entry, TP below. Same distances as the long ALLOW case above.
         let short = evaluate_risk(
-            &as_short(34_000.0, 35_000.0, 31_500.0),
+            &as_short(dec!(34_000), dec!(35_000), dec!(31_500)),
             &profile,
             &rules,
             &cost,
@@ -614,20 +628,20 @@ mod tests {
             "{:?}",
             short.reasons
         );
-        assert!(short.lot_size_calculated >= 1);
-        assert!(short.planned_risk_idr > 0.0);
-        assert!(short.net_tp_idr > 0.0);
+        assert!(short.lot_size_calculated >= Decimal::ONE);
+        assert!(short.planned_risk_idr > Decimal::ZERO);
+        assert!(short.net_tp_idr > Decimal::ZERO);
         let shares = short.shares_calculated;
-        let expected_net_tp = 2_500.0 * shares as f64
-            - cost.roundtrip_cost_for(Direction::Short, 34_000.0, 31_500.0, shares);
-        assert!((short.net_tp_idr - expected_net_tp).abs() < 1e-6);
-        let expected_planned = 1_000.0 * shares as f64
-            + cost.roundtrip_cost_for(Direction::Short, 34_000.0, 35_000.0, shares);
-        assert!((short.planned_risk_idr - expected_planned).abs() < 1e-6);
+        let expected_net_tp = dec!(2_500) * shares
+            - cost.roundtrip_cost_for(Direction::Short, dec!(34_000), dec!(31_500), shares);
+        assert_eq!(short.net_tp_idr, expected_net_tp);
+        let expected_planned = dec!(1_000) * shares
+            + cost.roundtrip_cost_for(Direction::Short, dec!(34_000), dec!(35_000), shares);
+        assert_eq!(short.planned_risk_idr, expected_planned);
 
         // Long-shaped levels on a short candidate are invalid geometry.
         let wrong = evaluate_risk(
-            &as_short(34_000.0, 33_000.0, 36_500.0),
+            &as_short(dec!(34_000), dec!(33_000), dec!(36_500)),
             &profile,
             &rules,
             &cost,

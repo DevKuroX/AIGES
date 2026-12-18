@@ -1,14 +1,15 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use aiges_domain::{utc_from_text, utc_to_text};
 use aiges_domain::{
+    decimal_from_canonical_text, decimal_legacy_debug_text, decimal_to_canonical_text,
     Availability, CanonicalInstrumentId, CorporateActionEvent, CorporateActionType, DailyBar,
-    DataQuality, DomainError, DomainResult, EvaluatedResearchRecord, IndexBar,
+    DataQuality, Decimal, DomainError, DomainResult, EvaluatedResearchRecord, IndexBar,
     InstrumentRegistration, Isin, ListingId, MarketProfile, PriceAdjustmentBasis, ProvenanceRecord,
     QuarantineRecord, RawArtifact, SaksiReport, SaksiTradeResult, Symbol, TimestampSet,
     TradingStateEvent, VenueSegment,
 };
+use aiges_domain::{utc_from_text, utc_to_text};
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,22 @@ fn parse_ts(v: &str) -> DomainResult<DateTime<Utc>> {
 
 fn parse_opt_ts(v: Option<String>) -> DomainResult<Option<DateTime<Utc>>> {
     v.as_deref().map(parse_ts).transpose()
+}
+
+fn dec_text(value: Decimal) -> String {
+    decimal_to_canonical_text(&value)
+}
+
+fn opt_dec_text(value: Option<Decimal>) -> Option<String> {
+    value.map(|v| decimal_to_canonical_text(&v))
+}
+
+fn parse_dec(raw: &str) -> DomainResult<Decimal> {
+    decimal_from_canonical_text(raw)
+}
+
+fn parse_opt_dec(raw: Option<String>) -> DomainResult<Option<Decimal>> {
+    raw.as_deref().map(parse_dec).transpose()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,10 +70,10 @@ pub struct StoredBarSample {
     pub board: String,
     pub ticker: String,
     pub isin: Option<String>,
-    pub open: Option<f64>,
-    pub high: Option<f64>,
-    pub low: Option<f64>,
-    pub close: f64,
+    pub open: Option<Decimal>,
+    pub high: Option<Decimal>,
+    pub low: Option<Decimal>,
+    pub close: Decimal,
     pub volume: Option<i64>,
     pub availability: Option<String>,
     pub availability_note: Option<String>,
@@ -124,9 +141,46 @@ impl SqliteMarketStore {
             }
         }
         let conn = Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let legacy_decimal_schema = Self::has_legacy_decimal_schema(&conn)?;
+        if legacy_decimal_schema {
+            // T0-08 changed price/money columns from REAL to canonical decimal TEXT.
+            // Unversioned local databases are recreated instead of silently losing
+            // precision; versioned migrations remain T0-15.
+            drop(conn);
+            let _ = std::fs::remove_file(path);
+            for suffix in ["-wal", "-shm"] {
+                let mut sidecar = path.as_os_str().to_os_string();
+                sidecar.push(suffix);
+                let _ = std::fs::remove_file(PathBuf::from(sidecar));
+            }
+            let conn =
+                Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let store = Self { conn };
+            store.init_schema()?;
+            return Ok(store);
+        }
         let store = Self { conn };
         store.init_schema()?;
         Ok(store)
+    }
+
+    fn has_legacy_decimal_schema(conn: &Connection) -> DomainResult<bool> {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(daily_bars)")
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            })
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        for row in rows {
+            let (name, declared_type) =
+                row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            if name == "close" {
+                return Ok(!declared_type.eq_ignore_ascii_case("TEXT"));
+            }
+        }
+        Ok(false)
     }
 
     pub fn open_in_memory() -> DomainResult<Self> {
@@ -213,20 +267,20 @@ impl SqliteMarketStore {
                     board                             TEXT NOT NULL,
                     decision_date                     TEXT NOT NULL,
                     fill_date                         TEXT,
-                    fill_price                        REAL,
+                    fill_price                        TEXT,
                     exit_date                         TEXT,
-                    exit_price                        REAL,
+                    exit_price                        TEXT,
                     outcome                           TEXT NOT NULL,
                     is_ambiguous                      INTEGER NOT NULL,
-                    stale_mark_price                  REAL,
+                    stale_mark_price                  TEXT,
                     exposure_retained_while_suspended INTEGER NOT NULL,
-                    lots                              INTEGER NOT NULL,
-                    shares                            INTEGER NOT NULL,
-                    gross_pnl_idr                     REAL NOT NULL,
-                    total_cost_idr                    REAL NOT NULL,
-                    net_pnl_idr                       REAL NOT NULL,
-                    planned_risk_idr                  REAL NOT NULL,
-                    actual_simulated_risk_idr         REAL NOT NULL,
+                    lots                              TEXT NOT NULL,
+                    shares                            TEXT NOT NULL,
+                    gross_pnl_idr                     TEXT NOT NULL,
+                    total_cost_idr                    TEXT NOT NULL,
+                    net_pnl_idr                       TEXT NOT NULL,
+                    planned_risk_idr                  TEXT NOT NULL,
+                    actual_simulated_risk_idr         TEXT NOT NULL,
                     r_multiple_net                    REAL,
                     mfe_r                             REAL,
                     mae_r                             REAL,
@@ -392,18 +446,18 @@ impl SqliteMarketStore {
                     b.isin.as_ref().map(|i| i.as_str()),
                     b.segment.as_str(),
                     b.trade_date.to_string(),
-                    b.prev_close,
-                    b.open,
-                    b.high,
-                    b.low,
-                    b.close,
-                    b.change,
+                    opt_dec_text(b.prev_close),
+                    opt_dec_text(b.open),
+                    opt_dec_text(b.high),
+                    opt_dec_text(b.low),
+                    dec_text(b.close),
+                    opt_dec_text(b.change),
                     b.volume,
-                    b.value,
+                    opt_dec_text(b.value),
                     b.frequency,
-                    b.offer,
+                    opt_dec_text(b.offer),
                     b.offer_volume,
-                    b.bid,
+                    opt_dec_text(b.bid),
                     b.bid_volume,
                     b.remarks,
                     b.adjustment_basis.as_str(),
@@ -443,17 +497,17 @@ impl SqliteMarketStore {
                 stmt.execute(params![
                     ix.index_name,
                     ix.trade_date.to_string(),
-                    ix.prev_close,
-                    ix.open,
-                    ix.high,
-                    ix.low,
-                    ix.close,
-                    ix.change,
+                    opt_dec_text(ix.prev_close),
+                    opt_dec_text(ix.open),
+                    opt_dec_text(ix.high),
+                    opt_dec_text(ix.low),
+                    dec_text(ix.close),
+                    opt_dec_text(ix.change),
                     ix.constituent_count,
                     ix.volume,
-                    ix.value,
+                    opt_dec_text(ix.value),
                     ix.frequency,
-                    ix.market_cap,
+                    opt_dec_text(ix.market_cap),
                     ix.source_product,
                     ix.source_file,
                     opt_ts(&ix.timestamps.event_time),
@@ -651,26 +705,41 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         let rows = stmt
             .query_map(params![ticker.to_uppercase(), limit as i64], |r| {
-                Ok(StoredBarSample {
-                    source_product: r.get(0)?,
-                    trade_date: r.get(1)?,
-                    board: r.get(2)?,
-                    ticker: r.get(3)?,
-                    isin: r.get(4)?,
-                    open: r.get(5)?,
-                    high: r.get(6)?,
-                    low: r.get(7)?,
-                    close: r.get(8)?,
-                    volume: r.get(9)?,
-                    availability: r.get(10)?,
-                    availability_note: r.get(11)?,
-                    data_quality: r.get(12)?,
-                })
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, Option<i64>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                    r.get::<_, String>(12)?,
+                ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         let mut out = Vec::new();
         for row in rows {
-            out.push(row.map_err(|e| DomainError::StorageError(e.to_string()))?);
+            let r = row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            out.push(StoredBarSample {
+                source_product: r.0,
+                trade_date: r.1,
+                board: r.2,
+                ticker: r.3,
+                isin: r.4,
+                open: parse_opt_dec(r.5)?,
+                high: parse_opt_dec(r.6)?,
+                low: parse_opt_dec(r.7)?,
+                close: parse_dec(&r.8)?,
+                volume: r.9,
+                availability: r.10,
+                availability_note: r.11,
+                data_quality: r.12,
+            });
         }
         Ok(out)
     }
@@ -731,28 +800,49 @@ impl SqliteMarketStore {
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let rows = stmt
                 .query_map([], |r| {
-                    Ok(format!(
-                        "D|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.4}|{:?}|{}|{}|{}|{}\n",
+                    Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
-                        r.get::<_, Option<f64>>(4)?,
-                        r.get::<_, Option<f64>>(5)?,
-                        r.get::<_, Option<f64>>(6)?,
-                        r.get::<_, f64>(7)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, Option<String>>(6)?,
+                        r.get::<_, String>(7)?,
                         r.get::<_, Option<i64>>(8)?,
                         r.get::<_, String>(9)?,
-                        r.get::<_, Option<String>>(10)?
-                            .unwrap_or_else(|| "UNKNOWN".to_string()),
-                        r.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(10)?,
+                        r.get::<_, Option<String>>(11)?,
                         r.get::<_, String>(12)?,
                     ))
                 })
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for r in rows {
-                let s = r.map_err(|e| DomainError::StorageError(e.to_string()))?;
-                hasher.update(s.as_bytes());
+                let t = r.map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let legacy_opt = |raw: Option<String>| -> DomainResult<String> {
+                    raw.map(|text| {
+                        parse_dec(&text).map(|v| format!("Some({})", decimal_legacy_debug_text(&v)))
+                    })
+                    .transpose()
+                    .map(|v| v.unwrap_or_else(|| "None".to_string()))
+                };
+                let line = format!(
+                    "D|{}|{}|{}|{}|{}|{}|{}|{:.4}|{:?}|{}|{}|{}|{}\n",
+                    t.0,
+                    t.1,
+                    t.2,
+                    t.3,
+                    legacy_opt(t.4)?,
+                    legacy_opt(t.5)?,
+                    legacy_opt(t.6)?,
+                    parse_dec(&t.7)?.round_dp(4),
+                    t.8,
+                    t.9,
+                    t.10.unwrap_or_else(|| "UNKNOWN".to_string()),
+                    t.11.unwrap_or_default(),
+                    t.12,
+                );
+                hasher.update(line.as_bytes());
             }
         }
 
@@ -767,18 +857,24 @@ impl SqliteMarketStore {
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let rows = stmt
                 .query_map([], |r| {
-                    Ok(format!(
-                        "X|{}|{}|{}|{:.4}\n",
+                    Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
-                        r.get::<_, f64>(3)?,
+                        r.get::<_, String>(3)?,
                     ))
                 })
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for r in rows {
-                let s = r.map_err(|e| DomainError::StorageError(e.to_string()))?;
-                hasher.update(s.as_bytes());
+                let t = r.map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let line = format!(
+                    "X|{}|{}|{}|{:.4}\n",
+                    t.0,
+                    t.1,
+                    t.2,
+                    parse_dec(&t.3)?.round_dp(4)
+                );
+                hasher.update(line.as_bytes());
             }
         }
 
@@ -844,18 +940,18 @@ impl SqliteMarketStore {
                     isin_s,
                     board_s,
                     date_s,
-                    r.get::<_, Option<f64>>(4)?,
-                    r.get::<_, Option<f64>>(5)?,
-                    r.get::<_, Option<f64>>(6)?,
-                    r.get::<_, Option<f64>>(7)?,
-                    r.get::<_, f64>(8)?,
-                    r.get::<_, Option<f64>>(9)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, Option<String>>(9)?,
                     r.get::<_, Option<i64>>(10)?,
-                    r.get::<_, Option<f64>>(11)?,
+                    r.get::<_, Option<String>>(11)?,
                     r.get::<_, Option<i64>>(12)?,
-                    r.get::<_, Option<f64>>(13)?,
+                    r.get::<_, Option<String>>(13)?,
                     r.get::<_, Option<i64>>(14)?,
-                    r.get::<_, Option<f64>>(15)?,
+                    r.get::<_, Option<String>>(15)?,
                     r.get::<_, Option<i64>>(16)?,
                     r.get::<_, Option<String>>(17)?,
                     adj_s,
@@ -908,18 +1004,18 @@ impl SqliteMarketStore {
                 isin,
                 segment: VenueSegment::new(&t.2)?,
                 trade_date,
-                prev_close: t.4,
-                open: t.5,
-                high: t.6,
-                low: t.7,
-                close: t.8,
-                change: t.9,
+                prev_close: parse_opt_dec(t.4)?,
+                open: parse_opt_dec(t.5)?,
+                high: parse_opt_dec(t.6)?,
+                low: parse_opt_dec(t.7)?,
+                close: parse_dec(&t.8)?,
+                change: parse_opt_dec(t.9)?,
                 volume: t.10,
-                value: t.11,
+                value: parse_opt_dec(t.11)?,
                 frequency: t.12,
-                offer: t.13,
+                offer: parse_opt_dec(t.13)?,
                 offer_volume: t.14,
-                bid: t.15,
+                bid: parse_opt_dec(t.15)?,
                 bid_volume: t.16,
                 remarks: t.17,
                 adjustment_basis,
@@ -962,17 +1058,17 @@ impl SqliteMarketStore {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, Option<f64>>(2)?,
-                    r.get::<_, Option<f64>>(3)?,
-                    r.get::<_, Option<f64>>(4)?,
-                    r.get::<_, Option<f64>>(5)?,
-                    r.get::<_, f64>(6)?,
-                    r.get::<_, Option<f64>>(7)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, Option<String>>(7)?,
                     r.get::<_, Option<i64>>(8)?,
                     r.get::<_, Option<i64>>(9)?,
-                    r.get::<_, Option<f64>>(10)?,
+                    r.get::<_, Option<String>>(10)?,
                     r.get::<_, Option<i64>>(11)?,
-                    r.get::<_, Option<f64>>(12)?,
+                    r.get::<_, Option<String>>(12)?,
                     r.get::<_, String>(13)?,
                     r.get::<_, String>(14)?,
                     r.get::<_, Option<String>>(15)?,
@@ -997,17 +1093,17 @@ impl SqliteMarketStore {
                 listing_id: ListingId::new(&t.21)?,
                 index_name: t.0,
                 trade_date,
-                prev_close: t.2,
-                open: t.3,
-                high: t.4,
-                low: t.5,
-                close: t.6,
-                change: t.7,
+                prev_close: parse_opt_dec(t.2)?,
+                open: parse_opt_dec(t.3)?,
+                high: parse_opt_dec(t.4)?,
+                low: parse_opt_dec(t.5)?,
+                close: parse_dec(&t.6)?,
+                change: parse_opt_dec(t.7)?,
                 constituent_count: t.8,
                 volume: t.9,
-                value: t.10,
+                value: parse_opt_dec(t.10)?,
                 frequency: t.11,
-                market_cap: t.12,
+                market_cap: parse_opt_dec(t.12)?,
                 source_product: t.13,
                 source_file: t.14,
                 timestamps: TimestampSet {
@@ -1162,11 +1258,11 @@ impl SqliteMarketStore {
                     p.isin.as_ref().map(|i| i.as_str()),
                     p.effective_from.to_string(),
                     p.effective_to.map(|d| d.to_string()),
-                    p.lot_size,
+                    dec_text(p.lot_size),
                     p.session_timezone,
-                    p.avg_daily_value_idr,
-                    p.atr_pct,
-                    p.estimated_spread_bps,
+                    opt_dec_text(p.avg_daily_value_idr),
+                    opt_dec_text(p.atr_pct),
+                    dec_text(p.estimated_spread_bps),
                     if p.has_unverified_corporate_action {
                         1
                     } else {
@@ -1207,11 +1303,11 @@ impl SqliteMarketStore {
                     rec.event.event_decision.as_str(),
                     if rec.eligible_for_saksi_primary { 1 } else { 0 },
                     if rec.counterfactual_eligible { 1 } else { 0 },
-                    rec.risk.planned_risk_idr,
-                    rec.risk.stressed_risk_idr,
-                    rec.risk.allocated_capital_idr,
-                    rec.risk.net_tp_idr,
-                    rec.risk.net_rr,
+                    dec_text(rec.risk.planned_risk_idr),
+                    dec_text(rec.risk.stressed_risk_idr),
+                    dec_text(rec.risk.allocated_capital_idr),
+                    dec_text(rec.risk.net_tp_idr),
+                    dec_text(rec.risk.net_rr),
                     json
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1401,24 +1497,24 @@ impl SqliteMarketStore {
                     r.segment.as_str(),
                     r.decision_date.to_string(),
                     r.fill_date.map(|d| d.to_string()),
-                    r.fill_price,
+                    opt_dec_text(r.fill_price),
                     r.exit_date.map(|d| d.to_string()),
-                    r.exit_price,
+                    opt_dec_text(r.exit_price),
                     r.outcome.as_str(),
                     if r.is_ambiguous { 1 } else { 0 },
-                    r.stale_mark_price,
+                    opt_dec_text(r.stale_mark_price),
                     if r.exposure_retained_while_suspended {
                         1
                     } else {
                         0
                     },
-                    r.lots,
-                    r.shares,
-                    r.gross_pnl_idr,
-                    r.total_cost_idr,
-                    r.net_pnl_idr,
-                    r.planned_risk_idr,
-                    r.actual_simulated_risk_idr,
+                    dec_text(r.lots),
+                    dec_text(r.shares),
+                    dec_text(r.gross_pnl_idr),
+                    dec_text(r.total_cost_idr),
+                    dec_text(r.net_pnl_idr),
+                    dec_text(r.planned_risk_idr),
+                    dec_text(r.actual_simulated_risk_idr),
                     r.r_multiple_net,
                     r.mfe_r,
                     r.mae_r,
@@ -1474,6 +1570,7 @@ mod tests {
         SaksiOutcome, SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,
         Tier2SkipReason,
     };
+    use rust_decimal_macros::dec;
 
     fn ts(s: &str) -> DateTime<Utc> {
         utc_from_text(s).unwrap()
@@ -1494,18 +1591,18 @@ mod tests {
             isin: Some(Isin::new("ID1000109507").unwrap()),
             segment: VenueSegment::new("MB").unwrap(),
             trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
-            prev_close: Some(34_000.0),
+            prev_close: Some(dec!(34_000)),
             open: None,
-            high: Some(34_500.0),
-            low: Some(33_900.0),
-            close: 34_200.0,
-            change: Some(200.0),
+            high: Some(dec!(34_500)),
+            low: Some(dec!(33_900)),
+            close: dec!(34_200),
+            change: Some(dec!(200)),
             volume: Some(10),
-            value: Some(342_000.0),
+            value: Some(dec!(342_000)),
             frequency: Some(3),
-            offer: Some(34_225.0),
+            offer: Some(dec!(34_225)),
             offer_volume: Some(5),
-            bid: Some(34_200.0),
+            bid: Some(dec!(34_200)),
             bid_volume: Some(7),
             remarks: Some("note".into()),
             adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
@@ -1520,17 +1617,17 @@ mod tests {
             listing_id: ListingId::new("bei:IDX:INDEX:COMPOSITE_INDEX").unwrap(),
             index_name: "Composite Index".into(),
             trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
-            prev_close: Some(5_979.0),
+            prev_close: Some(dec!(5_979)),
             open: None,
-            high: Some(6_100.0),
-            low: Some(5_970.0),
-            close: 6_104.0,
-            change: Some(125.0),
+            high: Some(dec!(6_100)),
+            low: Some(dec!(5_970)),
+            close: dec!(6_104),
+            change: Some(dec!(125)),
             constituent_count: Some(700),
             volume: Some(1),
-            value: Some(2.0),
+            value: Some(dec!(2)),
             frequency: Some(3),
-            market_cap: Some(4.0),
+            market_cap: Some(dec!(4)),
             source_product: "idx_index_eod".into(),
             source_file: "IX210104.txt".into(),
             timestamps: TimestampSet::received(received),
@@ -1671,8 +1768,8 @@ mod tests {
             frozen_suspended_stale_mark: 0,
             win_rate_closed_filled: None,
             net_expectancy_r: None,
-            total_net_pnl_idr: 0.0,
-            total_cost_idr: 0.0,
+            total_net_pnl_idr: Decimal::ZERO,
+            total_cost_idr: Decimal::ZERO,
             max_drawdown_r: 0.0,
             avg_mfe_r: None,
             avg_mae_r: None,
@@ -1727,10 +1824,10 @@ mod tests {
             pre_signal_snapshot: PreSignalSnapshot {
                 recorder_pre_signal_available: false,
                 evidence_limitation: Some("historical".to_string()),
-                bid: Some(100.0),
-                ask: Some(101.0),
-                spread_bps: Some(99.5),
-                last_price: Some(100.0),
+                bid: Some(dec!(100)),
+                ask: Some(dec!(101)),
+                spread_bps: Some(dec!(99.5)),
+                last_price: Some(dec!(100)),
                 available_bars_count: 1,
                 source_published_at: None,
                 received_at: utc_from_text(received_at).unwrap(),
@@ -1747,25 +1844,25 @@ mod tests {
                     evaluation_sequence: 1,
                     decision_date: date,
                     decision_timestamp: None,
-                    equity_idr: 100_000_000.0,
+                    equity_idr: dec!(100_000_000),
                     open_positions_count: 3,
                     max_concurrent_positions: 3,
                     open_tickers: vec!["AALI".into(), "BBRI".into(), "BMRI".into()],
                     conflicting_ticker: None,
-                    allocated_capital_used_idr: 30_000_000.0,
-                    allocated_capital_requested_idr: 10_000_000.0,
-                    allocation_cap_idr: 100_000_000.0,
-                    realized_pnl_today_idr: 0.0,
-                    floating_pnl_idr: 0.0,
-                    daily_loss_pct: 0.0,
-                    soft_daily_loss_pct: 0.03,
-                    hard_daily_loss_pct: 0.05,
+                    allocated_capital_used_idr: dec!(30_000_000),
+                    allocated_capital_requested_idr: dec!(10_000_000),
+                    allocation_cap_idr: dec!(100_000_000),
+                    realized_pnl_today_idr: Decimal::ZERO,
+                    floating_pnl_idr: Decimal::ZERO,
+                    daily_loss_pct: Decimal::ZERO,
+                    soft_daily_loss_pct: dec!(0.03),
+                    hard_daily_loss_pct: dec!(0.05),
                 },
             }),
-            entry_zone_low: 99.0,
-            entry_zone_high: 100.0,
-            stop_loss: 95.0,
-            take_profit_gross: 110.0,
+            entry_zone_low: dec!(99),
+            entry_zone_high: dec!(100),
+            stop_loss: dec!(95),
+            take_profit_gross: dec!(110),
             fill_date: None,
             fill_price: None,
             exit_date: None,
@@ -1778,13 +1875,13 @@ mod tests {
             is_ambiguous: false,
             stale_mark_price: None,
             exposure_retained_while_suspended: false,
-            lots: 0,
-            shares: 0,
-            gross_pnl_idr: 0.0,
-            total_cost_idr: 0.0,
-            net_pnl_idr: 0.0,
-            planned_risk_idr: 500_000.0,
-            actual_simulated_risk_idr: 0.0,
+            lots: Decimal::ZERO,
+            shares: Decimal::ZERO,
+            gross_pnl_idr: Decimal::ZERO,
+            total_cost_idr: Decimal::ZERO,
+            net_pnl_idr: Decimal::ZERO,
+            planned_risk_idr: dec!(500_000),
+            actual_simulated_risk_idr: Decimal::ZERO,
             r_multiple_net: None,
             mfe_r: None,
             mae_r: None,
@@ -1860,7 +1957,7 @@ mod tests {
         );
 
         let mut changed = replay;
-        changed[1].net_pnl_idr = -1.0;
+        changed[1].net_pnl_idr = dec!(-1);
         assert!(store.persist_saksi_run(&report, &changed).is_err());
 
         let after: Vec<String> = {
@@ -1970,5 +2067,238 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(pk, vec!["run_id", "signal_id", "cohort"]);
+    }
+
+    #[test]
+    fn decimal_columns_store_canonical_text_without_precision_loss() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let received = ts("2026-12-15T10:00:00Z");
+        let bar = DailyBar {
+            listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
+            isin: None,
+            segment: VenueSegment::new("MB").unwrap(),
+            trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+            prev_close: Some(dec!(34_000.123456)),
+            open: Some(dec!(34_000.000001)),
+            high: Some(dec!(34_500.987654)),
+            low: Some(dec!(33_900.000009)),
+            close: dec!(34_200.123456789),
+            change: Some(dec!(200.0000001)),
+            volume: Some(10),
+            value: Some(dec!(342_000.123456789)),
+            frequency: Some(3),
+            offer: Some(dec!(34_225.987654)),
+            offer_volume: Some(5),
+            bid: Some(dec!(34_200.123456)),
+            bid_volume: Some(7),
+            remarks: None,
+            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+            availability: None,
+            availability_note: None,
+            data_quality: DataQuality::Fresh,
+            source_product: "idx_equity_eod_professional".into(),
+            source_file: "MB210104.txt".into(),
+            timestamps: TimestampSet::received(received),
+        };
+        let index = IndexBar {
+            listing_id: ListingId::new("bei:IDX:INDEX:COMPOSITE_INDEX").unwrap(),
+            index_name: "Composite Index".into(),
+            trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+            prev_close: Some(dec!(5_979.123456)),
+            open: None,
+            high: Some(dec!(6_100.987654)),
+            low: Some(dec!(5_970.000001)),
+            close: dec!(6_104.123456789),
+            change: Some(dec!(125.0000001)),
+            constituent_count: Some(700),
+            volume: Some(1),
+            value: Some(dec!(2.123456789)),
+            frequency: Some(3),
+            market_cap: Some(dec!(4.123456789)),
+            source_product: "idx_index_eod".into(),
+            source_file: "IX210104.txt".into(),
+            timestamps: TimestampSet::received(received),
+        };
+        let provenance = ProvenanceRecord {
+            run_id: "run-precision".into(),
+            pipeline_version: "test".into(),
+            origin_class: DataOriginClass::OfficialSchemaSample,
+            started_at: received,
+            artifact_count: 0,
+            canonical_digest_sha256: "x".into(),
+            explicit_limitations: vec![],
+        };
+        store
+            .persist_ingestion(
+                &provenance,
+                &[],
+                &[],
+                std::slice::from_ref(&bar),
+                std::slice::from_ref(&index),
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
+
+        let bars = store
+            .load_daily_bars_by_source("idx_equity_eod_professional")
+            .unwrap();
+        assert_eq!(bars[0].prev_close, Some(dec!(34_000.123456)));
+        assert_eq!(bars[0].open, Some(dec!(34_000.000001)));
+        assert_eq!(bars[0].high, Some(dec!(34_500.987654)));
+        assert_eq!(bars[0].low, Some(dec!(33_900.000009)));
+        assert_eq!(bars[0].close, dec!(34_200.123456789));
+        assert_eq!(bars[0].change, Some(dec!(200.0000001)));
+        assert_eq!(bars[0].value, Some(dec!(342_000.123456789)));
+        assert_eq!(bars[0].offer, Some(dec!(34_225.987654)));
+        assert_eq!(bars[0].bid, Some(dec!(34_200.123456)));
+
+        let ixs = store.load_index_bars_by_name("Composite Index").unwrap();
+        assert_eq!(ixs[0].prev_close, Some(dec!(5_979.123456)));
+        assert_eq!(ixs[0].high, Some(dec!(6_100.987654)));
+        assert_eq!(ixs[0].low, Some(dec!(5_970.000001)));
+        assert_eq!(ixs[0].close, dec!(6_104.123456789));
+        assert_eq!(ixs[0].value, Some(dec!(2.123456789)));
+        assert_eq!(ixs[0].market_cap, Some(dec!(4.123456789)));
+
+        // Raw storage must be canonical decimal TEXT, not binary floating point.
+        let (close_type, close_text, value_type, value_text): (String, String, String, String) =
+            store
+                .conn
+                .query_row(
+                    "SELECT typeof(close), close, typeof(value), value FROM daily_bars",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+        assert_eq!(close_type, "text");
+        assert_eq!(close_text, "34200.123456789");
+        assert_eq!(value_type, "text");
+        assert_eq!(value_text, "342000.123456789");
+
+        let (index_close_type, index_close_text): (String, String) = store
+            .conn
+            .query_row("SELECT typeof(close), close FROM index_bars", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(index_close_type, "text");
+        assert_eq!(index_close_text, "6104.123456789");
+    }
+
+    #[test]
+    fn saksi_ledger_decimal_columns_keep_canonical_text_precision() {
+        let mut store = store_with_signal();
+        let report = report();
+        let mut r = result(SaksiCohort::PrimarySignalQuality, "2026-12-16T00:00:00Z");
+        r.fill_price = Some(dec!(100.123456789));
+        r.exit_price = Some(dec!(101.987654321));
+        r.stale_mark_price = Some(dec!(100.555555555));
+        r.lots = dec!(10);
+        r.shares = dec!(1_000);
+        r.gross_pnl_idr = dec!(1_864.197532);
+        r.total_cost_idr = dec!(12.3456789);
+        r.net_pnl_idr = dec!(1_851.8518531);
+        r.planned_risk_idr = dec!(50_000.000001);
+        r.actual_simulated_risk_idr = dec!(0);
+        store.persist_saksi_run(&report, &[r]).unwrap();
+
+        let (fill_type, fill_text, lots_type, lots_text, net_type, net_text): (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = store
+            .conn
+            .query_row(
+                "SELECT typeof(fill_price), fill_price, typeof(lots), lots,
+                        typeof(net_pnl_idr), net_pnl_idr
+                 FROM saksi_evidence_ledger WHERE signal_id = 'signal-1'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(fill_type, "text");
+        assert_eq!(fill_text, "100.123456789");
+        assert_eq!(lots_type, "text");
+        assert_eq!(lots_text, "10");
+        assert_eq!(net_type, "text");
+        assert_eq!(net_text, "1851.8518531");
+    }
+
+    #[test]
+    fn opening_legacy_real_schema_database_recreates_it_as_text_schema() {
+        let unique = format!(
+            "aiges-legacy-schema-{}-{}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = std::env::temp_dir().join(unique);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE daily_bars (
+                    listing_id TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    board TEXT NOT NULL,
+                    trade_date TEXT NOT NULL,
+                    source_product TEXT NOT NULL,
+                    close REAL NOT NULL,
+                    PRIMARY KEY (source_product, trade_date, board, ticker)
+                 );
+                 INSERT INTO daily_bars (listing_id, ticker, board, trade_date, source_product, close)
+                 VALUES ('bei:IDX:BBCA:MB', 'BBCA', 'MB', '2021-01-04', 'src', 34200.123456789);",
+            )
+            .unwrap();
+        }
+
+        let store = SqliteMarketStore::open(&path).unwrap();
+        let columns = store.table_columns("daily_bars").unwrap();
+        let close_type = columns
+            .iter()
+            .find(|(name, _)| name == "close")
+            .map(|_| {
+                store
+                    .conn
+                    .query_row(
+                        "SELECT type FROM pragma_table_info('daily_bars') WHERE name = 'close'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(close_type, "TEXT");
+        let rows: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM daily_bars", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            rows, 0,
+            "legacy REAL database must be recreated, not reused"
+        );
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let _ = std::fs::remove_file(PathBuf::from(sidecar));
+        }
     }
 }

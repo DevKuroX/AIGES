@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use aiges_data::ingest_bei_directory;
 use aiges_domain::{
-    CostModel, DailyBar, DataOriginClass, EvaluatedResearchRecord, MarketProfile, RiskMasterRules,
+    CostModel, DailyBar, DataOriginClass, Decimal, EvaluatedResearchRecord, MarketProfile,
+    RiskMasterRules,
 };
 use aiges_research::{
     build_market_context, derive_market_profile, evaluate_pullback_baseline, BASELINE_PATTERN_ID,
@@ -16,6 +17,7 @@ use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
 use aiges_storage::{SqliteMarketStore, StorageReadbackSummary};
 use chrono::{NaiveDate, Utc};
 use clap::{Parser, Subcommand};
+use rust_decimal_macros::dec;
 use serde::Serialize;
 
 #[derive(Debug, Parser)]
@@ -59,8 +61,8 @@ enum Commands {
         #[arg(long)]
         date: String,
         /// Hypothetical portfolio equity in IDR (exploratory screening parameter)
-        #[arg(long, default_value_t = 100_000_000.0)]
-        equity_idr: f64,
+        #[arg(long, default_value_t = dec!(100_000_000))]
+        equity_idr: Decimal,
     },
     /// Runs P0-C end-to-end Research -> Tier-1 Risk/Event -> SAKSI Shadow Simulation + Tier-2 Portfolio
     /// -> Append-Only Evidence Ledger + Golden Replay verification on SQLite BEI data.
@@ -75,8 +77,8 @@ enum Commands {
         #[arg(long)]
         end_date: String,
         /// Hypothetical portfolio equity in IDR
-        #[arg(long, default_value_t = 100_000_000.0)]
-        equity_idr: f64,
+        #[arg(long, default_value_t = dec!(100_000_000))]
+        equity_idr: Decimal,
         /// Maximum active holding bars before timeout close
         #[arg(long, default_value_t = DEFAULT_HORIZON_BARS)]
         horizon_bars: u32,

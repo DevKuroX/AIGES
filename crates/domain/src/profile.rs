@@ -1,14 +1,17 @@
 use chrono::NaiveDate;
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{Isin, ListingId, MarketClass, Symbol};
+use crate::numeric::{round_down_to_increment, round_up_to_increment};
 
 /// Official IDX price tick-size tier (verified empirically from BEI ITCH Type L/M).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickSizeTier {
-    pub min_price_inclusive: f64,
-    pub max_price_exclusive: Option<f64>,
-    pub tick_size: f64,
+    pub min_price_inclusive: Decimal,
+    pub max_price_exclusive: Option<Decimal>,
+    pub tick_size: Decimal,
 }
 
 /// Shared, versioned, effective-dated Market Profile consumed across
@@ -24,13 +27,13 @@ pub struct MarketProfile {
     pub isin: Option<Isin>,
     pub effective_from: NaiveDate,
     pub effective_to: Option<NaiveDate>,
-    pub lot_size: i64,
+    pub lot_size: Decimal,
     pub tick_tiers: Vec<TickSizeTier>,
     pub session_timezone: String,
-    pub daily_price_limit_pct: Option<f64>,
-    pub avg_daily_value_idr: Option<f64>,
-    pub atr_pct: Option<f64>,
-    pub estimated_spread_bps: f64,
+    pub daily_price_limit_pct: Option<Decimal>,
+    pub avg_daily_value_idr: Option<Decimal>,
+    pub atr_pct: Option<Decimal>,
+    pub estimated_spread_bps: Decimal,
     pub has_unverified_corporate_action: bool,
 }
 
@@ -39,29 +42,29 @@ impl MarketProfile {
     pub fn standard_idx_tick_tiers() -> Vec<TickSizeTier> {
         vec![
             TickSizeTier {
-                min_price_inclusive: 0.0,
-                max_price_exclusive: Some(200.0),
-                tick_size: 1.0,
+                min_price_inclusive: dec!(0),
+                max_price_exclusive: Some(dec!(200)),
+                tick_size: dec!(1),
             },
             TickSizeTier {
-                min_price_inclusive: 200.0,
-                max_price_exclusive: Some(500.0),
-                tick_size: 2.0,
+                min_price_inclusive: dec!(200),
+                max_price_exclusive: Some(dec!(500)),
+                tick_size: dec!(2),
             },
             TickSizeTier {
-                min_price_inclusive: 500.0,
-                max_price_exclusive: Some(2_000.0),
-                tick_size: 5.0,
+                min_price_inclusive: dec!(500),
+                max_price_exclusive: Some(dec!(2000)),
+                tick_size: dec!(5),
             },
             TickSizeTier {
-                min_price_inclusive: 2_000.0,
-                max_price_exclusive: Some(5_000.0),
-                tick_size: 10.0,
+                min_price_inclusive: dec!(2000),
+                max_price_exclusive: Some(dec!(5000)),
+                tick_size: dec!(10),
             },
             TickSizeTier {
-                min_price_inclusive: 5_000.0,
+                min_price_inclusive: dec!(5000),
                 max_price_exclusive: None,
-                tick_size: 25.0,
+                tick_size: dec!(25),
             },
         ]
     }
@@ -73,9 +76,9 @@ impl MarketProfile {
         symbol: Symbol,
         isin: Option<Isin>,
         effective_from: NaiveDate,
-        avg_daily_value_idr: Option<f64>,
-        atr_pct: Option<f64>,
-        estimated_spread_bps: f64,
+        avg_daily_value_idr: Option<Decimal>,
+        atr_pct: Option<Decimal>,
+        estimated_spread_bps: Decimal,
         has_unverified_corporate_action: bool,
     ) -> Self {
         Self {
@@ -86,7 +89,7 @@ impl MarketProfile {
             isin,
             effective_from,
             effective_to: None,
-            lot_size: 100,
+            lot_size: dec!(100),
             tick_tiers: Self::standard_idx_tick_tiers(),
             session_timezone: "Asia/Jakarta".to_string(),
             daily_price_limit_pct: None, // Must be verified from official IDX circular per period.
@@ -109,7 +112,7 @@ impl MarketProfile {
         true
     }
 
-    pub fn tick_size_for(&self, price: f64) -> f64 {
+    pub fn tick_size_for(&self, price: Decimal) -> Decimal {
         for tier in &self.tick_tiers {
             let above_min = price >= tier.min_price_inclusive;
             let below_max = tier
@@ -120,23 +123,15 @@ impl MarketProfile {
                 return tier.tick_size;
             }
         }
-        1.0
+        dec!(1)
     }
 
-    pub fn round_down_to_tick(&self, price: f64) -> f64 {
-        let tick = self.tick_size_for(price);
-        if tick <= 0.0 {
-            return price;
-        }
-        (price / tick).floor() * tick
+    pub fn round_down_to_tick(&self, price: Decimal) -> Decimal {
+        round_down_to_increment(price, self.tick_size_for(price))
     }
 
-    pub fn round_up_to_tick(&self, price: f64) -> f64 {
-        let tick = self.tick_size_for(price);
-        if tick <= 0.0 {
-            return price;
-        }
-        (price / tick).ceil() * tick
+    pub fn round_up_to_tick(&self, price: Decimal) -> Decimal {
+        round_up_to_increment(price, self.tick_size_for(price))
     }
 }
 
@@ -151,18 +146,18 @@ mod tests {
             Symbol::new("BBCA").unwrap(),
             Some(Isin::new("ID1000109507").unwrap()),
             NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            Some(500_000_000_000.0),
-            Some(0.025),
-            10.0,
+            Some(dec!(500_000_000_000)),
+            Some(dec!(0.025)),
+            dec!(10),
             false,
         );
-        assert_eq!(p.tick_size_for(150.0), 1.0);
-        assert_eq!(p.tick_size_for(350.0), 2.0);
-        assert_eq!(p.tick_size_for(1_500.0), 5.0);
-        assert_eq!(p.tick_size_for(3_500.0), 10.0);
-        assert_eq!(p.tick_size_for(34_500.0), 25.0);
-        assert_eq!(p.round_down_to_tick(34_518.0), 34_500.0);
-        assert_eq!(p.round_up_to_tick(34_501.0), 34_525.0);
+        assert_eq!(p.tick_size_for(dec!(150)), dec!(1));
+        assert_eq!(p.tick_size_for(dec!(350)), dec!(2));
+        assert_eq!(p.tick_size_for(dec!(1500)), dec!(5));
+        assert_eq!(p.tick_size_for(dec!(3500)), dec!(10));
+        assert_eq!(p.tick_size_for(dec!(34500)), dec!(25));
+        assert_eq!(p.round_down_to_tick(dec!(34518)), dec!(34500));
+        assert_eq!(p.round_up_to_tick(dec!(34501)), dec!(34525));
         assert!(!p.is_effective_on(NaiveDate::from_ymd_opt(2020, 12, 31).unwrap()));
         assert!(p.is_effective_on(NaiveDate::from_ymd_opt(2021, 1, 4).unwrap()));
     }

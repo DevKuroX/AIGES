@@ -8,6 +8,8 @@ name = "aiges-worker"
 path = "src/main.rs"
 
 [dependencies]
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
 aiges-data.workspace = true
 aiges-domain.workspace = true
 aiges-research.workspace = true
