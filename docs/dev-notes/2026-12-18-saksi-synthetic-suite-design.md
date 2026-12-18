@@ -3,7 +3,7 @@
 | Atribut | Nilai |
 |---|---|
 | Tanggal | 18 Desember 2026 |
-| Status | **Proposed.** Rancangan untuk ditinjau owner. Belum menjadi spesifikasi final dan belum menjadi persetujuan implementasi |
+| Status | **Proposed, direvisi.** Keputusan O-1 s.d. O-8 ditetapkan owner 18 Des 2026 (Bab 9). Expected result dihitung ulang oleh evaluator referensi ([`tests/saksi_reference/`](../../tests/saksi_reference/README.md)); angka resmi ada di [`EXPECTED.md`](../../tests/saksi_reference/EXPECTED.md). Suite belum dikunci: pertanyaan O-9 s.d. O-16 masih terbuka |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |
 | Dasar | Poin 5, BS-12 ([catatan](2026-12-18-baseline-strategy-decisions.md)); kontrak `SAKSI-C01` s.d. `SAKSI-C13` (PRD Bab 8.6.1); keputusan SM-01 s.d. SM-11 ([catatan](2026-12-18-simulator-decisions.md)); RK-01 s.d. RK-09 ([catatan](2026-12-18-risk-decisions.md)) |
 | Milestone terkait | P0-C (SAKSI), P0-D (statistik) |
@@ -67,16 +67,19 @@ Rekaman tick dasar `TK-L`:
 | `T0` + 300 ms | 110010 | 110020 | Sebelum latency; tidak boleh mengisi |
 | `T0` + 600 ms | 110030 | 110040 | Quote pertama setelah latency |
 
-Turunan dasar yang dipakai banyak skenario:
+Turunan dasar setelah keputusan O-1 dan O-2 (dihitung evaluator, diperiksa tangan di `test_ref.py`):
 
 ```text
-Harga isi entry  = ask pertama setelah T0+latency + slippage = 110040 + 2 = 110042
+Harga isi entry   = ask quote pertama dengan t ≥ T0+latency, karena limit sudah marketable saat aktif
+                  = 110040 (tanpa slippage; limit tidak dikenai slippage merugikan)
 Komisi pulang-pergi = 2 × 3,50 × 0,10 = $0,70
-planned_risk     = (110042 − 109800) × 0,10 × $1  +  slippage keluar 2 × 0,10  +  komisi 0,70
-                 = 24,20 + 0,20 + 0,70 = $25,10   (1R)
+planned_risk (di harga fill)        = (110040 − 109800 + 2) × 0,10 × $1 + 0,70 = $24,90
+planned_risk (budget, harga terburuk) = (110050 − 109800 + 2) × 0,10 × $1 + 0,70 = $25,90
 ```
 
-Komponen `planned_risk` (termasuk slippage keluar) harus sama dengan definisi implementasi. Bila definisi berbeda, ini pertanyaan terbuka O-2, bukan alasan mengubah expected result diam-diam.
+Dua penyebut R di atas menghasilkan angka berbeda untuk trade yang sama (misalnya SL: −1,0000R vs −0,9614R). Pilihannya pertanyaan terbuka O-12.
+
+**Versi awal dokumen ini memakai entry 110042 (ask + slippage) dan planned_risk $25,10. Angka itu tidak berlaku lagi.**
 
 ## 4. Kelompok Synthetic Execution (deterministik)
 
@@ -84,28 +87,28 @@ Semua skenario di kelompok ini bertoleransi nol.
 
 | ID | Yang diuji | Konstruksi | Expected result | Kontrak |
 |---|---|---|---|---|
-| E-01 | Fill long di ask setelah latency | `SIG-L` + `TK-L` | Terisi pada `T0`+600 ms di 110042. Quote di `T0` dan `T0`+300 ms tidak mengisi | `SAKSI-C01` |
+| E-01 | Fill long di ask setelah latency | `SIG-L` + `TK-L` | Terisi pada `T0`+600 ms di ask 110040 sebagai *marketable at activation*, tanpa slippage. Quote di `T0` dan `T0`+300 ms tidak mengisi | `SAKSI-C01`, O-1, O-5 |
 | E-02 | Quote pemicu tidak mengisi | `SIG-L`, hanya tick di `T0` (ask 110030), tanpa tick lain sampai expiry | Status `EXPIRED_UNFILLED` | `SAKSI-C01`, `SAKSI-C09` |
-| E-03 | Harga keluar zona lalu kembali | Tick pertama setelah latency ask 110080 (di atas batas), lalu ask 110045 pada `T0`+2 jam | Tidak terisi di 110080. Terisi di 110045 + 2 = 110047 pada `T0`+2 jam | `SAKSI-C02` |
+| E-03 | Harga keluar zona lalu kembali | Tick pertama setelah latency ask 110080 (di atas batas), lalu ask 110045 pada `T0`+2 jam | Tidak terisi di 110080. Order menunggu, lalu terisi di **harga limit 110050** (*resting crossed*), bukan 110045 | `SAKSI-C02`, O-1 |
 | E-04 | Sentuhan wick tanpa quote | Data hanya bar OHLC: low bar = 110000, tanpa tick | Status `unfilled` (bukan fill) | `SAKSI-C02` |
-| E-05 | SL long dievaluasi di bid | `TK-L`, lalu tick bid 109800 / ask 109810 | Keluar di 109800 − 2 = 109798. PnL = (109798 − 110042) × 0,10 − 0,70 = **$−25,10 = −1,000R** | `SAKSI-C01`, `SAKSI-C08` |
-| E-06 | Gap melewati SL | Tick terakhir Jumat bid 109900; tick pertama Senin bid 109500 / ask 109510 | Keluar di 109500 − 2 = 109498. PnL = (109498 − 110042) × 0,10 − 0,70 = **$−55,10 = −2,195R**. `actual_simulated_risk` 55,10 > `planned_risk` 25,10 dan tercatat apa adanya | `SAKSI-C04`, `FR-RISK-02` |
-| E-07 | TP dan gap melewati TP | `SIG-L-TP`; gap dengan bid pertama 110700 di atas TP 110500 | Keuntungan dibatasi pada TP: keluar di 110500 (tanpa data interval kecil yang membuktikan fill lebih baik) | `SAKSI-C04` |
+| E-05 | SL long dievaluasi di bid | `TK-L`, lalu tick bid 109800 / ask 109810 | Keluar di 109800 − 2 = 109798 (stop-market). Total PnL dan R: lihat `EXPECTED.md` | `SAKSI-C01`, `SAKSI-C08`, O-1, O-2 |
+| E-06 | Gap melewati SL | Tick terakhir Jumat bid 109900; tick pertama setelah penutupan akhir pekan bid 109500 / ask 109510 | Keluar di 109498. `actual_simulated_risk` > `planned_risk`, tercatat apa adanya. `stale_mark` 109900 | `SAKSI-C04`, `SAKSI-C06`, `FR-RISK-02` |
+| E-07 | TP dan gap melewati TP | `SIG-L-TP`; gap dengan bid pertama 110700 di atas TP 110500 | TP adalah SELL limit yang menunggu: keluar di **110500**, bukan 110700 | `SAKSI-C04`, O-1 |
 | E-08 | SL dan TP dalam satu bar, data bar saja | `SIG-L-TP`; satu bar dengan high 110600 dan low 109700, tanpa tick | SL dianggap lebih dulu; hasil −1R dengan status ambigu-konservatif. Sensitivitas TP-dulu boleh dilaporkan terpisah, tidak masuk expectancy utama | `SAKSI-C03` |
 | E-09 | SL dan TP dalam satu bar, ada tick | Sama dengan E-08, tetapi tick menunjukkan TP tercapai lebih dulu | Keluar di TP. Tidak ditandai ambigu | `SAKSI-C03` |
-| E-10 | Exit event strategi | `TK-L`; event exit dengan timestamp `T5`; quote pertama setelah `T5`+latency bid 110300 | Keluar di 110300 − 2 = 110298. PnL = (110298 − 110042) × 0,10 − 0,70 = $24,90 = +0,992R | BS-03 |
+| E-10 | Exit event strategi | `TK-L`; event exit dengan timestamp `T5`; quote pada `T5` diabaikan; quote berikutnya bid 110300 | Market order: keluar di 110300 − 2 = 110298 | BS-03, O-4, O-5 |
 | E-11 | Idempotensi exit event | E-10, lalu event yang sama dikirim ulang; lalu event baru untuk posisi yang sudah tertutup; lalu event dengan nomor urut lebih kecil | Posisi ditutup tepat sekali. Event ulang dan event untuk posisi tertutup dicatat "tidak berlaku". Event tidak berurutan ditolak atau ditandai | BS-03 |
-| E-12 | Exit event dan SL pada interval yang sama | Event exit pada `T5`; tick setelah `T5`+latency menyentuh SL lebih dulu (bid 109790) sebelum quote lain | Keluar oleh SL di 109788. Event exit kemudian "tidak berlaku". Tanpa tick, SL dianggap lebih dulu dan ditandai ambigu | BS-04, `SAKSI-C03` |
-| E-13 | Timeout | Posisi tidak kena SL dan tidak ada exit event sampai horizon; quote pertama setelah horizon bid 110100 | Keluar di 110098, kategori "timeout" terpisah | `SAKSI-C09` |
-| E-14 | Spread melebar saat entry | Quote pertama setelah latency bid 109990 / ask 110040 (spread 50 point) | Terisi di 110042. Komponen biaya spread pada entry tercatat sebesar (ask − mid) = 25 point × 0,10 = $2,50 | `SAKSI-C08` |
+| E-12 | Exit event dan SL pada quote yang sama | Event exit pada `T5`; quote pertama setelah `T5`+latency bid 109790 (di bawah SL) | Keluar oleh SL di 109788. Event exit kemudian "tidak berlaku" | BS-04, `SAKSI-C03` |
+| E-13 | Timeout | Tidak ada SL atau exit event sampai horizon; quote pertama sesudah horizon bid 110100 | Market order: keluar di 110098, kategori "timeout" | `SAKSI-C09`, O-11 |
+| E-14 | Spread melebar saat entry | Quote pertama setelah latency bid 109990 / ask 110040 (spread 50 point) | Terisi di 110040. Komponen spread pada entry (ask − mid) = 25 point × 0,10 = $2,50 | `SAKSI-C08`, O-1 |
 | E-15 | Komisi | Satu trade pulang-pergi 0,10 lot | Komisi = $0,70; tercatat sebagai komponen terpisah | `SAKSI-C08` |
-| E-16 | Swap termasuk triple swap | Long `SYN.A` dibuka Senin 10:00 UTC, ditutup Kamis 10:00 UTC; rollover Senin, Selasa, Rabu (triple) | Malam swap = 1 + 1 + 3 = 5. Swap = 5 × (−7) × 0,10 = **$−3,50**. Varian swap-free: $0 | `SAKSI-C08`, BS-09 |
+| E-16 | Swap termasuk triple swap | Long dibuka Senin 10:00 UTC, ditutup Kamis 10:00 UTC lewat exit event; rollover Senin, Selasa, Rabu (triple). Varian E-16b swap-free | Malam swap = 1 + 1 + 3 = 5. Swap = 5 × (−7) × 0,10 = **$−3,50**. E-16b: $0 | `SAKSI-C08`, BS-09, O-3 |
 | E-17 | Swap estimasi vs terobservasi | E-16 dengan sumber swap "estimasi" | Hasil sama secara angka, tetapi diberi label sumber biaya "estimasi" | BS-09 |
 | E-18 | Level di luar grid tick | Sinyal dengan SL diberikan sebagai harga 1,098005 (6 desimal, di luar grid 5 digit) | Sinyal ditandai tidak dapat dieksekusi; tidak disimulasikan sebagai trade | `SAKSI-C05` |
 | E-19 | Pasar tutup saat posisi terbuka | Posisi terbuka; instrumen berstatus tidak dapat diperdagangkan selama 2 hari; harga terakhir 109950 | Posisi dibekukan, tanpa fill/SL/timeout. Exposure dipertahankan; `stale_mark` = 109950. Saat dibuka kembali, aturan gap E-06 berlaku | `SAKSI-C06` |
 | E-20 | Sinyal saat instrumen tidak dapat diperdagangkan | Sinyal terbit ketika status instrumen tidak dapat diperdagangkan | Sinyal diblokir (`LOCKOUT` atau unfilled) | `SAKSI-C06` |
-| E-21 | Konversi PnL mata uang kuotasi | Posisi `SYN.C` dengan PnL dalam CHF | PnL dikonversi ke mata uang akun dengan kurs dan waktu kurs sesuai aturan yang ditetapkan (O-6) | `SAKSI-C08` |
-| E-22 | Batas latency | Quote tepat pada `T0` + latency, dan quote 1 ms sebelumnya | Hanya quote yang memenuhi aturan batas (O-5) yang dapat mengisi; aturan inklusif/eksklusif tercatat | `SAKSI-C01` |
+| E-21 | Konversi PnL mata uang kuotasi | Posisi long `SYN.C` (kuotasi CHF, akun USD) | Laba CHF dijual ke USD pada ask `SYN.C` quote terakhir sebelum atau pada waktu exit; `planned_risk` dikonversi pada `T0` di sisi merugikan (bid) | `SAKSI-C08`, O-6 |
+| E-22 | Batas latency | Quote pada `T0` + 499 ms dan tepat `T0` + 500 ms | Batas inklusif: quote `T0` + 500 ms mengisi (110041); quote 499 ms tidak | `SAKSI-C01`, O-5 |
 
 ### 4.1 Kualitas tick (deterministik)
 
@@ -161,14 +164,14 @@ Fixture akun dasar: equity awal hari $10.000; soft stop 3% ($300); hard stop 5% 
 | P-01 | Soft dan hard stop | Tiga posisi terbuka; jalur harga membuat equity turun bertahap | Saat `Equity_start − Equity_now` ≥ $300: sinyal baru `REJECT`. Saat ≥ $500: status hard stop, entry terkunci sampai boundary berikutnya. Timestamp transisi identik dengan perhitungan manual dari jalur harga | `FR-RISK-04`, `SAKSI-C12`, RK-01 |
 | P-02 | Boundary hari dan DST | Kerugian $250 sebelum boundary dan $250 sesudahnya; satu varian pada hari perubahan DST | Daily loss di-reset di boundary: tidak ada hari yang mencapai soft stop. Boundary pada hari DST mengikuti aturan yang dicatat (D-01) | RK-01 |
 | P-03 | Risiko gabungan | Current loss $200 → sisa kapasitas $300. Satu posisi terbuka dengan forward exposure ke SL $150. Sinyal baru dengan `planned_risk` $200 | 150 + 200 = 350 > 300 → `REJECT`. Varian dengan `planned_risk` $140: 290 ≤ 300 → `ALLOW` | RK-02 |
-| P-04 | Tanpa hitung ganda | Posisi long dibuka di 110000, harga sekarang 109800 (floating −$200, sudah masuk current loss), SL 109500, 1 lot | Forward exposure = (109800 − 109500) × 1 lot × $1 = **$300**, bukan $500 dari harga entry | RK-02 |
+| P-04 | Tanpa hitung ganda | Posisi long dibuka di 110000, harga sekarang 109800 (floating −$200, sudah masuk current loss), SL 109500, 1 lot | Forward exposure = (109800 − 109500 + 2 slippage) × 1 lot × $1 + komisi keluar $3,50 = **$305,50**, bukan dari harga entry | RK-02, O-14 |
 | P-05 | Leverage efektif pada leverage broker tinggi | Equity $1.000; leverage broker 1:2000; sinyal 1 lot `SYN.A` di 1,10000; fixture batas leverage efektif 10× | Margin = 110.000 ÷ 2000 = $55 (5,5% equity) lolos batas margin 30%. Leverage efektif = 110.000 ÷ 1.000 = 110× > 10× → `REJECT` atau `REDUCE` ke ≤ 0,09 lot | RK-03 |
-| P-06 | Batas margin | Posisi yang membuat margin terpakai melewati batas margin fixture | `REJECT` | `FR-RISK-03` |
-| P-07 | Cluster USD | Long `SYN.A` 1 lot di 1,10000 (short USD 110.000), long `SYN.B` 1 lot di 1,27000 (short USD 127.000); sinyal short `SYN.C` 1 lot (short USD 100.000); fixture batas short USD 300.000 | Total 337.000 > 300.000 → `REDUCE` ke 0,63 lot (63.000) atau `REJECT` bila di bawah lot minimum. Pilihan REDUCE/REJECT mengikuti aturan yang ditetapkan | RK-06 |
+| P-06 | Batas margin | Equity $1.000, leverage broker 1:100, 1 lot `SYN.A` (margin $1.100 > batas 30% = $300) | `REDUCE` ke 0,27 lot (ukuran valid terbesar di bawah batas) | `FR-RISK-03`, O-7 |
+| P-07 | Cluster USD | Long `SYN.A` 1 lot di 1,10000 (short USD 110.000), long `SYN.B` 1 lot di 1,27000 (short USD 127.000); sinyal short `SYN.C` 1 lot (short USD 100.000); fixture batas short USD 300.000 | Total 337.000 > 300.000 → `REDUCE` ke 0,63 lot (63.000). Batas dalam satuan notional mata uang | RK-06, O-7 |
 | P-08 | Kill switch persisten | Drawdown peak-to-trough fixture tercapai; engine disimulasikan restart dengan memuat ulang state dari storage | Status `HALT` tetap setelah restart. Entry baru diblokir sampai ada aktivasi manual | RK-04, `FR-BOT-09`, `FR-RISK-11` |
 | P-09 | Lot minimum per akun | Satu sinyal untuk akun A (equity $50) dan akun B (equity $10.000) | Akun A `REJECT` (lot di bawah minimum). Akun B `ALLOW`. Research Signal tetap `SIGNAL_CANDIDATE` | RK-08, `FR-UX-01` |
 | P-10 | Dua kohor | Lima kandidat; dua ditolak Tier 2 | Signal Quality menilai kelima kandidat; Portfolio-Constrained menilai tiga. Fill, harga, dan biaya untuk kandidat yang sama identik di kedua kohor. Kandidat yang ditolak dilaporkan terpisah sebagai counterfactual. Hasil kedua kohor tidak digabung | `SAKSI-C10`, BS-10 |
-| P-11 | Stressed risk membatasi sizing | Dua instrumen dengan jarak SL sama; satu diberi skenario gap fixture yang lebih besar | Instrumen dengan stres lebih besar mendapat lot lebih kecil sesuai rumus yang ditetapkan (D-04) | RK-05 |
+| P-11 | Stressed risk membatasi sizing | Dua instrumen dengan jarak SL sama; satu diberi skenario gap fixture yang lebih besar | **Terblokir**: menunggu metodologi stres D-04 | RK-05 |
 | P-12 | Urutan deterministik | Dua sinyal dengan timestamp sama | Diproses dalam urutan tertulis (mis. `signal_id`), dan urutannya tercatat di ledger | `SAKSI-C12` |
 
 ## 7. Reproduksi
@@ -203,26 +206,71 @@ Setiap mutasi dijalankan pada salinan kode. Suite lulus hanya bila setiap mutasi
 | Bar yang belum tersedia ikut dibaca | M-08 |
 | Uji statistik tanpa koreksi ketergantungan | M-03 |
 
-## 9. Pertanyaan terbuka
+## 9. Keputusan semantik eksekusi
 
-Pertanyaan ini harus dijawab sebelum expected result terkait dikunci. Jawaban yang dipilih tidak boleh diubah setelah melihat hasil.
+### 9.1 O-1 s.d. O-8 (ditetapkan owner, 18 Des 2026)
 
-| No | Pertanyaan | Skenario terdampak |
-|---|---|---|
-| O-1 | Bila ask + slippage melewati harga limit, apakah fill dibatasi pada harga limit atau order tidak terisi? `SAKSI-C01` menerapkan slippage merugikan, tetapi limit order nyata tidak terisi di atas harga limit | E-01, E-03, E-14 |
-| O-2 | Komponen persis `planned_risk`: apakah slippage keluar dan komisi termasuk? | E-05, E-06, P-03 |
-| O-3 | Hari triple swap dan waktu rollover per instrumen: dari profil provider atau konfigurasi? | E-16 |
-| O-4 | Exit event dieksekusi pada quote pertama setelah event + latency, atau pada open bar berikutnya? | E-10, M-06 |
-| O-5 | Batas latency inklusif atau eksklusif? | E-22 |
-| O-6 | Kurs dan waktu kurs untuk konversi PnL ke mata uang akun | E-21 |
-| O-7 | REDUCE atau REJECT saat batas cluster atau leverage efektif terlewati | P-05, P-07 |
-| O-8 | Bentuk evaluator referensi: modul Rust terpisah di folder test, atau bahasa lain | M-04, M-06, M-07 |
+| ID | Keputusan |
+|---|---|
+| O-1 | **Jenis order menentukan slippage.** Market dan stop-market dikenai slippage merugikan. Limit tidak, dan tidak pernah terisi lebih buruk dari limit. Syarat fill limit: menembus minimal 1 tick (BUY: ask ≤ limit − 1; SELL: bid ≥ limit + 1), karena P0 tidak memodelkan antrean. Harga fill limit dibedakan (koreksi agent, disetujui owner bersama izin implementasi): **marketable saat aktif** → harga quote yang tersedia; **menunggu lalu tertembus** (termasuk lewat gap) → harga limit itu sendiri, sesuai `SAKSI-C02` dan `SAKSI-C04`. Order yang belum memenuhi syarat tetap aktif sampai expiry |
+| O-2 | `planned_risk` = kerugian harga entry→SL + estimasi slippage keluar stop-market + komisi masuk dan keluar + biaya lain yang diketahui. Swap yang belum pasti masuk `stressed_risk`. Harga SL adalah harga trigger; slippage keluar dicatat terpisah agar tidak dihitung dua kali. Nilai aktual disimpan terpisah dari estimasi |
+| O-3 | Rollover dan swap dari profil instrumen/provider berversi: waktu dan zona rollover, aturan DST, hari pembebanan, multiplier per hari, swap long/short, satuan, masa berlaku, provenance. Rabu dan 21:00 UTC di fixture adalah konfigurasi sintetis |
+| O-4 | Exit event dieksekusi sebagai market order pada quote pertama dengan t ≥ waktu event + latency, bukan open bar berikutnya. Event wajib punya `event_id` unik, merujuk `signal_id`, berurutan, idempoten |
+| O-5 | Batas latency inklusif: quote dengan t ≥ waktu acuan + latency. Timestamp sama diurutkan dengan nomor urut (`seq`), tidak acak |
+| O-6 | Konversi mark-to-market: PnL terealisasi pada kurs waktu exit; PnL belum terealisasi pada setiap valuasi; sisi bid/ask mengikuti arah konversi; tanpa quote konversi valid, valuasi ditandai tidak lengkap. Tambahan agent: `planned_risk` pair non-akun dikonversi pada `decision_time` di sisi merugikan |
+| O-7 | ALLOW bila semua batas terpenuhi; REDUCE bila ukuran lebih kecil yang valid memenuhi batas; REJECT bila pengurangan di bawah lot minimum atau tidak ada ruang; HALT untuk kill switch dan untuk data equity/exposure **akun** yang tidak valid (koreksi agent sesuai RK-08; data yang spesifik satu proposal → REJECT). REDUCE hanya untuk proposal baru, tidak mengurangi posisi lama. Batas leverage efektif dan cluster diuji terpisah; satuan batas cluster adalah notional mata uang (koreksi agent: contoh "$500 risiko" memakai satuan lain) |
+| O-8 | Evaluator referensi Python terpisah di `tests/saksi_reference/`, standard library saja, Decimal/integer, tidak mengimpor kode SAKSI, punya test sendiri, keluaran dapat dibandingkan otomatis |
 
-## 10. Urutan implementasi yang diusulkan
+### 9.2 Pertanyaan baru yang muncul saat implementasi evaluator
+
+Evaluator menolak menebak kasus berikut (`Undecided`) atau memakai tafsiran yang ditandai. Semuanya perlu keputusan owner sebelum suite dikunci.
+
+| No | Pertanyaan | Perilaku evaluator saat ini | Skenario terdampak |
+|---|---|---|---|
+| O-9 | Untuk long, bila harga eksekusi berada di bawah batas bawah zona (sisi menguntungkan), apakah limit tetap terisi? Simetris untuk short | `Undecided`; fixture menghindari kasus ini | E-01, E-03 dan varian |
+| O-10 | Forecast EWMAC tepat nol | `Undecided` | M-04, M-06 |
+| O-11 | Timeout memakai quote pertama dengan t ≥ horizon tanpa latency (horizon terjadwal, bukan keputusan baru) | Tafsiran dipakai | E-13 |
+| O-12 | Penyebut R: `planned_risk` saat sizing (harga terburuk) atau saat fill | Keduanya dilaporkan (`R_budget`, `R_at_fill`) | Semua skenario dengan R |
+| O-13 | Bar tanpa tick yang menyentuh SL: harga keluar = min(SL, open) − slippage untuk long; waktu keluar = close bar | Tafsiran dipakai | E-08 |
+| O-14 | Forward exposure memuat slippage keluar dan komisi sisi keluar (konsisten dengan O-2) | Tafsiran dipakai | P-03, P-04 |
+| O-15 | Expiry inklusif (quote dengan t ≤ expiry masih dapat mengisi) | Tafsiran dipakai | E-02 dan semua entry |
+| O-16 | Celah feed: ambang durasi per instrumen, dan aturan "level berada di antara harga sebelum dan sesudah celah → INCOMPLETE" | Ambang fixture 1 jam; aturan dipakai | Q-01 |
+
+Aturan hitung swap yang dipakai evaluator: rollover dibebankan bila `waktu buka < waktu rollover ≤ waktu tutup`, multiplier menurut hari rollover dalam UTC. Ini bagian dari profil O-3 dan perlu dikonfirmasi bersama O-3.
+
+## 10. Dependency map
+
+Setiap skenario memetakan kontrak, keputusan, dan parameter fixture yang dipakai. Perubahan satu aturan menandai semua skenario di kolomnya untuk dihitung ulang dengan `run.py`.
+
+| Aturan | Skenario yang bergantung |
+|---|---|
+| O-1 harga fill limit (marketable vs resting) | E-01, E-03, E-05, E-06, E-07, E-08, E-09, E-10, E-11, E-12, E-13, E-14, E-15, E-16, E-17, E-19, E-21, E-22, Q-01 s.d. Q-06 (semua yang entry-nya limit) |
+| O-1 slippage pada market/stop | E-05, E-06, E-08, E-10, E-12, E-13, E-19, E-21, M-02 |
+| O-1 TP sebagai limit menunggu | E-07, E-09 |
+| O-2 komponen `planned_risk` | Semua R; P-09 |
+| O-3 swap | E-16, E-16b, E-17 |
+| O-4 exit event | E-10, E-11, E-12, E-16, E-21, M-06 |
+| O-5 latency inklusif | E-01, E-02, E-22, semua entry |
+| O-6 konversi | E-21 |
+| O-7 REDUCE/REJECT/HALT | P-05, P-06, P-07, P-09 |
+| O-11 timeout | E-13, M-02 |
+| O-12 penyebut R | Semua R |
+| O-13 bar-only SL | E-08 |
+| O-14 forward exposure | P-03, P-04 |
+| O-15 expiry | E-02 |
+| O-16 celah feed | Q-01 |
+| `SAKSI-C06` market state | E-06, E-07, E-19, E-20 |
+| RK-01 boundary dan DST | P-01, P-02 |
+| RK-06 cluster | P-07 |
+| D-04 stres | P-11 (terblokir) |
+
+Semua angka expected ada di [`tests/saksi_reference/EXPECTED.md`](../../tests/saksi_reference/EXPECTED.md), dihasilkan dari fixture mentah di `scenarios.py`. Tabel Bab 4 s.d. 6 hanya menjelaskan konstruksi dan aturan; bila ada angka yang berbeda dengan `EXPECTED.md`, yang berlaku adalah `EXPECTED.md`.
+
+## 11. Urutan implementasi yang diusulkan
 
 1. Kelompok Synthetic Execution dan Kualitas Tick, karena deterministik dan paling cepat menemukan bug fill dan biaya.
 2. Kelompok Synthetic Portfolio.
-3. Evaluator referensi, lalu Kelompok Synthetic Market.
+3. Kelompok Synthetic Market (evaluator referensi sudah tersedia di `tests/saksi_reference/`).
 4. Reproduksi dan mutasi.
 
-Implementasi suite menunggu: jawaban O-1 s.d. O-8, strategy trait (`T0-13`), arah short (`T0-06`), tipe desimal (`T0-08`), dan fill bid/ask di SAKSI (`C-01`).
+Implementasi suite di SAKSI menunggu: jawaban O-9 s.d. O-16, strategy trait (`T0-13`), arah short (`T0-06`), tipe desimal (`T0-08`), dan fill bid/ask di SAKSI (`C-01`).

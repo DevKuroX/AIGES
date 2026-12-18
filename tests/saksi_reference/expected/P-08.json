@@ -1,0 +1,5 @@
+{
+  "status": "BEHAVIOURAL",
+  "expected": "HALT persists across engine restart until manual activation",
+  "note": "no numeric output; verified against storage in the SAKSI test"
+}

@@ -1,0 +1,14 @@
+{
+  "planned_new=200": {
+    "current_loss": "200",
+    "remaining_capacity": "300",
+    "forward_plus_planned": "350",
+    "decision": "REJECT"
+  },
+  "planned_new=140": {
+    "current_loss": "200",
+    "remaining_capacity": "300",
+    "forward_plus_planned": "290",
+    "decision": "ALLOW"
+  }
+}

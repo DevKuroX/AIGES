@@ -1,0 +1,9 @@
+{
+  "expected_pnl_per_trade": "-2.1000",
+  "reference_self_check": {
+    "trades": 2000,
+    "mean": "-2.2000",
+    "se": "0.0770",
+    "within_3se": true
+  }
+}

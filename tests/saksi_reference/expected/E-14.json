@@ -1,0 +1,25 @@
+{
+  "status": "FILLED_CLOSED",
+  "fill_t": "2025-01-06T00:00:00.600Z",
+  "fill_price": 110040,
+  "fill_kind": "marketable_at_activation",
+  "exit_t": "2025-01-06T01:00:00.000Z",
+  "exit_price": 109798,
+  "exit_reason": "SL",
+  "ambiguous": false,
+  "money": {
+    "price_pnl": "-24.20",
+    "commission": "-0.70",
+    "swap": "0.00",
+    "total_pnl": "-24.90",
+    "planned_risk_budget": "25.90",
+    "planned_risk_at_fill": "24.90",
+    "R_budget": "-0.9614",
+    "R_at_fill": "-1.0000",
+    "actual_simulated_risk": "24.90",
+    "spread_cost_entry": "2.50",
+    "slippage_points_entry": 0,
+    "slippage_points_exit": 2,
+    "conversion": "none"
+  }
+}

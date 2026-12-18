@@ -1,0 +1,14 @@
+{
+  "signal_quality": {
+    "n": 5,
+    "total_pnl": "-34.30"
+  },
+  "portfolio_constrained": {
+    "n": 3,
+    "total_pnl": "-24.70"
+  },
+  "counterfactual_rejected": {
+    "n": 2,
+    "total_pnl": "-9.60"
+  }
+}

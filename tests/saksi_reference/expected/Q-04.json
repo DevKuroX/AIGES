@@ -1,0 +1,16 @@
+{
+  "status": "OPEN_AT_END",
+  "fill_t": "2025-01-06T00:00:00.600Z",
+  "fill_price": 110040,
+  "fill_kind": "marketable_at_activation",
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "quality": {
+    "invalid": [
+      3,
+      4
+    ]
+  }
+}

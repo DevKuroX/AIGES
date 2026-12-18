@@ -1,0 +1,7 @@
+{
+  "theoretical_power_simple_test": 0.8038,
+  "d": 0.05,
+  "n": 2500,
+  "alpha": 0.05,
+  "rule": "statistics module power must not materially exceed this; lower is expected"
+}

@@ -1,0 +1,13 @@
+{
+  "status": "UNFILLED_NO_QUOTE_EVIDENCE",
+  "fill_t": null,
+  "fill_price": null,
+  "fill_kind": null,
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "notes": [
+    "bar touched the zone but no executable quote proves a fill (SAKSI-C02)"
+  ]
+}
