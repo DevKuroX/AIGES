@@ -4,10 +4,10 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.9 |
-| Status | **ACTIVE** — dokumen hidup; diperbarui setiap kali status task, PoC, atau evidence berubah |
+| Versi | 1.10 |
+| Status | **LOCKED** — baseline dokumen v1 ([`RULES.md`](../RULES.md) Bab 9). Isi backlog, PoC, dan urutan terkunci; kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 18 Desember 2026 |
-| Mengikuti | [`PRD.md`](../PRD.md) v0.13 (APPROVED), [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.12 |
+| Mengikuti | [`PRD.md`](../PRD.md) v0.13 (APPROVED), [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.13 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
 
 ### Porsi dokumen
@@ -28,10 +28,10 @@ Per 18 Desember 2026, berdasarkan dokumen dan audit kode ([`dev-notes/2026-12-18
 
 | Area | Status | Dasar |
 |---|---|---|
-| Dokumentasi | PRD v0.13 APPROVED; ARCHITECTURE v0.12 ACTIVE; ADR-030 s.d. ADR-034 diterima owner 18 Des 2026; ADR-029 dan ADR-035 s.d. ADR-037 masih `PROPOSED` | Repository |
+| Dokumentasi | **Terkunci** sebagai baseline dokumen v1 (RULES Bab 9): PRD v0.13, ARCHITECTURE v0.13, ROADMAP v1.10, milestone, design.md v0.2. ADR-030 s.d. ADR-034 dan ADR-037 diterima owner 18 Des 2026; ADR-029, ADR-035, ADR-036 tetap `PROPOSED` sebagai gerbang P0-A/P1/P2 | Repository |
 | Kode | Vertical slice eksploratif IDX: ingest BEI, research pullback IDX, Risk/Event, SAKSI, ledger. Build bersih, 21 test lulus | Audit kode |
-| Kesesuaian kode dengan kontrak universal | **Belum sesuai** (18 kesenjangan, 9 tinggi) | Audit kode |
-| Tahap 0 | PROPOSED — belum ada perintah coding dari owner | Bab 4.1 |
+| Kesesuaian kode dengan kontrak universal | **Belum sesuai** (19 kesenjangan, 9 tinggi). Kode berstatus legacy pra-penyelarasan; setiap kesenjangan dipetakan ke satu task backlog (RULES Bab 9.3) | Audit kode |
+| Tahap 0 | **APPROVED** sebagai rencana (owner, 18 Des 2026). Semua keputusan pembukanya sudah ditetapkan. Coding menunggu perintah eksplisit owner | Bab 4.1 |
 | P0-A s.d. P0-D, P1, P2 | NOT STARTED | — |
 | PoC | PoC-01 sebagian (hasil sandbox); lainnya belum | Bab 6 |
 
@@ -42,7 +42,7 @@ Kode lama bukan bukti milestone mana pun dan tidak membuat gerbang lulus.
 ## 2. Urutan Fase
 
 ```text
-Tahap 0 Penyelarasan kode (PROPOSED)
+Tahap 0 Penyelarasan kode (APPROVED, menunggu perintah coding)
   └──> P0-A Data Foundation
          └──> P0-B Research Baseline
                 └──> P0-C SAKSI (Technical PASS + Simulation Assumption Validity)
@@ -88,19 +88,19 @@ Gerbang dan aturan progresi: PRD Bab 12–13. Tidak ada fase yang terbuka hanya 
 
 ## 4. Backlog
 
-### 4.1 Tahap 0 — Penyelarasan kode (PROPOSED)
+### 4.1 Tahap 0 — Penyelarasan kode (APPROVED — rencana disetujui owner 18 Des 2026; coding menunggu perintah owner)
 
 Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A menambah kemampuan tanpa menulis ulang fondasi. Tidak menambah requirement atau fitur baru. Kode kesenjangan `G-*` merujuk dev note audit.
 
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
-| T0-01 | Putuskan ADR-030 s.d. ADR-034 | Critical | S | — | `TO-01` | Selesai |
+| T0-01 | Putuskan ADR-030 s.d. ADR-034 dan ADR-037, serta `TO-03` | Critical | S | — | `TO-01`, `TO-03` | Selesai |
 | T0-02 | PoC-01 throughput rekaman tick | High | S | — | PoC-01 | Berjalan |
-| T0-03 | `domain`: identitas berlapis (instrumen kanonis, listing, venue, provider) | Critical | L | T0-01 | G-01; ADR-026 | Belum mulai |
+| T0-03 | `domain`: identitas berlapis (instrumen kanonis, listing, venue, provider) | Critical | L | T0-01 | G-01, G-19; ADR-026 | Belum mulai |
 | T0-04 | `domain`: observasi, semantik harga, basis bar, jenis volume | Critical | M | T0-03 | G-02 | Belum mulai |
 | T0-05 | `domain`: enum `Availability` dan `DataQuality` terpisah | Critical | S | T0-03 | G-03 | Belum mulai |
-| T0-06 | `domain` + `saksi-stats`: arah short | High | M | T0-03 | G-04 | Belum mulai |
-| T0-07 | `domain`: timestamp lengkap bertipe UTC (`decision_time`, `recorded_at`) | High | M | T0-03 | G-14; ADR-024 | Belum mulai |
+| T0-06 | `domain` + `saksi-stats`: arah short | High | M | T0-03 | G-04, G-19 | Belum mulai |
+| T0-07 | `domain`: timestamp lengkap bertipe UTC (`decision_time`, `recorded_at`) | High | M | T0-03 | G-14, G-19; ADR-024 | Belum mulai |
 | T0-08 | Tipe desimal untuk harga, lot, dan uang di semua crate | Critical | L | T0-03 | G-13; ADR-031 | Belum mulai |
 | T0-09 | Market Profile sebagai spesifikasi; nilai teramati jadi derived | Medium | S | T0-03 | G-15 | Belum mulai |
 | T0-10 | Loader konfigurasi TOML berversi ber-hash; master rules dari konfigurasi; alokasi sebagai batas margin | Critical | M | T0-08 | G-10; ADR-032 | Belum mulai |
@@ -108,12 +108,13 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 | T0-12 | Trait `MarketDataAdapter` + capability declaration; parser BEI menjadi adapter pertama | High | M | T0-04, T0-05 | G-07; ADR-033 | Belum mulai |
 | T0-13 | Trait `Strategy` + registry; pullback IDX di belakang trait; TP dari struktur | High | M | T0-04, T0-10 | G-09, G-11; ADR-034 | Belum mulai |
 | T0-14 | Market Clock dari kalender di database | High | M | T0-05, T0-15 | G-06 | Belum mulai |
-| T0-15 | Skema SQLite universal dengan migrasi berversi | High | L | T0-03 s.d. T0-07, `TO-01` (ADR-037) | G-16 | Menunggu keputusan |
+| T0-15 | Skema SQLite universal dengan migrasi berversi | High | L | T0-03 s.d. T0-07, T0-21 | G-16; ADR-037 | Belum mulai |
 | T0-16 | Engine host: job runner, kontrak job/report, mode daemon | High | L | T0-15 | G-08; ADR-024, ADR-028 | Belum mulai |
 | T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | Medium | S | T0-12 | G-18 | Belum mulai |
 | T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | High | S | T0-16 | PoC-02 | Belum mulai |
 | T0-19 | PoC-03 build core untuk target Android | Medium | S | T0-08 | PoC-03 | Belum mulai |
 | T0-20 | CI otomatis: build, test, clippy | Medium | S | — | RULES Bab 4 | Belum mulai |
+| T0-21 | PoC-09 migrasi SQLite buatan sendiri | High | S | T0-01 | PoC-09; ADR-037, `TO-03` | Belum mulai |
 
 ### 4.2 P0-A — Data Foundation
 
@@ -150,7 +151,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
-| C-01 | Fill berbasis sisi bid/ask, latency, dan model fill data bar | Critical | L | M-P0-B | `SAKSI-C01`, `C02`, `C03`; `OD-15` | Menunggu keputusan |
+| C-01 | Fill berbasis sisi bid/ask, latency, dan model fill data bar | Critical | L | M-P0-B | `SAKSI-C01`, `C02`, `C03`; `OD-15`; G-12 | Menunggu keputusan |
 | C-02 | Portfolio simulation minimum | High | M | C-01 | `SAKSI-C12` | Belum mulai |
 | C-03 | Integritas ledger dua arah dan rekonstruksi independen | High | M | C-01 | `FR-SAKSI-06`, `07`; `TP-07` | Belum mulai |
 | C-04 | Suite oracle, mutation test, sensitivity sweep | Critical | L | C-01, C-02 | `TP-04`, `TP-05`, `SAV-03` | Belum mulai |
@@ -163,7 +164,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 |---|---|---|---|---|---|---|
 | D-01 | Owner menetapkan angka ambang statistik | Critical | S | — | `OD-08` | Menunggu keputusan |
 | D-02 | Protokol pra-registrasi terkunci dan trial registry | Critical | M | M-P0-C, D-01 | `FR-SAKSI-08`, `SP-03` | Belum mulai |
-| D-03 | Block bootstrap, walk-forward, koreksi multiple testing | Critical | L | D-02 | `SP-01` s.d. `SP-08` | Belum mulai |
+| D-03 | Block bootstrap, walk-forward, koreksi multiple testing | Critical | L | D-02 | `SP-01` s.d. `SP-08`; G-17 | Belum mulai |
 | D-04 | Laporan statistik dan keputusan PASS/INCONCLUSIVE/FAIL | High | M | D-03 | `FR-EVIDENCE-03` | Belum mulai |
 
 ### 4.6 P1 — Expansion
@@ -217,6 +218,7 @@ PoC menjawab pertanyaan teknis dengan data, sebelum keputusan atau fase yang ber
 | PoC-06 | Berapa latensi bridge MT5 di Windows? | EA minimal tersambung ke engine lewat TCP loopback; ukur round-trip pesan dan waktu `OrderSend` di akun demo | Distribusi latensi (median, p95, p99) tercatat; owner menetapkan batas terima | P2-E2 | Belum mulai |
 | PoC-07 | Berapa latensi bridge MT5 di Linux lewat Wine? | Sama dengan PoC-06 di Linux + Wine | Sama dengan PoC-06; selisih terhadap Windows tercatat | P2-E2 | Belum mulai |
 | PoC-08 | Apakah pembacaan bersamaan mengganggu perekaman? | Recorder menulis sambil query research/UI berjalan (WAL) | Throughput tulis tetap ≥ kriteria PoC-01; latensi query tercatat | A-11, ADR-037 | Belum mulai |
+| PoC-09 | Apakah migrasi buatan sendiri aman dan dapat diulang? | Database sementara: jalankan migrasi 1..N, jalankan ulang, paksa satu migrasi gagal di tengah, buka database yang versinya lebih baru dari binary | Jalankan ulang tidak mengubah apa pun; migrasi gagal di-rollback penuh; versi tak dikenal ditolak saat start | T0-21, T0-15, ADR-037 | Belum mulai |
 
 ---
 
@@ -317,7 +319,7 @@ Isi setiap keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Fase yang berg
 
 | Fase | Keputusan produk (PRD) | Keputusan teknis (ARCHITECTURE) |
 |---|---|---|
-| Tahap 0 | — | `TO-01` (ADR-037), `TO-03` |
+| Tahap 0 | — (ditutup 18 Des 2026) | — (ADR-037 dan `TO-03` ditutup 18 Des 2026) |
 | P0-A | `OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` | `TO-02` |
 | P0-B | `OD-03`, `OD-17` | — |
 | P0-C | `OD-03`, `OD-15` | — |

@@ -15,8 +15,9 @@ Penjelasan lengkap tentang masalah, fitur, dan cara kerja ada di [`docs/PRD.md`]
 
 | | |
 |---|---|
-| Dokumentasi | PRD v0.13 (APPROVED) · ARCHITECTURE v0.12 · ROADMAP v1.9 |
-| Fase | P0-A belum dimulai; kode yang ada adalah vertical slice eksploratif IDX |
+| Dokumentasi | Baseline dokumen v1 (terkunci) · PRD v0.13 (APPROVED) · ARCHITECTURE v0.13 · ROADMAP v1.10 |
+| Fase | Tahap 0 (penyelarasan kode) disetujui sebagai rencana; coding menunggu perintah owner. P0-A belum dimulai |
+| Kode saat ini | Legacy pra-penyelarasan (vertical slice eksploratif IDX). Bila berbeda dengan dokumen, dokumen yang berlaku |
 | Kondisi kode | Lihat audit terbaru di [`docs/dev-notes/`](docs/dev-notes/) |
 | Aplikasi client | Belum dibangun (P1) |
 

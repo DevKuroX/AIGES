@@ -3,7 +3,7 @@
 **Status:** ACTIVE  
 **Berlaku untuk:** manusia dan coding agent yang bekerja pada AIGES  
 **Source of truth produk:** [`PRD.md`](PRD.md) v0.13 (APPROVED)  
-**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.12
+**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.13
 
 Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITECTURE dan tidak memberi izin implementasi.
 
@@ -184,3 +184,33 @@ Setiap task dilaporkan dengan:
 - hal yang belum diverifikasi;
 - risiko dan keterbatasan;
 - status akhir yang dapat dibuktikan.
+
+## 9. Baseline dokumen terkunci
+
+Ditetapkan atas perintah owner, 18 Desember 2026. Baseline ini adalah titik awal coding. Commit-nya ditandai tag git `docs-baseline-v1`.
+
+### 9.1 Dokumen yang terkunci
+
+| Dokumen | Versi terkunci |
+|---|---|
+| [`PRD.md`](PRD.md) | 0.13 (APPROVED) |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 0.13 |
+| [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) | 1.10 |
+| `roadmap/milestones/` (P0-A, P0-B, P0-C, P0-D, P1, P2) | Versi pada tag baseline |
+| [`design.md`](design.md) | 0.2 |
+| `RULES.md`, [`AGENTS.md`](../AGENTS.md), [`README.md`](../README.md) | Versi pada tag baseline |
+
+### 9.2 Perubahan setelah dikunci
+
+1. Isi dokumen terkunci hanya berubah lewat keputusan eksplisit owner. Setiap perubahan menaikkan versi dokumen dan dicatat di tempatnya: keputusan produk di PRD Bab 15.4, keputusan teknis sebagai ADR di ARCHITECTURE Bab 16.
+2. Menutup keputusan terbuka (`OD-*`, `TO-*`, ADR `PROPOSED`, item terbuka design.md Bab 11) adalah perubahan atas keputusan owner dan mengikuti poin 1.
+3. Tanpa membuka kunci, boleh diperbarui: kolom status task, status dan hasil PoC, status milestone, tautan evidence, dev note baru, dan dokumen pendukung. Pembaruan ini tidak boleh menambah atau menghapus requirement, task, ID, kriteria, atau keputusan.
+4. Agent yang menemukan konflik atau kekurangan di dokumen terkunci melaporkannya ke owner dan tidak mengubahnya sendiri.
+
+### 9.3 Kode legacy dan dokumen
+
+1. Kode di repository saat baseline adalah **legacy pra-penyelarasan**: vertical slice eksploratif IDX yang dibuat sebelum kontrak universal.
+2. Bila kode dan dokumen berbeda, dokumen yang berlaku. Kode lama bukan acuan desain, bukan bukti milestone, dan tidak membuat gerbang lulus.
+3. Semua perbedaan yang diketahui tercatat sebagai `G-01` s.d. `G-19` di [`dev-notes/2026-12-18-codebase-audit.md`](dev-notes/2026-12-18-codebase-audit.md), dan setiap `G-*` dirujuk oleh satu task backlog di ROADMAP Bab 4: Tahap 0, kecuali G-12 (`C-01`, menunggu `OD-15`) dan G-17 (`D-03`, sesuai fase P0-D). Perbedaan baru yang ditemukan ditambahkan ke dev note dan dilaporkan ke owner.
+4. Tidak ada fitur baru yang ditambahkan di atas bentuk kode lama. Kode diubah hanya lewat task Tahap 0 dan hanya setelah perintah coding eksplisit owner.
+5. Komentar kode yang merujuk versi atau penomoran PRD lama (mis. "PRD v0.5", "Bab 7.3.1") tidak berlaku. Padanannya ada di PRD Lampiran A.

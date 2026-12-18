@@ -7,7 +7,7 @@
 | Produk | AIGES |
 | Jenis dokumen | Product Requirements Document (PRD) |
 | Versi | 0.13 |
-| Status | **APPROVED** — disetujui owner 18 Desember 2026. Perubahan berikutnya melalui keputusan owner dan menaikkan versi. |
+| Status | **APPROVED, LOCKED** — disetujui owner 18 Desember 2026; terkunci di baseline dokumen v1 (`RULES.md` Bab 9). Perubahan berikutnya melalui keputusan owner dan menaikkan versi. |
 | Tanggal | 17 Desember 2026 (disetujui 18 Desember 2026) |
 | Lisensi produk | Proprietary — distribusi binary (lihat `LICENSE`) |
 | Otoritas | Source of truth produk. `ARCHITECTURE.md`, `roadmap/ROADMAP.md`, `roadmap/milestones/`, dan `design.md` diturunkan dari dokumen ini dan tidak boleh bertentangan dengannya. |

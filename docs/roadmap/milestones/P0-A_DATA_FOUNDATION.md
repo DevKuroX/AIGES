@@ -4,7 +4,7 @@
 |---|---|
 | Fase | P0-A |
 | Status | **NOT STARTED** — sampel/probe lama saja |
-| Dependensi milestone | Tidak ada (gerbang pembuka); Tahap 0 penyelarasan kode diusulkan lebih dulu ([`ROADMAP.md`](../ROADMAP.md) Bab 4.1) |
+| Dependensi milestone | Tidak ada (gerbang pembuka); Tahap 0 penyelarasan kode (APPROVED) dikerjakan lebih dulu ([`ROADMAP.md`](../ROADMAP.md) Bab 4.1) |
 | Acuan | PRD Bab 8.1, 8.2, 8.4, 8.9, 9, 10, 13.2 · ARCHITECTURE Bab 5, 7, 8, 10.4 |
 
 ## 1. Tujuan
@@ -22,16 +22,16 @@ Engine headless merekam data nyata minimal satu instrumen per kelas pasar (forex
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02` (ARCHITECTURE Bab 17). Tahap 0 membutuhkan `TO-01`.
+`OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02` (ARCHITECTURE Bab 17). Keputusan pembuka Tahap 0 sudah ditetapkan 18 Des 2026.
 
 ## 5. Entry criteria
 
 - Keputusan di Bab 4 yang dibutuhkan jalur data yang dipilih sudah ditetapkan owner.
-- Bila owner menyetujui Tahap 0: task `T0-03` s.d. `T0-17` selesai (ROADMAP Bab 4.1), sehingga kode memakai kontrak data universal.
+- Task Tahap 0 `T0-03` s.d. `T0-17` dan `T0-21` selesai (ROADMAP Bab 4.1), sehingga kode memakai kontrak data universal.
 
 ## 6. Task
 
-ROADMAP Bab 4.2: `A-01` s.d. `A-13`. Prasyarat: Tahap 0 (Bab 4.1) bila disetujui owner.
+ROADMAP Bab 4.2: `A-01` s.d. `A-13`. Prasyarat: Tahap 0 (Bab 4.1).
 
 ## 7. Boleh dan tidak boleh
 
