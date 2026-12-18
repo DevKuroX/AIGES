@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{Isin, ListingId, Symbol, VenueSegment};
@@ -108,6 +108,8 @@ pub struct TopMoverSnapshotItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MarketContextSnapshot {
     pub trade_date: NaiveDate,
+    /// Instant the decision is made; point-in-time filter for every input (ARCHITECTURE Bab 7.5).
+    pub decision_time: DateTime<Utc>,
     pub ihsg_close: Option<f64>,
     pub ihsg_sma: Option<f64>,
     pub ihsg_regime: MarketRegimeState,
@@ -135,6 +137,8 @@ pub struct ResearchCandidate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResearchOutput {
     pub signal_id: String,
+    /// Copied from `market_context.decision_time`.
+    pub decision_time: DateTime<Utc>,
     pub listing_id: ListingId,
     pub symbol: Symbol,
     pub isin: Option<Isin>,

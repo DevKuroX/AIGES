@@ -13,7 +13,7 @@ pub fn parse_e0x3_xml(
     xml: &str,
     source_product: &str,
     source_file: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> DomainResult<(Vec<CorporateActionEvent>, Vec<QuarantineRecord>)> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
@@ -186,14 +186,17 @@ pub fn parse_e0x3_xml(
         is_post_ex_revision,
         source_product: source_product.to_string(),
         source_file: source_file.to_string(),
-        timestamps: TimestampSet {
-            event_time: tgl_ex.or(tgl_cum).map(|d| d.to_string()),
-            source_published_at: submit_datetime.clone(),
-            received_at: received_at.to_string(),
-            // Earliest non-look-ahead consumption time is source submitDateTime when present.
-            available_at: submit_datetime,
-            valid_from: tgl_cum.map(|d| d.to_string()),
-            valid_to: tgl_pembayaran.map(|d| d.to_string()),
+        // Ex/cum/payment dates are dates, kept on the event. `submitDateTime` is used as
+        // publication and availability time only when it carries an explicit offset;
+        // otherwise the text is kept raw and availability stays unverified.
+        timestamps: {
+            let published = submit_datetime.as_deref().and_then(|t| aiges_domain::utc_from_text(t).ok());
+            TimestampSet {
+                source_published_at: published,
+                source_time_raw: if published.is_none() { submit_datetime.clone() } else { None },
+                available_at: published,
+                ..TimestampSet::received(received_at)
+            }
         },
     };
 

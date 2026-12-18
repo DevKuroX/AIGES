@@ -456,6 +456,7 @@ mod tests {
         let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
         ResearchOutput {
             signal_id: "sig-test".to_string(),
+            decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
             listing_id: ListingId::new(&format!("bei:IDX:{}:MB", "BBCA")).unwrap(),
             symbol: Symbol::new("BBCA").unwrap(),
             isin: None,
@@ -483,6 +484,7 @@ mod tests {
             opposing_evidence: vec![],
             market_context: MarketContextSnapshot {
                 trade_date: d,
+                decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
                 ihsg_close: Some(6150.0),
                 ihsg_sma: Some(6050.0),
                 ihsg_regime: MarketRegimeState::Uptrend,

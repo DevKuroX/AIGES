@@ -8,12 +8,25 @@ use aiges_domain::{
     SaksiReport, SaksiTradeResult, SuspensionStatus, Symbol, TimestampSet, TradingStateEvent,
     VenueSegment,
 };
-use chrono::NaiveDate;
+use aiges_domain::{utc_from_text, utc_to_text};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
+
+fn opt_ts(v: &Option<DateTime<Utc>>) -> Option<String> {
+    v.as_ref().map(utc_to_text)
+}
+
+fn parse_ts(v: &str) -> DomainResult<DateTime<Utc>> {
+    utc_from_text(v).map_err(|e| DomainError::StorageError(e.to_string()))
+}
+
+fn parse_opt_ts(v: Option<String>) -> DomainResult<Option<DateTime<Utc>>> {
+    v.as_deref().map(parse_ts).transpose()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageReadbackSummary {
@@ -272,6 +285,8 @@ impl SqliteMarketStore {
             .conn
             .transaction()
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        // One storage instant for every record of this batch (ARCHITECTURE Bab 7.5 `recorded_at`).
+        let recorded_now = Utc::now();
 
         let lim_json = serde_json::to_string(&provenance.explicit_limitations)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -284,7 +299,7 @@ impl SqliteMarketStore {
                 provenance.run_id,
                 provenance.pipeline_version,
                 provenance.origin_class.as_str(),
-                provenance.started_at,
+                utc_to_text(&provenance.started_at),
                 provenance.artifact_count as i64,
                 provenance.canonical_digest_sha256,
                 lim_json
@@ -314,7 +329,7 @@ impl SqliteMarketStore {
                     a.sha256_hex,
                     a.origin_class.as_str(),
                     a.schema_version,
-                    a.received_at,
+                    utc_to_text(&a.received_at),
                     a_lim
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -361,11 +376,11 @@ impl SqliteMarketStore {
                       close, change, volume, value, frequency, offer, offer_volume, bid, bid_volume,
                       remarks, adjustment_basis, suspension_status, source_product, source_file,
                       event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                      listing_id)
+                      listing_id, source_time_raw, recorded_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                              ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
                              ?18, ?19, ?20, ?21, ?22,
-                             ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+                             ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for b in daily_bars {
@@ -392,13 +407,15 @@ impl SqliteMarketStore {
                     b.suspension_status.as_str(),
                     b.source_product,
                     b.source_file,
-                    b.timestamps.event_time,
-                    b.timestamps.source_published_at,
-                    b.timestamps.received_at,
-                    b.timestamps.available_at,
-                    b.timestamps.valid_from,
-                    b.timestamps.valid_to,
+                    opt_ts(&b.timestamps.event_time),
+                    opt_ts(&b.timestamps.source_published_at),
+                    utc_to_text(&b.timestamps.received_at),
+                    opt_ts(&b.timestamps.available_at),
+                    opt_ts(&b.timestamps.valid_from),
+                    opt_ts(&b.timestamps.valid_to),
                     b.listing_id.as_str(),
+                    b.timestamps.source_time_raw,
+                    utc_to_text(&b.timestamps.recorded_at.unwrap_or(recorded_now)),
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -411,10 +428,10 @@ impl SqliteMarketStore {
                      (index_name, trade_date, prev_close, open, high, low, close, change,
                       constituent_count, volume, value, frequency, market_cap, source_product, source_file,
                       event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                      listing_id)
+                      listing_id, source_time_raw, recorded_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                              ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                             ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for ix in index_bars {
@@ -434,13 +451,15 @@ impl SqliteMarketStore {
                     ix.market_cap,
                     ix.source_product,
                     ix.source_file,
-                    ix.timestamps.event_time,
-                    ix.timestamps.source_published_at,
-                    ix.timestamps.received_at,
-                    ix.timestamps.available_at,
-                    ix.timestamps.valid_from,
-                    ix.timestamps.valid_to,
+                    opt_ts(&ix.timestamps.event_time),
+                    opt_ts(&ix.timestamps.source_published_at),
+                    utc_to_text(&ix.timestamps.received_at),
+                    opt_ts(&ix.timestamps.available_at),
+                    opt_ts(&ix.timestamps.valid_from),
+                    opt_ts(&ix.timestamps.valid_to),
                     ix.listing_id.as_str(),
+                    ix.timestamps.source_time_raw,
+                    utc_to_text(&ix.timestamps.recorded_at.unwrap_or(recorded_now)),
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -455,12 +474,12 @@ impl SqliteMarketStore {
                       submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
                       ratio_numerator, ratio_denominator, is_post_ex_revision, source_product, source_file,
                       event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                      canonical_instrument_id)
+                      canonical_instrument_id, source_time_raw, recorded_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
                              ?8, ?9, ?10, ?11, ?12, ?13,
                              ?14, ?15, ?16, ?17, ?18, ?19,
                              ?20, ?21, ?22, ?23, ?24,
-                             ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+                             ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for ca in corporate_actions {
@@ -489,13 +508,15 @@ impl SqliteMarketStore {
                     if ca.is_post_ex_revision { 1 } else { 0 },
                     ca.source_product,
                     ca.source_file,
-                    ca.timestamps.event_time,
-                    ca.timestamps.source_published_at,
-                    ca.timestamps.received_at,
-                    ca.timestamps.available_at,
-                    ca.timestamps.valid_from,
-                    ca.timestamps.valid_to,
+                    opt_ts(&ca.timestamps.event_time),
+                    opt_ts(&ca.timestamps.source_published_at),
+                    utc_to_text(&ca.timestamps.received_at),
+                    opt_ts(&ca.timestamps.available_at),
+                    opt_ts(&ca.timestamps.valid_from),
+                    opt_ts(&ca.timestamps.valid_to),
                     ca.canonical_instrument_id.as_str(),
+                    ca.timestamps.source_time_raw,
+                    utc_to_text(&ca.timestamps.recorded_at.unwrap_or(recorded_now)),
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -788,7 +809,7 @@ impl SqliteMarketStore {
                         volume, value, frequency, offer, offer_volume, bid, bid_volume, remarks,
                         adjustment_basis, suspension_status, source_product, source_file,
                         event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                        listing_id
+                        listing_id, source_time_raw, recorded_at
                  FROM daily_bars
                  WHERE source_product = ?1
                  ORDER BY ticker ASC, trade_date ASC",
@@ -833,6 +854,8 @@ impl SqliteMarketStore {
                     r.get::<_, Option<String>>(26)?,
                     r.get::<_, Option<String>>(27)?,
                     r.get::<_, String>(28)?,
+                    r.get::<_, Option<String>>(29)?,
+                    r.get::<_, Option<String>>(30)?,
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -887,12 +910,14 @@ impl SqliteMarketStore {
                 source_product: t.20,
                 source_file: t.21,
                 timestamps: TimestampSet {
-                    event_time: t.22,
-                    source_published_at: t.23,
-                    received_at: t.24,
-                    available_at: t.25,
-                    valid_from: t.26,
-                    valid_to: t.27,
+                    event_time: parse_opt_ts(t.22)?,
+                    source_published_at: parse_opt_ts(t.23)?,
+                    source_time_raw: t.29,
+                    received_at: parse_ts(&t.24)?,
+                    available_at: parse_opt_ts(t.25)?,
+                    valid_from: parse_opt_ts(t.26)?,
+                    valid_to: parse_opt_ts(t.27)?,
+                    recorded_at: parse_opt_ts(t.30)?,
                 },
             });
         }
@@ -906,7 +931,7 @@ impl SqliteMarketStore {
                 "SELECT index_name, trade_date, prev_close, open, high, low, close, change,
                         constituent_count, volume, value, frequency, market_cap, source_product, source_file,
                         event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                        listing_id
+                        listing_id, source_time_raw, recorded_at
                  FROM index_bars
                  WHERE index_name = ?1
                  ORDER BY trade_date ASC",
@@ -938,6 +963,8 @@ impl SqliteMarketStore {
                     r.get::<_, Option<String>>(19)?,
                     r.get::<_, Option<String>>(20)?,
                     r.get::<_, String>(21)?,
+                    r.get::<_, Option<String>>(22)?,
+                    r.get::<_, Option<String>>(23)?,
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -965,12 +992,14 @@ impl SqliteMarketStore {
                 source_product: t.13,
                 source_file: t.14,
                 timestamps: TimestampSet {
-                    event_time: t.15,
-                    source_published_at: t.16,
-                    received_at: t.17,
-                    available_at: t.18,
-                    valid_from: t.19,
-                    valid_to: t.20,
+                    event_time: parse_opt_ts(t.15)?,
+                    source_published_at: parse_opt_ts(t.16)?,
+                    source_time_raw: t.22,
+                    received_at: parse_ts(&t.17)?,
+                    available_at: parse_opt_ts(t.18)?,
+                    valid_from: parse_opt_ts(t.19)?,
+                    valid_to: parse_opt_ts(t.20)?,
+                    recorded_at: parse_opt_ts(t.23)?,
                 },
             });
         }
@@ -985,7 +1014,9 @@ impl SqliteMarketStore {
                         issuer_name, issuer_status, raw_jenis_form, letter_number, subject,
                         submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
                         ratio_numerator, ratio_denominator, is_post_ex_revision, source_product, source_file,
-                        received_at, canonical_instrument_id
+                        received_at, canonical_instrument_id,
+                        event_time, source_published_at, available_at, valid_from, valid_to,
+                        source_time_raw, recorded_at
                  FROM corporate_action_events",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1018,6 +1049,15 @@ impl SqliteMarketStore {
                     r.get::<_, String>(22)?,
                     r.get::<_, String>(23)?,
                     r.get::<_, String>(24)?,
+                    (
+                        r.get::<_, Option<String>>(25)?,
+                        r.get::<_, Option<String>>(26)?,
+                        r.get::<_, Option<String>>(27)?,
+                        r.get::<_, Option<String>>(28)?,
+                        r.get::<_, Option<String>>(29)?,
+                        r.get::<_, Option<String>>(30)?,
+                        r.get::<_, Option<String>>(31)?,
+                    ),
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1060,12 +1100,14 @@ impl SqliteMarketStore {
                 source_product: t.21,
                 source_file: t.22,
                 timestamps: TimestampSet {
-                    event_time: None,
-                    source_published_at: t.12.clone(),
-                    received_at: t.23,
-                    available_at: t.12,
-                    valid_from: None,
-                    valid_to: None,
+                    event_time: parse_opt_ts(t.25.0)?,
+                    source_published_at: parse_opt_ts(t.25.1)?,
+                    source_time_raw: t.25.5,
+                    received_at: parse_ts(&t.23)?,
+                    available_at: parse_opt_ts(t.25.2)?,
+                    valid_from: parse_opt_ts(t.25.3)?,
+                    valid_to: parse_opt_ts(t.25.4)?,
+                    recorded_at: parse_opt_ts(t.25.6)?,
                 },
             });
         }
@@ -1414,6 +1456,129 @@ mod tests {
         Tier2SkipReason,
     };
 
+    fn ts(s: &str) -> DateTime<Utc> {
+        utc_from_text(s).unwrap()
+    }
+
+    /// Persists one record of each market type and reads it back field by field.
+    /// Guards the column/parameter positions of the legacy-shaped schema (until T0-15).
+    #[test]
+    fn market_records_round_trip_with_typed_timestamps_and_listing_ids() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let received = ts("2026-12-15T10:00:00Z");
+        let mut bar_ts = TimestampSet::received(received);
+        bar_ts.available_at = Some(ts("2021-01-04T10:00:00Z"));
+        bar_ts.valid_to = Some(ts("2021-01-05T00:00:00Z"));
+        let bar = DailyBar {
+            listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
+            isin: Some(Isin::new("ID1000109507").unwrap()),
+            segment: VenueSegment::new("MB").unwrap(),
+            trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+            prev_close: Some(34_000.0),
+            open: None,
+            high: Some(34_500.0),
+            low: Some(33_900.0),
+            close: 34_200.0,
+            change: Some(200.0),
+            volume: Some(10),
+            value: Some(342_000.0),
+            frequency: Some(3),
+            offer: Some(34_225.0),
+            offer_volume: Some(5),
+            bid: Some(34_200.0),
+            bid_volume: Some(7),
+            remarks: Some("note".into()),
+            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+            suspension_status: SuspensionStatus::Active,
+            source_product: "idx_equity_eod_professional".into(),
+            source_file: "MB210104.txt".into(),
+            timestamps: bar_ts,
+        };
+        let index = IndexBar {
+            listing_id: ListingId::new("bei:IDX:INDEX:COMPOSITE_INDEX").unwrap(),
+            index_name: "Composite Index".into(),
+            trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+            prev_close: Some(5_979.0),
+            open: None,
+            high: Some(6_100.0),
+            low: Some(5_970.0),
+            close: 6_104.0,
+            change: Some(125.0),
+            constituent_count: Some(700),
+            volume: Some(1),
+            value: Some(2.0),
+            frequency: Some(3),
+            market_cap: Some(4.0),
+            source_product: "idx_index_eod".into(),
+            source_file: "IX210104.txt".into(),
+            timestamps: TimestampSet::received(received),
+        };
+        let mut ca_ts = TimestampSet::received(received);
+        ca_ts.source_time_raw = Some("2021-01-11T15:30:00".into());
+        let ca = CorporateActionEvent {
+            form_code: "E0X3".into(),
+            form_name: "Dividen".into(),
+            data_id: Some("d1".into()),
+            data_version: 2,
+            correction_from: None,
+            canonical_instrument_id: CanonicalInstrumentId::new("IDX:BBCA").unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
+            isin: None,
+            issuer_name: Some("Bank".into()),
+            issuer_status: None,
+            action_type: CorporateActionType::CashDividend,
+            raw_jenis_form: "Dividen Tunai".into(),
+            letter_number: None,
+            subject: None,
+            submit_datetime: Some("2021-01-11T15:30:00".into()),
+            effective_date: None,
+            cum_date: NaiveDate::from_ymd_opt(2021, 1, 12),
+            ex_date: NaiveDate::from_ymd_opt(2021, 1, 13),
+            dps_datetime: None,
+            payment_date: None,
+            ratio_numerator: None,
+            ratio_denominator: None,
+            is_post_ex_revision: false,
+            source_product: "idx_data_reference".into(),
+            source_file: "e0x3.xml".into(),
+            timestamps: ca_ts,
+        };
+        let provenance = ProvenanceRecord {
+            run_id: "run-1".into(),
+            pipeline_version: "test".into(),
+            origin_class: DataOriginClass::OfficialSchemaSample,
+            started_at: received,
+            artifact_count: 0,
+            canonical_digest_sha256: "x".into(),
+            explicit_limitations: vec![],
+        };
+        store
+            .persist_ingestion(&provenance, &[], &[], std::slice::from_ref(&bar), std::slice::from_ref(&index), std::slice::from_ref(&ca), &[], &[])
+            .unwrap();
+
+        let bars = store.load_daily_bars_by_source("idx_equity_eod_professional").unwrap();
+        assert_eq!(bars.len(), 1);
+        assert!(bars[0].timestamps.recorded_at.is_some(), "storage must set recorded_at");
+        let mut expected = bar;
+        expected.timestamps.recorded_at = bars[0].timestamps.recorded_at;
+        assert_eq!(bars[0], expected);
+
+        let ixs = store.load_index_bars_by_name("Composite Index").unwrap();
+        let mut expected = index;
+        expected.timestamps.recorded_at = ixs[0].timestamps.recorded_at;
+        assert_eq!(ixs, vec![expected]);
+
+        let cas = store.load_corporate_actions().unwrap();
+        assert_eq!(cas.len(), 1);
+        assert_eq!(cas[0].canonical_instrument_id, ca.canonical_instrument_id);
+        assert_eq!(cas[0].timestamps.source_time_raw.as_deref(), Some("2021-01-11T15:30:00"));
+        assert_eq!(cas[0].timestamps.available_at, None, "naive source time must not become availability");
+        let mut expected = ca;
+        expected.timestamps.recorded_at = cas[0].timestamps.recorded_at;
+        assert_eq!(cas[0], expected);
+    }
+
     fn summary(cohort: SaksiCohort) -> CohortSummary {
         CohortSummary {
             cohort,
@@ -1499,9 +1664,9 @@ mod tests {
                 last_price: Some(100.0),
                 available_bars_count: 1,
                 source_published_at: None,
-                received_at: received_at.to_string(),
+                received_at: utc_from_text(received_at).unwrap(),
                 instrument_state: "active".to_string(),
-                session_timezone: "Asia/Jakarta".to_string(),
+                session_timezone: Some("Asia/Jakarta".to_string()),
                 data_freshness: "historical".to_string(),
                 engine_version: "engine".to_string(),
                 pattern_id: "pattern".to_string(),
@@ -1512,7 +1677,7 @@ mod tests {
                 portfolio_snapshot: Tier2PortfolioSnapshot {
                     evaluation_sequence: 1,
                     decision_date: date,
-                    decision_timestamp: date.to_string(),
+                    decision_timestamp: None,
                     equity_idr: 100_000_000.0,
                     open_positions_count: 3,
                     max_concurrent_positions: 3,

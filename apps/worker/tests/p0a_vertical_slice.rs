@@ -36,14 +36,7 @@ fn sample_bar(ticker: &str, close: f64) -> DailyBar {
         suspension_status: SuspensionStatus::Active,
         source_product: "unit_test".to_string(),
         source_file: "unit.txt".to_string(),
-        timestamps: TimestampSet {
-            event_time: Some("2021-01-04".to_string()),
-            source_published_at: None,
-            received_at: "2026-12-15T10:00:00Z".to_string(),
-            available_at: None,
-            valid_from: Some("2021-01-04".to_string()),
-            valid_to: Some("2021-01-04".to_string()),
-        },
+        timestamps: TimestampSet::received(aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap()),
     }
 }
 
@@ -166,7 +159,7 @@ fn e0x3_xml_detects_post_ex_date_revision_and_leaves_isin_none() {
         xml,
         "idx_data_reference_e0x3",
         "sample_e0x3.txt",
-        "2026-12-15T10:00:00Z",
+        aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
     )
     .unwrap();
 
@@ -175,8 +168,11 @@ fn e0x3_xml_detects_post_ex_date_revision_and_leaves_isin_none() {
     assert!(events[0].isin.is_none(), "E0X3 XML must never fabricate ISIN");
     assert_eq!(events[0].data_version, 2);
     assert!(events[0].is_post_ex_revision);
+    // `submitDateTime` carries no offset: kept verbatim, never turned into an availability instant.
+    assert_eq!(events[0].timestamps.available_at, None);
+    assert_eq!(events[0].timestamps.source_published_at, None);
     assert_eq!(
-        events[0].timestamps.available_at.as_deref(),
+        events[0].timestamps.source_time_raw.as_deref(),
         Some("2024-09-30T10:15:30")
     );
     assert_eq!(quarantine.len(), 1);
@@ -198,13 +194,13 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     let b1 = ingest_bei_directory(
         &bei_dir,
         DataOriginClass::OfficialSchemaSample,
-        "2026-12-15T10:00:00Z",
+        aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
     )
     .unwrap();
     let b2 = ingest_bei_directory(
         &bei_dir,
         DataOriginClass::OfficialSchemaSample,
-        "2026-12-15T12:00:00Z",
+        aiges_domain::utc_from_text("2026-12-15T12:00:00Z").unwrap(),
     )
     .unwrap();
 
@@ -280,7 +276,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     assert!(!prof_bars.is_empty());
     assert!(!ihsg.is_empty());
 
-    let ctx = aiges_research::build_market_context(decision_date, &ihsg, &prof_bars);
+    let ctx = aiges_research::build_market_context(decision_date, aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(), &ihsg, &prof_bars);
     assert!(ctx.ihsg_close.is_some());
     assert!(ctx.top_movers_derived.iter().all(|m| m.context_only));
 
@@ -370,7 +366,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         100_000_000.0,
         DataOriginClass::OfficialSchemaSample,
         10,
-        "2026-12-16T00:00:00Z",
+        aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
     );
     let sim2 = aiges_saksi_stats::run_saksi_simulation(
         &evaluated,
@@ -381,7 +377,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         100_000_000.0,
         DataOriginClass::OfficialSchemaSample,
         10,
-        "2026-12-16T08:00:00Z",
+        aiges_domain::utc_from_text("2026-12-16T08:00:00Z").unwrap(),
     );
     assert_eq!(
         sim1.report.golden_replay_digest_sha256,

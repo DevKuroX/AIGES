@@ -25,7 +25,7 @@ pub fn capture_pre_signal_snapshot(
     bars_for_ticker: &[DailyBar],
     profile: Option<&MarketProfile>,
     origin_class: DataOriginClass,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> PreSignalSnapshot {
     let available_bars: Vec<&DailyBar> = bars_for_ticker
         .iter()
@@ -49,7 +49,7 @@ pub fn capture_pre_signal_snapshot(
                 b.offer,
                 sp,
                 Some(b.close),
-                b.timestamps.source_published_at.clone(),
+                b.timestamps.source_published_at,
                 b.suspension_status.as_str().to_string(),
             )
         } else {
@@ -88,11 +88,9 @@ pub fn capture_pre_signal_snapshot(
         last_price,
         available_bars_count: available_bars.len(),
         source_published_at,
-        received_at: received_at.to_string(),
+        received_at,
         instrument_state,
-        session_timezone: profile
-            .map(|p| p.session_timezone.clone())
-            .unwrap_or_else(|| "Asia/Jakarta".to_string()),
+        session_timezone: profile.map(|p| p.session_timezone.clone()),
         data_freshness,
         engine_version: rec.research.engine_version.clone(),
         pattern_id: rec.research.pattern_id.clone(),
@@ -151,7 +149,7 @@ pub fn run_saksi_simulation(
     initial_equity_idr: f64,
     origin_class: DataOriginClass,
     horizon_bars: u32,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> SaksiRunOutput {
     let mut sorted_records: Vec<&EvaluatedResearchRecord> = records.iter().collect();
     sorted_records.sort_by(|a, b| {
@@ -276,10 +274,7 @@ pub fn run_saksi_simulation(
             let portfolio_snapshot = Tier2PortfolioSnapshot {
                 evaluation_sequence,
                 decision_date: rec.research.decision_date,
-                decision_timestamp: pre_snapshot
-                    .source_published_at
-                    .clone()
-                    .unwrap_or_else(|| rec.research.decision_date.to_string()),
+                decision_timestamp: pre_snapshot.source_published_at,
                 equity_idr,
                 open_positions_count: open_positions.len(),
                 max_concurrent_positions: rules.max_concurrent_positions,
@@ -1171,7 +1166,7 @@ mod tests {
             suspension_status: status,
             source_product: "oracle_test".to_string(),
             source_file: "oracle.txt".to_string(),
-            timestamps: TimestampSet::default(),
+            timestamps: TimestampSet::received(aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap()),
         }
     }
 
@@ -1189,6 +1184,7 @@ mod tests {
     ) -> EvaluatedResearchRecord {
         let research = ResearchOutput {
             signal_id: sig_id.to_string(),
+            decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
             listing_id: ListingId::new(&format!("bei:IDX:{}:MB", ticker)).unwrap(),
             symbol: Symbol::new(ticker).unwrap(),
             isin: None,
@@ -1216,6 +1212,7 @@ mod tests {
             opposing_evidence: vec![],
             market_context: MarketContextSnapshot {
                 trade_date: decision_date,
+                decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
                 ihsg_close: Some(6100.0),
                 ihsg_sma: Some(6000.0),
                 ihsg_regime: MarketRegimeState::Uptrend,
@@ -1318,7 +1315,7 @@ mod tests {
             100_000_000.0,
             DataOriginClass::OfficialSchemaSample,
             10,
-            "2026-12-16T00:00:00Z",
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
         );
         assert_eq!(out.results.len(), 2);
         assert_eq!(out.results[0].cohort, SaksiCohort::PrimarySignalQuality);
@@ -1391,7 +1388,7 @@ mod tests {
             100_000_000.0,
             DataOriginClass::OfficialSchemaSample,
             10,
-            "2026-12-16T00:00:00Z",
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
         );
         let r = out
             .results
@@ -1469,7 +1466,7 @@ mod tests {
             100_000_000.0,
             DataOriginClass::OfficialSchemaSample,
             10,
-            "2026-12-16T00:00:00Z",
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
         );
         let r = out
             .results
@@ -1676,7 +1673,7 @@ mod tests {
             100_000_000.0,
             DataOriginClass::OfficialSchemaSample,
             10,
-            "2026-12-16T00:00:00Z",
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
         );
         let out2 = run_saksi_simulation(
             &recs,
@@ -1687,7 +1684,7 @@ mod tests {
             100_000_000.0,
             DataOriginClass::OfficialSchemaSample,
             10,
-            "2026-12-16T05:00:00Z",
+            aiges_domain::utc_from_text("2026-12-16T05:00:00Z").unwrap(),
         );
 
         // Golden replay invariance across different wall-clock timestamps
@@ -1731,7 +1728,7 @@ mod tests {
             100_000_000.0,
             DataOriginClass::OfficialSchemaSample,
             10,
-            "2026-12-16T00:00:00Z",
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
         );
         assert!(
             out_stress.report.primary_cohort.net_expectancy_r.unwrap()
@@ -1813,7 +1810,7 @@ mod tests {
             100_000_000.0,
             DataOriginClass::OfficialSchemaSample,
             10,
-            "2026-12-16T00:00:00Z",
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
         );
         assert_eq!(out.report.primary_cohort.filled_trades, 1);
         assert_eq!(out.report.primary_cohort.skipped_portfolio_tier2, 1);
