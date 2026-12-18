@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aiges_data::bei_e0x3_xml::parse_e0x3_xml;
 use aiges_data::ingest_bei_directory;
@@ -215,13 +215,28 @@ fn e0x3_xml_detects_post_ex_date_revision_and_leaves_isin_none() {
     );
 }
 
+fn bei_samples_dir() -> PathBuf {
+    let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    match std::env::var_os("AIGES_BEI_SAMPLES_DIR").filter(|value| !value.is_empty()) {
+        Some(raw) => {
+            let configured = PathBuf::from(raw);
+            if configured.is_absolute() {
+                configured
+            } else {
+                workspace_root.join(configured)
+            }
+        }
+        None => workspace_root.join("research/p0-a/bei"),
+    }
+}
+
 #[test]
 fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
-    let bei_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research/p0-a/bei");
+    let bei_dir = bei_samples_dir();
     if !bei_dir.join("idx-equity-eod-professional.zip").exists() {
         // Guard for environments where proprietary BEI sample ZIPs are not downloaded locally.
         eprintln!(
-            "Skipping live BEI test: sample ZIPs not present at {}",
+            "SKIPPED: live BEI E2E test — sample ZIPs not present at {} (set AIGES_BEI_SAMPLES_DIR to override)",
             bei_dir.display()
         );
         return;
