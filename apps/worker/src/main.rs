@@ -115,9 +115,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             db,
             report_out,
         } => {
-            let received_at = Utc::now().to_rfc3339();
+            let received_at = Utc::now();
             let batch =
-                ingest_bei_directory(&dir, DataOriginClass::OfficialSchemaSample, &received_at)?;
+                ingest_bei_directory(&dir, DataOriginClass::OfficialSchemaSample, received_at)?;
 
             let mut store = SqliteMarketStore::open(&db)?;
             store.persist_ingestion(
@@ -159,12 +159,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let b1 = ingest_bei_directory(
                 &dir,
                 DataOriginClass::OfficialSchemaSample,
-                "2026-12-15T10:00:00Z",
+                aiges_domain::utc_from_text("2026-12-15T10:00:00Z")?,
             )?;
             let b2 = ingest_bei_directory(
                 &dir,
                 DataOriginClass::OfficialSchemaSample,
-                "2026-12-15T11:30:45Z",
+                aiges_domain::utc_from_text("2026-12-15T11:30:45Z")?,
             )?;
 
             if b1.provenance.canonical_digest_sha256 != b2.provenance.canonical_digest_sha256 {
@@ -227,12 +227,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             equity_idr,
         } => {
             let decision_date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")?;
+            // The instant this run makes its decision. Replays that need a simulated
+            // decision instant pass it explicitly (P0-B/P0-C harness).
+            let decision_time = Utc::now();
             let mut store = SqliteMarketStore::open(&db)?;
             let bars = store.load_daily_bars_by_source("idx_equity_eod_professional")?;
             let ihsg_bars = store.load_index_bars_by_name("Composite Index")?;
             let corporate_actions = store.load_corporate_actions()?;
 
-            let context = build_market_context(decision_date, &ihsg_bars, &bars);
+            let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
             let rules = RiskMasterRules::idx_exploratory_p0();
             let cost_model = CostModel::idx_exploratory_default();
             let portfolio = PortfolioState::empty(equity_idr);
@@ -398,8 +401,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let mut latest_profiles_map: BTreeMap<String, MarketProfile> = BTreeMap::new();
             let mut all_records: Vec<EvaluatedResearchRecord> = Vec::new();
 
+            let decision_time = Utc::now();
             for decision_date in all_dates {
-                let context = build_market_context(decision_date, &ihsg_bars, &bars);
+                let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
                 for (t_key, t_bars) in &by_listing {
                     let Some(d_bar) = t_bars.iter().find(|b| b.trade_date == decision_date) else {
                         continue;
@@ -446,7 +450,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             // Persist all evaluated research records first (enforces FK integrity for Evidence Ledger)
             store.persist_research_evaluation(&all_profiles_vec, &all_records)?;
 
-            let received_at = Utc::now().to_rfc3339();
+            let received_at = Utc::now();
             let sim = run_saksi_simulation(
                 &all_records,
                 &by_listing,
@@ -456,7 +460,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 equity_idr,
                 DataOriginClass::OfficialSchemaSample,
                 horizon_bars,
-                &received_at,
+                received_at,
             );
 
             // Independent Golden Replay check with distinct timestamp
@@ -469,7 +473,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 equity_idr,
                 DataOriginClass::OfficialSchemaSample,
                 horizon_bars,
-                "2099-01-01T00:00:00Z",
+                aiges_domain::utc_from_text("2099-01-01T00:00:00Z")?,
             );
             let golden_replay_exact_match =
                 sim.report.golden_replay_digest_sha256 == replay.report.golden_replay_digest_sha256;

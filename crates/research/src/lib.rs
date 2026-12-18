@@ -1,9 +1,9 @@
 use aiges_domain::{
     DailyBar, Direction, EntryMode, EvidenceItem, IndexBar, Isin, MarketContextSnapshot,
     MarketProfile, MarketRegimeState, ResearchCandidate, ResearchDecision, ResearchOutput,
-    ListingId, SuspensionStatus, Symbol, TopMoverSnapshotItem, VenueSegment,
+    ListingId, PointInTime, SuspensionStatus, Symbol, TopMoverSnapshotItem, VenueSegment,
 };
-use chrono::{Duration, NaiveDate};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use sha2::{Digest, Sha256};
 
 pub const ENGINE_VERSION: &str = "aiges-research-v0.1.0";
@@ -17,6 +17,7 @@ const MIN_AVG_DAILY_VALUE_IDR: f64 = 5_000_000_000.0; // 5B IDR/day liquid filte
 /// (zero look-ahead): IHSG regime + derived Top Mover snapshot (`context_only = true`).
 pub fn build_market_context(
     decision_date: NaiveDate,
+    decision_time: DateTime<Utc>,
     ihsg_bars: &[IndexBar],
     day_equity_bars: &[DailyBar],
 ) -> MarketContextSnapshot {
@@ -80,6 +81,7 @@ pub fn build_market_context(
 
     MarketContextSnapshot {
         trade_date: decision_date,
+        decision_time,
         ihsg_close,
         ihsg_sma,
         ihsg_regime,
@@ -172,15 +174,34 @@ pub fn evaluate_pullback_baseline(
 ) -> ResearchOutput {
     let signal_id = deterministic_signal_id(&profile.listing_id, decision_date);
 
-    // Anti-lookahead filter: strictly <= decision_date
+    // Anti-lookahead: trade date <= decision date, and point-in-time at `decision_time`
+    // (ARCHITECTURE Bab 7.5). Records known to be unavailable are dropped; records whose
+    // availability is unknown are kept but reported as opposing evidence, never as verified.
+    let decision_time = context.decision_time;
+    let mut unverified = 0usize;
     let mut hist: Vec<&DailyBar> = bars_all
         .iter()
         .filter(|b| b.trade_date <= decision_date)
+        .filter(|b| match b.timestamps.point_in_time(decision_time) {
+            PointInTime::Available => true,
+            PointInTime::AvailabilityUnverified => {
+                unverified += 1;
+                true
+            }
+            PointInTime::NotYetAvailable | PointInTime::OutsideValidity => false,
+        })
         .collect();
     hist.sort_by_key(|b| b.trade_date);
 
     let mut supporting = Vec::new();
     let mut opposing = Vec::new();
+    if unverified > 0 {
+        opposing.push(EvidenceItem {
+            layer: "data_availability".to_string(),
+            summary: "input bars without verified available_at; point-in-time not proven".to_string(),
+            observed_value: format!("availability_unverified_bars={unverified}"),
+        });
+    }
 
     // Fail-closed: every bar must belong to the listing the profile describes.
     if bars_all.iter().any(|b| b.listing_id != profile.listing_id) {
@@ -466,6 +487,7 @@ pub fn evaluate_pullback_baseline(
 
     ResearchOutput {
         signal_id,
+        decision_time: context.decision_time,
         listing_id: profile.listing_id.clone(),
         symbol: ticker.clone(),
         isin,
@@ -514,6 +536,7 @@ fn abstain_output(
 ) -> ResearchOutput {
     ResearchOutput {
         signal_id,
+        decision_time: context.decision_time,
         listing_id: profile.listing_id.clone(),
         symbol: ticker,
         isin,
@@ -583,7 +606,7 @@ mod tests {
             suspension_status: SuspensionStatus::Active,
             source_product: "test".to_string(),
             source_file: "test.txt".to_string(),
-            timestamps: TimestampSet::default(),
+            timestamps: TimestampSet::received(aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap()),
         }
     }
 
@@ -624,6 +647,7 @@ mod tests {
         );
         let ctx = MarketContextSnapshot {
             trade_date: decision_date,
+            decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
             ihsg_close: Some(6150.0),
             ihsg_sma: Some(6050.0),
             ihsg_regime: MarketRegimeState::Uptrend,
@@ -656,6 +680,7 @@ mod tests {
         let profile = derive_market_profile(lid(), ticker.clone(), None, &bars, d, false);
         let ctx = MarketContextSnapshot {
             trade_date: d,
+            decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
             ihsg_close: None,
             ihsg_sma: None,
             ihsg_regime: MarketRegimeState::InsufficientData,
@@ -675,6 +700,34 @@ mod tests {
         assert!(out.candidate.is_none());
     }
     #[test]
+    fn point_in_time_drops_unavailable_bars_and_flags_unverified_ones() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let decision_date = base + Duration::days(9);
+        let decision_time = aiges_domain::utc_from_text("2021-01-13T10:00:00Z").unwrap();
+        let mut bars: Vec<DailyBar> = (0..10)
+            .map(|i| mk_bar(base + Duration::days(i), 34_000.0, 34_300.0, 33_700.0, 200_000_000_000.0))
+            .collect();
+        // The decision-day bar only becomes available after the decision instant.
+        bars[9].timestamps.available_at = Some(aiges_domain::utc_from_text("2021-01-13T10:00:01Z").unwrap());
+        let profile = derive_market_profile(lid(), Symbol::new("BBCA").unwrap(), None, &bars, decision_date, false);
+        let ctx = MarketContextSnapshot {
+            trade_date: decision_date,
+            decision_time,
+            ihsg_close: None,
+            ihsg_sma: None,
+            ihsg_regime: MarketRegimeState::InsufficientData,
+            top_movers_derived: vec![],
+            context_note: "test".to_string(),
+        };
+        let out = evaluate_pullback_baseline(&Symbol::new("BBCA").unwrap(), None, mb(), &bars, decision_date, &profile, &ctx);
+        assert_eq!(out.decision_time, decision_time);
+        assert_eq!(out.research_decision, ResearchDecision::AbstainInsufficientData);
+        assert_eq!(out.abstain_reason.as_deref(), Some("no candle-close bar on decision_date"));
+        let flag = out.opposing_evidence.iter().find(|e| e.layer == "data_availability").expect("flag");
+        assert_eq!(flag.observed_value, "availability_unverified_bars=9");
+    }
+
+    #[test]
     fn bars_from_another_listing_abstain_fail_closed() {
         let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
         let mut bars: Vec<DailyBar> = (0..10)
@@ -685,6 +738,7 @@ mod tests {
         bars[3].listing_id = ListingId::new("bei:IDX:BBCA:NG").unwrap();
         let ctx = MarketContextSnapshot {
             trade_date: decision_date,
+            decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
             ihsg_close: None,
             ihsg_sma: None,
             ihsg_regime: MarketRegimeState::InsufficientData,

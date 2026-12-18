@@ -24,7 +24,8 @@ pub use market::{
 };
 pub use profile::{MarketProfile, TickSizeTier};
 pub use provenance::{
-    DataOriginClass, IntegrityReport, ProvenanceRecord, RawArtifact, TimestampSet,
+    utc_from_text, utc_to_text, DataOriginClass, IntegrityReport, PointInTime, ProvenanceRecord,
+    RawArtifact, TimestampSet,
 };
 pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};
 pub use saksi::{

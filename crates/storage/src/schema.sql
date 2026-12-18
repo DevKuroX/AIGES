@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS daily_bars (
     available_at        TEXT,
     valid_from          TEXT,
     valid_to            TEXT,
+    source_time_raw     TEXT,
+    recorded_at         TEXT NOT NULL,
     PRIMARY KEY (source_product, trade_date, board, ticker)
 );
 
@@ -110,6 +112,8 @@ CREATE TABLE IF NOT EXISTS index_bars (
     available_at        TEXT,
     valid_from          TEXT,
     valid_to            TEXT,
+    source_time_raw     TEXT,
+    recorded_at         TEXT NOT NULL,
     PRIMARY KEY (source_product, trade_date, index_name)
 );
 
@@ -145,7 +149,9 @@ CREATE TABLE IF NOT EXISTS corporate_action_events (
     received_at         TEXT NOT NULL,
     available_at        TEXT,
     valid_from          TEXT,
-    valid_to            TEXT
+    valid_to            TEXT,
+    source_time_raw     TEXT,
+    recorded_at         TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_ca_ticker ON corporate_action_events(ticker);

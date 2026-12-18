@@ -12,7 +12,7 @@ pub fn parse_eod_professional_txt(
     trade_date: NaiveDate,
     source_product: &str,
     source_file: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> DomainResult<(Vec<DailyBar>, Vec<QuarantineRecord>)> {
     let mut bars = Vec::new();
     let mut quarantine = Vec::new();
@@ -159,14 +159,9 @@ pub fn parse_eod_professional_txt(
             suspension_status,
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
-            timestamps: TimestampSet {
-                event_time: Some(trade_date.to_string()),
-                source_published_at: None, // EoD TXT contains date only, no publish timestamp.
-                received_at: received_at.to_string(),
-                available_at: None, // Historical availability unverified from TXT sample.
-                valid_from: Some(trade_date.to_string()),
-                valid_to: Some(trade_date.to_string()),
-            },
+            // Date-only source: the trading date is `trade_date`; no instant, publication or
+            // availability time is stated, so those stay unknown (never derived from the date).
+            timestamps: TimestampSet::received(received_at),
         });
     }
 
@@ -180,7 +175,7 @@ pub fn parse_eod_basic_sq_txt(
     trade_date: NaiveDate,
     source_product: &str,
     source_file: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> DomainResult<(Vec<DailyBar>, Vec<QuarantineRecord>)> {
     let mut bars = Vec::new();
     let mut quarantine = Vec::new();
@@ -343,14 +338,9 @@ pub fn parse_eod_basic_sq_txt(
             suspension_status,
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
-            timestamps: TimestampSet {
-                event_time: Some(trade_date.to_string()),
-                source_published_at: None,
-                received_at: received_at.to_string(),
-                available_at: None,
-                valid_from: Some(trade_date.to_string()),
-                valid_to: Some(trade_date.to_string()),
-            },
+            // Date-only source: the trading date is `trade_date`; no instant, publication or
+            // availability time is stated, so those stay unknown (never derived from the date).
+            timestamps: TimestampSet::received(received_at),
         });
     }
 
@@ -363,7 +353,7 @@ pub fn parse_eod_indices_txt(
     trade_date: NaiveDate,
     source_product: &str,
     source_file: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> DomainResult<(Vec<IndexBar>, Vec<QuarantineRecord>)> {
     let mut bars = Vec::new();
     let mut quarantine = Vec::new();
@@ -450,14 +440,9 @@ pub fn parse_eod_indices_txt(
             market_cap,
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
-            timestamps: TimestampSet {
-                event_time: Some(trade_date.to_string()),
-                source_published_at: None,
-                received_at: received_at.to_string(),
-                available_at: None,
-                valid_from: Some(trade_date.to_string()),
-                valid_to: Some(trade_date.to_string()),
-            },
+            // Date-only source: the trading date is `trade_date`; no instant, publication or
+            // availability time is stated, so those stay unknown (never derived from the date).
+            timestamps: TimestampSet::received(received_at),
         });
     }
 
@@ -604,7 +589,7 @@ Date: Monday, 11 January 2021
             NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
             "idx_equity_eod_professional",
             "MB210104.txt",
-            "2026-12-15T10:00:00Z",
+            aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
         )
         .unwrap();
         assert!(q1.is_empty());
@@ -624,7 +609,7 @@ Date: Monday, 11 January 2021
             NaiveDate::from_ymd_opt(2021, 1, 11).unwrap(),
             "idx_equity_eod_professional",
             "MB210111.txt",
-            "2026-12-15T10:00:00Z",
+            aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
         )
         .unwrap();
         assert!(q2.is_empty());
@@ -649,7 +634,7 @@ Date: Monday, 11 January 2021
             NaiveDate::from_ymd_opt(2021, 1, 25).unwrap(),
             "idx_equity_eod_indices",
             "IX210125.TXT",
-            "2026-12-15T10:00:00Z",
+            aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
         )
         .unwrap();
         assert!(q.is_empty());

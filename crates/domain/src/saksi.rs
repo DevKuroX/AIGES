@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{Isin, ListingId, Symbol, VenueSegment};
@@ -49,10 +49,11 @@ pub struct PreSignalSnapshot {
     pub spread_bps: Option<f64>,
     pub last_price: Option<f64>,
     pub available_bars_count: usize,
-    pub source_published_at: Option<String>,
-    pub received_at: String,
+    pub source_published_at: Option<DateTime<Utc>>,
+    pub received_at: DateTime<Utc>,
     pub instrument_state: String,
-    pub session_timezone: String,
+    /// From the Market Profile; `None` when no profile is known (never a default zone).
+    pub session_timezone: Option<String>,
     pub data_freshness: String,
     pub engine_version: String,
     pub pattern_id: String,
@@ -157,7 +158,8 @@ pub struct Tier2PortfolioSnapshot {
     /// Deterministic simulation-context timestamp. Historical EoD decisions
     /// do not invent an intraday clock time; this is the decision date in
     /// ISO-8601 calendar form unless a source timestamp is available.
-    pub decision_timestamp: String,
+    /// Source publication instant of the decision input, when known; `decision_date` carries the date.
+    pub decision_timestamp: Option<DateTime<Utc>>,
     pub equity_idr: f64,
     pub open_positions_count: usize,
     pub max_concurrent_positions: usize,

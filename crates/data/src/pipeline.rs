@@ -47,7 +47,7 @@ pub struct IngestionBatch {
 pub fn ingest_bei_directory(
     dir: &Path,
     origin_class: DataOriginClass,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> DomainResult<IngestionBatch> {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .map_err(|e| DomainError::IoError(format!("cannot read {}: {e}", dir.display())))?
@@ -99,7 +99,7 @@ pub fn ingest_bei_directory(
             sha256_hex,
             origin_class,
             schema_version: schema_version.to_string(),
-            received_at: received_at.to_string(),
+            received_at,
             limitations,
         });
 
@@ -301,7 +301,7 @@ pub fn ingest_bei_directory(
         run_id: run_id.clone(),
         pipeline_version: PIPELINE_VERSION.to_string(),
         origin_class,
-        started_at: received_at.to_string(),
+        started_at: received_at,
         artifact_count: artifacts.len(),
         canonical_digest_sha256: canonical_digest_sha256.clone(),
         explicit_limitations: explicit_limitations.clone(),
@@ -346,7 +346,7 @@ pub fn ingest_bei_directory(
 fn process_eod_professional_zip(
     bytes: &[u8],
     source_product: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
     bars_out: &mut Vec<DailyBar>,
     inst_out: &mut Vec<InstrumentRegistration>,
     quarantine_out: &mut Vec<QuarantineRecord>,
@@ -398,7 +398,7 @@ fn process_eod_professional_zip(
 fn process_eod_basic_zip(
     bytes: &[u8],
     source_product: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
     bars_out: &mut Vec<DailyBar>,
     inst_out: &mut Vec<InstrumentRegistration>,
     quarantine_out: &mut Vec<QuarantineRecord>,
@@ -445,7 +445,7 @@ fn process_eod_basic_zip(
 fn process_eod_full_zip(
     bytes: &[u8],
     source_product: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
     bars_out: &mut Vec<DailyBar>,
     index_out: &mut Vec<IndexBar>,
     inst_out: &mut Vec<InstrumentRegistration>,
@@ -558,7 +558,7 @@ fn process_eod_full_zip(
 fn process_eod_indices_zip(
     bytes: &[u8],
     source_product: &str,
-    received_at: &str,
+    received_at: chrono::DateTime<chrono::Utc>,
     index_out: &mut Vec<IndexBar>,
     quarantine_out: &mut Vec<QuarantineRecord>,
 ) -> DomainResult<()> {
