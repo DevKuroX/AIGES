@@ -4,8 +4,7 @@ use aiges_domain::{
     CandidateLifecycle, CohortSummary, CostModel, DailyBar, DataOriginClass,
     EvaluatedResearchRecord, EventDecision, MarketProfile, PreSignalSnapshot, ResearchDecision,
     RiskDecision, RiskMasterRules, SaksiCohort, SaksiOutcome, SaksiReport, SaksiTradeResult,
-    SimulationManifest, SuspensionStatus, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,
-    Tier2SkipReason,
+    SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot, Tier2SkipReason,
 };
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
@@ -50,7 +49,7 @@ pub fn capture_pre_signal_snapshot(
                 sp,
                 Some(b.close),
                 b.timestamps.source_published_at,
-                b.suspension_status.as_str().to_string(),
+                b.availability_label().to_string(),
             )
         } else {
             (
@@ -532,7 +531,7 @@ pub fn simulate_single_candidate(
         if bar.trade_date > cand.valid_until || active_bars_checked >= cand.expiry_bars {
             break;
         }
-        if bar.suspension_status != SuspensionStatus::Active {
+        if bar.has_known_availability_block() {
             // Cannot fill while suspended/inactive
             continue;
         }
@@ -614,7 +613,7 @@ pub fn simulate_single_candidate(
     for (offset, bar) in future_bars[start_idx..].iter().enumerate() {
         // Suspension handling (PRD Bab 7.3.1 #6): freeze without fill/TP/SL/timeout,
         // retain exposure, record last valid price as `stale_mark_price`.
-        if bar.suspension_status != SuspensionStatus::Active {
+        if bar.has_known_availability_block() {
             exposure_retained_while_suspended = true;
             stale_mark_price = Some(last_valid_price);
             continue;
@@ -783,7 +782,7 @@ pub fn simulate_single_candidate(
 
     // End of observed window reached: distinguish suspended freeze vs active window-end timeout
     if let Some(last_bar) = future_bars.last() {
-        if last_bar.suspension_status != SuspensionStatus::Active {
+        if last_bar.has_known_availability_block() {
             return SaksiTradeResult {
                 signal_id: rec.research.signal_id.clone(),
                 cohort,
@@ -1115,9 +1114,9 @@ pub fn compute_golden_replay_digest(
 mod tests {
     use super::*;
     use aiges_domain::{
-        Direction, EntryMode, EventAssessment, ListingId, MarketContextSnapshot, VenueSegment,
+        DataQuality, Direction, EntryMode, EventAssessment, ListingId, MarketContextSnapshot,
         MarketRegimeState, PriceAdjustmentBasis, ResearchCandidate, ResearchOutput, RiskAssessment,
-        Symbol, TimestampSet,
+        Symbol, TimestampSet, VenueSegment, AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
     };
     use chrono::Duration;
 
@@ -1128,7 +1127,7 @@ mod tests {
         high: f64,
         low: f64,
         close: f64,
-        status: SuspensionStatus,
+        active: bool,
     ) -> DailyBar {
         DailyBar {
             listing_id: ListingId::new(&format!("bei:IDX:{}:MB", ticker)).unwrap(),
@@ -1142,31 +1141,27 @@ mod tests {
             low: Some(low),
             close,
             change: Some(0.0),
-            volume: Some(if status == SuspensionStatus::Active {
-                100_000
-            } else {
-                0
-            }),
-            value: Some(if status == SuspensionStatus::Active {
-                close * 100_000.0
-            } else {
-                0.0
-            }),
-            frequency: Some(if status == SuspensionStatus::Active {
-                100
-            } else {
-                0
-            }),
+            volume: Some(if active { 100_000 } else { 0 }),
+            value: Some(if active { close * 100_000.0 } else { 0.0 }),
+            frequency: Some(if active { 100 } else { 0 }),
             offer: Some(close + 25.0),
             offer_volume: Some(1_000),
             bid: Some(close),
             bid_volume: Some(1_000),
             remarks: None,
             adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
-            suspension_status: status,
+            availability: None,
+            availability_note: if active {
+                None
+            } else {
+                Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE.to_string())
+            },
+            data_quality: DataQuality::Fresh,
             source_product: "oracle_test".to_string(),
             source_file: "oracle.txt".to_string(),
-            timestamps: TimestampSet::received(aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap()),
+            timestamps: TimestampSet::received(
+                aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
+            ),
         }
     }
 
@@ -1281,7 +1276,7 @@ mod tests {
                 10_200.0,
                 10_000.0,
                 10_100.0,
-                SuspensionStatus::Active,
+                true,
             ),
             // Fill bar on d1 (low touches 10_000, stays above SL)
             mk_bar(
@@ -1291,7 +1286,7 @@ mod tests {
                 10_200.0,
                 9_950.0,
                 10_100.0,
-                SuspensionStatus::Active,
+                true,
             ),
             // Wild d2 bar hits BOTH SL (9_500) and TP (11_000)
             mk_bar(
@@ -1301,7 +1296,7 @@ mod tests {
                 11_200.0,
                 9_400.0,
                 10_800.0,
-                SuspensionStatus::Active,
+                true,
             ),
         ];
         let mut map = BTreeMap::new();
@@ -1348,15 +1343,7 @@ mod tests {
             50,
         );
         let bars = vec![
-            mk_bar(
-                "TLKM",
-                d0,
-                Some(3_020.0),
-                3_050.0,
-                3_000.0,
-                3_010.0,
-                SuspensionStatus::Active,
-            ),
+            mk_bar("TLKM", d0, Some(3_020.0), 3_050.0, 3_000.0, 3_010.0, true),
             mk_bar(
                 "TLKM",
                 d0 + Duration::days(1),
@@ -1364,7 +1351,7 @@ mod tests {
                 3_030.0,
                 2_990.0,
                 3_000.0,
-                SuspensionStatus::Active,
+                true,
             ),
             // Overnight crash opens at 2_600 (well below SL 2_900)
             mk_bar(
@@ -1374,7 +1361,7 @@ mod tests {
                 2_650.0,
                 2_550.0,
                 2_620.0,
-                SuspensionStatus::Active,
+                true,
             ),
         ];
         let mut map = BTreeMap::new();
@@ -1416,15 +1403,7 @@ mod tests {
             100,
         );
         let bars = vec![
-            mk_bar(
-                "COWL",
-                d0,
-                Some(102.0),
-                104.0,
-                100.0,
-                101.0,
-                SuspensionStatus::Active,
-            ),
+            mk_bar("COWL", d0, Some(102.0), 104.0, 100.0, 101.0, true),
             // Filled on d1, closes at 98
             mk_bar(
                 "COWL",
@@ -1433,27 +1412,11 @@ mod tests {
                 101.0,
                 97.0,
                 98.0,
-                SuspensionStatus::Active,
+                true,
             ),
             // Suspended from d2 onward (window ends still suspended)
-            mk_bar(
-                "COWL",
-                d0 + Duration::days(2),
-                None,
-                0.0,
-                0.0,
-                98.0,
-                SuspensionStatus::UnverifiedZeroTradeOrNotation,
-            ),
-            mk_bar(
-                "COWL",
-                d0 + Duration::days(3),
-                None,
-                0.0,
-                0.0,
-                98.0,
-                SuspensionStatus::UnverifiedZeroTradeOrNotation,
-            ),
+            mk_bar("COWL", d0 + Duration::days(2), None, 0.0, 0.0, 98.0, false),
+            mk_bar("COWL", d0 + Duration::days(3), None, 0.0, 0.0, 98.0, false),
         ];
         let mut map = BTreeMap::new();
         map.insert("COWL".to_string(), bars);
@@ -1540,7 +1503,7 @@ mod tests {
                     10_200.0,
                     10_000.0,
                     10_100.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
                 mk_bar(
                     "AALI",
@@ -1549,7 +1512,7 @@ mod tests {
                     10_200.0,
                     9_950.0,
                     10_150.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
                 mk_bar(
                     "AALI",
@@ -1558,7 +1521,7 @@ mod tests {
                     11_100.0,
                     10_150.0,
                     11_050.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
             ],
         );
@@ -1566,15 +1529,7 @@ mod tests {
         map.insert(
             "BBRI".to_string(),
             vec![
-                mk_bar(
-                    "BBRI",
-                    d0,
-                    Some(4_050.0),
-                    4_100.0,
-                    4_000.0,
-                    4_020.0,
-                    SuspensionStatus::Active,
-                ),
+                mk_bar("BBRI", d0, Some(4_050.0), 4_100.0, 4_000.0, 4_020.0, true),
                 mk_bar(
                     "BBRI",
                     d0 + Duration::days(1),
@@ -1582,7 +1537,7 @@ mod tests {
                     4_050.0,
                     3_980.0,
                     4_000.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
                 mk_bar(
                     "BBRI",
@@ -1591,7 +1546,7 @@ mod tests {
                     3_960.0,
                     3_750.0,
                     3_780.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
             ],
         );
@@ -1599,15 +1554,7 @@ mod tests {
         map.insert(
             "BMRI".to_string(),
             vec![
-                mk_bar(
-                    "BMRI",
-                    d0,
-                    Some(6_050.0),
-                    6_100.0,
-                    6_000.0,
-                    6_025.0,
-                    SuspensionStatus::Active,
-                ),
+                mk_bar("BMRI", d0, Some(6_050.0), 6_100.0, 6_000.0, 6_025.0, true),
                 mk_bar(
                     "BMRI",
                     d0 + Duration::days(1),
@@ -1615,7 +1562,7 @@ mod tests {
                     6_100.0,
                     5_975.0,
                     6_050.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
                 mk_bar(
                     "BMRI",
@@ -1624,7 +1571,7 @@ mod tests {
                     6_700.0,
                     6_050.0,
                     6_650.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
             ],
         );
@@ -1632,15 +1579,7 @@ mod tests {
         map.insert(
             "ASII".to_string(),
             vec![
-                mk_bar(
-                    "ASII",
-                    d0,
-                    Some(5_100.0),
-                    5_200.0,
-                    5_050.0,
-                    5_150.0,
-                    SuspensionStatus::Active,
-                ),
+                mk_bar("ASII", d0, Some(5_100.0), 5_200.0, 5_050.0, 5_150.0, true),
                 mk_bar(
                     "ASII",
                     d0 + Duration::days(1),
@@ -1648,7 +1587,7 @@ mod tests {
                     5_400.0,
                     5_150.0,
                     5_350.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
                 mk_bar(
                     "ASII",
@@ -1657,7 +1596,7 @@ mod tests {
                     5_600.0,
                     5_350.0,
                     5_550.0,
-                    SuspensionStatus::Active,
+                    true,
                 ),
             ],
         );
@@ -1770,15 +1709,7 @@ mod tests {
             map.insert(
                 t.to_string(),
                 vec![
-                    mk_bar(
-                        t,
-                        d0,
-                        Some(px),
-                        px + 100.0,
-                        px,
-                        px,
-                        SuspensionStatus::Active,
-                    ),
+                    mk_bar(t, d0, Some(px), px + 100.0, px, px, true),
                     mk_bar(
                         t,
                         d0 + Duration::days(1),
@@ -1786,7 +1717,7 @@ mod tests {
                         px + 100.0,
                         px - 50.0,
                         px + 50.0,
-                        SuspensionStatus::Active,
+                        true,
                     ),
                     mk_bar(
                         t,
@@ -1795,7 +1726,7 @@ mod tests {
                         px + 100.0,
                         px,
                         px + 25.0,
-                        SuspensionStatus::Active,
+                        true,
                     ),
                 ],
             );

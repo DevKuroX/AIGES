@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use aiges_data::bei_e0x3_xml::parse_e0x3_xml;
-use aiges_data::validator::{validate_and_merge_identities, validate_daily_bars};
 use aiges_data::ingest_bei_directory;
+use aiges_data::validator::{validate_and_merge_identities, validate_daily_bars};
 use aiges_domain::{
-    DailyBar, DataOriginClass, EquityReference, InstrumentRegistration, Isin, ListingId, VenueSegment,
-    PriceAdjustmentBasis, QuarantineReason, QuarantineSeverity, SuspensionStatus, Symbol,
-    TimestampSet,
+    DailyBar, DataOriginClass, DataQuality, EquityReference, InstrumentRegistration, Isin,
+    ListingId, PriceAdjustmentBasis, QuarantineReason, QuarantineSeverity, Symbol, TimestampSet,
+    VenueSegment,
 };
 use aiges_storage::SqliteMarketStore;
 use chrono::NaiveDate;
@@ -33,10 +33,14 @@ fn sample_bar(ticker: &str, close: f64) -> DailyBar {
         bid_volume: Some(500),
         remarks: None,
         adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
-        suspension_status: SuspensionStatus::Active,
+        availability: None,
+        availability_note: None,
+        data_quality: DataQuality::Fresh,
         source_product: "unit_test".to_string(),
         source_file: "unit.txt".to_string(),
-        timestamps: TimestampSet::received(aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap()),
+        timestamps: TimestampSet::received(
+            aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
+        ),
     }
 }
 
@@ -70,11 +74,27 @@ fn validator_rejects_anomalies_duplicates_and_crossed_quotes_fail_closed() {
     ]);
 
     assert_eq!(res.valid.len(), 1, "only the 1 clean bar must pass");
-    assert_eq!(res.quarantine.len(), 5, "all 5 defective bars must be quarantined");
+    assert_eq!(
+        res.quarantine.len(),
+        5,
+        "all 5 defective bars must be quarantined"
+    );
     assert!(res
         .quarantine
         .iter()
         .all(|q| q.severity == QuarantineSeverity::Rejected));
+    assert!(
+        res.valid
+            .iter()
+            .all(|b| b.data_quality == DataQuality::Fresh),
+        "validated bars must be FRESH (valid for their period)"
+    );
+    assert!(
+        res.quarantine
+            .iter()
+            .all(|q| q.data_quality == DataQuality::Quarantined),
+        "quarantined records must carry QUARANTINED quality"
+    );
 
     let reasons: Vec<QuarantineReason> = res.quarantine.iter().map(|q| q.reason).collect();
     assert!(reasons.contains(&QuarantineReason::DuplicateRecord));
@@ -86,7 +106,10 @@ fn validator_rejects_anomalies_duplicates_and_crossed_quotes_fail_closed() {
 
 #[test]
 fn identity_keeps_ticker_and_isin_separate_and_quarantines_conflicts() {
-    assert!(Isin::new("BBCA").is_err(), "ticker must never validate as ISIN");
+    assert!(
+        Isin::new("BBCA").is_err(),
+        "ticker must never validate as ISIN"
+    );
     assert!(Isin::new("ID1000109507").is_ok());
 
     let symbol = aiges_data::bei_identity::bei_symbol("BBCA").unwrap();
@@ -165,7 +188,10 @@ fn e0x3_xml_detects_post_ex_date_revision_and_leaves_isin_none() {
 
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].symbol.as_str(), "BEEF");
-    assert!(events[0].isin.is_none(), "E0X3 XML must never fabricate ISIN");
+    assert!(
+        events[0].isin.is_none(),
+        "E0X3 XML must never fabricate ISIN"
+    );
     assert_eq!(events[0].data_version, 2);
     assert!(events[0].is_post_ex_revision);
     // `submitDateTime` carries no offset: kept verbatim, never turned into an availability instant.
@@ -187,7 +213,10 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     let bei_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research/p0-a/bei");
     if !bei_dir.join("idx-equity-eod-professional.zip").exists() {
         // Guard for environments where proprietary BEI sample ZIPs are not downloaded locally.
-        eprintln!("Skipping live BEI test: sample ZIPs not present at {}", bei_dir.display());
+        eprintln!(
+            "Skipping live BEI test: sample ZIPs not present at {}",
+            bei_dir.display()
+        );
         return;
     }
 
@@ -215,9 +244,18 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
 
     // 3. Empirical invariants verified from actual BEI files
     assert!(b1.report.instruments_with_verified_isin >= 2_500);
-    assert!(b1.report.daily_bars_with_open > 500, "SO*.DBF must supply Open prices");
-    assert!(b1.report.daily_bars_missing_open > 30_000, "EoD Basic/Prof lack Open");
-    assert!(b1.report.index_bars_valid > 900, "IX indices including IHSG must parse");
+    assert!(
+        b1.report.daily_bars_with_open > 500,
+        "SO*.DBF must supply Open prices"
+    );
+    assert!(
+        b1.report.daily_bars_missing_open > 30_000,
+        "EoD Basic/Prof lack Open"
+    );
+    assert!(
+        b1.report.index_bars_valid > 900,
+        "IX indices including IHSG must parse"
+    );
     assert_eq!(b1.report.corporate_actions_valid, 1);
     assert_eq!(b1.report.corporate_actions_post_ex_revisions, 1);
     assert_eq!(b1.report.trading_state_events_valid, 2_424);
@@ -255,7 +293,10 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
 
     let r1 = s1.readback_summary().unwrap();
     let r2 = s2.readback_summary().unwrap();
-    assert_eq!(r1, r2, "SQLite readback summary and DB canonical digest must match identically");
+    assert_eq!(
+        r1, r2,
+        "SQLite readback summary and DB canonical digest must match identically"
+    );
 
     // 5. Identity separation readback: BBCA lookup by verified ISIN
     let bbca_ids = s1.query_tickers_by_isin("ID1000109507").unwrap();
@@ -264,7 +305,9 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
 
     let bbca_bars = s1.query_daily_bars_by_ticker("BBCA", 5).unwrap();
     assert!(!bbca_bars.is_empty());
-    assert!(bbca_bars.iter().all(|b| b.isin.as_deref() == Some("ID1000109507")));
+    assert!(bbca_bars
+        .iter()
+        .all(|b| b.isin.as_deref() == Some("ID1000109507")));
 
     // 6. Vertical Slice #2: Data -> Shared MarketProfile -> Research -> 2-Tier Risk -> Event -> SQLite
     let decision_date = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
@@ -276,7 +319,12 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     assert!(!prof_bars.is_empty());
     assert!(!ihsg.is_empty());
 
-    let ctx = aiges_research::build_market_context(decision_date, aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(), &ihsg, &prof_bars);
+    let ctx = aiges_research::build_market_context(
+        decision_date,
+        aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
+        &ihsg,
+        &prof_bars,
+    );
     assert!(ctx.ihsg_close.is_some());
     assert!(ctx.top_movers_derived.iter().all(|m| m.context_only));
 
@@ -335,8 +383,12 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         evaluated.push(rec);
     }
 
-    s1.persist_research_evaluation(&profiles, &evaluated).unwrap();
-    assert_eq!(s1.count_evaluated_research_records().unwrap(), evaluated.len());
+    s1.persist_research_evaluation(&profiles, &evaluated)
+        .unwrap();
+    assert_eq!(
+        s1.count_evaluated_research_records().unwrap(),
+        evaluated.len()
+    );
     assert!(evaluated.len() > 700);
 
     // 7. Vertical Slice #3: SAKSI Shadow Simulation + Tier-2 Portfolio + Append-Only Evidence Ledger + Golden Replay
@@ -380,8 +432,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         aiges_domain::utc_from_text("2026-12-16T08:00:00Z").unwrap(),
     );
     assert_eq!(
-        sim1.report.golden_replay_digest_sha256,
-        sim2.report.golden_replay_digest_sha256,
+        sim1.report.golden_replay_digest_sha256, sim2.report.golden_replay_digest_sha256,
         "SAKSI golden replay digest must be 100% deterministic across timestamps"
     );
     assert!(

@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 
 use aiges_domain::{
-    DomainError, DomainResult, EquityReference, InstrumentRegistration, Isin, QuarantineReason,
-    QuarantineRecord, QuarantineSeverity, Symbol, TradingStateEvent, VenueSegment,
+    DataQuality, DomainError, DomainResult, EquityReference, InstrumentRegistration, Isin,
+    QuarantineReason, QuarantineRecord, QuarantineSeverity, Symbol, TradingStateEvent,
+    VenueSegment,
 };
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -96,6 +97,7 @@ pub fn parse_itch_stream<R: Read>(
                     record_locator: format!("line:{}", line_idx + 1),
                     symbol: None,
                     severity: QuarantineSeverity::Rejected,
+                    data_quality: DataQuality::Quarantined,
                     reason: QuarantineReason::UnparseableRow,
                     detail: err.to_string(),
                     raw_excerpt: trimmed.chars().take(140).collect(),
@@ -116,6 +118,7 @@ pub fn parse_itch_stream<R: Read>(
                             record_locator: format!("line:{}", line_idx + 1),
                             symbol: Some(raw_ticker.to_string()),
                             severity: QuarantineSeverity::Rejected,
+                            data_quality: DataQuality::Quarantined,
                             reason: QuarantineReason::InvalidSymbol,
                             detail: err.to_string(),
                             raw_excerpt: trimmed.chars().take(140).collect(),
@@ -134,6 +137,7 @@ pub fn parse_itch_stream<R: Read>(
                                 record_locator: format!("line:{}", line_idx + 1),
                                 symbol: Some(ticker.as_str().to_string()),
                                 severity: QuarantineSeverity::Rejected,
+                                data_quality: DataQuality::Quarantined,
                                 reason: QuarantineReason::InvalidIsin,
                                 detail: err.to_string(),
                                 raw_excerpt: trimmed.chars().take(140).collect(),
@@ -155,6 +159,7 @@ pub fn parse_itch_stream<R: Read>(
                             record_locator: format!("line:{}", line_idx + 1),
                             symbol: Some(ticker.as_str().to_string()),
                             severity: QuarantineSeverity::Rejected,
+                            data_quality: DataQuality::Quarantined,
                             reason: QuarantineReason::MissingSourceIdentity,
                             detail: format!("invalid or missing board/group '{raw_group}': {err}"),
                             raw_excerpt: trimmed.chars().take(140).collect(),
@@ -162,7 +167,13 @@ pub fn parse_itch_stream<R: Read>(
                         continue;
                     }
                 };
-                let currency = env.currency.as_deref().map(str::trim).filter(|c| !c.is_empty()).unwrap_or(crate::bei_identity::IDX_CURRENCY).to_string();
+                let currency = env
+                    .currency
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or(crate::bei_identity::IDX_CURRENCY)
+                    .to_string();
                 let (instrument, listing) = match (
                     crate::bei_identity::equity_instrument(&ticker, isin.as_ref()),
                     crate::bei_identity::equity_listing_in(&ticker, &board, &currency),
@@ -175,6 +186,7 @@ pub fn parse_itch_stream<R: Read>(
                             record_locator: format!("line:{}", line_idx + 1),
                             symbol: Some(ticker.as_str().to_string()),
                             severity: QuarantineSeverity::Rejected,
+                            data_quality: DataQuality::Quarantined,
                             reason: QuarantineReason::MissingSourceIdentity,
                             detail: err.to_string(),
                             raw_excerpt: trimmed.chars().take(140).collect(),
@@ -186,10 +198,7 @@ pub fn parse_itch_stream<R: Read>(
                     orderbook_map.insert(ob_id, (ticker.clone(), isin.clone(), board.clone()));
                 }
 
-                let delist = env
-                    .delisting_date
-                    .filter(|&d| d > 0)
-                    .map(|d| d.to_string());
+                let delist = env.delisting_date.filter(|&d| d > 0).map(|d| d.to_string());
 
                 out.instruments.push(InstrumentRegistration {
                     instrument,

@@ -1,7 +1,7 @@
 use aiges_domain::{
-    DailyBar, Direction, EntryMode, EvidenceItem, IndexBar, Isin, MarketContextSnapshot,
-    MarketProfile, MarketRegimeState, ResearchCandidate, ResearchDecision, ResearchOutput,
-    ListingId, PointInTime, SuspensionStatus, Symbol, TopMoverSnapshotItem, VenueSegment,
+    DailyBar, Direction, EntryMode, EvidenceItem, IndexBar, Isin, ListingId, MarketContextSnapshot,
+    MarketProfile, MarketRegimeState, PointInTime, ResearchCandidate, ResearchDecision,
+    ResearchOutput, Symbol, TopMoverSnapshotItem, VenueSegment,
 };
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use sha2::{Digest, Sha256};
@@ -50,13 +50,18 @@ pub fn build_market_context(
         .iter()
         .filter(|b| {
             b.trade_date == decision_date
-                && b.suspension_status == SuspensionStatus::Active
+                && !b.has_known_availability_block()
                 && b.value.unwrap_or(0.0) >= MIN_AVG_DAILY_VALUE_IDR
         })
         .filter_map(|b| {
             let prev = b.prev_close.filter(|&p| p > 0.0)?;
             let pct = (b.close - prev) / prev * 100.0;
-            Some((b.symbol.clone(), pct, b.value.unwrap_or(0.0), b.listing_id.clone()))
+            Some((
+                b.symbol.clone(),
+                pct,
+                b.value.unwrap_or(0.0),
+                b.listing_id.clone(),
+            ))
         })
         .collect();
     movers.sort_by(|a, b| {
@@ -69,14 +74,16 @@ pub fn build_market_context(
         .into_iter()
         .take(5)
         .enumerate()
-        .map(|(i, (ticker, pct_change, value_idr, listing_id))| TopMoverSnapshotItem {
-            rank: i + 1,
-            listing_id,
-            symbol: ticker,
-            pct_change,
-            value_idr,
-            context_only: true,
-        })
+        .map(
+            |(i, (ticker, pct_change, value_idr, listing_id))| TopMoverSnapshotItem {
+                rank: i + 1,
+                listing_id,
+                symbol: ticker,
+                pct_change,
+                value_idr,
+                context_only: true,
+            },
+        )
         .collect();
 
     MarketContextSnapshot {
@@ -101,7 +108,7 @@ pub fn derive_market_profile(
 ) -> MarketProfile {
     let mut hist: Vec<&DailyBar> = bars
         .iter()
-        .filter(|b| b.trade_date <= decision_date && b.suspension_status == SuspensionStatus::Active)
+        .filter(|b| b.trade_date <= decision_date && !b.has_known_availability_block())
         .collect();
     hist.sort_by_key(|b| b.trade_date);
 
@@ -198,7 +205,8 @@ pub fn evaluate_pullback_baseline(
     if unverified > 0 {
         opposing.push(EvidenceItem {
             layer: "data_availability".to_string(),
-            summary: "input bars without verified available_at; point-in-time not proven".to_string(),
+            summary: "input bars without verified available_at; point-in-time not proven"
+                .to_string(),
             observed_value: format!("availability_unverified_bars={unverified}"),
         });
     }
@@ -254,11 +262,11 @@ pub fn evaluate_pullback_baseline(
         );
     };
 
-    if today.suspension_status != SuspensionStatus::Active {
+    if today.has_known_availability_block() {
         opposing.push(EvidenceItem {
             layer: "context_event".to_string(),
             summary: "zero-trade or unverified suspension bar on decision_date".to_string(),
-            observed_value: today.suspension_status.as_str().to_string(),
+            observed_value: today.availability_label().to_string(),
         });
         return abstain_output(
             signal_id,
@@ -280,7 +288,7 @@ pub fn evaluate_pullback_baseline(
         .iter()
         .copied()
         .filter(|b| {
-            b.suspension_status == SuspensionStatus::Active
+            !b.has_known_availability_block()
                 && b.high.unwrap_or(0.0) > 0.0
                 && b.low.unwrap_or(0.0) > 0.0
         })
@@ -393,10 +401,15 @@ pub fn evaluate_pullback_baseline(
     }
 
     // --- LAYER 4: CONTEXT & EVENT (Top Mover strictly context, NEVER trigger) ---
-    if let Some(tm) = context.top_movers_derived.iter().find(|m| &m.symbol == ticker) {
+    if let Some(tm) = context
+        .top_movers_derived
+        .iter()
+        .find(|m| &m.symbol == ticker)
+    {
         opposing.push(EvidenceItem {
             layer: "context_event".to_string(),
-            summary: "present in derived Top Mover list (context warning against chasing)".to_string(),
+            summary: "present in derived Top Mover list (context warning against chasing)"
+                .to_string(),
             observed_value: format!("rank={} pct={:.2}%", tm.rank, tm.pct_change),
         });
     }
@@ -478,7 +491,10 @@ pub fn evaluate_pullback_baseline(
 
     supporting.push(EvidenceItem {
         layer: "setup_decision".to_string(),
-        summary: format!("valid {} pullback inside [1.5%, 8.0%] band", BASELINE_PATTERN_ID),
+        summary: format!(
+            "valid {} pullback inside [1.5%, 8.0%] band",
+            BASELINE_PATTERN_ID
+        ),
         observed_value: format!(
             "pullback={:.2}%, entry={:.0}, sl={:.0}, tp_gross={:.0}",
             pullback_pct, entry_price, stop_loss, take_profit_gross
@@ -560,7 +576,11 @@ fn deterministic_signal_id(listing_id: &ListingId, decision_date: NaiveDate) -> 
     hasher.update(
         format!(
             "{}|{}|{}|{}|{}",
-            ENGINE_VERSION, BASELINE_PATTERN_ID, BASELINE_PATTERN_VERSION, listing_id, decision_date
+            ENGINE_VERSION,
+            BASELINE_PATTERN_ID,
+            BASELINE_PATTERN_VERSION,
+            listing_id,
+            decision_date
         )
         .as_bytes(),
     );
@@ -571,7 +591,7 @@ fn deterministic_signal_id(listing_id: &ListingId, decision_date: NaiveDate) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aiges_domain::{PriceAdjustmentBasis, TimestampSet};
+    use aiges_domain::{DataQuality, PriceAdjustmentBasis, TimestampSet};
 
     fn lid() -> ListingId {
         ListingId::new("bei:IDX:BBCA:MB").unwrap()
@@ -603,10 +623,14 @@ mod tests {
             bid_volume: Some(100_000),
             remarks: None,
             adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
-            suspension_status: SuspensionStatus::Active,
+            availability: None,
+            availability_note: None,
+            data_quality: DataQuality::Fresh,
             source_product: "test".to_string(),
             source_file: "test.txt".to_string(),
-            timestamps: TimestampSet::received(aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap()),
+            timestamps: TimestampSet::received(
+                aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
+            ),
         }
     }
 
@@ -687,16 +711,11 @@ mod tests {
             top_movers_derived: vec![],
             context_note: "test".to_string(),
         };
-        let out = evaluate_pullback_baseline(
-            &ticker,
-            None,
-            mb(),
-            &bars,
-            d,
-            &profile,
-            &ctx,
+        let out = evaluate_pullback_baseline(&ticker, None, mb(), &bars, d, &profile, &ctx);
+        assert_eq!(
+            out.research_decision,
+            ResearchDecision::AbstainInsufficientData
         );
-        assert_eq!(out.research_decision, ResearchDecision::AbstainInsufficientData);
         assert!(out.candidate.is_none());
     }
     #[test]
@@ -705,11 +724,27 @@ mod tests {
         let decision_date = base + Duration::days(9);
         let decision_time = aiges_domain::utc_from_text("2021-01-13T10:00:00Z").unwrap();
         let mut bars: Vec<DailyBar> = (0..10)
-            .map(|i| mk_bar(base + Duration::days(i), 34_000.0, 34_300.0, 33_700.0, 200_000_000_000.0))
+            .map(|i| {
+                mk_bar(
+                    base + Duration::days(i),
+                    34_000.0,
+                    34_300.0,
+                    33_700.0,
+                    200_000_000_000.0,
+                )
+            })
             .collect();
         // The decision-day bar only becomes available after the decision instant.
-        bars[9].timestamps.available_at = Some(aiges_domain::utc_from_text("2021-01-13T10:00:01Z").unwrap());
-        let profile = derive_market_profile(lid(), Symbol::new("BBCA").unwrap(), None, &bars, decision_date, false);
+        bars[9].timestamps.available_at =
+            Some(aiges_domain::utc_from_text("2021-01-13T10:00:01Z").unwrap());
+        let profile = derive_market_profile(
+            lid(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            &bars,
+            decision_date,
+            false,
+        );
         let ctx = MarketContextSnapshot {
             trade_date: decision_date,
             decision_time,
@@ -719,11 +754,29 @@ mod tests {
             top_movers_derived: vec![],
             context_note: "test".to_string(),
         };
-        let out = evaluate_pullback_baseline(&Symbol::new("BBCA").unwrap(), None, mb(), &bars, decision_date, &profile, &ctx);
+        let out = evaluate_pullback_baseline(
+            &Symbol::new("BBCA").unwrap(),
+            None,
+            mb(),
+            &bars,
+            decision_date,
+            &profile,
+            &ctx,
+        );
         assert_eq!(out.decision_time, decision_time);
-        assert_eq!(out.research_decision, ResearchDecision::AbstainInsufficientData);
-        assert_eq!(out.abstain_reason.as_deref(), Some("no candle-close bar on decision_date"));
-        let flag = out.opposing_evidence.iter().find(|e| e.layer == "data_availability").expect("flag");
+        assert_eq!(
+            out.research_decision,
+            ResearchDecision::AbstainInsufficientData
+        );
+        assert_eq!(
+            out.abstain_reason.as_deref(),
+            Some("no candle-close bar on decision_date")
+        );
+        let flag = out
+            .opposing_evidence
+            .iter()
+            .find(|e| e.layer == "data_availability")
+            .expect("flag");
         assert_eq!(flag.observed_value, "availability_unverified_bars=9");
     }
 
@@ -731,10 +784,25 @@ mod tests {
     fn bars_from_another_listing_abstain_fail_closed() {
         let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
         let mut bars: Vec<DailyBar> = (0..10)
-            .map(|i| mk_bar(base + Duration::days(i), 34_000.0, 34_300.0, 33_700.0, 200_000_000_000.0))
+            .map(|i| {
+                mk_bar(
+                    base + Duration::days(i),
+                    34_000.0,
+                    34_300.0,
+                    33_700.0,
+                    200_000_000_000.0,
+                )
+            })
             .collect();
         let decision_date = base + Duration::days(9);
-        let profile = derive_market_profile(lid(), Symbol::new("BBCA").unwrap(), None, &bars, decision_date, false);
+        let profile = derive_market_profile(
+            lid(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            &bars,
+            decision_date,
+            false,
+        );
         bars[3].listing_id = ListingId::new("bei:IDX:BBCA:NG").unwrap();
         let ctx = MarketContextSnapshot {
             trade_date: decision_date,
@@ -754,8 +822,14 @@ mod tests {
             &profile,
             &ctx,
         );
-        assert_eq!(out.research_decision, ResearchDecision::AbstainInsufficientData);
-        assert_eq!(out.abstain_reason.as_deref(), Some("bars belong to a different listing than the MarketProfile"));
+        assert_eq!(
+            out.research_decision,
+            ResearchDecision::AbstainInsufficientData
+        );
+        assert_eq!(
+            out.abstain_reason.as_deref(),
+            Some("bars belong to a different listing than the MarketProfile")
+        );
         assert_eq!(out.listing_id, lid());
         assert!(out.candidate.is_none());
     }

@@ -4,8 +4,9 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use aiges_domain::{
-    CorporateActionEvent, DailyBar, DataOriginClass, DomainError, DomainResult, IndexBar, InstrumentRegistration, IntegrityReport, ProvenanceRecord, QuarantineRecord,
-    RawArtifact, SuspensionStatus, TradingStateEvent,
+    CorporateActionEvent, DailyBar, DataOriginClass, DomainError, DomainResult, IndexBar,
+    InstrumentRegistration, IntegrityReport, ProvenanceRecord, QuarantineRecord, RawArtifact,
+    TradingStateEvent,
 };
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
@@ -146,7 +147,8 @@ pub fn ingest_bei_directory(
             }
             "idx_data_reference_e0x3" => {
                 let xml = String::from_utf8_lossy(&bytes);
-                let (mut evs, mut q) = parse_e0x3_xml(&xml, source_product, &file_name, received_at)?;
+                let (mut evs, mut q) =
+                    parse_e0x3_xml(&xml, source_product, &file_name, received_at)?;
                 corporate_actions.append(&mut evs);
                 quarantine.append(&mut q);
             }
@@ -282,7 +284,7 @@ pub fn ingest_bei_directory(
     let daily_bars_missing_open = daily_bars.len() - daily_bars_with_open;
     let daily_bars_unverified_zero_trade = daily_bars
         .iter()
-        .filter(|b| b.suspension_status == SuspensionStatus::UnverifiedZeroTradeOrNotation)
+        .filter(|b| b.is_unverified_zero_trade())
         .count();
     let corporate_actions_post_ex_revisions = corporate_actions
         .iter()
@@ -384,8 +386,14 @@ fn process_eod_professional_zip(
             .map_err(|e| DomainError::IoError(e.to_string()))?;
         let text = decode_latin1(&buf);
 
-        let (bars, mut q) =
-            parse_eod_professional_txt(&text, board.clone(), trade_date, source_product, &name, received_at)?;
+        let (bars, mut q) = parse_eod_professional_txt(
+            &text,
+            board.clone(),
+            trade_date,
+            source_product,
+            &name,
+            received_at,
+        )?;
         for b in &bars {
             inst_out.push(identity_from_bar(b, source_product)?);
         }
@@ -525,7 +533,9 @@ fn process_eod_full_zip(
             )?;
             let date_key = trade_date.to_string();
             for b in &mut bars {
-                if let Some(&open) = open_map.get(&(date_key.clone(), b.symbol.as_str().to_string())) {
+                if let Some(&open) =
+                    open_map.get(&(date_key.clone(), b.symbol.as_str().to_string()))
+                {
                     b.open = Some(open);
                 }
                 inst_out.push(identity_from_bar(b, source_product)?);
@@ -537,7 +547,9 @@ fn process_eod_full_zip(
                 parse_eod_basic_sq_txt(&text, trade_date, source_product, &name, received_at)?;
             let date_key = trade_date.to_string();
             for b in &mut bars {
-                if let Some(&open) = open_map.get(&(date_key.clone(), b.symbol.as_str().to_string())) {
+                if let Some(&open) =
+                    open_map.get(&(date_key.clone(), b.symbol.as_str().to_string()))
+                {
                     b.open = Some(open);
                 }
                 inst_out.push(identity_from_bar(b, source_product)?);
@@ -653,11 +665,12 @@ fn process_itch_zip(
             let lc = (lc_lp_pb % 9) as u32;
             let dict_size = u32::from_le_bytes([props[1], props[2], props[3], props[4]]);
 
-            let mut opts = liblzma::stream::LzmaOptions::new_preset(6)
-                .map_err(|e| DomainError::ParseError {
+            let mut opts = liblzma::stream::LzmaOptions::new_preset(6).map_err(|e| {
+                DomainError::ParseError {
                     source_name: name.clone(),
                     message: e.to_string(),
-                })?;
+                }
+            })?;
             opts.literal_context_bits(lc)
                 .literal_position_bits(lp)
                 .position_bits(pb)
@@ -732,7 +745,10 @@ fn classify_bei_product(lower_name: &str) -> (&'static str, &'static str, Vec<St
         (
             "idx_equity_eod_indices_weight",
             "bei-eod-weight-xls-2021",
-            vec!["Legacy .xls constituent weight files; stored as raw artifact provenance".to_string()],
+            vec![
+                "Legacy .xls constituent weight files; stored as raw artifact provenance"
+                    .to_string(),
+            ],
         )
     } else if lower_name.contains("indices") {
         (
@@ -809,7 +825,7 @@ fn compute_canonical_digest(
     for b in daily_bars {
         hasher.update(
             format!(
-                "D|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.4}|{:?}|{:?}|{}\n",
+                "D|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.4}|{:?}|{:?}|{}|{}|{}\n",
                 b.source_product,
                 b.trade_date,
                 b.segment.as_str(),
@@ -820,7 +836,9 @@ fn compute_canonical_digest(
                 b.close,
                 b.volume,
                 b.isin.as_ref().map(ToString::to_string),
-                b.suspension_status.as_str()
+                b.availability.map(|a| a.as_str()).unwrap_or("UNKNOWN"),
+                b.availability_note.as_deref().unwrap_or(""),
+                b.data_quality.as_str()
             )
             .as_bytes(),
         );

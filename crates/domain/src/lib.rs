@@ -4,6 +4,7 @@ pub mod identity;
 pub mod market;
 pub mod profile;
 pub mod provenance;
+pub mod quality;
 pub mod quarantine;
 pub mod saksi;
 
@@ -15,18 +16,19 @@ pub use decision::{
 pub use error::{DomainError, DomainResult};
 pub use identity::{
     CanonicalInstrument, CanonicalInstrumentId, ContractType, CurrencyCode, EquityReference,
-    ExternalId, InstrumentRegistration, Isin, Listing, ListingId, MarketClass, Provider, ProviderId,
-    Symbol, Venue, VenueId, VenueKind, VenueSegment,
+    ExternalId, InstrumentRegistration, Isin, Listing, ListingId, MarketClass, Provider,
+    ProviderId, Symbol, Venue, VenueId, VenueKind, VenueSegment,
 };
 pub use market::{
     CorporateActionEvent, CorporateActionType, DailyBar, IndexBar, PriceAdjustmentBasis,
-    SuspensionStatus, TradingStateEvent,
+    TradingStateEvent, AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
 };
 pub use profile::{MarketProfile, TickSizeTier};
 pub use provenance::{
     utc_from_text, utc_to_text, DataOriginClass, IntegrityReport, PointInTime, ProvenanceRecord,
     RawArtifact, TimestampSet,
 };
+pub use quality::{Availability, DataQuality};
 pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};
 pub use saksi::{
     CandidateLifecycle, CohortSummary, PreSignalSnapshot, SaksiCohort, SaksiOutcome, SaksiReport,
