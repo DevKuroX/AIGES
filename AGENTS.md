@@ -1,17 +1,19 @@
 # AIGES — Coding Agent Entry Point
 
-**Status:** ACTIVE — PRD v0.13 (APPROVED) · ARCHITECTURE v0.12 · ROADMAP v1.9
+**Status:** LOCKED — baseline dokumen v1 · PRD v0.13 (APPROVED) · ARCHITECTURE v0.13 · ROADMAP v1.10
 
 File ini adalah titik masuk wajib bagi coding agent. Isinya navigasi, bukan salinan dokumentasi.
 
 ## Aturan pertama
 
 - Source of truth produk: [`docs/PRD.md`](docs/PRD.md) v0.13.
-- Source of truth teknis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) v0.12. Hanya ADR berstatus `ACCEPTED` yang mengikat; ADR `PROPOSED` belum boleh menjadi dasar implementasi tanpa keputusan owner.
+- Source of truth teknis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) v0.13. Hanya ADR berstatus `ACCEPTED` yang mengikat; ADR `PROPOSED` belum boleh menjadi dasar implementasi tanpa keputusan owner.
 - Aturan kerja: [`docs/RULES.md`](docs/RULES.md).
 - Posisi proyek, urutan kerja, dan traceability: [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md).
 - Dokumen pendukung, dev note, dan arsip bukan penentu keputusan.
 - Persetujuan dokumentasi bukan izin coding. Implementasi hanya atas perintah eksplisit owner.
+- Dokumen terkunci sebagai baseline dokumen v1 ([`docs/RULES.md`](docs/RULES.md) Bab 9). Jangan mengubah isinya tanpa keputusan owner.
+- Kode di repository adalah **legacy pra-penyelarasan**. Bila kode dan dokumen berbeda, dokumen yang berlaku. Kode lama bukan acuan desain; perubahannya hanya lewat task Tahap 0 ([`ROADMAP.md`](docs/roadmap/ROADMAP.md) Bab 4.1).
 - **Keputusan owner adalah otoritas arah dan aturan repo.** Periksa konflik atau duplikasi, lalu selaraskan secara sederhana; jangan menambah gerbang baru tanpa izin owner.
 - AIGES adalah perangkat lunak proprietary (`LICENSE`). Data mentah atau berlisensi dari provider tidak di-commit.
 

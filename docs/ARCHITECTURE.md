@@ -5,8 +5,8 @@
 | Atribut | Nilai |
 |---|---|
 | Dokumen | System Architecture |
-| Versi | 0.12 |
-| Status | **ACTIVE** — ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 s.d. ADR-037, dan ADR lama yang ditandai) menunggu keputusan owner |
+| Versi | 0.13 |
+| Status | **LOCKED** — bagian dari baseline dokumen v1 ([`RULES.md`](RULES.md) Bab 9). ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035, ADR-036, dan ADR lama yang ditandai) adalah gerbang fase dan menunggu keputusan owner |
 | Tanggal | 18 Desember 2026 |
 | Mengikuti | [`PRD.md`](PRD.md) v0.13 (APPROVED) |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
@@ -310,7 +310,7 @@ Harga, ukuran posisi, dan uang memakai tipe desimal (`rust_decimal`), bukan `f64
 ### 8.1 SQLite (ADR-005, ADR-037)
 
 - Satu database SQLite per data directory, mode WAL, satu writer di engine.
-- Skema dikelola dengan migrasi berversi yang dijalankan saat engine start; versi skema dicatat.
+- Skema dikelola dengan migrasi berversi yang dijalankan saat engine start; versi skema dicatat. Migrasi dibuat sendiri tanpa pustaka (`TO-03`, diputuskan owner 18 Des 2026): file SQL bernomor yang ikut di-build ke binary dan satu tabel versi skema. Setiap migrasi berjalan dalam satu transaksi. Engine menolak start bila versi skema database tidak dikenal oleh binary. Perilaku ini dibuktikan lewat PoC-09 (ROADMAP Bab 6) sebelum `T0-15`.
 - Tabel raw dan Evidence Ledger dilindungi trigger penolakan `UPDATE`/`DELETE`.
 - Parquet dan DuckDB ditunda sampai pengukuran membuktikan kebutuhan (ADR-006, ADR-007, `NFR-14`).
 
@@ -551,7 +551,7 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 | ADR-034 | Strategy interface dan registry | ACCEPTED |
 | ADR-035 | Penyimpanan secret di credential store OS | PROPOSED |
 | ADR-036 | Lisensi client, server lisensi, dan update bertanda tangan | PROPOSED (P2) |
-| ADR-037 | SQLite WAL satu writer, migrasi berversi, Evidence Ledger berbentuk hash chain | PROPOSED |
+| ADR-037 | SQLite WAL satu writer, migrasi berversi, Evidence Ledger berbentuk hash chain | ACCEPTED |
 
 ### 16.3 Ringkasan ADR aktif
 
@@ -585,19 +585,19 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 
 **ADR-036 — Lisensi dan update (PROPOSED, P2).** Lihat Bab 13.
 
-**ADR-037 — Penyimpanan (PROPOSED).** WAL, satu writer, migrasi berversi, ledger hash chain (Bab 8).
+**ADR-037 — Penyimpanan (ACCEPTED 18 Des 2026).** WAL, satu writer, migrasi berversi buatan sendiri, ledger hash chain (Bab 8). Hash chain tetap diimplementasikan sesuai fase `FR-SAKSI-16` (P1). Owner memilih migrasi buatan sendiri dibanding pustaka pihak ketiga (`rusqlite_migration`, `refinery`); pilihan ini tidak menambah dependensi.
 
 ---
 
 ## 17. Keputusan Teknis Terbuka
 
-Keputusan produk terbuka ada di PRD Bab 15.2. Keputusan teknis berikut belum ditetapkan:
+Keputusan produk terbuka ada di PRD Bab 15.2. Keputusan teknis berikut belum ditetapkan, kecuali yang ditandai ditutup:
 
 | ID | Keputusan | Terkait |
 |---|---|---|
-| TO-01 | Penerimaan ADR-029, ADR-036, dan ADR-037. (ADR-030 s.d. ADR-034 diterima owner 18 Des 2026; ADR-035 dibahas di `TO-02`.) | ROADMAP Tahap 0, P1, P2 |
+| TO-01 | Penerimaan ADR-029 dan ADR-036. (ADR-030 s.d. ADR-034 dan ADR-037 diterima owner 18 Des 2026; ADR-035 dibahas di `TO-02`.) | ROADMAP P1, P2 |
 | TO-02 | Penyimpanan secret di server headless (ADR-035) | `NFR-01` |
-| TO-03 | Pustaka migrasi SQLite (bawaan sendiri atau pustaka) | ADR-037 |
+| TO-03 | **Ditutup 18 Des 2026:** migrasi SQLite dibuat sendiri, tanpa pustaka (Bab 8.1) | ADR-037 |
 | TO-04 | Format spesifikasi deklaratif Strategy Builder | ADR-034, `FR-RESEARCH-19` |
 | TO-05 | Mekanisme pairing dan rotasi token client remote | ADR-029 |
 | TO-06 | Lokasi modul klien bersama per provider (submodul crate atau crate kecil per provider) | ADR-033 |

@@ -4,8 +4,9 @@
 |---|---|
 | Tanggal | 18 Desember 2026 |
 | Commit diaudit | `a8b32cf` (`main`) |
-| Acuan | PRD v0.13 (APPROVED), ARCHITECTURE v0.12 |
+| Acuan | PRD v0.13 (APPROVED), ARCHITECTURE v0.12 (G-19 ditambahkan terhadap ARCHITECTURE v0.13) |
 | Jenis | Dokumen pendukung; bukan source of truth dan bukan bukti milestone |
+| Status kode | Legacy pra-penyelarasan (RULES Bab 9.3). Kode tidak berubah sejak `a8b32cf`; diperiksa ulang 18 Des 2026 terhadap `main` `b4e0714` |
 
 ## 1. Ringkasan
 
@@ -68,10 +69,11 @@ Severity: **Tinggi** = memblokir P0-A atau memaksa penulisan ulang bila ditunda;
 | G-16 | Storage | Skema berbentuk IDX; trigger immutable hanya pada tabel SAKSI, belum pada raw; tidak ada migrasi berversi; belum ada hash chain ledger | ADR-037, `FR-SAKSI-16` (P1) | Sedang |
 | G-17 | Statistik | Belum ada walk-forward, block bootstrap, atau trial registry | `FR-SAKSI-08` (P0-D) | Sedang (sesuai fase) |
 | G-18 | Test data nyata | Satu-satunya test end-to-end data nyata selalu dilewati di lingkungan tanpa ZIP BEI; tidak ada fixture sintetis pengganti untuk jalur end-to-end | `TP-02`, RULES Bab 4 | Rendah |
+| G-19 | Rujukan dokumen di komentar kode | Komentar merujuk penomoran PRD lama dan isinya sudah tidak berlaku: `domain/src/identity.rs` ("PRD v0.5", crypto dikecualikan dari P0 — bertentangan dengan cakupan crypto di PRD v0.13), `domain/src/provenance.rs` ("PRD v0.5", enam timestamp — kontrak sekarang ARCHITECTURE Bab 7.5), `saksi-stats/src/lib.rs` ("PRD Bab 7.3.1 #4" → `SAKSI-C04`, "#6" → `SAKSI-C06`). Rujukan `FR-DATA-04/05/06`, `FR-RISK-06`, `FR-SAKSI-07` di kode masih sesuai PRD v0.13 | PRD Lampiran A, RULES Bab 9.3 | Rendah |
 
 ## 5. Rekomendasi urutan perbaikan (Tahap 0)
 
-Urutan ini sama dengan ROADMAP Bab 4.1 dan membutuhkan keputusan ADR lebih dulu (`TO-01`).
+Urutan ini sama dengan ROADMAP Bab 4.1. Semua keputusan pembukanya sudah ditetapkan owner 18 Des 2026 (ADR-030 s.d. ADR-034, ADR-037, `TO-03`). G-19 diperbaiki bersama file yang disentuh `T0-03`, `T0-06`, dan `T0-07`.
 
 1. **Putuskan ADR-030, ADR-031, ADR-032, ADR-033, ADR-034.** Kelima keputusan ini menentukan bentuk tipe dan modul; mengubahnya setelah refactor berarti refactor ulang.
 2. **`domain`:** identitas berlapis (G-01), observasi dan semantik harga (G-02), `Availability` dan `DataQuality` (G-03), `Direction::Short` (G-04), timestamp lengkap bertipe UTC (G-14), tipe desimal (G-13), Market Profile sebagai spesifikasi (G-15).
@@ -79,7 +81,7 @@ Urutan ini sama dengan ROADMAP Bab 4.1 dan membutuhkan keputusan ADR lebih dulu 
 4. **`data`:** trait `MarketDataAdapter` dan capability declaration; parser BEI dipindah menjadi adapter pertama (G-07). Fixture sintetis untuk test end-to-end (G-18).
 5. **`research`:** strategy trait dan registry; pullback IDX menjadi strategi pertama di belakang trait; TP dari struktur (G-09, G-11).
 6. **`risk-event`:** Market Clock dari kalender di database; Event Gate per profile (G-06).
-7. **`saksi-stats`:** fill berdasarkan sisi bid/ask bila tersedia, parameter latency, dukungan short, model biaya universal (G-12, G-04, G-05). Model fill data bar menunggu `OD-15`.
+7. **`saksi-stats`:** dukungan short dan model biaya universal (G-04, G-05). Fill berbasis bid/ask, latency, dan model fill data bar (G-12) dikerjakan di `C-01` (P0-C) setelah `OD-15`; statistik (G-17) di `D-03` (P0-D).
 8. **`storage`:** skema universal dengan migrasi berversi; trigger immutable untuk raw (G-16).
 9. **`apps/worker`:** job runner, kontrak job/report, mode daemon (G-08).
 

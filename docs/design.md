@@ -2,12 +2,12 @@
 
 Tanggal: 18 Desember 2026
 Versi: 0.2
-Status: source of truth UI — kontrak visual dan kontrak panduan pengguna untuk semua platform client (Windows, Linux, Android). Dokumen ini adalah spesifikasi, **bukan** perintah coding atau implementasi. Instruksi pengguna yang berlaku: belum ada coding/implementasi sampai perintah eksplisit. Potongan CSS di dokumen ini adalah ilustrasi kontrak, bukan implementasi penuh.
+Status: **LOCKED** (baseline dokumen v1, `RULES.md` Bab 9). Source of truth UI — kontrak visual dan kontrak panduan pengguna untuk semua platform client (Windows, Linux, Android). Dokumen ini adalah spesifikasi, **bukan** perintah coding atau implementasi. Instruksi pengguna yang berlaku: belum ada coding/implementasi sampai perintah eksplisit. Potongan CSS di dokumen ini adalah ilustrasi kontrak, bukan implementasi penuh.
 
 Dokumen terkait (tidak diubah oleh dokumen ini):
 
 - `PRD.md` v0.13 — source of truth kebutuhan produk, fase, dan pagar konten.
-- `ARCHITECTURE.md` v0.12 — source of truth arsitektur; UI adalah client Tauri 2 (Windows, Linux, Android) yang terhubung ke engine lewat Engine API; frontend React + TypeScript masih kandidat (`OD-07`).
+- `ARCHITECTURE.md` v0.13 — source of truth arsitektur; UI adalah client Tauri 2 (Windows, Linux, Android) yang terhubung ke engine lewat Engine API; frontend React + TypeScript masih kandidat (`OD-07`).
 - Prototipe UI artefak `aiges-ui` *(artefak prototipe eksternal di luar repository ini)* — realisasi visual pertama kontrak ini untuk ditinjau pengguna.
 
 ## 1. Sumber Kebenaran Visual dan Aturan "100% Sama"
