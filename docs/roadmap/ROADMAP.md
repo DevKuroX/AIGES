@@ -31,9 +31,9 @@ Per 18 Desember 2026, berdasarkan dokumen dan audit kode ([`dev-notes/2026-12-18
 | Dokumentasi | **Terkunci** sebagai baseline dokumen v1 (RULES Bab 9): PRD v0.13, ARCHITECTURE v0.13, ROADMAP v1.10, milestone, design.md v0.2. ADR-030 s.d. ADR-034 dan ADR-037 diterima owner 18 Des 2026; ADR-029, ADR-035, ADR-036 tetap `PROPOSED` sebagai gerbang P0-A/P1/P2 | Repository |
 | Kode | Vertical slice eksploratif IDX: ingest BEI, research pullback IDX, Risk/Event, SAKSI, ledger. Build bersih, 21 test lulus | Audit kode |
 | Kesesuaian kode dengan kontrak universal | **Belum sesuai** (19 kesenjangan, 9 tinggi). Kode berstatus legacy pra-penyelarasan; setiap kesenjangan dipetakan ke satu task backlog (RULES Bab 9.3) | Audit kode |
-| Tahap 0 | **APPROVED** sebagai rencana (owner, 18 Des 2026). Semua keputusan pembukanya sudah ditetapkan. Coding menunggu perintah eksplisit owner | Bab 4.1 |
+| Tahap 0 | **BERJALAN**: rencana disetujui dan perintah coding diberikan owner 18 Des 2026 | Bab 4.1 |
 | P0-A s.d. P0-D, P1, P2 | NOT STARTED | — |
-| PoC | PoC-01 sebagian (hasil sandbox); lainnya belum | Bab 6 |
+| PoC | PoC-01 dan PoC-09 sebagian (hasil sandbox); lainnya belum | Bab 6 |
 
 Kode lama bukan bukti milestone mana pun dan tidak membuat gerbang lulus.
 
@@ -114,7 +114,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 | T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | High | S | T0-16 | PoC-02 | Belum mulai |
 | T0-19 | PoC-03 build core untuk target Android | Medium | S | T0-08 | PoC-03 | Belum mulai |
 | T0-20 | CI otomatis: build, test, clippy | Medium | S | — | RULES Bab 4 | Belum mulai |
-| T0-21 | PoC-09 migrasi SQLite buatan sendiri | High | S | T0-01 | PoC-09; ADR-037, `TO-03` | Belum mulai |
+| T0-21 | PoC-09 migrasi SQLite buatan sendiri | High | S | T0-01 | PoC-09; ADR-037, `TO-03` | Berjalan |
 
 ### 4.2 P0-A — Data Foundation
 
@@ -218,7 +218,7 @@ PoC menjawab pertanyaan teknis dengan data, sebelum keputusan atau fase yang ber
 | PoC-06 | Berapa latensi bridge MT5 di Windows? | EA minimal tersambung ke engine lewat TCP loopback; ukur round-trip pesan dan waktu `OrderSend` di akun demo | Distribusi latensi (median, p95, p99) tercatat; owner menetapkan batas terima | P2-E2 | Belum mulai |
 | PoC-07 | Berapa latensi bridge MT5 di Linux lewat Wine? | Sama dengan PoC-06 di Linux + Wine | Sama dengan PoC-06; selisih terhadap Windows tercatat | P2-E2 | Belum mulai |
 | PoC-08 | Apakah pembacaan bersamaan mengganggu perekaman? | Recorder menulis sambil query research/UI berjalan (WAL) | Throughput tulis tetap ≥ kriteria PoC-01; latensi query tercatat | A-11, ADR-037 | Belum mulai |
-| PoC-09 | Apakah migrasi buatan sendiri aman dan dapat diulang? | Database sementara: jalankan migrasi 1..N, jalankan ulang, paksa satu migrasi gagal di tengah, buka database yang versinya lebih baru dari binary | Jalankan ulang tidak mengubah apa pun; migrasi gagal di-rollback penuh; versi tak dikenal ditolak saat start | T0-21, T0-15, ADR-037 | Belum mulai |
+| PoC-09 | Apakah migrasi buatan sendiri aman dan dapat diulang? | Database sementara: jalankan migrasi 1..N, jalankan ulang, paksa satu migrasi gagal di tengah, buka database yang versinya lebih baru dari binary | Jalankan ulang tidak mengubah apa pun; migrasi gagal di-rollback penuh; versi tak dikenal ditolak saat start | T0-21, T0-15, ADR-037 | Sebagian — sandbox Linux: 9/9 skenario lulus termasuk kill di tengah migrasi; uji mutasi terdeteksi ([`research/poc/sqlite-migrations/`](../../research/poc/sqlite-migrations/README.md)). Wajib diulang di Windows |
 
 ---
 
