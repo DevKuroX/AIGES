@@ -93,7 +93,7 @@ Batasan bukti:
 
 - Bila keduanya terjadi pada interval yang sama, urutan ditentukan dari rekaman tick; tanpa tick, protective SL dianggap lebih dulu dan hasil ditandai ambigu (`SAKSI-C03`).
 - Gap melewati SL keluar di harga pertama sesudah gap (`SAKSI-C04`).
-- Entry memakai limit dengan batas harga terburuk agar sesuai model order P0 (`SAKSI-C01`) dan larangan mengejar harga (`FR-BOT-07`). Harga yang sudah melewati batas terburuk membatalkan entry.
+- Entry memakai limit dengan batas harga terburuk agar sesuai model order P0 (`SAKSI-C01`) dan larangan mengejar harga (`FR-BOT-07`). Order tidak pernah terisi di harga yang lebih buruk dari batas terburuk. Sesuai `SAKSI-C02`, harga yang sempat keluar zona **tidak** membatalkan order: order tetap aktif sampai expiry dan terisi bila harga kembali masuk zona. *(Diperbaiki 18 Des 2026: versi awal kalimat ini menulis "membatalkan entry", bertentangan dengan `SAKSI-C02`.)*
 
 ### BS-05 — Pengecualian TP untuk strategi ber-exit sinyal
 
