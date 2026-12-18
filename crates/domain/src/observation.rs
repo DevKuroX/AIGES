@@ -374,6 +374,9 @@ pub struct Observation {
     /// Market/venue availability, separate from data quality. `None` until Market Clock
     /// computes it; never defaulted to `OPEN`.
     pub availability: Option<Availability>,
+    /// Reason availability is still unknown (T0-05), carried over from the source
+    /// observation. `None` when availability is known or no reason was recorded.
+    pub availability_note: Option<String>,
     /// Reference to the raw artifact/source record. `Missing` when not linked yet.
     pub raw_reference: ObservationValue<String>,
 }
@@ -447,6 +450,7 @@ impl From<&DailyBar> for Observation {
             timestamps: bar.timestamps.clone(),
             data_quality: bar.data_quality,
             availability: bar.availability,
+            availability_note: bar.availability_note.clone(),
             raw_reference,
         }
     }
@@ -696,6 +700,7 @@ mod tests {
             timestamps: TimestampSet::received(utc_from_text("2026-12-15T10:00:00Z").unwrap()),
             data_quality: DataQuality::Fresh,
             availability: None,
+            availability_note: None,
             raw_reference: ObservationValue::missing("no raw reference in test"),
         };
         assert!(matches!(
@@ -721,5 +726,58 @@ mod tests {
             event.price_semantic(),
             ObservationValue::NotApplicable { .. }
         ));
+    }
+
+    #[test]
+    fn unknown_adjustment_basis_is_missing_not_raw() {
+        let mut bar = sample_daily_bar(Some(1_000), Some(10));
+        bar.adjustment_basis = PriceAdjustmentBasis::Unknown;
+        let ObservationKind::Bar(obs) = Observation::from(&bar).kind else {
+            panic!("expected Bar observation");
+        };
+        assert!(matches!(
+            obs.adjustment_basis,
+            ObservationValue::Missing { .. }
+        ));
+
+        bar.adjustment_basis = PriceAdjustmentBasis::RetroactivelyAdjusted;
+        let ObservationKind::Bar(obs) = Observation::from(&bar).kind else {
+            panic!("expected Bar observation");
+        };
+        assert_eq!(
+            obs.adjustment_basis,
+            ObservationValue::present(PriceAdjustmentBasis::RetroactivelyAdjusted)
+        );
+    }
+
+    #[test]
+    fn raw_reference_is_missing_when_source_is_empty() {
+        let mut bar = sample_daily_bar(Some(1_000), Some(10));
+        assert_eq!(
+            Observation::from(&bar).raw_reference,
+            ObservationValue::present("idx_equity_eod_professional::MB210104.txt".to_string())
+        );
+        bar.source_product = " ".to_string();
+        bar.source_file = String::new();
+        assert!(matches!(
+            Observation::from(&bar).raw_reference,
+            ObservationValue::Missing { .. }
+        ));
+    }
+
+    #[test]
+    fn availability_note_is_carried_into_observation() {
+        let mut bar = sample_daily_bar(Some(0), Some(0));
+        bar.availability_note = Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE.to_string());
+        let obs = Observation::from(&bar);
+        assert_eq!(obs.availability, None);
+        assert_eq!(
+            obs.availability_note.as_deref(),
+            Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE)
+        );
+        assert_eq!(
+            Observation::from(&sample_daily_bar(Some(1), Some(1))).availability_note,
+            None
+        );
     }
 }

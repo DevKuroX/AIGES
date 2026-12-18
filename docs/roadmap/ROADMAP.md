@@ -29,7 +29,7 @@ Per 18 Desember 2026, berdasarkan dokumen dan audit kode ([`dev-notes/2026-12-18
 | Area | Status | Dasar |
 |---|---|---|
 | Dokumentasi | Baseline v1 (PRD v0.13, ARCHITECTURE v0.13, ROADMAP v1.10, milestone, design.md v0.2) terkunci. **Kandidat baseline v2** (PRD v0.14, ARCHITECTURE v0.14, ROADMAP v1.11) menerapkan keputusan seri diskusi 18 Des 2026 dan menunggu review owner. ADR-030 s.d. ADR-034, ADR-037, dan ADR-038 diterima owner; ADR-029, ADR-035, ADR-036 tetap `PROPOSED` sebagai gerbang P0-A/P1/P2 | Repository; PRD Lampiran C |
-| Kode | Vertical slice eksploratif IDX: ingest BEI, research pullback IDX, Risk/Event, SAKSI, ledger. Build bersih, 47 test Rust (46 dijalankan; 1 test E2E BEI dilewati tanpa sampel), clippy bersih | Audit kode |
+| Kode | Vertical slice eksploratif IDX: ingest BEI, research pullback IDX, Risk/Event, SAKSI, ledger. Build bersih, 50 test Rust (49 dijalankan; 1 test E2E BEI dilewati tanpa sampel), clippy bersih | Audit kode |
 | Kesesuaian kode dengan kontrak universal | **Belum sesuai** (19 kesenjangan, 9 tinggi). Kode berstatus legacy pra-penyelarasan; setiap kesenjangan dipetakan ke satu task backlog (RULES Bab 9.3) | Audit kode |
 | Tahap 0 | **BERJALAN**: rencana disetujui dan perintah coding diberikan owner 18 Des 2026 | Bab 4.1 |
 | Suite uji sintetis SAKSI | Desain v1 **terkunci**; evaluator referensi Python dan expected result tersedia (`tests/saksi_reference/`). Perubahan v1.1 (P-11 stres) berstatus Proposed Change sampai `OD-22` diputuskan. Implementasi SAKSI yang cocok suite v1 belum dimulai (simulator legacy tetap ada) | Dev note suite; C-07 |
