@@ -4,8 +4,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use aiges_domain::{
-    AssetClass, Board, CorporateActionEvent, DailyBar, DataOriginClass, DomainError, DomainResult,
-    Exchange, IndexBar, InstrumentIdentity, IntegrityReport, ProvenanceRecord, QuarantineRecord,
+    CorporateActionEvent, DailyBar, DataOriginClass, DomainError, DomainResult, IndexBar, InstrumentRegistration, IntegrityReport, ProvenanceRecord, QuarantineRecord,
     RawArtifact, SuspensionStatus, TradingStateEvent,
 };
 use chrono::NaiveDate;
@@ -30,7 +29,7 @@ pub const PIPELINE_VERSION: &str = "aiges-p0a-bei-v0.1.0";
 pub struct IngestionBatch {
     pub provenance: ProvenanceRecord,
     pub artifacts: Vec<RawArtifact>,
-    pub instruments: Vec<InstrumentIdentity>,
+    pub instruments: Vec<InstrumentRegistration>,
     pub daily_bars: Vec<DailyBar>,
     pub index_bars: Vec<IndexBar>,
     pub corporate_actions: Vec<CorporateActionEvent>,
@@ -43,7 +42,7 @@ pub struct IngestionBatch {
 /// 1. Registers immutable raw artifact SHA-256 hashes & provenance.
 /// 2. Parses EoD Basic (`SQ`), EoD Professional (`MB`/`DB`), EoD Full (`MB`/`DB`/`SQ` + `SO*.DBF` Open),
 ///    EoD Indices (`IX`), Data Reference (`E0X3` XML), and ITCH Basic (`Type R` ISIN + `Type H` state).
-/// 3. Validates fail-closed and separates Ticker vs ISIN identity cleanly.
+/// 3. Validates fail-closed and separates Symbol vs ISIN identity cleanly.
 /// 4. Computes a deterministic `canonical_digest_sha256` independent of wall-clock `received_at`.
 pub fn ingest_bei_directory(
     dir: &Path,
@@ -166,7 +165,7 @@ pub fn ingest_bei_directory(
         }
     }
 
-    // 1. Validate & merge identities (strict Ticker vs ISIN separation)
+    // 1. Validate & merge identities (strict Symbol vs ISIN separation)
     let (instruments, mut id_quarantine) = validate_and_merge_identities(raw_instruments);
     quarantine.append(&mut id_quarantine);
 
@@ -174,7 +173,7 @@ pub fn ingest_bei_directory(
     let isin_map = build_unambiguous_isin_lookup(&instruments);
     for bar in &mut raw_daily_bars {
         if bar.isin.is_none() {
-            if let Some(isin) = isin_map.get(bar.ticker.as_str()) {
+            if let Some(isin) = isin_map.get(bar.symbol.as_str()) {
                 bar.isin = Some(isin.clone());
             }
         }
@@ -193,14 +192,14 @@ pub fn ingest_bei_directory(
         (
             a.source_product.as_str(),
             a.trade_date,
-            a.board.as_str(),
-            a.ticker.as_str(),
+            a.segment.as_str(),
+            a.symbol.as_str(),
         )
             .cmp(&(
                 b.source_product.as_str(),
                 b.trade_date,
-                b.board.as_str(),
-                b.ticker.as_str(),
+                b.segment.as_str(),
+                b.symbol.as_str(),
             ))
     });
     index_bars.sort_by(|a, b| {
@@ -217,13 +216,13 @@ pub fn ingest_bei_directory(
     });
     corporate_actions.sort_by(|a, b| {
         (
-            a.ticker.as_str(),
+            a.symbol.as_str(),
             a.form_code.as_str(),
             a.data_version,
             a.submit_datetime.as_deref().unwrap_or(""),
         )
             .cmp(&(
-                b.ticker.as_str(),
+                b.symbol.as_str(),
                 b.form_code.as_str(),
                 b.data_version,
                 b.submit_datetime.as_deref().unwrap_or(""),
@@ -277,7 +276,7 @@ pub fn ingest_bei_directory(
         "Delisted historical retention, backfill pricing, and individual/non-corporate licensing remain EXTERNAL CONFIRMATION REQUIRED.".to_string(),
     ];
 
-    let instruments_with_verified_isin = instruments.iter().filter(|i| i.isin.is_some()).count();
+    let instruments_with_verified_isin = instruments.iter().filter(|i| i.isin().is_some()).count();
     let instruments_without_isin = instruments.len() - instruments_with_verified_isin;
     let daily_bars_with_open = daily_bars.iter().filter(|b| b.open.is_some()).count();
     let daily_bars_missing_open = daily_bars.len() - daily_bars_with_open;
@@ -349,7 +348,7 @@ fn process_eod_professional_zip(
     source_product: &str,
     received_at: &str,
     bars_out: &mut Vec<DailyBar>,
-    inst_out: &mut Vec<InstrumentIdentity>,
+    inst_out: &mut Vec<InstrumentRegistration>,
     quarantine_out: &mut Vec<QuarantineRecord>,
 ) -> DomainResult<()> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| DomainError::ParseError {
@@ -368,9 +367,9 @@ fn process_eod_professional_zip(
         }
         let stem = name.rsplit('/').next().unwrap_or(&name).to_uppercase();
         let board = if stem.starts_with("MB") {
-            Board::MainBoard
+            crate::bei_identity::segment(crate::bei_identity::SEG_MAIN_BOARD)
         } else if stem.starts_with("DB") {
-            Board::DevelopmentBoard
+            crate::bei_identity::segment(crate::bei_identity::SEG_DEVELOPMENT_BOARD)
         } else {
             continue;
         };
@@ -388,7 +387,7 @@ fn process_eod_professional_zip(
         let (bars, mut q) =
             parse_eod_professional_txt(&text, board.clone(), trade_date, source_product, &name, received_at)?;
         for b in &bars {
-            inst_out.push(identity_from_bar(b, source_product));
+            inst_out.push(identity_from_bar(b, source_product)?);
         }
         bars_out.extend(bars);
         quarantine_out.append(&mut q);
@@ -401,7 +400,7 @@ fn process_eod_basic_zip(
     source_product: &str,
     received_at: &str,
     bars_out: &mut Vec<DailyBar>,
-    inst_out: &mut Vec<InstrumentIdentity>,
+    inst_out: &mut Vec<InstrumentRegistration>,
     quarantine_out: &mut Vec<QuarantineRecord>,
 ) -> DomainResult<()> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| DomainError::ParseError {
@@ -435,7 +434,7 @@ fn process_eod_basic_zip(
         let (bars, mut q) =
             parse_eod_basic_sq_txt(&text, trade_date, source_product, &name, received_at)?;
         for b in &bars {
-            inst_out.push(identity_from_bar(b, source_product));
+            inst_out.push(identity_from_bar(b, source_product)?);
         }
         bars_out.extend(bars);
         quarantine_out.append(&mut q);
@@ -449,7 +448,7 @@ fn process_eod_full_zip(
     received_at: &str,
     bars_out: &mut Vec<DailyBar>,
     index_out: &mut Vec<IndexBar>,
-    inst_out: &mut Vec<InstrumentIdentity>,
+    inst_out: &mut Vec<InstrumentRegistration>,
     quarantine_out: &mut Vec<QuarantineRecord>,
 ) -> DomainResult<()> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| DomainError::ParseError {
@@ -512,9 +511,9 @@ fn process_eod_full_zip(
 
         if stem.starts_with("MB") || stem.starts_with("DB") {
             let board = if stem.starts_with("MB") {
-                Board::MainBoard
+                crate::bei_identity::segment(crate::bei_identity::SEG_MAIN_BOARD)
             } else {
-                Board::DevelopmentBoard
+                crate::bei_identity::segment(crate::bei_identity::SEG_DEVELOPMENT_BOARD)
             };
             let (mut bars, mut q) = parse_eod_professional_txt(
                 &text,
@@ -526,10 +525,10 @@ fn process_eod_full_zip(
             )?;
             let date_key = trade_date.to_string();
             for b in &mut bars {
-                if let Some(&open) = open_map.get(&(date_key.clone(), b.ticker.as_str().to_string())) {
+                if let Some(&open) = open_map.get(&(date_key.clone(), b.symbol.as_str().to_string())) {
                     b.open = Some(open);
                 }
-                inst_out.push(identity_from_bar(b, source_product));
+                inst_out.push(identity_from_bar(b, source_product)?);
             }
             bars_out.extend(bars);
             quarantine_out.append(&mut q);
@@ -538,10 +537,10 @@ fn process_eod_full_zip(
                 parse_eod_basic_sq_txt(&text, trade_date, source_product, &name, received_at)?;
             let date_key = trade_date.to_string();
             for b in &mut bars {
-                if let Some(&open) = open_map.get(&(date_key.clone(), b.ticker.as_str().to_string())) {
+                if let Some(&open) = open_map.get(&(date_key.clone(), b.symbol.as_str().to_string())) {
                     b.open = Some(open);
                 }
-                inst_out.push(identity_from_bar(b, source_product));
+                inst_out.push(identity_from_bar(b, source_product)?);
             }
             bars_out.extend(bars);
             quarantine_out.append(&mut q);
@@ -601,7 +600,7 @@ fn process_eod_indices_zip(
 fn process_itch_zip(
     bytes: &[u8],
     source_product: &str,
-    inst_out: &mut Vec<InstrumentIdentity>,
+    inst_out: &mut Vec<InstrumentRegistration>,
     states_out: &mut Vec<TradingStateEvent>,
     quarantine_out: &mut Vec<QuarantineRecord>,
 ) -> DomainResult<()> {
@@ -688,22 +687,17 @@ fn process_itch_zip(
     Ok(())
 }
 
-fn identity_from_bar(bar: &DailyBar, source_product: &str) -> InstrumentIdentity {
-    InstrumentIdentity {
-        exchange: Exchange::Idx,
-        asset_class: AssetClass::IdxEquity,
-        ticker: bar.ticker.clone(),
-        isin: None,
-        issuer_id: None,
+fn identity_from_bar(bar: &DailyBar, source_product: &str) -> DomainResult<InstrumentRegistration> {
+    let listing = crate::bei_identity::equity_listing(&bar.symbol, &bar.segment)?;
+    debug_assert_eq!(listing.listing_id, bar.listing_id);
+    Ok(InstrumentRegistration {
+        instrument: crate::bei_identity::equity_instrument(&bar.symbol, None)?,
+        listing,
         name: None,
-        board: bar.board.clone(),
-        currency: "IDR".to_string(),
-        ipo_price: None,
-        listed_shares: None,
-        tradeable_shares: None,
+        equity: None,
         delisting_or_maturity_date: None,
         source_product: source_product.to_string(),
-    }
+    })
 }
 
 fn classify_bei_product(lower_name: &str) -> (&'static str, &'static str, Vec<String>) {
@@ -787,7 +781,7 @@ fn sha256_bytes(bytes: &[u8]) -> String {
 
 fn compute_canonical_digest(
     artifacts: &[RawArtifact],
-    instruments: &[InstrumentIdentity],
+    instruments: &[InstrumentRegistration],
     daily_bars: &[DailyBar],
     index_bars: &[IndexBar],
     corporate_actions: &[CorporateActionEvent],
@@ -804,10 +798,10 @@ fn compute_canonical_digest(
         hasher.update(
             format!(
                 "I|{}|{}|{}|{:?}\n",
-                i.ticker,
-                i.board.as_str(),
-                i.isin.as_ref().map(ToString::to_string).unwrap_or_default(),
-                i.issuer_id
+                i.listing.listing_id,
+                i.instrument.canonical_instrument_id,
+                i.isin().map(ToString::to_string).unwrap_or_default(),
+                i.equity.as_ref().and_then(|e| e.issuer_id)
             )
             .as_bytes(),
         );
@@ -818,8 +812,8 @@ fn compute_canonical_digest(
                 "D|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.4}|{:?}|{:?}|{}\n",
                 b.source_product,
                 b.trade_date,
-                b.board.as_str(),
-                b.ticker,
+                b.segment.as_str(),
+                b.symbol,
                 b.open,
                 b.high,
                 b.low,
@@ -844,7 +838,7 @@ fn compute_canonical_digest(
         hasher.update(
             format!(
                 "C|{}|{}|{}|{:?}|{:?}|{}\n",
-                ca.ticker,
+                ca.symbol,
                 ca.form_code,
                 ca.data_version,
                 ca.submit_datetime,

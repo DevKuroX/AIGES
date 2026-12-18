@@ -1,6 +1,6 @@
 use aiges_domain::{
     CorporateActionEvent, CorporateActionType, DomainError, DomainResult, QuarantineReason,
-    QuarantineRecord, QuarantineSeverity, Ticker, TimestampSet,
+    QuarantineRecord, QuarantineSeverity, TimestampSet,
 };
 use chrono::NaiveDate;
 use quick_xml::events::Event;
@@ -115,16 +115,16 @@ pub fn parse_e0x3_xml(
     }
 
     let mut quarantine = Vec::new();
-    let ticker = match Ticker::new(&kode_emiten) {
+    let ticker = match crate::bei_identity::bei_symbol(&kode_emiten) {
         Ok(t) => t,
         Err(err) => {
             quarantine.push(QuarantineRecord {
                 source_product: source_product.to_string(),
                 source_file: source_file.to_string(),
                 record_locator: "mwData/req/raw/formData/header/kodeEmiten".to_string(),
-                ticker: Some(kode_emiten),
+                symbol: Some(kode_emiten),
                 severity: QuarantineSeverity::Rejected,
-                reason: QuarantineReason::InvalidTicker,
+                reason: QuarantineReason::InvalidSymbol,
                 detail: err.to_string(),
                 raw_excerpt: form_code,
             });
@@ -146,7 +146,7 @@ pub fn parse_e0x3_xml(
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
             record_locator: format!("formCode={form_code};dataVersion={data_version}"),
-            ticker: Some(ticker.as_str().to_string()),
+            symbol: Some(ticker.as_str().to_string()),
             severity: QuarantineSeverity::Warning,
             reason: QuarantineReason::PostExDateCorporateActionRevision,
             detail: format!(
@@ -166,7 +166,8 @@ pub fn parse_e0x3_xml(
         data_id,
         data_version,
         correction_from,
-        ticker,
+        canonical_instrument_id: crate::bei_identity::equity_canonical_id(&ticker)?,
+        symbol: ticker,
         isin: None, // Explicitly absent in E0X3 XML; never fabricated.
         issuer_name: nama_emiten,
         issuer_status: status_emiten,

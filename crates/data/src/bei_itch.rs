@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 
 use aiges_domain::{
-    AssetClass, Board, DomainError, DomainResult, Exchange, InstrumentIdentity, Isin,
-    QuarantineReason, QuarantineRecord, QuarantineSeverity, Ticker, TradingStateEvent,
+    DomainError, DomainResult, EquityReference, InstrumentRegistration, Isin, QuarantineReason,
+    QuarantineRecord, QuarantineSeverity, Symbol, TradingStateEvent, VenueSegment,
 };
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -44,7 +44,7 @@ struct ItchEnvelope {
 pub struct ItchParseOutput {
     pub total_messages: usize,
     pub message_counts: BTreeMap<String, usize>,
-    pub instruments: Vec<InstrumentIdentity>,
+    pub instruments: Vec<InstrumentRegistration>,
     pub trading_states: Vec<TradingStateEvent>,
     pub quarantine: Vec<QuarantineRecord>,
 }
@@ -60,8 +60,8 @@ pub fn parse_itch_stream<R: Read>(
     let buf_reader = BufReader::new(reader);
     let mut out = ItchParseOutput::default();
 
-    // Map Orderbook ID -> (Ticker, Option<Isin>, Board) for joining Type H events.
-    let mut orderbook_map: BTreeMap<i64, (Ticker, Option<Isin>, Board)> = BTreeMap::new();
+    // Map Orderbook ID -> (Symbol, Option<Isin>, VenueSegment) for joining Type H events.
+    let mut orderbook_map: BTreeMap<i64, (Symbol, Option<Isin>, VenueSegment)> = BTreeMap::new();
 
     for (line_idx, line_res) in buf_reader.lines().enumerate() {
         let line = line_res.map_err(|e| DomainError::IoError(e.to_string()))?;
@@ -94,7 +94,7 @@ pub fn parse_itch_stream<R: Read>(
                     source_product: source_product.to_string(),
                     source_file: source_file.to_string(),
                     record_locator: format!("line:{}", line_idx + 1),
-                    ticker: None,
+                    symbol: None,
                     severity: QuarantineSeverity::Rejected,
                     reason: QuarantineReason::UnparseableRow,
                     detail: err.to_string(),
@@ -107,16 +107,16 @@ pub fn parse_itch_stream<R: Read>(
         match env.msg_type.as_str() {
             "R" => {
                 let raw_ticker = env.sec_code.as_deref().unwrap_or("").trim();
-                let ticker = match Ticker::new(raw_ticker) {
+                let ticker = match crate::bei_identity::bei_symbol(raw_ticker) {
                     Ok(t) => t,
                     Err(err) => {
                         out.quarantine.push(QuarantineRecord {
                             source_product: source_product.to_string(),
                             source_file: source_file.to_string(),
                             record_locator: format!("line:{}", line_idx + 1),
-                            ticker: Some(raw_ticker.to_string()),
+                            symbol: Some(raw_ticker.to_string()),
                             severity: QuarantineSeverity::Rejected,
-                            reason: QuarantineReason::InvalidTicker,
+                            reason: QuarantineReason::InvalidSymbol,
                             detail: err.to_string(),
                             raw_excerpt: trimmed.chars().take(140).collect(),
                         });
@@ -132,7 +132,7 @@ pub fn parse_itch_stream<R: Read>(
                                 source_product: source_product.to_string(),
                                 source_file: source_file.to_string(),
                                 record_locator: format!("line:{}", line_idx + 1),
-                                ticker: Some(ticker.as_str().to_string()),
+                                symbol: Some(ticker.as_str().to_string()),
                                 severity: QuarantineSeverity::Rejected,
                                 reason: QuarantineReason::InvalidIsin,
                                 detail: err.to_string(),
@@ -144,7 +144,44 @@ pub fn parse_itch_stream<R: Read>(
                     None => None,
                 };
 
-                let board = Board::from_code(env.group.as_deref().unwrap_or(""));
+                let raw_group = env.group.as_deref().unwrap_or("");
+                let board = match crate::bei_identity::bei_segment(raw_group) {
+                    Ok(b) => b,
+                    Err(err) => {
+                        // Fail-closed: a listing without a valid board cannot be identified.
+                        out.quarantine.push(QuarantineRecord {
+                            source_product: source_product.to_string(),
+                            source_file: source_file.to_string(),
+                            record_locator: format!("line:{}", line_idx + 1),
+                            symbol: Some(ticker.as_str().to_string()),
+                            severity: QuarantineSeverity::Rejected,
+                            reason: QuarantineReason::MissingSourceIdentity,
+                            detail: format!("invalid or missing board/group '{raw_group}': {err}"),
+                            raw_excerpt: trimmed.chars().take(140).collect(),
+                        });
+                        continue;
+                    }
+                };
+                let currency = env.currency.as_deref().map(str::trim).filter(|c| !c.is_empty()).unwrap_or(crate::bei_identity::IDX_CURRENCY).to_string();
+                let (instrument, listing) = match (
+                    crate::bei_identity::equity_instrument(&ticker, isin.as_ref()),
+                    crate::bei_identity::equity_listing_in(&ticker, &board, &currency),
+                ) {
+                    (Ok(i), Ok(l)) => (i, l),
+                    (Err(err), _) | (_, Err(err)) => {
+                        out.quarantine.push(QuarantineRecord {
+                            source_product: source_product.to_string(),
+                            source_file: source_file.to_string(),
+                            record_locator: format!("line:{}", line_idx + 1),
+                            symbol: Some(ticker.as_str().to_string()),
+                            severity: QuarantineSeverity::Rejected,
+                            reason: QuarantineReason::MissingSourceIdentity,
+                            detail: err.to_string(),
+                            raw_excerpt: trimmed.chars().take(140).collect(),
+                        });
+                        continue;
+                    }
+                };
                 if let Some(ob_id) = env.orderbook {
                     orderbook_map.insert(ob_id, (ticker.clone(), isin.clone(), board.clone()));
                 }
@@ -154,22 +191,16 @@ pub fn parse_itch_stream<R: Read>(
                     .filter(|&d| d > 0)
                     .map(|d| d.to_string());
 
-                out.instruments.push(InstrumentIdentity {
-                    exchange: Exchange::Idx,
-                    asset_class: AssetClass::IdxEquity,
-                    ticker,
-                    isin,
-                    issuer_id: env.issuer_id,
+                out.instruments.push(InstrumentRegistration {
+                    instrument,
+                    listing,
                     name: None,
-                    board,
-                    currency: env
-                        .currency
-                        .unwrap_or_else(|| "IDR".to_string())
-                        .trim()
-                        .to_string(),
-                    ipo_price: env.ipo_price,
-                    listed_shares: env.listed_shares,
-                    tradeable_shares: env.tradeable_shares,
+                    equity: Some(EquityReference {
+                        issuer_id: env.issuer_id,
+                        ipo_price: env.ipo_price,
+                        listed_shares: env.listed_shares,
+                        tradeable_shares: env.tradeable_shares,
+                    }),
                     delisting_or_maturity_date: delist,
                     source_product: source_product.to_string(),
                 });
@@ -182,12 +213,12 @@ pub fn parse_itch_stream<R: Read>(
                     .unwrap_or((None, None, None));
 
                 out.trading_states.push(TradingStateEvent {
-                    exchange: Exchange::Idx,
+                    venue_id: crate::bei_identity::venue_id(),
                     session_date,
                     orderbook_id: ob_id,
-                    ticker,
+                    symbol: ticker,
                     isin,
-                    board,
+                    segment: board,
                     timestamp_ns: env.timestamp.unwrap_or(0),
                     trading_state: env.trading_state.unwrap_or_default().trim().to_string(),
                     reason: env.reason.unwrap_or_default().trim().to_string(),

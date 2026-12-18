@@ -22,7 +22,7 @@ impl QuarantineSeverity {
 #[serde(rename_all = "snake_case")]
 pub enum QuarantineReason {
     MissingSourceIdentity,
-    InvalidTicker,
+    InvalidSymbol,
     InvalidIsin,
     TickerIsinConflict,
     InvalidTimestamp,
@@ -40,7 +40,7 @@ impl QuarantineReason {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::MissingSourceIdentity => "missing_source_identity",
-            Self::InvalidTicker => "invalid_ticker",
+            Self::InvalidSymbol => "invalid_symbol",
             Self::InvalidIsin => "invalid_isin",
             Self::TickerIsinConflict => "ticker_isin_conflict",
             Self::InvalidTimestamp => "invalid_timestamp",
@@ -62,7 +62,7 @@ pub struct QuarantineRecord {
     pub source_product: String,
     pub source_file: String,
     pub record_locator: String,
-    pub ticker: Option<String>,
+    pub symbol: Option<String>,
     pub severity: QuarantineSeverity,
     pub reason: QuarantineReason,
     pub detail: String,

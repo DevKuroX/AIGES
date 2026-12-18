@@ -237,10 +237,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let cost_model = CostModel::idx_exploratory_default();
             let portfolio = PortfolioState::empty(equity_idr);
 
-            let mut by_ticker: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+            let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
             for b in bars {
-                by_ticker
-                    .entry(b.ticker.as_str().to_string())
+                by_listing
+                    .entry(b.listing_id.as_str().to_string())
                     .or_default()
                     .push(b);
             }
@@ -248,14 +248,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let mut profiles: Vec<MarketProfile> = Vec::new();
             let mut records: Vec<EvaluatedResearchRecord> = Vec::new();
 
-            for (_t, t_bars) in by_ticker {
+            for (_t, t_bars) in by_listing {
                 let Some(last_bar) = t_bars.last() else {
                     continue;
                 };
-                let ticker = last_bar.ticker.clone();
+                let ticker = last_bar.symbol.clone();
                 let isin = t_bars.iter().find_map(|b| b.isin.clone());
-                let board = last_bar.board.clone();
+                let board = last_bar.segment.clone();
                 let profile = derive_market_profile(
+                    last_bar.listing_id.clone(),
                     ticker.clone(),
                     isin.clone(),
                     &t_bars,
@@ -315,7 +316,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .map(|r| {
                     serde_json::json!({
                         "signal_id": r.research.signal_id,
-                        "ticker": r.research.ticker.as_str(),
+                        "listing_id": r.research.listing_id.as_str(),
+                        "symbol": r.research.symbol.as_str(),
                         "isin": r.research.isin.as_ref().map(|i| i.as_str()),
                         "research_decision": r.research.research_decision,
                         "risk_decision": r.risk.risk_decision,
@@ -375,15 +377,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let ihsg_bars = store.load_index_bars_by_name("Composite Index")?;
             let corporate_actions = store.load_corporate_actions()?;
 
-            let mut by_ticker: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+            let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
             let mut all_dates: std::collections::BTreeSet<NaiveDate> =
                 std::collections::BTreeSet::new();
             for b in &bars {
                 if b.trade_date >= start && b.trade_date <= end {
                     all_dates.insert(b.trade_date);
                 }
-                by_ticker
-                    .entry(b.ticker.as_str().to_string())
+                by_listing
+                    .entry(b.listing_id.as_str().to_string())
                     .or_default()
                     .push(b.clone());
             }
@@ -398,13 +400,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
             for decision_date in all_dates {
                 let context = build_market_context(decision_date, &ihsg_bars, &bars);
-                for (t_key, t_bars) in &by_ticker {
+                for (t_key, t_bars) in &by_listing {
                     let Some(d_bar) = t_bars.iter().find(|b| b.trade_date == decision_date) else {
                         continue;
                     };
-                    let ticker = d_bar.ticker.clone();
+                    let ticker = d_bar.symbol.clone();
                     let isin = t_bars.iter().find_map(|b| b.isin.clone());
                     let profile = derive_market_profile(
+                        d_bar.listing_id.clone(),
                         ticker.clone(),
                         isin.clone(),
                         t_bars,
@@ -414,7 +417,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     let research = evaluate_pullback_baseline(
                         &ticker,
                         isin,
-                        d_bar.board.clone(),
+                        d_bar.segment.clone(),
                         t_bars,
                         decision_date,
                         &profile,
@@ -446,7 +449,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let received_at = Utc::now().to_rfc3339();
             let sim = run_saksi_simulation(
                 &all_records,
-                &by_ticker,
+                &by_listing,
                 &latest_profiles_map,
                 &rules,
                 &cost_model,
@@ -459,7 +462,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             // Independent Golden Replay check with distinct timestamp
             let replay = run_saksi_simulation(
                 &all_records,
-                &by_ticker,
+                &by_listing,
                 &latest_profiles_map,
                 &rules,
                 &cost_model,

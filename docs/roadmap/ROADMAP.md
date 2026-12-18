@@ -96,7 +96,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 |---|---|---|---|---|---|---|
 | T0-01 | Putuskan ADR-030 s.d. ADR-034 dan ADR-037, serta `TO-03` | Critical | S | — | `TO-01`, `TO-03` | Selesai |
 | T0-02 | PoC-01 throughput rekaman tick | High | S | — | PoC-01 | Berjalan |
-| T0-03 | `domain`: identitas berlapis (instrumen kanonis, listing, venue, provider) | Critical | L | T0-01 | G-01, G-19; ADR-026 | Belum mulai |
+| T0-03 | `domain`: identitas berlapis (instrumen kanonis, listing, venue, provider) | Critical | L | T0-01 | G-01, G-19; ADR-026 | Berjalan — kode digabung (build, 33 test, clippy bersih, 3 uji mutasi terdeteksi); jalur ingest BEI end-to-end belum terbukti (test data nyata skip), menunggu `T0-17` atau data owner |
 | T0-04 | `domain`: observasi, semantik harga, basis bar, jenis volume | Critical | M | T0-03 | G-02 | Belum mulai |
 | T0-05 | `domain`: enum `Availability` dan `DataQuality` terpisah | Critical | S | T0-03 | G-03 | Belum mulai |
 | T0-06 | `domain` + `saksi-stats`: arah short | High | M | T0-03 | G-04, G-19 | Belum mulai |

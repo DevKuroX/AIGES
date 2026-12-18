@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::identity::{AssetClass, Board, Exchange, Isin, Ticker};
+use crate::identity::{CanonicalInstrumentId, Isin, ListingId, Symbol, VenueId, VenueSegment};
 use crate::provenance::TimestampSet;
 
 /// Explicitly distinguishes raw exchange transaction prices from retroactively adjusted prices.
@@ -50,16 +50,17 @@ impl SuspensionStatus {
     }
 }
 
-/// Canonical daily equity bar normalized from BEI EoD / SO DBF sources.
+/// Daily bar of one listing. Current producer: BEI EoD / SO DBF adapter (legacy shape until T0-04).
 /// Missing fields (such as `open` in EoD Basic/Professional or `high`/`low` in EoD Basic)
 /// remain `None` — never fabricated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DailyBar {
-    pub exchange: Exchange,
-    pub asset_class: AssetClass,
-    pub ticker: Ticker,
+    pub listing_id: ListingId,
+    /// Provider symbol, kept for display and diagnostics; identity is `listing_id`.
+    pub symbol: Symbol,
+    /// ISIN as observed in the source row; canonical home is `CanonicalInstrument::external_ids`.
     pub isin: Option<Isin>,
-    pub board: Board,
+    pub segment: VenueSegment,
     pub trade_date: NaiveDate,
     pub prev_close: Option<f64>,
     pub open: Option<f64>,
@@ -85,7 +86,7 @@ pub struct DailyBar {
 /// Canonical daily index bar (e.g., IHSG / Composite Index from BEI EoD Indices `IX`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IndexBar {
-    pub exchange: Exchange,
+    pub listing_id: ListingId,
     pub index_name: String,
     pub trade_date: NaiveDate,
     pub prev_close: Option<f64>,
@@ -167,7 +168,9 @@ pub struct CorporateActionEvent {
     pub data_id: Option<String>,
     pub data_version: i64,
     pub correction_from: Option<String>,
-    pub ticker: Ticker,
+    /// Corporate actions belong to the instrument, not to one listing.
+    pub canonical_instrument_id: CanonicalInstrumentId,
+    pub symbol: Symbol,
     pub isin: Option<Isin>,
     pub issuer_name: Option<String>,
     pub issuer_status: Option<String>,
@@ -196,12 +199,12 @@ pub struct CorporateActionEvent {
 /// instruments already suspended prior to session open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TradingStateEvent {
-    pub exchange: Exchange,
+    pub venue_id: VenueId,
     pub session_date: NaiveDate,
     pub orderbook_id: i64,
-    pub ticker: Option<Ticker>,
+    pub symbol: Option<Symbol>,
     pub isin: Option<Isin>,
-    pub board: Option<Board>,
+    pub segment: Option<VenueSegment>,
     pub timestamp_ns: i64,
     pub trading_state: String,
     pub reason: String,

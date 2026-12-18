@@ -1,7 +1,7 @@
 use aiges_domain::{
-    Board, DailyBar, Direction, EntryMode, EvidenceItem, IndexBar, Isin, MarketContextSnapshot,
+    DailyBar, Direction, EntryMode, EvidenceItem, IndexBar, Isin, MarketContextSnapshot,
     MarketProfile, MarketRegimeState, ResearchCandidate, ResearchDecision, ResearchOutput,
-    SuspensionStatus, Ticker, TopMoverSnapshotItem,
+    ListingId, SuspensionStatus, Symbol, TopMoverSnapshotItem, VenueSegment,
 };
 use chrono::{Duration, NaiveDate};
 use sha2::{Digest, Sha256};
@@ -45,7 +45,7 @@ pub fn build_market_context(
     };
 
     // Derive Top Mover strictly from owned bars on `decision_date` (context only — NEVER entry trigger).
-    let mut movers: Vec<(Ticker, f64, f64)> = day_equity_bars
+    let mut movers: Vec<(Symbol, f64, f64, ListingId)> = day_equity_bars
         .iter()
         .filter(|b| {
             b.trade_date == decision_date
@@ -55,7 +55,7 @@ pub fn build_market_context(
         .filter_map(|b| {
             let prev = b.prev_close.filter(|&p| p > 0.0)?;
             let pct = (b.close - prev) / prev * 100.0;
-            Some((b.ticker.clone(), pct, b.value.unwrap_or(0.0)))
+            Some((b.symbol.clone(), pct, b.value.unwrap_or(0.0), b.listing_id.clone()))
         })
         .collect();
     movers.sort_by(|a, b| {
@@ -68,9 +68,10 @@ pub fn build_market_context(
         .into_iter()
         .take(5)
         .enumerate()
-        .map(|(i, (ticker, pct_change, value_idr))| TopMoverSnapshotItem {
+        .map(|(i, (ticker, pct_change, value_idr, listing_id))| TopMoverSnapshotItem {
             rank: i + 1,
-            ticker,
+            listing_id,
+            symbol: ticker,
             pct_change,
             value_idr,
             context_only: true,
@@ -89,7 +90,8 @@ pub fn build_market_context(
 
 /// Derives an effective-dated `MarketProfile` strictly from historical bars `<= decision_date`.
 pub fn derive_market_profile(
-    ticker: Ticker,
+    listing_id: ListingId,
+    ticker: Symbol,
     isin: Option<Isin>,
     bars: &[DailyBar],
     decision_date: NaiveDate,
@@ -144,6 +146,7 @@ pub fn derive_market_profile(
     };
 
     MarketProfile::idx_equity_default(
+        listing_id,
         ticker,
         isin,
         effective_from,
@@ -159,15 +162,15 @@ pub fn derive_market_profile(
 /// - Emits `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, or `ABSTAIN_INSUFFICIENT_DATA`.
 /// - Never mixes Risk/Event rejection into `ResearchDecision` and never fabricates synthetic candidate params.
 pub fn evaluate_pullback_baseline(
-    ticker: &Ticker,
+    ticker: &Symbol,
     isin: Option<Isin>,
-    board: Board,
+    board: VenueSegment,
     bars_all: &[DailyBar],
     decision_date: NaiveDate,
     profile: &MarketProfile,
     context: &MarketContextSnapshot,
 ) -> ResearchOutput {
-    let signal_id = deterministic_signal_id(ticker, decision_date);
+    let signal_id = deterministic_signal_id(&profile.listing_id, decision_date);
 
     // Anti-lookahead filter: strictly <= decision_date
     let mut hist: Vec<&DailyBar> = bars_all
@@ -178,6 +181,23 @@ pub fn evaluate_pullback_baseline(
 
     let mut supporting = Vec::new();
     let mut opposing = Vec::new();
+
+    // Fail-closed: every bar must belong to the listing the profile describes.
+    if bars_all.iter().any(|b| b.listing_id != profile.listing_id) {
+        return abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            "bars belong to a different listing than the MarketProfile",
+            supporting,
+            opposing,
+        );
+    }
 
     // Check MarketProfile effective date validity
     if !profile.is_effective_on(decision_date) {
@@ -352,7 +372,7 @@ pub fn evaluate_pullback_baseline(
     }
 
     // --- LAYER 4: CONTEXT & EVENT (Top Mover strictly context, NEVER trigger) ---
-    if let Some(tm) = context.top_movers_derived.iter().find(|m| &m.ticker == ticker) {
+    if let Some(tm) = context.top_movers_derived.iter().find(|m| &m.symbol == ticker) {
         opposing.push(EvidenceItem {
             layer: "context_event".to_string(),
             summary: "present in derived Top Mover list (context warning against chasing)".to_string(),
@@ -446,9 +466,10 @@ pub fn evaluate_pullback_baseline(
 
     ResearchOutput {
         signal_id,
-        ticker: ticker.clone(),
+        listing_id: profile.listing_id.clone(),
+        symbol: ticker.clone(),
         isin,
-        board,
+        segment: board,
         decision_date,
         engine_version: ENGINE_VERSION.to_string(),
         pattern_id: BASELINE_PATTERN_ID.to_string(),
@@ -480,9 +501,9 @@ pub fn evaluate_pullback_baseline(
 #[allow(clippy::too_many_arguments)]
 fn abstain_output(
     signal_id: String,
-    ticker: Ticker,
+    ticker: Symbol,
     isin: Option<Isin>,
-    board: Board,
+    board: VenueSegment,
     decision_date: NaiveDate,
     profile: &MarketProfile,
     context: &MarketContextSnapshot,
@@ -493,9 +514,10 @@ fn abstain_output(
 ) -> ResearchOutput {
     ResearchOutput {
         signal_id,
-        ticker,
+        listing_id: profile.listing_id.clone(),
+        symbol: ticker,
         isin,
-        board,
+        segment: board,
         decision_date,
         engine_version: ENGINE_VERSION.to_string(),
         pattern_id: BASELINE_PATTERN_ID.to_string(),
@@ -510,12 +532,12 @@ fn abstain_output(
     }
 }
 
-fn deterministic_signal_id(ticker: &Ticker, decision_date: NaiveDate) -> String {
+fn deterministic_signal_id(listing_id: &ListingId, decision_date: NaiveDate) -> String {
     let mut hasher = Sha256::new();
     hasher.update(
         format!(
             "{}|{}|{}|{}|{}",
-            ENGINE_VERSION, BASELINE_PATTERN_ID, BASELINE_PATTERN_VERSION, ticker, decision_date
+            ENGINE_VERSION, BASELINE_PATTERN_ID, BASELINE_PATTERN_VERSION, listing_id, decision_date
         )
         .as_bytes(),
     );
@@ -526,15 +548,22 @@ fn deterministic_signal_id(ticker: &Ticker, decision_date: NaiveDate) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aiges_domain::{AssetClass, Exchange, PriceAdjustmentBasis, TimestampSet};
+    use aiges_domain::{PriceAdjustmentBasis, TimestampSet};
+
+    fn lid() -> ListingId {
+        ListingId::new("bei:IDX:BBCA:MB").unwrap()
+    }
+
+    fn mb() -> VenueSegment {
+        VenueSegment::new("MB").unwrap()
+    }
 
     fn mk_bar(date: NaiveDate, close: f64, high: f64, low: f64, val: f64) -> DailyBar {
         DailyBar {
-            exchange: Exchange::Idx,
-            asset_class: AssetClass::IdxEquity,
-            ticker: Ticker::new("BBCA").unwrap(),
+            listing_id: lid(),
+            symbol: Symbol::new("BBCA").unwrap(),
             isin: Some(Isin::new("ID1000109507").unwrap()),
-            board: Board::MainBoard,
+            segment: mb(),
             trade_date: date,
             prev_close: Some(close - 50.0),
             open: None,
@@ -584,8 +613,9 @@ mod tests {
             200_000_000_000.0,
         ));
 
-        let ticker = Ticker::new("BBCA").unwrap();
+        let ticker = Symbol::new("BBCA").unwrap();
         let profile = derive_market_profile(
+            lid(),
             ticker.clone(),
             Some(Isin::new("ID1000109507").unwrap()),
             &bars,
@@ -604,7 +634,7 @@ mod tests {
         let out = evaluate_pullback_baseline(
             &ticker,
             profile.isin.clone(),
-            Board::MainBoard,
+            mb(),
             &bars,
             decision_date,
             &profile,
@@ -622,8 +652,8 @@ mod tests {
     fn abstain_has_strictly_none_candidate_never_synthetic() {
         let d = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
         let bars = vec![mk_bar(d, 34_000.0, 34_500.0, 33_500.0, 200_000_000_000.0)];
-        let ticker = Ticker::new("BBCA").unwrap();
-        let profile = derive_market_profile(ticker.clone(), None, &bars, d, false);
+        let ticker = Symbol::new("BBCA").unwrap();
+        let profile = derive_market_profile(lid(), ticker.clone(), None, &bars, d, false);
         let ctx = MarketContextSnapshot {
             trade_date: d,
             ihsg_close: None,
@@ -635,13 +665,44 @@ mod tests {
         let out = evaluate_pullback_baseline(
             &ticker,
             None,
-            Board::MainBoard,
+            mb(),
             &bars,
             d,
             &profile,
             &ctx,
         );
         assert_eq!(out.research_decision, ResearchDecision::AbstainInsufficientData);
+        assert!(out.candidate.is_none());
+    }
+    #[test]
+    fn bars_from_another_listing_abstain_fail_closed() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let mut bars: Vec<DailyBar> = (0..10)
+            .map(|i| mk_bar(base + Duration::days(i), 34_000.0, 34_300.0, 33_700.0, 200_000_000_000.0))
+            .collect();
+        let decision_date = base + Duration::days(9);
+        let profile = derive_market_profile(lid(), Symbol::new("BBCA").unwrap(), None, &bars, decision_date, false);
+        bars[3].listing_id = ListingId::new("bei:IDX:BBCA:NG").unwrap();
+        let ctx = MarketContextSnapshot {
+            trade_date: decision_date,
+            ihsg_close: None,
+            ihsg_sma: None,
+            ihsg_regime: MarketRegimeState::InsufficientData,
+            top_movers_derived: vec![],
+            context_note: "test".to_string(),
+        };
+        let out = evaluate_pullback_baseline(
+            &Symbol::new("BBCA").unwrap(),
+            None,
+            mb(),
+            &bars,
+            decision_date,
+            &profile,
+            &ctx,
+        );
+        assert_eq!(out.research_decision, ResearchDecision::AbstainInsufficientData);
+        assert_eq!(out.abstain_reason.as_deref(), Some("bars belong to a different listing than the MarketProfile"));
+        assert_eq!(out.listing_id, lid());
         assert!(out.candidate.is_none());
     }
 }

@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::identity::{Board, Isin, Ticker};
+use crate::identity::{Isin, ListingId, Symbol, VenueSegment};
 use crate::provenance::DataOriginClass;
 
 /// Candidate lifecycle progression, strictly separate from
@@ -253,9 +253,10 @@ pub struct SaksiTradeResult {
     pub signal_id: String,
     pub cohort: SaksiCohort,
     pub lifecycle_final: CandidateLifecycle,
-    pub ticker: Ticker,
+    pub listing_id: ListingId,
+    pub symbol: Symbol,
     pub isin: Option<Isin>,
-    pub board: Board,
+    pub segment: VenueSegment,
     pub decision_date: NaiveDate,
     /// One-based sequence among SIGNAL_CANDIDATE records in deterministic
     /// `(decision_date, signal_id)` evaluation order.

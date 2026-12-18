@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::identity::{AssetClass, Exchange, Isin, Ticker};
+use crate::identity::{Isin, ListingId, MarketClass, Symbol};
 
 /// Official IDX price tick-size tier (verified empirically from BEI ITCH Type L/M).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -18,9 +18,9 @@ pub struct TickSizeTier {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MarketProfile {
     pub profile_version: String,
-    pub exchange: Exchange,
-    pub asset_class: AssetClass,
-    pub ticker: Ticker,
+    pub listing_id: ListingId,
+    pub market_class: MarketClass,
+    pub symbol: Symbol,
     pub isin: Option<Isin>,
     pub effective_from: NaiveDate,
     pub effective_to: Option<NaiveDate>,
@@ -66,8 +66,11 @@ impl MarketProfile {
         ]
     }
 
+    /// Legacy IDX profile values; moves to versioned configuration in T0-09/T0-10.
+    #[allow(clippy::too_many_arguments)]
     pub fn idx_equity_default(
-        ticker: Ticker,
+        listing_id: ListingId,
+        symbol: Symbol,
         isin: Option<Isin>,
         effective_from: NaiveDate,
         avg_daily_value_idr: Option<f64>,
@@ -77,9 +80,9 @@ impl MarketProfile {
     ) -> Self {
         Self {
             profile_version: "idx-profile-v0.1".to_string(),
-            exchange: Exchange::Idx,
-            asset_class: AssetClass::IdxEquity,
-            ticker,
+            listing_id,
+            market_class: MarketClass::Equity,
+            symbol,
             isin,
             effective_from,
             effective_to: None,
@@ -144,7 +147,8 @@ mod tests {
     #[test]
     fn idx_tick_size_and_effective_dates_work_accurately() {
         let p = MarketProfile::idx_equity_default(
-            Ticker::new("BBCA").unwrap(),
+            ListingId::new("bei:IDX:BBCA:RG").unwrap(),
+            Symbol::new("BBCA").unwrap(),
             Some(Isin::new("ID1000109507").unwrap()),
             NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
             Some(500_000_000_000.0),

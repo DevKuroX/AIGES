@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::identity::{Board, Isin, Ticker};
+use crate::identity::{Isin, ListingId, Symbol, VenueSegment};
 
 /// Independent output of the Research Engine (never overwritten by Risk/Event rejections).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -97,7 +97,8 @@ pub struct EvidenceItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TopMoverSnapshotItem {
     pub rank: usize,
-    pub ticker: Ticker,
+    pub listing_id: ListingId,
+    pub symbol: Symbol,
     pub pct_change: f64,
     pub value_idr: f64,
     /// Strictly true — Top Mover is market context only, never an entry trigger.
@@ -134,9 +135,10 @@ pub struct ResearchCandidate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResearchOutput {
     pub signal_id: String,
-    pub ticker: Ticker,
+    pub listing_id: ListingId,
+    pub symbol: Symbol,
     pub isin: Option<Isin>,
-    pub board: Board,
+    pub segment: VenueSegment,
     pub decision_date: NaiveDate,
     pub engine_version: String,
     pub pattern_id: String,

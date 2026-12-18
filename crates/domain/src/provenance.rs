@@ -24,7 +24,7 @@ impl DataOriginClass {
     }
 }
 
-/// Six-timestamp provenance contract from PRD v0.5 & P0-A Data Source Inventory.
+/// Provenance timestamps (legacy six-field shape; full contract in ARCHITECTURE Bab 7.5, task T0-07).
 /// Unknown historical availability timestamps must remain `None` — never fabricated.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TimestampSet {
