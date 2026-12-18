@@ -132,6 +132,8 @@ def execution() -> list[dict]:
                            [T5_MS + 600, 2, 90330, 90340]],
                     exit_events=[{"event_id": "XC", "signal_id": "SIG-C", "seq": 1, "t": T5}]))
     out.append(base("E-22", ticks=[[at(499), 0, 110030, 110040], [at(500), 1, 110031, 110041]]))
+    # O-9: first quote after latency already below the zone's lower bound 110000.
+    out.append(base("E-23", ticks=[[at(0), 0, 110020, 110030], [at(600), 1, 109970, 109980]]))
     return out
 
 

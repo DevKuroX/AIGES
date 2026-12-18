@@ -3,6 +3,7 @@
   "fill_t": "2025-01-06T00:00:00.500Z",
   "fill_price": 110041,
   "fill_kind": "marketable_at_activation",
+  "zone_flag": null,
   "exit_t": null,
   "exit_price": null,
   "exit_reason": null,

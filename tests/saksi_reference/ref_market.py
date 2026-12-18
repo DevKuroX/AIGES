@@ -64,7 +64,10 @@ def ewma(values: list[int], span: int) -> list[Decimal]:
 
 
 def ewmac_direction(closes: list[int], fast: int = 16, slow: int = 64) -> list[int]:
-    """+1 long, -1 short per close. Exactly zero forecast is undecided (O-10)."""
+    """+1 long, -1 short, 0 flat per close.
+
+    O-10 (owner, 18 Dec 2026): an exactly zero forecast keeps the previous
+    direction; with no previous position it stays flat (no entry)."""
     f, s = ewma(closes, fast), ewma(closes, slow)
     out = []
     for i, (x, y) in enumerate(zip(f, s)):
@@ -72,16 +75,15 @@ def ewmac_direction(closes: list[int], fast: int = 16, slow: int = 64) -> list[i
         if i == 0:
             out.append(0)  # no history: no position
             continue
-        if d == 0:
-            raise Undecided("O-10: EWMAC forecast exactly zero")
-        out.append(1 if d > 0 else -1)
+        out.append(out[-1] if d == 0 else (1 if d > 0 else -1))
     return out
 
 
 def reversal_indices(direction: list[int]) -> list[int]:
     """Indices (bar closes) where the direction changes sign; the exit event and the
     new opposite entry are issued at that close."""
-    return [i for i in range(2, len(direction)) if direction[i] != direction[i - 1]]
+    return [i for i in range(1, len(direction))
+            if direction[i - 1] != 0 and direction[i] != 0 and direction[i] != direction[i - 1]]
 
 
 # --------------------------------------------------------- analytic results
