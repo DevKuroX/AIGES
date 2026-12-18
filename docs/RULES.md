@@ -187,7 +187,7 @@ Setiap task dilaporkan dengan:
 
 ## 9. Baseline dokumen terkunci
 
-Ditetapkan atas perintah owner, 18 Desember 2026. Baseline ini adalah titik awal coding. Commit-nya ditandai tag git `docs-baseline-v1`.
+Ditetapkan atas perintah owner, 18 Desember 2026. Baseline ini adalah titik awal coding. Baseline adalah commit `main` hasil merge PR #6 (`f9a14a4`). Tag git `docs-baseline-v1` untuk commit itu dipasang owner.
 
 ### 9.1 Dokumen yang terkunci
 
