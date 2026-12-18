@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aiges_domain::{
-    DailyBar, IndexBar, InstrumentIdentity, Isin, QuarantineReason, QuarantineRecord,
+    DailyBar, IndexBar, InstrumentRegistration, Isin, QuarantineReason, QuarantineRecord,
     QuarantineSeverity,
 };
 
@@ -24,8 +24,8 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
     for bar in bars {
         let locator = format!(
             "{}:{}:{}",
-            bar.ticker,
-            bar.board.as_str(),
+            bar.symbol,
+            bar.segment.as_str(),
             bar.trade_date
         );
 
@@ -35,7 +35,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: locator,
-                ticker: Some(bar.ticker.as_str().to_string()),
+                symbol: Some(bar.symbol.as_str().to_string()),
                 severity: QuarantineSeverity::Rejected,
                 reason: QuarantineReason::MissingSourceIdentity,
                 detail: "source_product or source_file is empty".to_string(),
@@ -46,8 +46,8 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
 
         // 2. Duplicate detection on (ticker, board, trade_date, source_product)
         let dup_key = (
-            bar.ticker.as_str().to_string(),
-            bar.board.as_str().to_string(),
+            bar.symbol.as_str().to_string(),
+            bar.segment.as_str().to_string(),
             bar.trade_date.to_string(),
             bar.source_product.clone(),
         );
@@ -56,7 +56,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: locator,
-                ticker: Some(bar.ticker.as_str().to_string()),
+                symbol: Some(bar.symbol.as_str().to_string()),
                 severity: QuarantineSeverity::Rejected,
                 reason: QuarantineReason::DuplicateRecord,
                 detail: "duplicate (ticker, board, trade_date, source_product) bar".to_string(),
@@ -77,7 +77,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: locator,
-                ticker: Some(bar.ticker.as_str().to_string()),
+                symbol: Some(bar.symbol.as_str().to_string()),
                 severity: QuarantineSeverity::Rejected,
                 reason: QuarantineReason::NegativeOrZeroPrice,
                 detail: format!(
@@ -103,7 +103,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                         source_product: bar.source_product.clone(),
                         source_file: bar.source_file.clone(),
                         record_locator: locator,
-                        ticker: Some(bar.ticker.as_str().to_string()),
+                        symbol: Some(bar.symbol.as_str().to_string()),
                         severity: QuarantineSeverity::Rejected,
                         reason: QuarantineReason::OhlcInvariantViolation,
                         detail: format!(
@@ -124,7 +124,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                     source_product: bar.source_product.clone(),
                     source_file: bar.source_file.clone(),
                     record_locator: locator,
-                    ticker: Some(bar.ticker.as_str().to_string()),
+                    symbol: Some(bar.symbol.as_str().to_string()),
                     severity: QuarantineSeverity::Rejected,
                     reason: QuarantineReason::CrossedBidOffer,
                     detail: format!("bid ({bid}) >= offer ({offer})"),
@@ -157,7 +157,7 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: format!("{}:{}", bar.index_name, bar.trade_date),
-                ticker: Some(bar.index_name.clone()),
+                symbol: Some(bar.index_name.clone()),
                 severity: QuarantineSeverity::Rejected,
                 reason: QuarantineReason::DuplicateRecord,
                 detail: "duplicate index bar".to_string(),
@@ -170,7 +170,7 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: format!("{}:{}", bar.index_name, bar.trade_date),
-                ticker: Some(bar.index_name.clone()),
+                symbol: Some(bar.index_name.clone()),
                 severity: QuarantineSeverity::Rejected,
                 reason: QuarantineReason::NegativeOrZeroPrice,
                 detail: format!("non-positive index close={}", bar.close),
@@ -184,7 +184,7 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
                     source_product: bar.source_product.clone(),
                     source_file: bar.source_file.clone(),
                     record_locator: format!("{}:{}", bar.index_name, bar.trade_date),
-                    ticker: Some(bar.index_name.clone()),
+                    symbol: Some(bar.index_name.clone()),
                     severity: QuarantineSeverity::Rejected,
                     reason: QuarantineReason::OhlcInvariantViolation,
                     detail: format!("index high ({h}) < low ({l})"),
@@ -199,65 +199,55 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
     (valid, quarantine)
 }
 
-/// Validates and deduplicates instrument identities while enforcing strict separation
-/// between mutable `ticker` and permanent `isin`. Any conflicting ISIN for the same
-/// `(ticker, board)` is quarantined fail-closed.
+/// Validates and deduplicates instrument registrations per listing while keeping the
+/// symbol and the permanent ISIN strictly separate. A conflicting ISIN for the same
+/// listing is quarantined fail-closed.
 pub fn validate_and_merge_identities(
-    identities: Vec<InstrumentIdentity>,
-) -> (Vec<InstrumentIdentity>, Vec<QuarantineRecord>) {
-    let mut merged: BTreeMap<(String, String), InstrumentIdentity> = BTreeMap::new();
+    identities: Vec<InstrumentRegistration>,
+) -> (Vec<InstrumentRegistration>, Vec<QuarantineRecord>) {
+    let mut merged: BTreeMap<String, InstrumentRegistration> = BTreeMap::new();
     let mut quarantine = Vec::new();
 
     for inst in identities {
-        let key = (
-            inst.ticker.as_str().to_string(),
-            inst.board.as_str().to_string(),
-        );
+        let key = inst.listing.listing_id.as_str().to_string();
         match merged.get_mut(&key) {
             None => {
                 merged.insert(key, inst);
             }
             Some(existing) => {
                 // Check for conflicting verified ISINs
-                if let (Some(ex_isin), Some(in_isin)) = (&existing.isin, &inst.isin) {
+                if let (Some(ex_isin), Some(in_isin)) = (existing.isin(), inst.isin()) {
                     if ex_isin != in_isin {
                         quarantine.push(QuarantineRecord {
                             source_product: inst.source_product.clone(),
                             source_file: "identity_merge".to_string(),
-                            record_locator: format!("{}:{}", inst.ticker, inst.board.as_str()),
-                            ticker: Some(inst.ticker.as_str().to_string()),
+                            record_locator: inst.listing.listing_id.as_str().to_string(),
+                            symbol: Some(inst.symbol().as_str().to_string()),
                             severity: QuarantineSeverity::Rejected,
                             reason: QuarantineReason::TickerIsinConflict,
                             detail: format!(
-                                "conflicting ISIN for ({}, {}): existing={} vs incoming={}",
-                                inst.ticker,
-                                inst.board.as_str(),
-                                ex_isin,
-                                in_isin
+                                "conflicting ISIN for listing {}: existing={} vs incoming={}",
+                                inst.listing.listing_id, ex_isin, in_isin
                             ),
                             raw_excerpt: format!("{ex_isin} != {in_isin}"),
                         });
                         continue;
                     }
                 }
-                // Fill missing authoritative metadata without overwriting verified ISIN
-                if existing.isin.is_none() && inst.isin.is_some() {
-                    existing.isin = inst.isin;
-                }
-                if existing.issuer_id.is_none() && inst.issuer_id.is_some() {
-                    existing.issuer_id = inst.issuer_id;
-                }
+                // Fill missing authoritative metadata without overwriting verified values
+                existing.fill_isin_if_missing(inst.isin().cloned());
                 if existing.name.is_none() && inst.name.is_some() {
                     existing.name = inst.name;
                 }
-                if existing.ipo_price.is_none() && inst.ipo_price.is_some() {
-                    existing.ipo_price = inst.ipo_price;
-                }
-                if existing.listed_shares.is_none() && inst.listed_shares.is_some() {
-                    existing.listed_shares = inst.listed_shares;
-                }
-                if existing.tradeable_shares.is_none() && inst.tradeable_shares.is_some() {
-                    existing.tradeable_shares = inst.tradeable_shares;
+                match (&mut existing.equity, inst.equity) {
+                    (None, incoming) => existing.equity = incoming,
+                    (Some(ex), Some(incoming)) => {
+                        ex.issuer_id = ex.issuer_id.or(incoming.issuer_id);
+                        ex.ipo_price = ex.ipo_price.or(incoming.ipo_price);
+                        ex.listed_shares = ex.listed_shares.or(incoming.listed_shares);
+                        ex.tradeable_shares = ex.tradeable_shares.or(incoming.tradeable_shares);
+                    }
+                    (Some(_), None) => {}
                 }
                 if existing.delisting_or_maturity_date.is_none()
                     && inst.delisting_or_maturity_date.is_some()
@@ -271,14 +261,14 @@ pub fn validate_and_merge_identities(
     (merged.into_values().collect(), quarantine)
 }
 
-/// Builds a verified `Ticker -> ISIN` lookup map strictly from authoritative `RG` / `Main` identities
+/// Builds a verified `Symbol -> ISIN` lookup map strictly from authoritative `RG` / `Main` identities
 /// where a single unambiguous `ISIN` exists per ticker. Never guesses or invents ISINs.
-pub fn build_unambiguous_isin_lookup(identities: &[InstrumentIdentity]) -> BTreeMap<String, Isin> {
+pub fn build_unambiguous_isin_lookup(identities: &[InstrumentRegistration]) -> BTreeMap<String, Isin> {
     let mut candidates: BTreeMap<String, BTreeSet<Isin>> = BTreeMap::new();
     for inst in identities {
-        if let Some(ref isin) = inst.isin {
+        if let Some(isin) = inst.isin() {
             candidates
-                .entry(inst.ticker.as_str().to_string())
+                .entry(inst.symbol().as_str().to_string())
                 .or_default()
                 .insert(isin.clone());
         }

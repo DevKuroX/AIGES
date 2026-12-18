@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use aiges_domain::{
-    AssetClass, Board, CorporateActionEvent, CorporateActionType, DailyBar, DomainError,
-    DomainResult, EvaluatedResearchRecord, Exchange, IndexBar, InstrumentIdentity, Isin,
+    CanonicalInstrumentId, CorporateActionEvent, CorporateActionType, DailyBar, DomainError,
+    DomainResult, EvaluatedResearchRecord, IndexBar, InstrumentRegistration, Isin, ListingId,
     MarketProfile, PriceAdjustmentBasis, ProvenanceRecord, QuarantineRecord, RawArtifact,
-    SaksiReport, SaksiTradeResult, SuspensionStatus, Ticker, TimestampSet, TradingStateEvent,
+    SaksiReport, SaksiTradeResult, SuspensionStatus, Symbol, TimestampSet, TradingStateEvent,
+    VenueSegment,
 };
 use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -260,7 +261,7 @@ impl SqliteMarketStore {
         &mut self,
         provenance: &ProvenanceRecord,
         artifacts: &[RawArtifact],
-        instruments: &[InstrumentIdentity],
+        instruments: &[InstrumentRegistration],
         daily_bars: &[DailyBar],
         index_bars: &[IndexBar],
         corporate_actions: &[CorporateActionEvent],
@@ -325,25 +326,28 @@ impl SqliteMarketStore {
                 .prepare(
                     "INSERT OR REPLACE INTO instruments
                      (exchange, asset_class, ticker, board, isin, issuer_id, name, currency,
-                      ipo_price, listed_shares, tradeable_shares, delisting_or_maturity_date, source_product)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                      ipo_price, listed_shares, tradeable_shares, delisting_or_maturity_date, source_product,
+                      listing_id, canonical_instrument_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for inst in instruments {
                 stmt.execute(params![
-                    inst.exchange.as_str(),
-                    inst.asset_class.as_str(),
-                    inst.ticker.as_str(),
-                    inst.board.as_str(),
-                    inst.isin.as_ref().map(|i| i.as_str()),
-                    inst.issuer_id,
+                    inst.listing.venue_id.as_str(),
+                    inst.instrument.market_class.as_str(),
+                    inst.symbol().as_str(),
+                    inst.segment().map(|s| s.as_str()).unwrap_or(""),
+                    inst.isin().map(|i| i.as_str()),
+                    inst.equity.as_ref().and_then(|e| e.issuer_id),
                     inst.name,
-                    inst.currency,
-                    inst.ipo_price,
-                    inst.listed_shares,
-                    inst.tradeable_shares,
+                    inst.listing.price_currency.as_str(),
+                    inst.equity.as_ref().and_then(|e| e.ipo_price),
+                    inst.equity.as_ref().and_then(|e| e.listed_shares),
+                    inst.equity.as_ref().and_then(|e| e.tradeable_shares),
                     inst.delisting_or_maturity_date,
                     inst.source_product,
+                    inst.listing.listing_id.as_str(),
+                    inst.instrument.canonical_instrument_id.as_str(),
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -353,23 +357,22 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT OR REPLACE INTO daily_bars
-                     (exchange, asset_class, ticker, isin, board, trade_date, prev_close, open, high, low,
+                     (ticker, isin, board, trade_date, prev_close, open, high, low,
                       close, change, volume, value, frequency, offer, offer_volume, bid, bid_volume,
                       remarks, adjustment_basis, suspension_status, source_product, source_file,
-                      event_time, source_published_at, received_at, available_at, valid_from, valid_to)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                             ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
-                             ?20, ?21, ?22, ?23, ?24,
-                             ?25, ?26, ?27, ?28, ?29, ?30)",
+                      event_time, source_published_at, received_at, available_at, valid_from, valid_to,
+                      listing_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                             ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                             ?18, ?19, ?20, ?21, ?22,
+                             ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for b in daily_bars {
                 stmt.execute(params![
-                    b.exchange.as_str(),
-                    b.asset_class.as_str(),
-                    b.ticker.as_str(),
+                    b.symbol.as_str(),
                     b.isin.as_ref().map(|i| i.as_str()),
-                    b.board.as_str(),
+                    b.segment.as_str(),
                     b.trade_date.to_string(),
                     b.prev_close,
                     b.open,
@@ -395,6 +398,7 @@ impl SqliteMarketStore {
                     b.timestamps.available_at,
                     b.timestamps.valid_from,
                     b.timestamps.valid_to,
+                    b.listing_id.as_str(),
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -404,17 +408,17 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT OR REPLACE INTO index_bars
-                     (exchange, index_name, trade_date, prev_close, open, high, low, close, change,
+                     (index_name, trade_date, prev_close, open, high, low, close, change,
                       constituent_count, volume, value, frequency, market_cap, source_product, source_file,
-                      event_time, source_published_at, received_at, available_at, valid_from, valid_to)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                             ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                             ?17, ?18, ?19, ?20, ?21, ?22)",
+                      event_time, source_published_at, received_at, available_at, valid_from, valid_to,
+                      listing_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                             ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                             ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for ix in index_bars {
                 stmt.execute(params![
-                    ix.exchange.as_str(),
                     ix.index_name,
                     ix.trade_date.to_string(),
                     ix.prev_close,
@@ -436,6 +440,7 @@ impl SqliteMarketStore {
                     ix.timestamps.available_at,
                     ix.timestamps.valid_from,
                     ix.timestamps.valid_to,
+                    ix.listing_id.as_str(),
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -449,12 +454,13 @@ impl SqliteMarketStore {
                       issuer_name, issuer_status, action_type, raw_jenis_form, letter_number, subject,
                       submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
                       ratio_numerator, ratio_denominator, is_post_ex_revision, source_product, source_file,
-                      event_time, source_published_at, received_at, available_at, valid_from, valid_to)
+                      event_time, source_published_at, received_at, available_at, valid_from, valid_to,
+                      canonical_instrument_id)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
                              ?8, ?9, ?10, ?11, ?12, ?13,
                              ?14, ?15, ?16, ?17, ?18, ?19,
                              ?20, ?21, ?22, ?23, ?24,
-                             ?25, ?26, ?27, ?28, ?29, ?30)",
+                             ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for ca in corporate_actions {
@@ -464,7 +470,7 @@ impl SqliteMarketStore {
                     ca.data_id,
                     ca.data_version,
                     ca.correction_from,
-                    ca.ticker.as_str(),
+                    ca.symbol.as_str(),
                     ca.isin.as_ref().map(|i| i.as_str()),
                     ca.issuer_name,
                     ca.issuer_status,
@@ -489,6 +495,7 @@ impl SqliteMarketStore {
                     ca.timestamps.available_at,
                     ca.timestamps.valid_from,
                     ca.timestamps.valid_to,
+                    ca.canonical_instrument_id.as_str(),
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -505,12 +512,12 @@ impl SqliteMarketStore {
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for ts in trading_states {
                 stmt.execute(params![
-                    ts.exchange.as_str(),
+                    ts.venue_id.as_str(),
                     ts.session_date.to_string(),
                     ts.orderbook_id,
-                    ts.ticker.as_ref().map(|t| t.as_str()),
+                    ts.symbol.as_ref().map(|t| t.as_str()),
                     ts.isin.as_ref().map(|i| i.as_str()),
-                    ts.board.as_ref().map(|b| b.as_str()),
+                    ts.segment.as_ref().map(|b| b.as_str()),
                     ts.timestamp_ns,
                     ts.trading_state,
                     ts.reason,
@@ -536,7 +543,7 @@ impl SqliteMarketStore {
                     q.source_product,
                     q.source_file,
                     q.record_locator,
-                    q.ticker,
+                    q.symbol,
                     q.severity.as_str(),
                     q.reason.as_str(),
                     q.detail,
@@ -780,7 +787,8 @@ impl SqliteMarketStore {
                 "SELECT ticker, isin, board, trade_date, prev_close, open, high, low, close, change,
                         volume, value, frequency, offer, offer_volume, bid, bid_volume, remarks,
                         adjustment_basis, suspension_status, source_product, source_file,
-                        event_time, source_published_at, received_at, available_at, valid_from, valid_to
+                        event_time, source_published_at, received_at, available_at, valid_from, valid_to,
+                        listing_id
                  FROM daily_bars
                  WHERE source_product = ?1
                  ORDER BY ticker ASC, trade_date ASC",
@@ -824,6 +832,7 @@ impl SqliteMarketStore {
                     r.get::<_, Option<String>>(25)?,
                     r.get::<_, Option<String>>(26)?,
                     r.get::<_, Option<String>>(27)?,
+                    r.get::<_, String>(28)?,
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -833,7 +842,7 @@ impl SqliteMarketStore {
             let t = row.map_err(|e| DomainError::StorageError(e.to_string()))?;
             let trade_date = NaiveDate::parse_from_str(&t.3, "%Y-%m-%d")
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            let ticker = Ticker::new(&t.0)?;
+            let ticker = Symbol::new(&t.0)?;
             let isin = match t.1 {
                 Some(ref s) if !s.is_empty() => Some(Isin::new(s)?),
                 _ => None,
@@ -854,11 +863,10 @@ impl SqliteMarketStore {
             };
 
             out.push(DailyBar {
-                exchange: Exchange::Idx,
-                asset_class: AssetClass::IdxEquity,
-                ticker,
+                listing_id: ListingId::new(&t.28)?,
+                symbol: ticker,
                 isin,
-                board: Board::from_code(&t.2),
+                segment: VenueSegment::new(&t.2)?,
                 trade_date,
                 prev_close: t.4,
                 open: t.5,
@@ -897,7 +905,8 @@ impl SqliteMarketStore {
             .prepare(
                 "SELECT index_name, trade_date, prev_close, open, high, low, close, change,
                         constituent_count, volume, value, frequency, market_cap, source_product, source_file,
-                        event_time, source_published_at, received_at, available_at, valid_from, valid_to
+                        event_time, source_published_at, received_at, available_at, valid_from, valid_to,
+                        listing_id
                  FROM index_bars
                  WHERE index_name = ?1
                  ORDER BY trade_date ASC",
@@ -928,6 +937,7 @@ impl SqliteMarketStore {
                     r.get::<_, Option<String>>(18)?,
                     r.get::<_, Option<String>>(19)?,
                     r.get::<_, Option<String>>(20)?,
+                    r.get::<_, String>(21)?,
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -938,7 +948,7 @@ impl SqliteMarketStore {
             let trade_date = NaiveDate::parse_from_str(&t.1, "%Y-%m-%d")
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             out.push(IndexBar {
-                exchange: Exchange::Idx,
+                listing_id: ListingId::new(&t.21)?,
                 index_name: t.0,
                 trade_date,
                 prev_close: t.2,
@@ -975,7 +985,7 @@ impl SqliteMarketStore {
                         issuer_name, issuer_status, raw_jenis_form, letter_number, subject,
                         submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
                         ratio_numerator, ratio_denominator, is_post_ex_revision, source_product, source_file,
-                        received_at
+                        received_at, canonical_instrument_id
                  FROM corporate_action_events",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1007,6 +1017,7 @@ impl SqliteMarketStore {
                     r.get::<_, String>(21)?,
                     r.get::<_, String>(22)?,
                     r.get::<_, String>(23)?,
+                    r.get::<_, String>(24)?,
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1014,7 +1025,7 @@ impl SqliteMarketStore {
         let mut out = Vec::new();
         for row in rows {
             let t = row.map_err(|e| DomainError::StorageError(e.to_string()))?;
-            let ticker = Ticker::new(&t.5)?;
+            let ticker = Symbol::new(&t.5)?;
             let isin = match t.6 {
                 Some(ref s) if !s.is_empty() => Some(Isin::new(s)?),
                 _ => None,
@@ -1028,7 +1039,8 @@ impl SqliteMarketStore {
                 data_id: t.2,
                 data_version: t.3,
                 correction_from: t.4,
-                ticker,
+                canonical_instrument_id: CanonicalInstrumentId::new(&t.24)?,
+                symbol: ticker,
                 isin,
                 issuer_name: t.7,
                 issuer_status: t.8,
@@ -1085,7 +1097,7 @@ impl SqliteMarketStore {
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
                 stmt.execute(params![
                     p.profile_version,
-                    p.ticker.as_str(),
+                    p.symbol.as_str(),
                     p.isin.as_ref().map(|i| i.as_str()),
                     p.effective_from.to_string(),
                     p.effective_to.map(|d| d.to_string()),
@@ -1122,9 +1134,9 @@ impl SqliteMarketStore {
                 stmt.execute(params![
                     rec.research.signal_id,
                     rec.research.decision_date.to_string(),
-                    rec.research.ticker.as_str(),
+                    rec.research.symbol.as_str(),
                     rec.research.isin.as_ref().map(|i| i.as_str()),
-                    rec.research.board.as_str(),
+                    rec.research.segment.as_str(),
                     rec.research.engine_version,
                     rec.research.pattern_id,
                     rec.research.pattern_version,
@@ -1323,9 +1335,9 @@ impl SqliteMarketStore {
                     r.signal_id,
                     r.cohort.as_str(),
                     r.lifecycle_final.as_str(),
-                    r.ticker.as_str(),
+                    r.symbol.as_str(),
                     r.isin.as_ref().map(|i| i.as_str()),
-                    r.board.as_str(),
+                    r.segment.as_str(),
                     r.decision_date.to_string(),
                     r.fill_date.map(|d| d.to_string()),
                     r.fill_price,
@@ -1472,9 +1484,10 @@ mod tests {
             signal_id: "signal-1".to_string(),
             cohort,
             lifecycle_final: CandidateLifecycle::Invalidated,
-            ticker: Ticker::new("BBCA").unwrap(),
+            listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
             isin: None,
-            board: Board::MainBoard,
+            segment: VenueSegment::new("MB").unwrap(),
             decision_date: date,
             evaluation_sequence: 1,
             pre_signal_snapshot: PreSignalSnapshot {

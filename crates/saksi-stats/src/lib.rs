@@ -192,7 +192,7 @@ pub fn run_saksi_simulation(
         };
         evaluation_sequence += 1;
 
-        let ticker_key = rec.research.ticker.as_str();
+        let ticker_key = rec.research.symbol.as_str();
         let empty_bars: Vec<DailyBar> = Vec::new();
         let ticker_bars = bars_by_ticker.get(ticker_key).unwrap_or(&empty_bars);
         let profile = profiles_by_ticker.get(ticker_key);
@@ -351,9 +351,10 @@ pub fn run_saksi_simulation(
                     signal_id: rec.research.signal_id.clone(),
                     cohort,
                     lifecycle_final: CandidateLifecycle::Invalidated,
-                    ticker: rec.research.ticker.clone(),
+                    listing_id: rec.research.listing_id.clone(),
+                    symbol: rec.research.symbol.clone(),
                     isin: rec.research.isin.clone(),
-                    board: rec.research.board.clone(),
+                    segment: rec.research.segment.clone(),
                     decision_date: rec.research.decision_date,
                     evaluation_sequence,
                     pre_signal_snapshot: pre_snapshot.clone(),
@@ -561,9 +562,10 @@ pub fn simulate_single_candidate(
             signal_id: rec.research.signal_id.clone(),
             cohort,
             lifecycle_final: CandidateLifecycle::Expired,
-            ticker: rec.research.ticker.clone(),
+            listing_id: rec.research.listing_id.clone(),
+            symbol: rec.research.symbol.clone(),
             isin: rec.research.isin.clone(),
-            board: rec.research.board.clone(),
+            segment: rec.research.segment.clone(),
             decision_date: rec.research.decision_date,
             evaluation_sequence: 0,
             pre_signal_snapshot,
@@ -791,9 +793,10 @@ pub fn simulate_single_candidate(
                 signal_id: rec.research.signal_id.clone(),
                 cohort,
                 lifecycle_final: CandidateLifecycle::Active,
-                ticker: rec.research.ticker.clone(),
+                listing_id: rec.research.listing_id.clone(),
+                symbol: rec.research.symbol.clone(),
                 isin: rec.research.isin.clone(),
-                board: rec.research.board.clone(),
+                segment: rec.research.segment.clone(),
                 decision_date: rec.research.decision_date,
                 evaluation_sequence: 0,
                 pre_signal_snapshot,
@@ -896,9 +899,10 @@ fn build_closed_result(
         signal_id: rec.research.signal_id.clone(),
         cohort,
         lifecycle_final: CandidateLifecycle::Closed,
-        ticker: rec.research.ticker.clone(),
+        listing_id: rec.research.listing_id.clone(),
+        symbol: rec.research.symbol.clone(),
         isin: rec.research.isin.clone(),
-        board: rec.research.board.clone(),
+        segment: rec.research.segment.clone(),
         decision_date: rec.research.decision_date,
         evaluation_sequence: 0,
         pre_signal_snapshot,
@@ -1086,7 +1090,7 @@ pub fn compute_golden_replay_digest(
                 "R|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{:.2}|{:.2}|{:?}|{:?}|{:?}\n",
                 r.signal_id,
                 r.cohort.as_str(),
-                r.ticker,
+                r.symbol,
                 r.decision_date,
                 r.evaluation_sequence,
                 r.fill_date,
@@ -1116,9 +1120,9 @@ pub fn compute_golden_replay_digest(
 mod tests {
     use super::*;
     use aiges_domain::{
-        AssetClass, Board, Direction, EntryMode, EventAssessment, Exchange, MarketContextSnapshot,
+        Direction, EntryMode, EventAssessment, ListingId, MarketContextSnapshot, VenueSegment,
         MarketRegimeState, PriceAdjustmentBasis, ResearchCandidate, ResearchOutput, RiskAssessment,
-        Ticker, TimestampSet,
+        Symbol, TimestampSet,
     };
     use chrono::Duration;
 
@@ -1132,11 +1136,10 @@ mod tests {
         status: SuspensionStatus,
     ) -> DailyBar {
         DailyBar {
-            exchange: Exchange::Idx,
-            asset_class: AssetClass::IdxEquity,
-            ticker: Ticker::new(ticker).unwrap(),
+            listing_id: ListingId::new(&format!("bei:IDX:{}:MB", ticker)).unwrap(),
+            symbol: Symbol::new(ticker).unwrap(),
             isin: None,
-            board: Board::MainBoard,
+            segment: VenueSegment::new("MB").unwrap(),
             trade_date: date,
             prev_close: Some(close),
             open,
@@ -1186,9 +1189,10 @@ mod tests {
     ) -> EvaluatedResearchRecord {
         let research = ResearchOutput {
             signal_id: sig_id.to_string(),
-            ticker: Ticker::new(ticker).unwrap(),
+            listing_id: ListingId::new(&format!("bei:IDX:{}:MB", ticker)).unwrap(),
+            symbol: Symbol::new(ticker).unwrap(),
             isin: None,
-            board: Board::MainBoard,
+            segment: VenueSegment::new("MB").unwrap(),
             decision_date,
             engine_version: "test-engine".to_string(),
             pattern_id: "ORACLE".to_string(),

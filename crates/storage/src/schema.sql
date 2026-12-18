@@ -27,8 +27,12 @@ CREATE TABLE IF NOT EXISTS raw_artifacts (
     FOREIGN KEY (run_id) REFERENCES ingestion_runs(run_id)
 );
 
--- Strict separation of mutable exchange `ticker` and permanent `isin`.
+-- Legacy IDX-shaped columns kept until T0-15. `exchange` holds the venue id,
+-- `asset_class` the market class, `ticker` the provider symbol, `board` the venue segment.
+-- Identity is `listing_id` (ARCHITECTURE Bab 7.1).
 CREATE TABLE IF NOT EXISTS instruments (
+    listing_id                  TEXT NOT NULL,
+    canonical_instrument_id     TEXT NOT NULL,
     exchange                    TEXT NOT NULL,
     asset_class                 TEXT NOT NULL,
     ticker                      TEXT NOT NULL,
@@ -42,14 +46,13 @@ CREATE TABLE IF NOT EXISTS instruments (
     tradeable_shares            INTEGER,
     delisting_or_maturity_date  TEXT,
     source_product              TEXT NOT NULL,
-    PRIMARY KEY (ticker, board)
+    PRIMARY KEY (listing_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_instruments_isin ON instruments(isin);
 
 CREATE TABLE IF NOT EXISTS daily_bars (
-    exchange            TEXT NOT NULL,
-    asset_class         TEXT NOT NULL,
+    listing_id          TEXT NOT NULL,
     ticker              TEXT NOT NULL,
     isin                TEXT,
     board               TEXT NOT NULL,
@@ -85,7 +88,7 @@ CREATE INDEX IF NOT EXISTS idx_daily_bars_ticker_date ON daily_bars(ticker, trad
 CREATE INDEX IF NOT EXISTS idx_daily_bars_isin ON daily_bars(isin);
 
 CREATE TABLE IF NOT EXISTS index_bars (
-    exchange            TEXT NOT NULL,
+    listing_id          TEXT NOT NULL,
     index_name          TEXT NOT NULL,
     trade_date          TEXT NOT NULL,
     prev_close          REAL,
@@ -117,6 +120,7 @@ CREATE TABLE IF NOT EXISTS corporate_action_events (
     data_id             TEXT,
     data_version        INTEGER NOT NULL,
     correction_from     TEXT,
+    canonical_instrument_id TEXT NOT NULL,
     ticker              TEXT NOT NULL,
     isin                TEXT,
     issuer_name         TEXT,

@@ -4,8 +4,8 @@ use aiges_data::bei_e0x3_xml::parse_e0x3_xml;
 use aiges_data::validator::{validate_and_merge_identities, validate_daily_bars};
 use aiges_data::ingest_bei_directory;
 use aiges_domain::{
-    AssetClass, Board, DailyBar, DataOriginClass, Exchange, InstrumentIdentity, Isin,
-    PriceAdjustmentBasis, QuarantineReason, QuarantineSeverity, SuspensionStatus, Ticker,
+    DailyBar, DataOriginClass, EquityReference, InstrumentRegistration, Isin, ListingId, VenueSegment,
+    PriceAdjustmentBasis, QuarantineReason, QuarantineSeverity, SuspensionStatus, Symbol,
     TimestampSet,
 };
 use aiges_storage::SqliteMarketStore;
@@ -13,11 +13,10 @@ use chrono::NaiveDate;
 
 fn sample_bar(ticker: &str, close: f64) -> DailyBar {
     DailyBar {
-        exchange: Exchange::Idx,
-        asset_class: AssetClass::IdxEquity,
-        ticker: Ticker::new(ticker).unwrap(),
+        listing_id: ListingId::new(&format!("bei:IDX:{}:MB", ticker)).unwrap(),
+        symbol: Symbol::new(ticker).unwrap(),
         isin: None,
-        board: Board::MainBoard,
+        segment: VenueSegment::new("MB").unwrap(),
         trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
         prev_close: Some(close),
         open: None,
@@ -97,27 +96,35 @@ fn identity_keeps_ticker_and_isin_separate_and_quarantines_conflicts() {
     assert!(Isin::new("BBCA").is_err(), "ticker must never validate as ISIN");
     assert!(Isin::new("ID1000109507").is_ok());
 
-    let id1 = InstrumentIdentity {
-        exchange: Exchange::Idx,
-        asset_class: AssetClass::IdxEquity,
-        ticker: Ticker::new("BBCA").unwrap(),
-        isin: Some(Isin::new("ID1000109507").unwrap()),
-        issuer_id: Some(100),
+    let symbol = aiges_data::bei_identity::bei_symbol("BBCA").unwrap();
+    let rg = aiges_data::bei_identity::bei_segment("RG").unwrap();
+    let id1 = InstrumentRegistration {
+        instrument: aiges_data::bei_identity::equity_instrument(
+            &symbol,
+            Some(&Isin::new("ID1000109507").unwrap()),
+        )
+        .unwrap(),
+        listing: aiges_data::bei_identity::equity_listing(&symbol, &rg).unwrap(),
         name: None,
-        board: Board::Rg,
-        currency: "IDR".to_string(),
-        ipo_price: Some(1400),
-        listed_shares: Some(24_408_459_900),
-        tradeable_shares: Some(24_408_459_900),
+        equity: Some(EquityReference {
+            issuer_id: Some(100),
+            ipo_price: Some(1400),
+            listed_shares: Some(24_408_459_900),
+            tradeable_shares: Some(24_408_459_900),
+        }),
         delisting_or_maturity_date: None,
         source_product: "idx_itch_basic".to_string(),
     };
     let mut conflicting = id1.clone();
-    conflicting.isin = Some(Isin::new("ID9999999999").unwrap());
+    conflicting.instrument = aiges_data::bei_identity::equity_instrument(
+        &symbol,
+        Some(&Isin::new("ID9999999999").unwrap()),
+    )
+    .unwrap();
 
     let (merged, quarantine) = validate_and_merge_identities(vec![id1, conflicting]);
     assert_eq!(merged.len(), 1);
-    assert_eq!(merged[0].isin.as_ref().unwrap().as_str(), "ID1000109507");
+    assert_eq!(merged[0].isin().unwrap().as_str(), "ID1000109507");
     assert_eq!(quarantine.len(), 1);
     assert_eq!(quarantine[0].reason, QuarantineReason::TickerIsinConflict);
 }
@@ -164,7 +171,7 @@ fn e0x3_xml_detects_post_ex_date_revision_and_leaves_isin_none() {
     .unwrap();
 
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].ticker.as_str(), "BEEF");
+    assert_eq!(events[0].symbol.as_str(), "BEEF");
     assert!(events[0].isin.is_none(), "E0X3 XML must never fabricate ISIN");
     assert_eq!(events[0].data_version, 2);
     assert!(events[0].is_post_ex_revision);
@@ -281,31 +288,32 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     let cost = aiges_domain::CostModel::idx_exploratory_default();
     let port = aiges_risk_event::PortfolioState::empty(100_000_000.0);
 
-    let mut by_ticker: std::collections::BTreeMap<String, Vec<DailyBar>> =
+    let mut by_listing: std::collections::BTreeMap<String, Vec<DailyBar>> =
         std::collections::BTreeMap::new();
     for b in prof_bars {
-        by_ticker
-            .entry(b.ticker.as_str().to_string())
+        by_listing
+            .entry(b.listing_id.as_str().to_string())
             .or_default()
             .push(b);
     }
 
     let mut profiles = Vec::new();
     let mut evaluated = Vec::new();
-    for (_t, t_bars) in by_ticker {
+    for (_t, t_bars) in by_listing {
         let last = t_bars.last().unwrap();
         let isin = t_bars.iter().find_map(|b| b.isin.clone());
         let profile = aiges_research::derive_market_profile(
-            last.ticker.clone(),
+            last.listing_id.clone(),
+            last.symbol.clone(),
             isin.clone(),
             &t_bars,
             decision_date,
             false,
         );
         let research = aiges_research::evaluate_pullback_baseline(
-            &last.ticker,
+            &last.symbol,
             isin,
-            last.board.clone(),
+            last.segment.clone(),
             &t_bars,
             decision_date,
             &profile,
@@ -343,14 +351,14 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         std::collections::BTreeMap::new();
     for b in &prof_bars_saksi {
         saksi_bars_map
-            .entry(b.ticker.as_str().to_string())
+            .entry(b.listing_id.as_str().to_string())
             .or_default()
             .push(b.clone());
     }
     let mut saksi_profiles_map: std::collections::BTreeMap<String, aiges_domain::MarketProfile> =
         std::collections::BTreeMap::new();
     for p in &profiles {
-        saksi_profiles_map.insert(p.ticker.as_str().to_string(), p.clone());
+        saksi_profiles_map.insert(p.symbol.as_str().to_string(), p.clone());
     }
 
     let sim1 = aiges_saksi_stats::run_saksi_simulation(

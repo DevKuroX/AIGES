@@ -125,11 +125,11 @@ pub fn evaluate_risk(
     if portfolio
         .open_tickers
         .iter()
-        .any(|t| t == research.ticker.as_str())
+        .any(|t| t == research.symbol.as_str())
     {
         reasons.push(format!(
             "Tier-2 duplicate open position on {}",
-            research.ticker
+            research.symbol
         ));
         return empty_risk_assessment(
             RiskDecision::Reject,
@@ -314,7 +314,7 @@ pub fn evaluate_event_gate(
             decision = EventDecision::Lockout;
             reasons.push(format!(
                 "instrument {} has non-active state ({})",
-                bar.ticker,
+                bar.symbol,
                 bar.suspension_status.as_str()
             ));
         }
@@ -346,7 +346,7 @@ pub fn evaluate_event_gate(
     }
 
     for ca in corporate_actions {
-        if ca.ticker == profile.ticker {
+        if ca.symbol == profile.symbol {
             if let Some(ex) = ca.ex_date {
                 let delta = (decision_date - ex).num_days().abs();
                 if delta <= 5 && decision == EventDecision::Clear {
@@ -448,17 +448,18 @@ fn empty_risk_assessment(
 mod tests {
     use super::*;
     use aiges_domain::{
-        Board, Direction, EntryMode, MarketContextSnapshot, MarketRegimeState, ResearchCandidate,
-        Ticker,
+        Direction, EntryMode, ListingId, MarketContextSnapshot, MarketRegimeState, ResearchCandidate,
+        Symbol, VenueSegment,
     };
 
     fn sample_candidate_output(entry: f64, sl: f64, tp: f64) -> ResearchOutput {
         let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
         ResearchOutput {
             signal_id: "sig-test".to_string(),
-            ticker: Ticker::new("BBCA").unwrap(),
+            listing_id: ListingId::new(&format!("bei:IDX:{}:MB", "BBCA")).unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
             isin: None,
-            board: Board::MainBoard,
+            segment: VenueSegment::new("MB").unwrap(),
             decision_date: d,
             engine_version: "test".to_string(),
             pattern_id: "TEST".to_string(),
@@ -496,7 +497,8 @@ mod tests {
         let rules = RiskMasterRules::idx_exploratory_p0();
         let cost = CostModel::idx_exploratory_default();
         let profile = MarketProfile::idx_equity_default(
-            Ticker::new("BBCA").unwrap(),
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
             None,
             NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
             Some(200_000_000_000.0),
@@ -551,7 +553,8 @@ mod tests {
         let rules = RiskMasterRules::idx_exploratory_p0();
         let cost = CostModel::idx_exploratory_default();
         let profile = MarketProfile::idx_equity_default(
-            Ticker::new("BBCA").unwrap(),
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
             None,
             NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
             None,

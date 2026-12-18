@@ -13,7 +13,11 @@ pub use decision::{
     ResearchOutput, RiskAssessment, RiskDecision, RiskMasterRules, TopMoverSnapshotItem,
 };
 pub use error::{DomainError, DomainResult};
-pub use identity::{AssetClass, Board, Exchange, InstrumentIdentity, Isin, Ticker};
+pub use identity::{
+    CanonicalInstrument, CanonicalInstrumentId, ContractType, CurrencyCode, EquityReference,
+    ExternalId, InstrumentRegistration, Isin, Listing, ListingId, MarketClass, Provider, ProviderId,
+    Symbol, Venue, VenueId, VenueKind, VenueSegment,
+};
 pub use market::{
     CorporateActionEvent, CorporateActionType, DailyBar, IndexBar, PriceAdjustmentBasis,
     SuspensionStatus, TradingStateEvent,

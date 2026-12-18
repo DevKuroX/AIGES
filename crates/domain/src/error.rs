@@ -2,15 +2,18 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum DomainError {
-    #[error("invalid ticker symbol: {0}")]
-    InvalidTicker(String),
+    #[error("invalid symbol: {0}")]
+    InvalidSymbol(String),
+
+    #[error("invalid {kind}: {value}")]
+    InvalidIdentifier { kind: &'static str, value: String },
 
     #[error("invalid ISIN format (expected 12 alphanumeric chars): {0}")]
     InvalidIsin(String),
 
-    #[error("identity conflict for ticker {ticker}: existing ISIN {existing_isin} != incoming ISIN {incoming_isin}")]
+    #[error("identity conflict for symbol {symbol}: existing ISIN {existing_isin} != incoming ISIN {incoming_isin}")]
     IdentityConflict {
-        ticker: String,
+        symbol: String,
         existing_isin: String,
         incoming_isin: String,
     },

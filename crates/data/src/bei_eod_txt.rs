@@ -1,6 +1,6 @@
 use aiges_domain::{
-    AssetClass, Board, DailyBar, DomainResult, Exchange, IndexBar, PriceAdjustmentBasis,
-    QuarantineReason, QuarantineRecord, QuarantineSeverity, SuspensionStatus, Ticker, TimestampSet,
+    DailyBar, DomainResult, IndexBar, PriceAdjustmentBasis, QuarantineReason, QuarantineRecord,
+    QuarantineSeverity, SuspensionStatus, TimestampSet, VenueSegment,
 };
 use chrono::NaiveDate;
 
@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 /// Dynamically detects header column offsets so the 2021-01-11 `Remarks` width shift is handled cleanly.
 pub fn parse_eod_professional_txt(
     content: &str,
-    board: Board,
+    board: VenueSegment,
     trade_date: NaiveDate,
     source_product: &str,
     source_file: &str,
@@ -27,7 +27,7 @@ pub fn parse_eod_professional_txt(
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
             record_locator: "header".to_string(),
-            ticker: None,
+            symbol: None,
             severity: QuarantineSeverity::Rejected,
             reason: QuarantineReason::UnparseableRow,
             detail: "missing expected MB/DB column header".to_string(),
@@ -79,16 +79,16 @@ pub fn parse_eod_professional_txt(
         }
 
         let raw_code = slice_safe(line, col_code, col_name).trim();
-        let ticker = match Ticker::new(raw_code) {
+        let ticker = match crate::bei_identity::bei_symbol(raw_code) {
             Ok(t) => t,
             Err(err) => {
                 quarantine.push(QuarantineRecord {
                     source_product: source_product.to_string(),
                     source_file: source_file.to_string(),
                     record_locator: format!("line:{}", line_idx + 1),
-                    ticker: Some(raw_code.to_string()),
+                    symbol: Some(raw_code.to_string()),
                     severity: QuarantineSeverity::Rejected,
-                    reason: QuarantineReason::InvalidTicker,
+                    reason: QuarantineReason::InvalidSymbol,
                     detail: err.to_string(),
                     raw_excerpt: line.chars().take(120).collect(),
                 });
@@ -115,7 +115,7 @@ pub fn parse_eod_professional_txt(
                     source_product: source_product.to_string(),
                     source_file: source_file.to_string(),
                     record_locator: format!("line:{}", line_idx + 1),
-                    ticker: Some(ticker.as_str().to_string()),
+                    symbol: Some(ticker.as_str().to_string()),
                     severity: QuarantineSeverity::Rejected,
                     reason: QuarantineReason::UnparseableRow,
                     detail: "missing or non-numeric Close price".to_string(),
@@ -136,11 +136,10 @@ pub fn parse_eod_professional_txt(
         let suspension_status = classify_eod_suspension(volume, frequency, high, low, remarks.as_deref());
 
         bars.push(DailyBar {
-            exchange: Exchange::Idx,
-            asset_class: AssetClass::IdxEquity,
-            ticker,
+            listing_id: crate::bei_identity::equity_listing_id(&ticker, &board)?,
+            symbol: ticker,
             isin: None, // Absent in EoD Professional TXT; enriched only if verified externally.
-            board: board.clone(),
+            segment: board.clone(),
             trade_date,
             prev_close,
             open: None, // Empirically absent in EoD Professional.
@@ -197,7 +196,7 @@ pub fn parse_eod_basic_sq_txt(
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
             record_locator: "ruler".to_string(),
-            ticker: None,
+            symbol: None,
             severity: QuarantineSeverity::Rejected,
             reason: QuarantineReason::UnparseableRow,
             detail: "missing dashed column ruler in SQ file".to_string(),
@@ -259,16 +258,16 @@ pub fn parse_eod_basic_sq_txt(
                 )
             };
 
-        let ticker = match Ticker::new(code_s) {
+        let ticker = match crate::bei_identity::bei_symbol(code_s) {
             Ok(t) => t,
             Err(err) => {
                 quarantine.push(QuarantineRecord {
                     source_product: source_product.to_string(),
                     source_file: source_file.to_string(),
                     record_locator: format!("line:{}", line_idx + 1),
-                    ticker: Some(code_s.to_string()),
+                    symbol: Some(code_s.to_string()),
                     severity: QuarantineSeverity::Rejected,
-                    reason: QuarantineReason::InvalidTicker,
+                    reason: QuarantineReason::InvalidSymbol,
                     detail: err.to_string(),
                     raw_excerpt: line.chars().take(120).collect(),
                 });
@@ -283,7 +282,7 @@ pub fn parse_eod_basic_sq_txt(
                     source_product: source_product.to_string(),
                     source_file: source_file.to_string(),
                     record_locator: format!("line:{}", line_idx + 1),
-                    ticker: Some(ticker.as_str().to_string()),
+                    symbol: Some(ticker.as_str().to_string()),
                     severity: QuarantineSeverity::Rejected,
                     reason: QuarantineReason::UnparseableRow,
                     detail: format!("invalid Close token in SQ: '{close_s}'"),
@@ -299,18 +298,32 @@ pub fn parse_eod_basic_sq_txt(
         let volume = parse_num_i64(vol_s);
         let value = parse_num_f64(val_s);
         let board = if board_s.is_empty() {
-            Board::AllBoards
+            crate::bei_identity::segment(crate::bei_identity::SEG_ALL_BOARDS)
         } else {
-            Board::from_code(board_s)
+            match crate::bei_identity::bei_segment(board_s) {
+                Ok(b) => b,
+                Err(err) => {
+                    quarantine.push(QuarantineRecord {
+                        source_product: source_product.to_string(),
+                        source_file: source_file.to_string(),
+                        record_locator: format!("line:{}", line_idx + 1),
+                        symbol: Some(ticker.as_str().to_string()),
+                        severity: QuarantineSeverity::Rejected,
+                        reason: QuarantineReason::MissingSourceIdentity,
+                        detail: format!("invalid board code in SQ: '{board_s}': {err}"),
+                        raw_excerpt: line.chars().take(120).collect(),
+                    });
+                    continue;
+                }
+            }
         };
         let suspension_status = classify_eod_suspension(volume, frequency, None, None, remarks_opt.as_deref());
 
         bars.push(DailyBar {
-            exchange: Exchange::Idx,
-            asset_class: AssetClass::IdxEquity,
-            ticker,
+            listing_id: crate::bei_identity::equity_listing_id(&ticker, &board)?,
+            symbol: ticker,
             isin: None,
-            board,
+            segment: board,
             trade_date,
             prev_close,
             open: None, // Absent in SQ; may be enriched from SO*.DBF when present in EoD full bundle.
@@ -361,7 +374,7 @@ pub fn parse_eod_indices_txt(
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
             record_locator: "ruler".to_string(),
-            ticker: None,
+            symbol: None,
             severity: QuarantineSeverity::Rejected,
             reason: QuarantineReason::UnparseableRow,
             detail: "missing dashed column ruler in IX file".to_string(),
@@ -405,7 +418,7 @@ pub fn parse_eod_indices_txt(
                 source_product: source_product.to_string(),
                 source_file: source_file.to_string(),
                 record_locator: format!("line:{}", line_idx + 1),
-                ticker: Some(index_name),
+                symbol: Some(index_name),
                 severity: QuarantineSeverity::Rejected,
                 reason: QuarantineReason::UnparseableRow,
                 detail: format!("non-numeric Today/Close token in IX row: '{}'", toks[3]),
@@ -421,7 +434,7 @@ pub fn parse_eod_indices_txt(
         let market_cap = parse_num_f64(toks[9]);
 
         bars.push(IndexBar {
-            exchange: Exchange::Idx,
+            listing_id: crate::bei_identity::index_listing_id(&index_name)?,
             index_name,
             trade_date,
             prev_close,
@@ -587,7 +600,7 @@ Date: Monday, 11 January 2021
 ";
         let (b1, q1) = parse_eod_professional_txt(
             pre_shift,
-            Board::MainBoard,
+            crate::bei_identity::segment(crate::bei_identity::SEG_MAIN_BOARD),
             NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
             "idx_equity_eod_professional",
             "MB210104.txt",
@@ -596,7 +609,7 @@ Date: Monday, 11 January 2021
         .unwrap();
         assert!(q1.is_empty());
         assert_eq!(b1.len(), 1);
-        assert_eq!(b1[0].ticker.as_str(), "AALI");
+        assert_eq!(b1[0].symbol.as_str(), "AALI");
         assert_eq!(b1[0].prev_close, Some(12325.0));
         assert_eq!(b1[0].high, Some(13200.0));
         assert_eq!(b1[0].low, Some(12000.0));
@@ -607,7 +620,7 @@ Date: Monday, 11 January 2021
 
         let (b2, q2) = parse_eod_professional_txt(
             post_shift,
-            Board::MainBoard,
+            crate::bei_identity::segment(crate::bei_identity::SEG_MAIN_BOARD),
             NaiveDate::from_ymd_opt(2021, 1, 11).unwrap(),
             "idx_equity_eod_professional",
             "MB210111.txt",
@@ -616,7 +629,7 @@ Date: Monday, 11 January 2021
         .unwrap();
         assert!(q2.is_empty());
         assert_eq!(b2.len(), 1);
-        assert_eq!(b2[0].ticker.as_str(), "AALI");
+        assert_eq!(b2[0].symbol.as_str(), "AALI");
         assert_eq!(b2[0].close, 12700.0);
         assert_eq!(b2[0].remarks.as_deref(), Some("--M-1M3EM2000012--------------"));
         assert_eq!(b2[0].offer, Some(12750.0));
