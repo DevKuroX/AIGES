@@ -74,6 +74,13 @@ fn validator_rejects_anomalies_duplicates_and_crossed_quotes_fail_closed() {
     ]);
 
     assert_eq!(res.valid.len(), 1, "only the 1 clean bar must pass");
+    assert_eq!(res.invalid.len(), 5, "all 5 defective bars must be INVALID");
+    assert!(
+        res.invalid
+            .iter()
+            .all(|b| b.data_quality == DataQuality::Invalid),
+        "rejected bars must be marked INVALID before quarantine"
+    );
     assert_eq!(
         res.quarantine.len(),
         5,

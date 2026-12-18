@@ -1618,6 +1618,34 @@ mod tests {
         let mut expected = ca;
         expected.timestamps.recorded_at = cas[0].timestamps.recorded_at;
         assert_eq!(cas[0], expected);
+
+        // Storage must fail closed on unknown contract values instead of defaulting.
+        store
+            .conn
+            .execute("UPDATE daily_bars SET data_quality = 'BOGUS'", [])
+            .unwrap();
+        let err = store
+            .load_daily_bars_by_source("idx_equity_eod_professional")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("unknown data_quality"),
+            "unknown data_quality must be rejected, got: {err}"
+        );
+
+        store
+            .conn
+            .execute(
+                "UPDATE daily_bars SET data_quality = 'FRESH', availability = 'BOGUS'",
+                [],
+            )
+            .unwrap();
+        let err = store
+            .load_daily_bars_by_source("idx_equity_eod_professional")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("unknown availability"),
+            "unknown availability must be rejected, got: {err}"
+        );
     }
 
     fn summary(cohort: SaksiCohort) -> CohortSummary {

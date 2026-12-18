@@ -8,6 +8,8 @@ use aiges_domain::{
 /// Result of fail-closed validation on normalized daily bars.
 pub struct ValidatedBars {
     pub valid: Vec<DailyBar>,
+    /// Bars rejected by validation, retained only for audit/tests with `data_quality = INVALID`.
+    pub invalid: Vec<DailyBar>,
     pub quarantine: Vec<QuarantineRecord>,
 }
 
@@ -18,6 +20,7 @@ pub struct ValidatedBars {
 ///   `Close > 0` (consistent with IDX EoD convention where non-traded/suspended stocks carry `Prev` as `Close`).
 pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
     let mut valid = Vec::with_capacity(bars.len());
+    let mut invalid = Vec::new();
     let mut quarantine = Vec::new();
     let mut seen_keys: BTreeSet<(String, String, String, String)> = BTreeSet::new();
 
@@ -38,6 +41,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                 detail: "source_product or source_file is empty".to_string(),
                 raw_excerpt: format!("close={}", bar.close),
             });
+            invalid.push(bar);
             continue;
         }
 
@@ -61,6 +65,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                 detail: "duplicate (ticker, board, trade_date, source_product) bar".to_string(),
                 raw_excerpt: format!("close={}", bar.close),
             });
+            invalid.push(bar);
             continue;
         }
 
@@ -90,6 +95,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                 ),
                 raw_excerpt: format!("close={}", bar.close),
             });
+            invalid.push(bar);
             continue;
         }
 
@@ -118,6 +124,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                         ),
                         raw_excerpt: format!("H={h} L={l} C={}", bar.close),
                     });
+                    invalid.push(bar);
                     continue;
                 }
             }
@@ -138,6 +145,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                     detail: format!("bid ({bid}) >= offer ({offer})"),
                     raw_excerpt: format!("bid={bid} offer={offer}"),
                 });
+                invalid.push(bar);
                 continue;
             }
         }
@@ -146,7 +154,11 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
         valid.push(bar);
     }
 
-    ValidatedBars { valid, quarantine }
+    ValidatedBars {
+        valid,
+        invalid,
+        quarantine,
+    }
 }
 
 /// Validates `IndexBar` rows fail-closed (source identity, close > 0, high >= low, no duplicates).
