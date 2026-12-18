@@ -2,6 +2,7 @@ pub mod decision;
 pub mod error;
 pub mod identity;
 pub mod market;
+pub mod observation;
 pub mod profile;
 pub mod provenance;
 pub mod quality;
@@ -22,6 +23,11 @@ pub use identity::{
 pub use market::{
     CorporateActionEvent, CorporateActionType, DailyBar, IndexBar, PriceAdjustmentBasis,
     TradingStateEvent, AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
+};
+pub use observation::{
+    BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, InstrumentEventObservation,
+    InstrumentEventType, Observation, ObservationKind, ObservationValue, PriceSemantic,
+    QuoteObservation, TradeObservation, VolumeKind,
 };
 pub use profile::{MarketProfile, TickSizeTier};
 pub use provenance::{

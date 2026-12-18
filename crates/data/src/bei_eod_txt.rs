@@ -652,6 +652,31 @@ Date: Monday, 11 January 2021
         assert_eq!(b1[0].availability_note, None);
         assert_eq!(b1[0].data_quality, DataQuality::Fresh);
 
+        // The legacy EoD row maps to a universal daily Bar observation without guessing
+        // the absent open price or the price basis of zero-activity rows.
+        let observation = aiges_domain::Observation::from(&b1[0]);
+        assert_eq!(
+            observation.price_semantic(),
+            aiges_domain::ObservationValue::present(aiges_domain::PriceSemantic::Last)
+        );
+        match observation.kind {
+            aiges_domain::ObservationKind::Bar(bar_obs) => {
+                assert_eq!(
+                    bar_obs.price_basis,
+                    aiges_domain::ObservationValue::present(aiges_domain::BarPriceBasis::Last)
+                );
+                assert_eq!(
+                    bar_obs.volume_kind,
+                    aiges_domain::ObservationValue::present(aiges_domain::VolumeKind::Exchange)
+                );
+                assert!(matches!(
+                    bar_obs.open,
+                    aiges_domain::ObservationValue::Missing { .. }
+                ));
+            }
+            other => panic!("expected Bar observation, got {other:?}"),
+        }
+
         let (b2, q2) = parse_eod_professional_txt(
             post_shift,
             crate::bei_identity::segment(crate::bei_identity::SEG_MAIN_BOARD),
