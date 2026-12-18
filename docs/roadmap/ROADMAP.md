@@ -4,10 +4,10 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.10 |
-| Status | **LOCKED** — baseline dokumen v1 ([`RULES.md`](../RULES.md) Bab 9). Isi backlog, PoC, dan urutan terkunci; kolom status dan evidence tetap diperbarui tanpa membuka kunci |
+| Versi | 1.11 |
+| Status | **Kandidat baseline dokumen v2** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14 dan terkunci setelah review owner. Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 18 Desember 2026 |
-| Mengikuti | [`PRD.md`](../PRD.md) v0.13 (APPROVED), [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.13 |
+| Mengikuti | [`PRD.md`](../PRD.md) v0.14, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.14 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
 
 ### Porsi dokumen
@@ -28,12 +28,13 @@ Per 18 Desember 2026, berdasarkan dokumen dan audit kode ([`dev-notes/2026-12-18
 
 | Area | Status | Dasar |
 |---|---|---|
-| Dokumentasi | **Terkunci** sebagai baseline dokumen v1 (RULES Bab 9): PRD v0.13, ARCHITECTURE v0.13, ROADMAP v1.10, milestone, design.md v0.2. ADR-030 s.d. ADR-034 dan ADR-037 diterima owner 18 Des 2026; ADR-029, ADR-035, ADR-036 tetap `PROPOSED` sebagai gerbang P0-A/P1/P2 | Repository |
+| Dokumentasi | Baseline v1 (PRD v0.13, ARCHITECTURE v0.13, ROADMAP v1.10, milestone, design.md v0.2) terkunci. **Kandidat baseline v2** (PRD v0.14, ARCHITECTURE v0.14, ROADMAP v1.11) menerapkan keputusan seri diskusi 18 Des 2026 dan menunggu review owner. ADR-030 s.d. ADR-034, ADR-037, dan ADR-038 diterima owner; ADR-029, ADR-035, ADR-036 tetap `PROPOSED` sebagai gerbang P0-A/P1/P2 | Repository; PRD Lampiran C |
 | Kode | Vertical slice eksploratif IDX: ingest BEI, research pullback IDX, Risk/Event, SAKSI, ledger. Build bersih, 21 test lulus | Audit kode |
 | Kesesuaian kode dengan kontrak universal | **Belum sesuai** (19 kesenjangan, 9 tinggi). Kode berstatus legacy pra-penyelarasan; setiap kesenjangan dipetakan ke satu task backlog (RULES Bab 9.3) | Audit kode |
 | Tahap 0 | **BERJALAN**: rencana disetujui dan perintah coding diberikan owner 18 Des 2026 | Bab 4.1 |
+| Suite uji sintetis SAKSI | Desain v1 **terkunci**; evaluator referensi Python dan expected result tersedia (`tests/saksi_reference/`). Perubahan v1.1 (P-11 stres) berstatus Proposed Change sampai `OD-22` diputuskan. Implementasi SAKSI belum dimulai | Dev note suite; C-07 |
 | P0-A s.d. P0-D, P1, P2 | NOT STARTED | — |
-| PoC | PoC-01 dan PoC-09 sebagian (hasil sandbox); lainnya belum | Bab 6 |
+| PoC | PoC-01 dan PoC-09 sebagian (hasil sandbox); PoC-10 baru didaftarkan; lainnya belum | Bab 6 |
 
 Kode lama bukan bukti milestone mana pun dan tidak membuat gerbang lulus.
 
@@ -42,7 +43,7 @@ Kode lama bukan bukti milestone mana pun dan tidak membuat gerbang lulus.
 ## 2. Urutan Fase
 
 ```text
-Tahap 0 Penyelarasan kode (APPROVED, menunggu perintah coding)
+Tahap 0 Penyelarasan kode (BERJALAN)
   └──> P0-A Data Foundation
          └──> P0-B Research Baseline
                 └──> P0-C SAKSI (Technical PASS + Simulation Assumption Validity)
@@ -88,7 +89,7 @@ Gerbang dan aturan progresi: PRD Bab 12–13. Tidak ada fase yang terbuka hanya 
 
 ## 4. Backlog
 
-### 4.1 Tahap 0 — Penyelarasan kode (APPROVED — rencana disetujui owner 18 Des 2026; coding menunggu perintah owner)
+### 4.1 Tahap 0 — Penyelarasan kode (BERJALAN — rencana disetujui dan perintah coding diberikan owner 18 Des 2026)
 
 Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A menambah kemampuan tanpa menulis ulang fondasi. Tidak menambah requirement atau fitur baru. Kode kesenjangan `G-*` merujuk dev note audit.
 
@@ -120,17 +121,17 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
-| A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) | Critical | M | Tahap 0 | `OD-05`, `FR-DATA-01` | Belum mulai |
+| A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) terhadap empat syarat penutupan `OD-01`: histori bid/ask, lisensi, metadata dan kalender, biaya historis terobservasi/estimasi | Critical | M | Tahap 0 | `OD-05`, `OD-01`, `FR-DATA-01` | Belum mulai |
 | A-02 | Validasi venue/provider crypto | Critical | M | Tahap 0 | `OD-05` | Belum mulai |
 | A-03 | Validasi provider saham, termasuk lisensi BEI/TICMI | Critical | M | Tahap 0 | `OD-05` | Belum mulai |
 | A-04 | PoC-05 kapabilitas data dan eksekusi Exness Trader API | High | M | — | PoC-05, `OD-05` | Belum mulai |
-| A-05 | Pilih instrumen contoh dan adapter jalur mendalam | Critical | S | A-01 s.d. A-04 | `OD-01`, `FR-EVIDENCE-03` | Menunggu keputusan |
+| A-05 | Pilih instrumen contoh dan adapter jalur mendalam (arah owner: forex major sebagai kandidat; ditutup setelah A-01 membuktikan empat syarat) | Critical | S | A-01 s.d. A-04 | `OD-01`, `FR-EVIDENCE-03` | Menunggu keputusan |
 | A-06 | Adapter forex | High | L | A-01, T0-12 | `FR-EVIDENCE-01`, `FR-DATA-01` | Belum mulai |
 | A-07 | Adapter crypto | High | L | A-02, T0-12 | `FR-EVIDENCE-01` | Belum mulai |
 | A-08 | Adapter saham divalidasi ulang di kontrak universal | High | M | A-03, T0-12 | `FR-EVIDENCE-01` | Belum mulai |
 | A-09 | Registry dan Market Profile berversi tiga kelas | High | M | A-06 s.d. A-08 | `FR-RESEARCH-01`, `FR-EVIDENCE-02` | Belum mulai |
 | A-10 | Kalender/availability per venue atau `deferred_no_provider` | High | M | T0-14 | `FR-EVENT-01`, `07`, `08`; `OD-06` | Belum mulai |
-| A-11 | Price Recorder di engine daemon dengan deteksi gap; ulang PoC-01 dan PoC-08 di perangkat target | Critical | L | T0-16, A-06 s.d. A-08 | `FR-DATA-02`, `FR-PLAT-01`, `NFR-07` | Belum mulai |
+| A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingkat, buffer sebelum sinyal, kapasitas watchlist, format lossless dan retensi sesuai hasil PoC-10; ulang PoC-01 dan PoC-08 di perangkat target | Critical | L | T0-16, A-06 s.d. A-08, PoC-10 | `FR-DATA-02`, `FR-DATA-10`, `FR-DATA-11`, `FR-PLAT-01`, `NFR-07`; `TO-07` | Belum mulai |
 | A-12 | Audit secret dan packaging | Medium | S | — | `NFR-01`, `NFR-02` | Belum mulai |
 | A-13 | Metadata berita (opsional) | Low | S | A-09 | `FR-DATA-09`, `OD-14` | Belum mulai |
 
@@ -138,33 +139,40 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
-| B-01 | Spesifikasi tertulis 1–2 strategi awal, dikunci versinya | Critical | M | M-P0-A | `OD-17`, `FR-RESEARCH-05` | Menunggu keputusan |
+| B-01 | Spesifikasi tertulis 1–2 strategi awal, dikunci versinya. Arah owner: baseline kandidat EWMAC 16/64 harian biner, SL ATR, exit signal reversal, tanpa TP tetap | Critical | M | M-P0-A | `OD-17`, `OD-21`, `FR-RESEARCH-05`, `FR-RISK-15` | Menunggu keputusan |
 | B-02 | Implementasi strategi awal di registry | High | M | B-01, T0-13 | `FR-RESEARCH-04`, `06`, `07` | Belum mulai |
 | B-03 | Market Discovery: snapshot prioritas/non-prioritas, Top Mover, evaluasi | High | L | A-09 | `FR-RESEARCH-02`, `16`, `17` | Belum mulai |
-| B-04 | Risk Tier 1: sizing desimal, batas margin, net RR, TP setelah biaya | Critical | M | T0-10, T0-11 | `FR-RISK-01` s.d. `06`, `09`, `15`; `OD-03` | Belum mulai |
+| B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical | M | T0-10, T0-11 | `FR-RISK-01` s.d. `06`, `09`, `15` s.d. `17`, `19`; `OD-03`, `OD-22`, `OD-23` | Belum mulai |
 | B-05 | Event Gate per profile | High | M | A-10 | `FR-EVENT-02`, `03`, `05` | Belum mulai |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Medium | M | B-04 | `FR-UX-01` | Belum mulai |
 | B-07 | Job research per kelas pasar; registry tim/peran | High | M | T0-16 | `FR-BOT-01`, `02`, `04`, `05` | Belum mulai |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | High | S | B-02 | `FR-RESEARCH-04`, `10` | Belum mulai |
+| B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast bersih | High | M | T0-13 | `FR-RESEARCH-21`, `FR-RESEARCH-06` | Belum mulai |
+| B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya di ledger | High | S | T0-13 | `FR-RESEARCH-22` | Belum mulai |
+| B-11 | Dokumen pra-registrasi baseline: parameter, universe, periode IS/OOS, model biaya, definisi bar harian, kriteria evaluasi; diberi hash sebelum histori dibuka | Critical | S | B-01, A-01 | PRD Bab 12.4, `SP-03` | Belum mulai |
 
 ### 4.4 P0-C — SAKSI
 
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
-| C-01 | Fill berbasis sisi bid/ask, latency, dan model fill data bar | Critical | L | M-P0-B | `SAKSI-C01`, `C02`, `C03`; `OD-15`; G-12 | Menunggu keputusan |
-| C-02 | Portfolio simulation minimum | High | M | C-01 | `SAKSI-C12` | Belum mulai |
+| C-01 | Fill berbasis sisi bid/ask, latency, jenis order, event exit, timeout, dan model fill data bar | Critical | L | M-P0-B | `SAKSI-C01` s.d. `C04`, `C09`, `C11`, `C15`; `OD-15` (sebagian diputuskan); G-12 | Belum mulai |
+| C-02 | Portfolio simulation minimum dengan daily loss berboundary, drawdown tiga horizon, risiko gabungan, cluster, dan stres | High | M | C-01 | `SAKSI-C12`; `FR-RISK-18`, `FR-RISK-20` | Belum mulai |
 | C-03 | Integritas ledger dua arah dan rekonstruksi independen | High | M | C-01 | `FR-SAKSI-06`, `07`; `TP-07` | Belum mulai |
-| C-04 | Suite oracle, mutation test, sensitivity sweep | Critical | L | C-01, C-02 | `TP-04`, `TP-05`, `SAV-03` | Belum mulai |
+| C-04 | Suite oracle, mutation test, sensitivity sweep; implementasi cocok 100% dengan expected result suite sintetis yang berlaku | Critical | L | C-01, C-02, C-07 | `TP-04`, `TP-05`, `SAV-03`, `FR-SAKSI-22` | Belum mulai |
 | C-05 | Laporan Technical PASS dan Simulation Assumption Validity terpisah | High | S | C-03, C-04 | `TP-01` s.d. `TP-10`, `SAV-01` s.d. `03` | Belum mulai |
 | C-06 | Evidence operasional dua kelas non-mendalam | High | M | C-03 | `FR-EVIDENCE-04`, `TP-09` | Belum mulai |
+| C-07 | Suite uji sintetis tiga kelompok dan evaluator referensi independen | Critical | M | — | `FR-SAKSI-22`; ADR-038 | Sebagian — desain v1 terkunci, evaluator dan expected result tersedia (PR #19, #20); P-11 v1.1 Proposed Change (PR #21, `OD-22`) |
+| C-08 | Kualitas tick, celah feed, dan pemisahan biaya terobservasi/estimasi dengan sweep swap | High | M | C-01 | `FR-SAKSI-20`, `FR-SAKSI-21`, `SAKSI-C14` | Belum mulai |
+| C-09 | Laporan counterfactual per gerbang dan per asal instrumen | Medium | S | C-03 | `FR-SAKSI-03`, `FR-SAKSI-05`, `FR-RESEARCH-21` | Belum mulai |
 
 ### 4.5 P0-D — Statistical Evaluation
 
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
 | D-01 | Owner menetapkan angka ambang statistik | Critical | S | — | `OD-08` | Menunggu keputusan |
-| D-02 | Protokol pra-registrasi terkunci dan trial registry | Critical | M | M-P0-C, D-01 | `FR-SAKSI-08`, `SP-03` | Belum mulai |
+| D-02 | Protokol pra-registrasi terkunci dan trial registry (memakai B-11 untuk baseline) | Critical | M | M-P0-C, D-01, B-11 | `FR-SAKSI-08`, `SP-03` | Belum mulai |
 | D-03 | Block bootstrap, walk-forward, koreksi multiple testing | Critical | L | D-02 | `SP-01` s.d. `SP-08`; G-17 | Belum mulai |
+| D-05 | Benchmark nol: random entry dan buy-and-hold ber-vol-target dengan biaya dan exit identik | High | S | D-02 | `SP-03` | Belum mulai |
 | D-04 | Laporan statistik dan keputusan PASS/INCONCLUSIVE/FAIL | High | M | D-03 | `FR-EVIDENCE-03` | Belum mulai |
 
 ### 4.6 P1 — Expansion
@@ -219,6 +227,7 @@ PoC menjawab pertanyaan teknis dengan data, sebelum keputusan atau fase yang ber
 | PoC-07 | Berapa latensi bridge MT5 di Linux lewat Wine? | Sama dengan PoC-06 di Linux + Wine | Sama dengan PoC-06; selisih terhadap Windows tercatat | P2-E2 | Belum mulai |
 | PoC-08 | Apakah pembacaan bersamaan mengganggu perekaman? | Recorder menulis sambil query research/UI berjalan (WAL) | Throughput tulis tetap ≥ kriteria PoC-01; latensi query tercatat | A-11, ADR-037 | Belum mulai |
 | PoC-09 | Apakah migrasi buatan sendiri aman dan dapat diulang? | Database sementara: jalankan migrasi 1..N, jalankan ulang, paksa satu migrasi gagal di tengah, buka database yang versinya lebih baru dari binary | Jalankan ulang tidak mengubah apa pun; migrasi gagal di-rollback penuh; versi tak dikenal ditolak saat start | T0-21, T0-15, ADR-037 | Sebagian — sandbox Linux: 9/9 skenario lulus termasuk kill di tengah migrasi; uji mutasi terdeteksi ([`research/poc/sqlite-migrations/`](../../research/poc/sqlite-migrations/README.md)). Wajib diulang di Windows |
+| PoC-10 | Format penyimpanan tick apa yang memenuhi volume, retensi, dan reproduksibilitas? | Bandingkan SQLite (tabel/database per periode) dengan segmen biner append-only per instrumen per periode berindeks SQLite: ukuran per hari, kecepatan baca untuk agregasi dan replay, integritas (checksum, deteksi segmen terpotong), arsip dan pemulihan segmen yang dirujuk ledger | Kriteria lulus ditetapkan owner sebelum dijalankan; round-trip lossless; segmen terpotong terdeteksi; rekaman yang dirujuk ledger tidak dapat dihapus | A-11, C-01, `TO-07` | Belum mulai |
 
 ---
 
@@ -247,6 +256,8 @@ Matriks ini adalah satu-satunya pemetaan kanonis requirement P0 ke pemilik imple
 | FR-DATA-05 | data | Bab 7, 14 | P0-A | `FR-DATA-05` | Sebagian |
 | FR-DATA-06 | data | Bab 7.3, 7.6 | P0-A | `FR-DATA-06` | Sebagian |
 | FR-DATA-09 | data | Bab 7.5 | P0-A | `FR-DATA-09`, `TP-08` | Belum mulai |
+| FR-DATA-10 | data | Bab 8.1a | P0-A | `FR-DATA-10` | Belum mulai |
+| FR-DATA-11 | storage | Bab 8.1a; ADR-037 | P0-A | `FR-DATA-11` | Belum mulai |
 | FR-RESEARCH-01 | data | Bab 7.1, 8.2 | P0-A | `FR-RESEARCH-01`, `TP-01` | Sebagian |
 | FR-EVENT-01 | risk-event | Bab 10.4 | P0-A | `FR-EVENT-01`, `TP-02`, `TP-08` | Sebagian |
 | FR-EVENT-07 | data | Bab 8.2, 10.4 | P0-A | `FR-EVENT-07` | Sebagian |
@@ -265,6 +276,8 @@ Matriks ini adalah satu-satunya pemetaan kanonis requirement P0 ke pemilik imple
 | FR-RESEARCH-10 | research | Bab 9 | P0-B | `FR-RESEARCH-10` | Sebagian |
 | FR-RESEARCH-16 | research | Bab 9.1 | P0-B | `FR-RESEARCH-16` | Sebagian |
 | FR-RESEARCH-17 | research | Bab 9.1 | P0-B | `FR-RESEARCH-17` | Belum mulai |
+| FR-RESEARCH-21 | research | Bab 9.2 | P0-B | `FR-RESEARCH-21` | Belum mulai |
+| FR-RESEARCH-22 | research | Bab 9.2 | P0-B | `FR-RESEARCH-22` | Belum mulai |
 | FR-RISK-01 | risk-event | Bab 10.2; ADR-032 | P0-B | `FR-RISK-01`, `TP-05` | Sebagian |
 | FR-RISK-02 | risk-event | Bab 10.3; ADR-031 | P0-B | `FR-RISK-02`, `TP-05` | Sebagian |
 | FR-RISK-03 | risk-event | Bab 10.3 | P0-B | `FR-RISK-03`, `TP-05` | Sebagian |
@@ -273,6 +286,9 @@ Matriks ini adalah satu-satunya pemetaan kanonis requirement P0 ke pemilik imple
 | FR-RISK-06 | risk-event | Bab 10.3 | P0-B | `FR-RISK-06`, `TP-05` | Sebagian |
 | FR-RISK-09 | risk-event | Bab 10.3; ADR-032 | P0-B | `FR-RISK-09`, `TP-05` | Sebagian |
 | FR-RISK-15 | risk-event | Bab 10.3 | P0-B | `FR-RISK-15` | Sebagian |
+| FR-RISK-16 | risk-event | Bab 10.1, 10.3 | P0-B | `FR-RISK-16`, `TP-05` | Belum mulai |
+| FR-RISK-17 | risk-event | Bab 10.1 | P0-B | `FR-RISK-17`, `TP-05` | Belum mulai |
+| FR-RISK-19 | risk-event | Bab 10.3 | P0-B | `FR-RISK-19`, `TP-05` | Belum mulai |
 | FR-EVENT-02 | risk-event | Bab 10.1 | P0-B | `FR-EVENT-02` | Sebagian |
 | FR-EVENT-03 | risk-event | Bab 10.1 | P0-B | `FR-EVENT-03`, `TP-05` | Sebagian |
 | FR-EVENT-05 | risk-event | Bab 10.1 | P0-B | `FR-EVENT-05` | Sebagian |
@@ -288,6 +304,11 @@ Matriks ini adalah satu-satunya pemetaan kanonis requirement P0 ke pemilik imple
 | FR-SAKSI-05 | saksi-stats | Bab 11.1; ADR-019, ADR-025 | P0-C | `FR-SAKSI-05`, `TP-03` | Sebagian |
 | FR-SAKSI-06 | storage | Bab 8.3 | P0-C | `FR-SAKSI-06`, `TP-07` | Sebagian |
 | FR-SAKSI-07 | saksi-stats | Bab 8.3 | P0-C | `FR-SAKSI-07` | Sebagian |
+| FR-RISK-18 | risk-event | Bab 10.1 | P0-C (simulasi) | `FR-RISK-18` | Belum mulai |
+| FR-RISK-20 | risk-event | Bab 10.1 | P0-C | `FR-RISK-20`, `TP-05` | Belum mulai |
+| FR-SAKSI-20 | saksi-stats | Bab 11.1 | P0-C | `FR-SAKSI-20`, `TP-04` | Belum mulai |
+| FR-SAKSI-21 | saksi-stats | Bab 11.1 | P0-C | `FR-SAKSI-21` | Belum mulai |
+| FR-SAKSI-22 | saksi-stats | Bab 11.1; ADR-038 | P0-C | `FR-SAKSI-22`, `TP-04` | Belum mulai (evaluator referensi tersedia; implementasi belum) |
 | NFR-05 | storage | Bab 8.3, 14 | P0-C | `NFR-05`, `TP-07` | Sebagian |
 | FR-SAKSI-08 | saksi-stats | Bab 11.3 | P0-D | `FR-SAKSI-08`, `SP-01`–`SP-08` | Belum mulai |
 
@@ -305,9 +326,9 @@ Setiap requirement P1/P2 punya satu milestone. Gelombang P1 dijelaskan di [`P1_E
 | P1.2 Research expansion | `FR-RESEARCH-03`, `FR-RESEARCH-08`, `FR-RESEARCH-11`, `FR-RESEARCH-12`, `FR-RESEARCH-13`, `FR-RESEARCH-14`, `FR-RESEARCH-15`, `FR-RESEARCH-18`, `FR-RESEARCH-19`, `FR-RESEARCH-20`, `FR-RISK-07`, `FR-EVENT-04`, `FR-EVENT-06`, `FR-DATA-07` |
 | P1.3 Calibration, evidence, drift | `FR-DATA-08`, `FR-SAKSI-09`, `FR-SAKSI-10`, `FR-SAKSI-11`, `FR-SAKSI-13`, `FR-SAKSI-14`, `FR-SAKSI-15`, `FR-SAKSI-16` (lokal), `FR-SAKSI-17`, `FR-SAKSI-18`, `FR-SAKSI-19`, `FR-RISK-13`, `FR-UX-06` |
 | P1.4 Engine API, client, mode pengguna | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `NFR-08` |
-| P1.5 Dry-run safety | `FR-RISK-08`, `FR-RISK-10`, `FR-RISK-11`, `FR-RISK-12`, `FR-RISK-14`, `FR-BOT-03`, `FR-BOT-06`, `FR-BOT-07`, `FR-BOT-08`, `FR-BOT-09`, `FR-BOT-10`, `FR-BOT-13`, `FR-SAKSI-12` |
+| P1.5 Dry-run safety | `FR-RISK-08`, `FR-RISK-10`, `FR-RISK-11`, `FR-RISK-12`, `FR-RISK-14`, `FR-BOT-03`, `FR-BOT-06`, `FR-BOT-07`, `FR-BOT-08`, `FR-BOT-09`, `FR-BOT-10`, `FR-BOT-13`, `FR-SAKSI-12`, `FR-RISK-18` (runtime) |
 | NFR phase-gated P1 | `NFR-03`, `NFR-06`, `NFR-09`, `NFR-10`, `NFR-11`, `NFR-12`, `NFR-13`, `NFR-14` — masing-masing sebelum fitur terkait aktif |
-| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
+| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
 
 Matriks traceability rinci P1/P2 dibuat saat fase itu dibuka.
 
@@ -320,9 +341,9 @@ Isi setiap keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Fase yang berg
 | Fase | Keputusan produk (PRD) | Keputusan teknis (ARCHITECTURE) |
 |---|---|---|
 | Tahap 0 | — (ditutup 18 Des 2026) | — (ADR-037 dan `TO-03` ditutup 18 Des 2026) |
-| P0-A | `OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` | `TO-02` |
-| P0-B | `OD-03`, `OD-17` | — |
-| P0-C | `OD-03`, `OD-15` | — |
+| P0-A | `OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` | `TO-02`, `TO-07` |
+| P0-B | `OD-03`, `OD-17`, `OD-21`, `OD-22`, `OD-23` | — |
+| P0-C | `OD-03`, `OD-15`, `OD-22`, `OD-23` | — |
 | P0-D | `OD-08` | — |
 | P1 | `OD-02`, `OD-04`, `OD-07`, `OD-09`, `OD-11`, `OD-12`, `OD-13`, `OD-16`, `OD-19` | `TO-04`, `TO-05`, `TO-06` |
-| P2 | `OD-10`, `OD-20` | — |
+| P2 | `OD-10`, `OD-20`, `OD-23` (protective order) | — |

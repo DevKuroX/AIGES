@@ -5,10 +5,10 @@
 | Atribut | Nilai |
 |---|---|
 | Dokumen | System Architecture |
-| Versi | 0.13 |
-| Status | **LOCKED** — bagian dari baseline dokumen v1 ([`RULES.md`](RULES.md) Bab 9). ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035, ADR-036, dan ADR lama yang ditandai) adalah gerbang fase dan menunggu keputusan owner |
+| Versi | 0.14 |
+| Status | **Kandidat baseline dokumen v2** — v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14 dan terkunci setelah review owner ([`RULES.md`](RULES.md) Bab 9). ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035, ADR-036, dan ADR lama yang ditandai) adalah gerbang fase dan menunggu keputusan owner |
 | Tanggal | 18 Desember 2026 |
-| Mengikuti | [`PRD.md`](PRD.md) v0.13 (APPROVED) |
+| Mengikuti | [`PRD.md`](PRD.md) v0.14 |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
 
 ### Porsi dokumen
@@ -188,6 +188,16 @@ Aturan: key dan payload sama mengembalikan job yang ada; key sama dengan payload
 
 **Kontrak report:** `report_id`, `job_id`, producer, versi skema, cakupan, `generated_at`, `decision_time`, temuan, bukti pendukung, bukti penentang, keterbatasan, referensi sumber/evidence, dan `supersedes` bila menggantikan report lama. Engine host mencatat report tanpa mengubah isinya.
 
+**Worker, layanan bersama, controller (PRD Bab 7.4).** Worker (Discovery, Research, Executor P2) adalah jenis job dengan kontrak input/output yang sama, baik dipanggil controller maupun langsung oleh pengguna lewat Engine API (`FR-BOT-02`). Controller hanya mengatur urutan, retry, timeout, pembatalan, dan status. Layanan bersama bukan job yang dapat dilewati:
+
+| Layanan | Cara kerja |
+|---|---|
+| Event Gate, Risk Engine | Dipanggil sinkron di jalur menuju Trade Proposal dan eksekusi |
+| SAKSI | Asinkron: job SAKSI dibuat sesudah sinyal terbit dan tidak memblokir Research |
+| Recorder | Berjalan terus di lapisan I/O, terpisah dari alur keputusan |
+
+**Provenance hasil worker.** Kontrak job dan report mencatat pemanggil (controller dan modenya, atau pengguna), konfigurasi, versi strategi/engine/Market Profile, versi dan sumber data, serta versi Scope Configuration. Scope Configuration adalah dokumen konfigurasi berversi tersendiri (ADR-032), terpisah dari rules.
+
 **Penjadwalan.** Scheduler memilih jenis job berdasarkan availability pasar/venue dari Market Clock: pasar buka → recording dan research peluang; pasar tutup → evaluasi historis, review kalender/berita, persiapan sesi; reopen → pemeriksaan gap/spread/data sebelum research dilanjutkan. Kebijakan sumber daya rinci adalah `OD-19`.
 
 ### 5.3 Concurrency (ADR-030)
@@ -314,6 +324,14 @@ Harga, ukuran posisi, dan uang memakai tipe desimal (`rust_decimal`), bukan `f64
 - Tabel raw dan Evidence Ledger dilindungi trigger penolakan `UPDATE`/`DELETE`.
 - Parquet dan DuckDB ditunda sampai pengukuran membuktikan kebutuhan (ADR-006, ADR-007, `NFR-14`).
 
+### 8.1a Rekaman tick (`FR-DATA-10`, `FR-DATA-11`)
+
+- Rekaman bertingkat: Universe (bar 1 menit bid/ask), Active dan Discovery/Calibration (tick penuh) dengan kapasitas watchlist. Buffer tick bergulir di memori untuk instrumen yang dipantau, ditulis ke penyimpanan saat sinyal terbit, sehingga `SAKSI-C13` memiliki kondisi sebelum sinyal.
+- **Format penyimpanan tick belum diputuskan.** PoC-10 (ROADMAP Bab 6) membandingkan SQLite (tabel atau database per periode) dengan file segmen biner append-only per instrumen per periode yang indeks dan metadatanya di SQLite. Alasan yang sah untuk kandidat kedua adalah volume, retensi, dan kecepatan baca untuk agregasi; kecepatan tulis bukan alasan (PoC-01).
+- Apa pun formatnya: harga bilangan bulat dalam point/tick, timestamp bilangan bulat UTC, kompresi lossless; setiap segmen/batch membawa nomor urut, rentang waktu, jumlah record, dan checksum; bagian tidak utuh setelah crash ditandai.
+- Retensi tidak melanggar raw immutable: rekaman yang dirujuk ledger tidak dihapus; rekaman yang tidak dirujuk dipindah utuh ke arsip yang dapat diverifikasi dengan hash, bukan dihapus per baris.
+- SQLite tetap menyimpan sinyal, hasil simulasi, Evidence Ledger, serta metadata dan indeks rekaman.
+
 ### 8.2 Kelompok tabel
 
 | Kelompok | Isi |
@@ -357,10 +375,13 @@ pub trait Strategy {
 - `StrategySpec` memuat elemen spesifikasi `FR-RESEARCH-05`: syarat setup, konfirmasi, invalidasi, parameter, kondisi tidak berlaku, horizon, data yang dibutuhkan.
 - P0-B: strategi didaftarkan saat kompilasi di registry. P1: Strategy Builder (`FR-RESEARCH-19`) menghasilkan `StrategySpec` deklaratif (format data, bukan kode) yang dievaluasi interpreter yang sama.
 - Setiap evaluasi mencatat id dan versi strategi; perubahan parameter adalah versi baru.
+- `StrategySpec` mendeklarasikan jenis exit (`tp_sl` atau `signal_reversal`, PRD `FR-RISK-15`), keluarga sinyal (untuk satu keluarga satu suara), dan kebutuhan data (bar, atau tick bagi strategi mikrostruktur yang harus membuktikan manfaatnya).
+- `ResearchOutput` memuat forecast numerik per keluarga, forecast bersih, dan hasil gerbang (`PASS`/`REDUCE`/`BLOCK`) yang diterapkan sesudah forecast bersih (`FR-RESEARCH-21`). Spesifikasi order berupa daftar leg dengan harga dan porsi/fraksi risiko, bukan lot; tanpa asumsi biaya. Sinyal membawa asal instrumen (Discovery atau pengguna).
+- Event exit (`FR-RESEARCH-22`) adalah objek terpisah: `event_id` unik, `signal_id`, nomor urut, waktu terbit, masa berlaku. Ia ditulis ke Evidence Ledger dan dibaca SAKSI; `ResearchOutput` asal tidak diubah.
 
 ### 9.3 Lima lapisan
 
-Lima lapisan Research (PRD 7.6) adalah struktur `ResearchContext` dan bukti, bukan modul terpisah: lapisan regime, struktur, teknikal, konteks/event, dan keputusan masing-masing menyumbang `EvidenceItem` bertag lapisannya ke `ResearchOutput`.
+Lima lapisan Research (PRD 7.6) adalah struktur `ResearchContext` dan bukti, bukan modul terpisah: lapisan regime, struktur, teknikal, konteks/event, dan keputusan masing-masing menyumbang `EvidenceItem` bertag lapisannya ke `ResearchOutput`. `EvidenceItem` adalah penjelasan untuk pengguna; keputusan diambil dari forecast bersih dan gerbang (Bab 9.2). Regime menjadi pengali ukuran, bukan pemicu entry.
 
 ---
 
@@ -372,12 +393,19 @@ Lima lapisan Research (PRD 7.6) adalah struktur `ResearchContext` dan bukti, buk
 ResearchOutput (SIGNAL_CANDIDATE)
   -> Market Clock: availability listing pada decision_time
   -> Event Gate: EventAssessment (CLEAR / WARNING / LOCKOUT)
-  -> Risk Tier 1: sizing, biaya, net RR, batas per trade  -> RiskAssessment
-  -> [per akun] Trade Proposal + Signal Card
-  -> [SAKSI / eksekusi] Risk Tier 2: portofolio, margin, daily stop
+  -> Risk Tier 1: sizing planned + stressed, biaya, net RR, batas per trade  -> RiskAssessment
+  -> [per akun] Risk Tier 2, berurutan:
+       status akun (kill switch, data equity/exposure valid; gagal -> HALT)
+       -> daily loss / drawdown (FR-RISK-04, 18)
+       -> risiko gabungan (FR-RISK-16)
+       -> leverage efektif dan exposure (FR-RISK-17)
+       -> cluster (FR-RISK-20)
+       -> stres agregat (FR-RISK-19)
+       -> batas margin (FR-RISK-03)
+  -> [per akun] Trade Proposal + Signal Card (ALLOW / REDUCE / REJECT / HALT)
 ```
 
-Assessment Risk dan Event disimpan sebagai objek terpisah yang merujuk `signal_id`; `ResearchOutput` tidak pernah diubah (ADR-025).
+Assessment Risk dan Event disimpan sebagai objek terpisah yang merujuk `signal_id`; `ResearchOutput` tidak pernah diubah (ADR-025). Setiap langkah dapat menurunkan ukuran (`REDUCE`) ke ukuran valid terbesar; hasil di bawah lot minimum menjadi `REJECT`. `REDUCE` tidak menyentuh posisi terbuka. Status kill switch dan drawdown akun disimpan persisten di database dan dibaca saat engine start (fail-closed, `FR-BOT-09`).
 
 ### 10.2 Rules berlapis
 
@@ -386,6 +414,11 @@ Master rules, asset/account rules, dan bot rules adalah dokumen konfigurasi berv
 ### 10.3 Sizing
 
 Implementasi rumus sizing PRD Bab 8.5 memakai tipe desimal (ADR-031) dengan pembulatan ke bawah ke increment lot dari Market Profile. Batas margin (`FR-RISK-03`) dihitung dari margin requirement listing dan equity akun. Model biaya adalah konfigurasi berversi per provider/tipe akun (`FR-RISK-09`) dan dipakai identik oleh Risk dan SAKSI.
+
+- `planned_risk` per lot dihitung dari harga entry terburuk ke harga trigger SL, ditambah slippage keluar, komisi masuk dan keluar, dan biaya lain yang diketahui.
+- Lot final adalah minimum dari batas planned, batas stres per proposal, dan batas stres agregat (PRD Bab 8.5). Profil gap per instrumen adalah konfigurasi berversi ber-hash dengan masa berlaku `valid_from ≤ waktu keputusan < valid_until`; profil hilang atau kedaluwarsa fail-closed (`FR-RISK-19`).
+- Forward exposure dan stressed forward posisi terbuka dihitung dari harga keluar sekarang, bukan dari entry, dan tidak memuat floating loss.
+- Pengali ukuran dari forecast bersih dan regime (PRD Bab 7.6) adalah input sizing berikutnya; baseline P0-B memakai posisi biner sehingga pengali bernilai 1.
 
 ### 10.4 Market Clock dan kalender
 
@@ -398,8 +431,12 @@ Market Clock menghitung `Availability` per listing dari kalender venue yang disi
 ### 11.1 Simulator
 
 - Simulator adalah fungsi murni atas: sinyal, rekaman observasi sesudah sinyal, Market Profile yang berlaku, model biaya, kontrak asumsi (latency, slippage, kebijakan fill), dan rules.
-- Kontrak perilaku adalah `SAKSI-C01` s.d. `SAKSI-C13` di PRD. Setiap aturan diimplementasikan sebagai komponen yang dapat diuji terpisah dan diberi versi bersama dalam `simulator_version`.
-- Fill memakai sisi bid/ask sesuai arah bila capability adapter menyediakannya; pada data bar-only, model fill konservatif mengikuti keputusan `OD-15` dan ditandai di manifest.
+- Kontrak perilaku adalah `SAKSI-C01` s.d. `SAKSI-C15` di PRD. Setiap aturan diimplementasikan sebagai komponen yang dapat diuji terpisah dan diberi versi bersama dalam `simulator_version`.
+- Fill memakai sisi bid/ask sesuai arah bila capability adapter menyediakannya; pada data bar-only, model fill konservatif mengikuti `SAKSI-C02`/`C03` dan `OD-15`, dan ditandai di manifest.
+- SAKSI tidak bergantung pada crate `research` dan tidak membaca state Research; inputnya sinyal dan event exit dari ledger.
+- Harga diproses sebagai bilangan bulat point instrumen dan uang sebagai desimal (ADR-031); konversi mata uang memakai quote konversi pada waktu valuasi.
+- Sumber dan versi bar yang dibaca Research dan tick yang dibaca SAKSI dicatat di manifest, sehingga perbedaan data antara pembuat dan penilai sinyal terlihat.
+- Kebenaran simulator dibuktikan terhadap suite uji sintetis (`FR-SAKSI-22`) yang expected result-nya dihasilkan evaluator referensi independen (ADR-038).
 - Dua kohor Primary dan kohor counterfactual dijalankan dari input dan urutan yang sama; hanya penerapan Tier 2 yang berbeda (ADR-019).
 
 ### 11.2 Manifest dan replay
@@ -454,6 +491,9 @@ PROPOSED -> AUTHORIZED -> SUBMITTED -> ACKNOWLEDGED -> PARTIALLY_FILLED -> FILLE
 Token otorisasi Risk (`FR-RISK-10`) terikat ke hash keputusan, akun, simbol, arah, volume maksimum, dan harga terburuk; single-use dan kedaluwarsa. Adapter eksekusi menolak order tanpa token valid.
 
 ---
+### 12.5 Protective order dan koneksi (`FR-RISK-21`, P2)
+
+Capability adapter eksekusi menyatakan dukungan protective order per instrumen. State order menyimpan status perlindungan terpisah (`UNPROTECTED`, `PROTECTION_PENDING`, `PROTECTED`, `PROTECTION_LOST`); order baru tidak dianggap terlindungi sebelum broker mengonfirmasi. Saat koneksi putus, Risk memblokir entry baru; setelah tersambung, rekonsiliasi posisi, order, dan SL berjalan sebelum entry dibuka kembali, dan SL yang hilang memicu emergency policy (`FR-RISK-12`). Bukti konfirmasi per provider bergantung PoC-05 (`OD-23`).
 
 ## 13. Lisensi, Distribusi, dan Update
 
@@ -500,6 +540,7 @@ Status pemberlakuan setiap NFR (`REQUIRED`, `PHASE_GATED`, `SCALE_TRIGGERED`) ad
 | Logging | `tracing` | ACCEPTED |
 | CLI | `clap` | ACCEPTED (sudah dipakai) |
 | Testing | Rust test framework; golden dan contract test | ACCEPTED |
+| Evaluator referensi suite SAKSI | Python 3.11+, standard library saja (`tests/saksi_reference/`); alat pengembangan, bukan bagian binary | ACCEPTED (ADR-038) |
 
 PostgreSQL, message broker terdistribusi, Kubernetes, dan microservice tidak dipakai sampai kebutuhan nyata membuktikannya.
 
@@ -552,6 +593,7 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 | ADR-035 | Penyimpanan secret di credential store OS | PROPOSED |
 | ADR-036 | Lisensi client, server lisensi, dan update bertanda tangan | PROPOSED (P2) |
 | ADR-037 | SQLite WAL satu writer, migrasi berversi, Evidence Ledger berbentuk hash chain | ACCEPTED |
+| ADR-038 | Evaluator referensi independen untuk suite uji sintetis SAKSI | ACCEPTED |
 
 ### 16.3 Ringkasan ADR aktif
 
@@ -587,6 +629,8 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 
 **ADR-037 — Penyimpanan (ACCEPTED 18 Des 2026).** WAL, satu writer, migrasi berversi buatan sendiri, ledger hash chain (Bab 8). Hash chain tetap diimplementasikan sesuai fase `FR-SAKSI-16` (P1). Owner memilih migrasi buatan sendiri dibanding pustaka pihak ketiga (`rusqlite_migration`, `refinery`); pilihan ini tidak menambah dependensi.
 
+**ADR-038 — Evaluator referensi SAKSI (ACCEPTED 18 Des 2026, keputusan O-8).** Expected result suite sintetis dihitung oleh evaluator Python terpisah (standard library, Decimal/integer, tanpa mengimpor kode SAKSI) yang punya test sendiri dan uji mutasi. Expected result tidak diedit manual; perubahan aturan atau fixture menjalankan ulang evaluator. Keterbatasan: evaluator dan SAKSI dapat ditulis agent yang sama, sehingga salah tafsir kontrak yang sama dapat masuk ke keduanya; mitigasinya evaluator ditulis lebih dulu dari teks kontrak dan expected result deterministik ditinjau owner. Alternatif menulis expected result dengan tangan ditolak karena angka turunan mudah salah dan tidak dapat dihitung ulang.
+
 ---
 
 ## 17. Keputusan Teknis Terbuka
@@ -601,3 +645,4 @@ Keputusan produk terbuka ada di PRD Bab 15.2. Keputusan teknis berikut belum dit
 | TO-04 | Format spesifikasi deklaratif Strategy Builder | ADR-034, `FR-RESEARCH-19` |
 | TO-05 | Mekanisme pairing dan rotasi token client remote | ADR-029 |
 | TO-06 | Lokasi modul klien bersama per provider (submodul crate atau crate kecil per provider) | ADR-033 |
+| TO-07 | Format penyimpanan tick dan kebijakan retensi (PoC-10) | Bab 8.1a, `FR-DATA-11` |

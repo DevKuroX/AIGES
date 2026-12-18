@@ -4,7 +4,7 @@
 |---|---|
 | Tanggal | 18 Desember 2026 |
 | Peserta | Owner dan agent |
-| Status | **Disepakati dalam diskusi sebagai arah konseptual, belum berlaku.** Belum mengubah dokumen terkunci dan belum menjadi persetujuan implementasi. Usulan perubahan dokumen di Bab 6 diterapkan sekaligus setelah seri diskusi selesai, atas keputusan owner (RULES Bab 9.2) |
+| Status | **Diterapkan ke PRD v0.14, ARCHITECTURE v0.14, dan ROADMAP v1.11 (kandidat baseline v2, 18 Des 2026; peta di PRD Lampiran C). Catatan ini tetap dokumen pendukung: alasan dan pembahasan, bukan source of truth.** Bukan persetujuan implementasi |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |
 | Seri diskusi | Poin 1: Research Engine ([catatan](2026-12-18-research-engine-decisions.md)). Poin 2: Simulator ([catatan](2026-12-18-simulator-decisions.md)). Poin 3: Bot management (catatan ini). Poin berikutnya: risk |
 
@@ -181,7 +181,7 @@ Worker legacy saat ini berupa CLI satu kali tanpa job runner (G-08 di audit kode
 - Isi preset rules konservatif Beginner (dibahas di poin risk, bersama `OD-03`).
 - Bentuk UI pemanggilan worker langsung untuk Master (design.md Bab 12).
 
-## 6. Usulan perubahan dokumen (belum diterapkan)
+## 6. Usulan perubahan dokumen (diterapkan di PRD v0.14)
 
 | Dokumen | Bagian | Usulan |
 |---|---|---|

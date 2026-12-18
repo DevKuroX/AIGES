@@ -17,12 +17,12 @@ Engine headless merekam data nyata minimal satu instrumen per kelas pasar (forex
 
 ## 3. Requirement
 
-- **Utama:** `FR-EVIDENCE-02`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-DATA-09` (opsional), `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`, `FR-PLAT-01`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
+- **Utama:** `FR-EVIDENCE-02`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-DATA-09` (opsional), `FR-DATA-10`, `FR-DATA-11`, `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`, `FR-PLAT-01`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
 - **Dependensi (bukan klaim milestone ini):** `FR-EVIDENCE-01`, `FR-EVIDENCE-03`, `FR-RESEARCH-02`
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-01`, `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02` (ARCHITECTURE Bab 17). Keputusan pembuka Tahap 0 sudah ditetapkan 18 Des 2026.
+`OD-01` (arah owner: forex major kandidat jalur mendalam; ditutup setelah empat bukti provider), `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02`, `TO-07` (ARCHITECTURE Bab 17). Keputusan pembuka Tahap 0 sudah ditetapkan 18 Des 2026.
 
 ## 5. Entry criteria
 
@@ -69,6 +69,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 - PoC-01 diulang di perangkat target (A-11).
 - PoC-05 kapabilitas Exness Trader API (A-04).
 - PoC-08 baca-tulis bersamaan (A-11).
+- PoC-10 format dan retensi rekaman tick (A-11).
 
 ## 10. Validasi dan evidence
 

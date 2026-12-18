@@ -4,7 +4,7 @@
 |---|---|
 | Tanggal | 18 Desember 2026 |
 | Peserta | Owner dan agent |
-| Status | **Disepakati dalam diskusi, belum berlaku.** Belum mengubah dokumen terkunci. Usulan perubahan dokumen di Bab 6 diterapkan sekaligus setelah seri diskusi selesai, atas keputusan owner (RULES Bab 9.2) |
+| Status | **Diterapkan ke PRD v0.14, ARCHITECTURE v0.14, dan ROADMAP v1.11 (kandidat baseline v2, 18 Des 2026; peta di PRD Lampiran C). Catatan ini tetap dokumen pendukung: alasan dan pembahasan, bukan source of truth.** Bukan persetujuan implementasi |
 | Jenis | Dokumen pendukung. Bukan source of truth dan bukan bukti milestone |
 | Bukti | [`docs/research/2026-12-18-riset-domain-trading.md`](../research/2026-12-18-riset-domain-trading.md), riset enam topik: workflow sinyal, strategi baseline, backtesting, LLM/multi-agent, risk/sizing, broker/EA |
 | Seri diskusi | Poin 1: Research Engine dan sumber sinyal (catatan ini). Poin berikutnya: bot management, simulator, risk |
@@ -200,7 +200,7 @@ Hasil pemeriksaan terhadap PRD v0.13 dan ARCHITECTURE v0.13:
 
 Kode belum sesuai. Isinya baru satu strategi pullback IDX legacy, tanpa strategy trait. Trait dikerjakan di `T0-13` (ADR-034) dan tidak terhalang keputusan di atas. Perubahan perilaku pada K-01 s.d. K-07 tidak dikerjakan sebelum dokumen diperbarui.
 
-## 6. Usulan perubahan dokumen (belum diterapkan)
+## 6. Usulan perubahan dokumen (diterapkan di PRD v0.14)
 
 Diterapkan sekaligus setelah seri diskusi selesai, atas keputusan owner. Setiap perubahan menaikkan versi dokumen terkait.
 

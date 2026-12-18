@@ -25,7 +25,7 @@ Gelombang dikerjakan berurutan. Pemetaan requirement ke gelombang ada di ROADMAP
 | **P1.2** Research expansion | `CandidateLifecycle`, strategy library, Strategy Builder, router, sentimen sebagai hipotesis, varian exit, status pasar | `FR-RESEARCH-03`, `08`, `11`–`15`, `18`–`20`; `FR-RISK-07`; `FR-EVENT-04`, `06`; `FR-DATA-07` |
 | **P1.3** Calibration, evidence, drift | Calibration/Strategy Lab, replay lab, Monte Carlo, drift, rekam jejak terverifikasi (lokal), cermin trader, nilai dari diam, edge per provider, peluang akun bertahan | `FR-DATA-08`; `FR-SAKSI-09`–`11`, `13`–`15`, `16` (lokal), `17`–`19`; `FR-RISK-13`; `FR-UX-06` |
 | **P1.4** Engine API, client, mode pengguna | Engine API, client Tauri, Control Center, alert, mode Master/Beginner, level otomasi L0–L1, mode belajar | `FR-PLAT-02`, `FR-PLAT-03` (client); `FR-BOT-11`, `12`, `14`, `15`, `21`; `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`; `NFR-08` |
-| **P1.5** Dry-run safety | Token, kill switch, emergency exit, rekonsiliasi, worker posisi, startup fail-closed, dry-run anti-bypass | `FR-RISK-08`, `10`–`12`, `14`; `FR-BOT-03`, `06`–`10`, `13`; `FR-SAKSI-12` |
+| **P1.5** Dry-run safety | Token, kill switch, emergency exit, rekonsiliasi, worker posisi, startup fail-closed, dry-run anti-bypass | `FR-RISK-08`, `10`–`12`, `14`; `FR-BOT-03`, `06`–`10`, `13`; `FR-SAKSI-12`; `FR-RISK-18` (runtime) |
 
 NFR phase-gated (`NFR-03`, `06`, `09`–`14`) diselesaikan sebelum fitur terkaitnya aktif.
 

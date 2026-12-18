@@ -17,12 +17,12 @@ Untuk satu waktu keputusan, engine menghasilkan snapshot Discovery tiga kelas, R
 
 ## 3. Requirement
 
-- **Utama:** `FR-RESEARCH-02`, `FR-RESEARCH-04`, `FR-RESEARCH-05`, `FR-RESEARCH-06`, `FR-RESEARCH-07`, `FR-RESEARCH-09`, `FR-RESEARCH-10`, `FR-RESEARCH-16`, `FR-RESEARCH-17`, `FR-RISK-01` s.d. `FR-RISK-06`, `FR-RISK-09`, `FR-RISK-15`, `FR-EVENT-02`, `FR-EVENT-03`, `FR-EVENT-05`, `FR-BOT-01`, `FR-BOT-02`, `FR-BOT-04`, `FR-BOT-05`, `FR-UX-01` (data)
+- **Utama:** `FR-RESEARCH-02`, `FR-RESEARCH-04`, `FR-RESEARCH-05`, `FR-RESEARCH-06`, `FR-RESEARCH-07`, `FR-RESEARCH-09`, `FR-RESEARCH-10`, `FR-RESEARCH-16`, `FR-RESEARCH-17`, `FR-RESEARCH-21`, `FR-RESEARCH-22`, `FR-RISK-01` s.d. `FR-RISK-06`, `FR-RISK-09`, `FR-RISK-15` s.d. `FR-RISK-17`, `FR-RISK-19`, `FR-EVENT-02`, `FR-EVENT-03`, `FR-EVENT-05`, `FR-BOT-01`, `FR-BOT-02`, `FR-BOT-04`, `FR-BOT-05`, `FR-UX-01` (data)
 - **Dependensi:** `FR-EVIDENCE-01`, `FR-EVIDENCE-02`, `FR-EVIDENCE-03`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-03` (angka master rules untuk uji, berlabel versi uji), `OD-17` (1–2 strategi awal dan rumus Discovery).
+`OD-03` (angka master rules untuk uji, berlabel versi uji), `OD-17` (1–2 strategi awal dan rumus Discovery; arah owner: baseline kandidat EWMAC 16/64), `OD-21` (pengganti net RR untuk exit signal reversal), `OD-22` (rincian kontrak stres), `OD-23` (definisi risiko yang belum lengkap).
 
 ## 5. Entry criteria
 
@@ -32,7 +32,7 @@ Untuk satu waktu keputusan, engine menghasilkan snapshot Discovery tiga kelas, R
 
 ## 6. Task
 
-ROADMAP Bab 4.3: `B-01` s.d. `B-08`.
+ROADMAP Bab 4.3: `B-01` s.d. `B-11`.
 
 ## 7. Boleh dan tidak boleh
 

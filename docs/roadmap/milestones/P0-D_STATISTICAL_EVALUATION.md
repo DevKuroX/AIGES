@@ -31,7 +31,7 @@ Satu laporan statistik terkunci untuk satu kombinasi strategi × adapter jalur m
 
 ## 6. Task
 
-ROADMAP Bab 4.5: `D-01` s.d. `D-04`.
+ROADMAP Bab 4.5: `D-01` s.d. `D-05`.
 
 ## 7. Boleh dan tidak boleh
 

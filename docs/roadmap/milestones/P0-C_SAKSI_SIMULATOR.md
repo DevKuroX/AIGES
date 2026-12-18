@@ -9,7 +9,7 @@
 
 ## 1. Tujuan
 
-Jalur mendalam dinilai SAKSI menurut kontrak `SAKSI-C01` s.d. `SAKSI-C13`; dua kelas lain menyelesaikan bukti operasional sampai evidence (PRD Bab 13.2).
+Jalur mendalam dinilai SAKSI menurut kontrak `SAKSI-C01` s.d. `SAKSI-C15`; dua kelas lain menyelesaikan bukti operasional sampai evidence (PRD Bab 13.2).
 
 ## 2. MVP
 
@@ -17,21 +17,22 @@ Run SAKSI atas sinyal M-P0-B menghasilkan laporan expectancy setelah biaya untuk
 
 ## 3. Requirement
 
-- **Utama:** `FR-EVIDENCE-01`, `FR-EVIDENCE-04`, `FR-SAKSI-01` s.d. `FR-SAKSI-07`, `NFR-05`
-- **Dependensi:** `FR-EVIDENCE-02`, `FR-EVIDENCE-03`, `FR-RESEARCH-07`, `FR-RESEARCH-09`, `FR-RISK-01` s.d. `FR-RISK-06`, `FR-RISK-09`, `FR-EVENT-03`
+- **Utama:** `FR-EVIDENCE-01`, `FR-EVIDENCE-04`, `FR-SAKSI-01` s.d. `FR-SAKSI-07`, `FR-SAKSI-20` s.d. `FR-SAKSI-22`, `FR-RISK-18` (simulasi), `FR-RISK-20`, `NFR-05`
+- **Dependensi:** `FR-EVIDENCE-02`, `FR-EVIDENCE-03`, `FR-RESEARCH-07`, `FR-RESEARCH-09`, `FR-RISK-01` s.d. `FR-RISK-06`, `FR-RISK-09`, `FR-RISK-16`, `FR-RISK-17`, `FR-RISK-19`, `FR-RESEARCH-21`, `FR-RESEARCH-22`, `FR-EVENT-03`
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-03`, `OD-15` (model fill konservatif pada data bar).
+`OD-03`, `OD-15` (model fill data bar; sebagian diputuskan, sisa: batas sensitivitas), `OD-22`, `OD-23`.
 
 ## 5. Entry criteria
 
 - M-P0-A dan M-P0-B lulus.
-- Kontrak asumsi fill, latency, slippage, dan model biaya berversi terdokumentasi.
+- Kontrak asumsi fill, latency, slippage, dan model biaya berversi terdokumentasi (PRD `SAKSI-C01` s.d. `C15`, diselaraskan v0.14).
+- Suite uji sintetis yang berlaku terkunci dengan expected result dari evaluator referensi (C-07).
 
 ## 6. Task
 
-ROADMAP Bab 4.4: `C-01` s.d. `C-06`.
+ROADMAP Bab 4.4: `C-01` s.d. `C-09`.
 
 ## 7. Boleh dan tidak boleh
 
@@ -55,7 +56,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 
 1. Simulator SAKSI dan portfolio simulation minimum (`SAKSI-C12`) dengan manifest berversi.
 2. Evidence Ledger append-only tanpa record yatim.
-3. Suite test: golden replay, oracle (long/short, gap melewati SL, TP/SL satu candle, rollover/swap, penghentian kuotasi, corporate action, unfilled, overlap dan soft/hard stop, isolasi kohor Primary), mutation, sensitivitas fill/biaya.
+3. Suite test: golden replay, oracle (long/short, gap melewati SL, TP/SL satu candle, rollover/swap, penghentian kuotasi, corporate action, unfilled, overlap dan soft/hard stop, isolasi kohor Primary, event exit, kualitas tick, risiko gabungan, cluster, stres), mutation, sensitivitas fill/biaya, dan kecocokan 100% dengan expected result suite uji sintetis (`FR-SAKSI-22`).
 4. Laporan Technical PASS dan laporan Simulation Assumption Validity yang terpisah.
 5. Laporan evidence operasional dua kelas non-mendalam.
 
