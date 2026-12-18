@@ -192,6 +192,7 @@ def portfolio() -> dict:
                     {"direction": "long", "lots": "1", "contract": "100000", "base": "GBP", "quote": "USD", "price": "1.27000"}],
                  "new": {"direction": "short", "lots": "1", "contract": "100000", "base": "USD", "quote": "CHF", "price": "0.90000"},
                  "ccy": "USD", "side": "short", "cap": "300000"},
+        "P-11": p11(),
         "P-09": {"risk_pct": "1", "accounts": {"A": "50", "B": "10000"},
                  "entry_worst": 110050, "sl": 109800, "exit_slip": 2, "commission_per_lot_side": "3.50"},
         "P-10": {"candidates": [
@@ -211,4 +212,37 @@ def market() -> dict:
         "M-05": {"d": 0.05, "n": 2500, "alpha": 0.05},
         "M-06": {"seed": 42, "start": 110000, "regimes": [[200, 20], [200, -20]], "noise_step": 30},
         "M-03": {"seeds": 1000, "alpha": 0.05},
+    }
+
+
+def p11() -> dict:
+    """Suite v1.1 (proposed): D-04a stressed sizing and RK-02 aggregate stress.
+    All numbers are synthetic test values, not policy (M and budgets are OD-03)."""
+    dt = "2025-01-06T12:00:00.000Z"
+    prof = lambda ins, g, v="syn-1", f="2025-01-01T00:00:00.000Z", u="2025-02-01T00:00:00.000Z": {
+        "instrument": ins, "gap_points": g, "version": v, "valid_from": f, "valid_until": u,
+        "source": "synthetic"}
+    profiles = [prof("SYN.X", 0), prof("SYN.Y", 300), prof("SYN.Z", 20000),
+                prof("SYN.E", 300, "syn-old", "2024-12-01T00:00:00.000Z", "2025-01-01T00:00:00.000Z")]
+    new = lambda ins, d="long": {"instrument": ins, "direction": d,
+                                 "entry_worst": 110050 if d == "long" else 109750,
+                                 "sl": 109800 if d == "long" else 110000,
+                                 "exit_slip": 2, "commission_per_lot_side": "3.50"}
+    base = {"decision_time": dt, "equity": "10000", "risk_pct": "1", "M": "2",
+            "lot_step": "0.01", "lot_min": "0.01", "profiles": profiles}
+    opn = lambda i, ins: {"id": i, "instrument": ins, "direction": "long", "lots": "0.30",
+                          "entry": 110000, "current_bid": 109900, "current_ask": 109910,
+                          "sl": 109800, "exit_slippage_points": 2, "commission_per_lot_side": "3.50"}
+    agg = dict(base, equity_start="10000", equity="9910", stress_portfolio_budget="500",
+               open=[opn("A", "SYN.Y"), opn("B", "SYN.Y"), opn("C", "SYN.Y")], new=new("SYN.Y"))
+    return {
+        "P-11a planned binding": dict(base, new=new("SYN.X")),
+        "P-11b stressed binding": dict(base, new=new("SYN.Y")),
+        "P-11b' stressed binding short": dict(base, new=new("SYN.Y", "short")),
+        "P-11c below minimum": dict(base, new=new("SYN.Z")),
+        "P-11d aggregate binding": dict(agg, equity="10000",
+                                        open=[dict(o, entry=109900) for o in agg["open"]]),
+        "P-11d' aggregate with floating loss": agg,
+        "P-11e new profile expired": dict(base, new=new("SYN.E")),
+        "P-11f open position profile missing": dict(agg, open=agg["open"] + [opn("D", "SYN.Q")]),
     }

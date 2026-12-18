@@ -93,7 +93,8 @@ def portfolio() -> dict:
         for acct, eq in p["accounts"].items()}}
 
     out["P-10"] = ref_risk.cohorts(f["P-10"]["candidates"])
-    out["P-11"] = {"status": "BLOCKED", "question": "D-04: stress scenario methodology not defined"}
+    out["P-11"] = {"suite_version": "1.1-proposed",
+                   **{k: ref_risk.size_with_stress(v, vpp) for k, v in f["P-11"].items()}}
     out["P-12"] = {"order": ref_risk.order_signals(f["P-12"]["signals"])}
     return out
 

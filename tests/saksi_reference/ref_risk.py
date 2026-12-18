@@ -197,3 +197,76 @@ def cohorts(candidates: list[dict]) -> dict:
         "portfolio_constrained": {"n": len(pc), "total_pnl": str(tot(pc))},
         "counterfactual_rejected": {"n": len(cf), "total_pnl": str(tot(cf))},
     }
+
+
+# ------------------------------------------- D-04a / RK-02 stress (suite v1.1, proposed)
+# Contract text: docs/dev-notes/2026-12-18-saksi-suite-v1.1-change.md
+
+def stress_profile(profiles: list[dict], instrument: str, at_ms: int):
+    """Versioned gap profile valid at at_ms: valid_from <= at < valid_until.
+    Returns the profile or None (missing or expired -> caller fails closed)."""
+    hits = [p for p in profiles if p["instrument"] == instrument
+            and ts(p["valid_from"]) <= at_ms < ts(p["valid_until"])]
+    if len(hits) > 1:
+        raise Undecided("D-04a: overlapping stress profiles for one instrument")
+    return hits[0] if hits else None
+
+
+def stressed_per_lot(entry_worst: int, sl: int, direction: str, gap_points: int,
+                     exit_slip: int, vpp: Decimal, comm_side: Decimal) -> Decimal:
+    """Long: exit at SL - G - slip; short: SL + G + slip. Round-trip commission."""
+    sign = 1 if direction == "long" else -1
+    pts = (entry_worst - sl) * sign + gap_points + exit_slip
+    return D(pts) * vpp + 2 * comm_side
+
+
+def stressed_forward(pos: dict, gap_points: int, vpp: Decimal) -> Decimal:
+    """Open position: from the current exit-side price to the stressed exit,
+    plus exit-side commission. Floating loss is excluded (already in current loss)."""
+    lots = D(pos["lots"])
+    sign = 1 if pos["direction"] == "long" else -1
+    cur = pos["current_bid"] if sign == 1 else pos["current_ask"]
+    pts = max((cur - pos["sl"]) * sign, 0) + gap_points + pos["exit_slippage_points"]
+    return D(pts) * lots * vpp + D(pos["commission_per_lot_side"]) * lots
+
+
+def size_with_stress(sc: dict, vpp: Decimal) -> dict:
+    """Lot_final = min(planned, stressed, aggregate). REJECT below minimum lot.
+    Missing/expired profile: new instrument -> REJECT; open position -> HALT."""
+    now = ts(sc["decision_time"])
+    new = sc["new"]
+    step, lot_min = D(sc["lot_step"]), D(sc["lot_min"])
+    out = {}
+    open_total = D(0)
+    for pos in sc.get("open", []):
+        prof = stress_profile(sc["profiles"], pos["instrument"], now)
+        if prof is None:
+            return {"decision": HALT, "lots": D(0),
+                    "reason": f"stress profile unavailable for open position {pos['id']}"}
+        open_total += stressed_forward(pos, prof["gap_points"], vpp)
+    prof = stress_profile(sc["profiles"], new["instrument"], now)
+    if prof is None:
+        return {"decision": REJECT, "lots": D(0),
+                "reason": f"stress profile unavailable for {new['instrument']}"}
+    budget = D(sc["equity"]) * D(sc["risk_pct"]) / 100
+    p_lot = per_lot_planned_risk(new["entry_worst"], new["sl"], new["direction"], new["exit_slip"],
+                                 vpp, D(new["commission_per_lot_side"]))
+    s_lot = stressed_per_lot(new["entry_worst"], new["sl"], new["direction"], prof["gap_points"],
+                             new["exit_slip"], vpp, D(new["commission_per_lot_side"]))
+    limits = {"planned": budget / p_lot, "stressed": D(sc["M"]) * budget / s_lot}
+    if "stress_portfolio_budget" in sc:
+        current_loss = max(D(sc["equity_start"]) - D(sc["equity"]), D(0))
+        remaining = D(sc["stress_portfolio_budget"]) - current_loss - open_total
+        limits["aggregate"] = max(remaining, D(0)) / s_lot
+        out.update(current_loss=current_loss, open_stressed_forward=open_total,
+                   remaining_stress_budget=remaining)
+    binding = min(limits, key=lambda k: limits[k])
+    lots = floor_to(limits[binding], step)
+    out.update(planned_per_lot=p_lot, stressed_per_lot=s_lot, gap_points=prof["gap_points"],
+               profile_version=prof["version"],
+               limits={k: floor_to(v, step) for k, v in limits.items()}, binding=binding)
+    if lots < lot_min:
+        out.update(decision=REJECT, lots=D(0), reason="below minimum lot")
+    else:
+        out.update(decision=ALLOW, lots=lots)
+    return out
