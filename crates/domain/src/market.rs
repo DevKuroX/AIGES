@@ -3,6 +3,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::{CanonicalInstrumentId, Isin, ListingId, Symbol, VenueId, VenueSegment};
 use crate::provenance::TimestampSet;
+use crate::quality::{Availability, DataQuality};
+
+/// Availability note for a BEI EoD row that shows zero activity or special notation `L`
+/// without authoritative suspension evidence. Availability stays `None`; this note records why.
+pub const AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE: &str = "unverified_zero_trade_or_notation";
 
 /// Explicitly distinguishes raw exchange transaction prices from retroactively adjusted prices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -18,33 +23,6 @@ impl PriceAdjustmentBasis {
         match self {
             Self::RawUnadjusted => "raw_unadjusted",
             Self::RetroactivelyAdjusted => "retroactively_adjusted",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
-/// Conservative suspension classification reflecting empirical BEI schema limitations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SuspensionStatus {
-    Active,
-    /// EoD row has zero volume/frequency and flat price (or special notation `L`),
-    /// but source lacks an explicit boolean suspension field.
-    UnverifiedZeroTradeOrNotation,
-    /// Explicit intraday trading-state transition observed (e.g., ITCH Type H `V`).
-    IntradayStateChange,
-    /// Explicitly confirmed by authoritative suspension disclosure.
-    ConfirmedSuspended,
-    Unknown,
-}
-
-impl SuspensionStatus {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::UnverifiedZeroTradeOrNotation => "unverified_zero_trade_or_notation",
-            Self::IntradayStateChange => "intraday_state_change",
-            Self::ConfirmedSuspended => "confirmed_suspended",
             Self::Unknown => "unknown",
         }
     }
@@ -77,10 +55,45 @@ pub struct DailyBar {
     pub bid_volume: Option<i64>,
     pub remarks: Option<String>,
     pub adjustment_basis: PriceAdjustmentBasis,
-    pub suspension_status: SuspensionStatus,
+    /// Market/venue availability. `None` until Market Clock computes it; never default `OPEN`.
+    pub availability: Option<Availability>,
+    /// Reason availability is still unknown (e.g. unverified zero-trade row).
+    pub availability_note: Option<String>,
+    /// Quality assigned by the `data` validator (`FRESH` means valid for its period).
+    pub data_quality: DataQuality,
     pub source_product: String,
     pub source_file: String,
     pub timestamps: TimestampSet,
+}
+
+impl DailyBar {
+    /// Legacy bridge until Market Clock (T0-14) exists: a bar is blocked only when
+    /// availability is known non-open or carries an unverified-state note. `None`
+    /// availability is not treated as `OPEN`; it simply carries no known block.
+    pub fn has_known_availability_block(&self) -> bool {
+        matches!(
+            self.availability,
+            Some(
+                Availability::Closed
+                    | Availability::Holiday
+                    | Availability::HaltSuspended
+                    | Availability::Maintenance
+                    | Availability::Reopening
+            )
+        ) || self.availability_note.is_some()
+    }
+
+    pub fn is_unverified_zero_trade(&self) -> bool {
+        self.availability_note.as_deref() == Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE)
+    }
+
+    /// Diagnostic label for legacy payloads; does not claim a computed availability.
+    pub fn availability_label(&self) -> &str {
+        self.availability
+            .map(|a| a.as_str())
+            .or(self.availability_note.as_deref())
+            .unwrap_or("UNKNOWN")
+    }
 }
 
 /// Canonical daily index bar (e.g., IHSG / Composite Index from BEI EoD Indices `IX`).
@@ -210,4 +223,65 @@ pub struct TradingStateEvent {
     pub reason: String,
     pub source_product: String,
     pub source_file: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::{ListingId, Symbol, VenueSegment};
+    use chrono::NaiveDate;
+
+    fn bar(availability: Option<Availability>, availability_note: Option<&str>) -> DailyBar {
+        DailyBar {
+            listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
+            isin: None,
+            segment: VenueSegment::new("MB").unwrap(),
+            trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+            prev_close: None,
+            open: None,
+            high: None,
+            low: None,
+            close: 1.0,
+            change: None,
+            volume: None,
+            value: None,
+            frequency: None,
+            offer: None,
+            offer_volume: None,
+            bid: None,
+            bid_volume: None,
+            remarks: None,
+            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+            availability,
+            availability_note: availability_note.map(str::to_string),
+            data_quality: DataQuality::Fresh,
+            source_product: "test".to_string(),
+            source_file: "test.txt".to_string(),
+            timestamps: TimestampSet::received(
+                crate::provenance::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
+            ),
+        }
+    }
+
+    #[test]
+    fn availability_block_is_independent_from_data_quality() {
+        let unknown = bar(None, None);
+        assert!(!unknown.has_known_availability_block());
+        assert_eq!(unknown.availability_label(), "UNKNOWN");
+        assert_eq!(unknown.data_quality, DataQuality::Fresh);
+
+        let suspended = bar(Some(Availability::HaltSuspended), None);
+        assert!(suspended.has_known_availability_block());
+        assert_eq!(suspended.availability_label(), "HALT_SUSPENDED");
+        assert_eq!(suspended.data_quality, DataQuality::Fresh);
+
+        let zero_trade = bar(None, Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE));
+        assert!(zero_trade.has_known_availability_block());
+        assert!(zero_trade.is_unverified_zero_trade());
+        assert_eq!(
+            zero_trade.availability_label(),
+            AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE
+        );
+    }
 }

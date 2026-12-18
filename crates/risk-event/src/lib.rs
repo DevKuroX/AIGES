@@ -1,7 +1,7 @@
 use aiges_domain::{
     CorporateActionEvent, CostModel, DailyBar, EvaluatedResearchRecord, EventAssessment,
     EventDecision, MarketProfile, ResearchDecision, ResearchOutput, RiskAssessment, RiskDecision,
-    RiskMasterRules, SuspensionStatus,
+    RiskMasterRules,
 };
 use chrono::{Datelike, NaiveDate, Weekday};
 
@@ -216,12 +216,12 @@ pub fn evaluate_risk(
         0.0
     };
 
-    let cost_at_tp = cost_model.roundtrip_cost_idr(cand.entry_price, cand.take_profit_gross, shares);
+    let cost_at_tp =
+        cost_model.roundtrip_cost_idr(cand.entry_price, cand.take_profit_gross, shares);
     let cost_at_sl = cost_model.roundtrip_cost_idr(cand.entry_price, cand.stop_loss, shares);
     let net_tp_idr = (cand.take_profit_gross - cand.entry_price) * shares as f64 - cost_at_tp;
     let planned_risk_idr = sl_dist * shares as f64 + cost_at_sl;
-    let stressed_risk_idr =
-        sl_dist * rules.gap_stress_multiplier * shares as f64 + cost_at_sl;
+    let stressed_risk_idr = sl_dist * rules.gap_stress_multiplier * shares as f64 + cost_at_sl;
     let net_rr = if planned_risk_idr > 0.0 {
         net_tp_idr / planned_risk_idr
     } else {
@@ -310,12 +310,12 @@ pub fn evaluate_event_gate(
     };
 
     if let Some(bar) = decision_bar {
-        if bar.suspension_status != SuspensionStatus::Active {
+        if bar.has_known_availability_block() {
             decision = EventDecision::Lockout;
             reasons.push(format!(
-                "instrument {} has non-active state ({})",
+                "instrument {} has non-open/unverified state ({})",
                 bar.symbol,
-                bar.suspension_status.as_str()
+                bar.availability_label()
             ));
         }
 
@@ -381,7 +381,10 @@ pub fn combine_decisions(
     event: EventAssessment,
 ) -> EvaluatedResearchRecord {
     let is_candidate = research.research_decision == ResearchDecision::SignalCandidate;
-    let risk_ok = matches!(risk.risk_decision, RiskDecision::Allow | RiskDecision::Reduce);
+    let risk_ok = matches!(
+        risk.risk_decision,
+        RiskDecision::Allow | RiskDecision::Reduce
+    );
     let event_ok = matches!(
         event.event_decision,
         EventDecision::Clear | EventDecision::Warning
@@ -405,11 +408,7 @@ pub fn is_idx_trading_day(date: NaiveDate) -> bool {
         return false;
     }
     // Known official IDX holidays covering the 2020-2021 sample window (e.g., New Year, Imlek 2021-02-12)
-    let known_holidays = [
-        (2020, 1, 1),
-        (2021, 1, 1),
-        (2021, 2, 12),
-    ];
+    let known_holidays = [(2020, 1, 1), (2021, 1, 1), (2021, 2, 12)];
     !known_holidays
         .iter()
         .any(|&(y, m, d)| date == NaiveDate::from_ymd_opt(y, m, d).unwrap())
@@ -448,8 +447,8 @@ fn empty_risk_assessment(
 mod tests {
     use super::*;
     use aiges_domain::{
-        Direction, EntryMode, ListingId, MarketContextSnapshot, MarketRegimeState, ResearchCandidate,
-        Symbol, VenueSegment,
+        Direction, EntryMode, ListingId, MarketContextSnapshot, MarketRegimeState,
+        ResearchCandidate, Symbol, VenueSegment,
     };
 
     fn sample_candidate_output(entry: f64, sl: f64, tp: f64) -> ResearchOutput {

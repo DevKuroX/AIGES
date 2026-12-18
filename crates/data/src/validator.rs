@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aiges_domain::{
-    DailyBar, IndexBar, InstrumentRegistration, Isin, QuarantineReason, QuarantineRecord,
-    QuarantineSeverity,
+    DailyBar, DataQuality, IndexBar, InstrumentRegistration, Isin, QuarantineReason,
+    QuarantineRecord, QuarantineSeverity,
 };
 
 /// Result of fail-closed validation on normalized daily bars.
 pub struct ValidatedBars {
     pub valid: Vec<DailyBar>,
+    /// Bars rejected by validation, retained only for audit/tests with `data_quality = INVALID`.
+    pub invalid: Vec<DailyBar>,
     pub quarantine: Vec<QuarantineRecord>,
 }
 
@@ -18,29 +20,28 @@ pub struct ValidatedBars {
 ///   `Close > 0` (consistent with IDX EoD convention where non-traded/suspended stocks carry `Prev` as `Close`).
 pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
     let mut valid = Vec::with_capacity(bars.len());
+    let mut invalid = Vec::new();
     let mut quarantine = Vec::new();
     let mut seen_keys: BTreeSet<(String, String, String, String)> = BTreeSet::new();
 
-    for bar in bars {
-        let locator = format!(
-            "{}:{}:{}",
-            bar.symbol,
-            bar.segment.as_str(),
-            bar.trade_date
-        );
+    for mut bar in bars {
+        let locator = format!("{}:{}:{}", bar.symbol, bar.segment.as_str(), bar.trade_date);
 
         // 1. Source identity mandatory (fail-closed)
         if bar.source_product.trim().is_empty() || bar.source_file.trim().is_empty() {
+            bar.data_quality = DataQuality::Invalid;
             quarantine.push(QuarantineRecord {
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: locator,
                 symbol: Some(bar.symbol.as_str().to_string()),
                 severity: QuarantineSeverity::Rejected,
+                data_quality: DataQuality::Quarantined,
                 reason: QuarantineReason::MissingSourceIdentity,
                 detail: "source_product or source_file is empty".to_string(),
                 raw_excerpt: format!("close={}", bar.close),
             });
+            invalid.push(bar);
             continue;
         }
 
@@ -52,16 +53,19 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
             bar.source_product.clone(),
         );
         if !seen_keys.insert(dup_key) {
+            bar.data_quality = DataQuality::Invalid;
             quarantine.push(QuarantineRecord {
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: locator,
                 symbol: Some(bar.symbol.as_str().to_string()),
                 severity: QuarantineSeverity::Rejected,
+                data_quality: DataQuality::Quarantined,
                 reason: QuarantineReason::DuplicateRecord,
                 detail: "duplicate (ticker, board, trade_date, source_product) bar".to_string(),
                 raw_excerpt: format!("close={}", bar.close),
             });
+            invalid.push(bar);
             continue;
         }
 
@@ -71,14 +75,19 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
             || bar.open.map(|v| !v.is_finite() || v < 0.0).unwrap_or(false)
             || bar.high.map(|v| !v.is_finite() || v < 0.0).unwrap_or(false)
             || bar.low.map(|v| !v.is_finite() || v < 0.0).unwrap_or(false)
-            || bar.prev_close.map(|v| !v.is_finite() || v < 0.0).unwrap_or(false)
+            || bar
+                .prev_close
+                .map(|v| !v.is_finite() || v < 0.0)
+                .unwrap_or(false)
         {
+            bar.data_quality = DataQuality::Invalid;
             quarantine.push(QuarantineRecord {
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),
                 record_locator: locator,
                 symbol: Some(bar.symbol.as_str().to_string()),
                 severity: QuarantineSeverity::Rejected,
+                data_quality: DataQuality::Quarantined,
                 reason: QuarantineReason::NegativeOrZeroPrice,
                 detail: format!(
                     "invalid price values: open={:?} high={:?} low={:?} close={}",
@@ -86,6 +95,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                 ),
                 raw_excerpt: format!("close={}", bar.close),
             });
+            invalid.push(bar);
             continue;
         }
 
@@ -99,12 +109,14 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                     }
                 }
                 if ohlc_bad {
+                    bar.data_quality = DataQuality::Invalid;
                     quarantine.push(QuarantineRecord {
                         source_product: bar.source_product.clone(),
                         source_file: bar.source_file.clone(),
                         record_locator: locator,
                         symbol: Some(bar.symbol.as_str().to_string()),
                         severity: QuarantineSeverity::Rejected,
+                        data_quality: DataQuality::Quarantined,
                         reason: QuarantineReason::OhlcInvariantViolation,
                         detail: format!(
                             "OHLC invariant violated: open={:?} high={h} low={l} close={}",
@@ -112,6 +124,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
                         ),
                         raw_excerpt: format!("H={h} L={l} C={}", bar.close),
                     });
+                    invalid.push(bar);
                     continue;
                 }
             }
@@ -120,24 +133,32 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
         // 5. Crossed bid/offer check (`bid >= ask` when both sides present > 0; PRD FR-DATA-05)
         if let (Some(bid), Some(offer)) = (bar.bid, bar.offer) {
             if bid > 0.0 && offer > 0.0 && bid >= offer {
+                bar.data_quality = DataQuality::Invalid;
                 quarantine.push(QuarantineRecord {
                     source_product: bar.source_product.clone(),
                     source_file: bar.source_file.clone(),
                     record_locator: locator,
                     symbol: Some(bar.symbol.as_str().to_string()),
                     severity: QuarantineSeverity::Rejected,
+                    data_quality: DataQuality::Quarantined,
                     reason: QuarantineReason::CrossedBidOffer,
                     detail: format!("bid ({bid}) >= offer ({offer})"),
                     raw_excerpt: format!("bid={bid} offer={offer}"),
                 });
+                invalid.push(bar);
                 continue;
             }
         }
 
+        bar.data_quality = DataQuality::Fresh;
         valid.push(bar);
     }
 
-    ValidatedBars { valid, quarantine }
+    ValidatedBars {
+        valid,
+        invalid,
+        quarantine,
+    }
 }
 
 /// Validates `IndexBar` rows fail-closed (source identity, close > 0, high >= low, no duplicates).
@@ -159,6 +180,7 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
                 record_locator: format!("{}:{}", bar.index_name, bar.trade_date),
                 symbol: Some(bar.index_name.clone()),
                 severity: QuarantineSeverity::Rejected,
+                data_quality: DataQuality::Quarantined,
                 reason: QuarantineReason::DuplicateRecord,
                 detail: "duplicate index bar".to_string(),
                 raw_excerpt: format!("close={}", bar.close),
@@ -172,6 +194,7 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
                 record_locator: format!("{}:{}", bar.index_name, bar.trade_date),
                 symbol: Some(bar.index_name.clone()),
                 severity: QuarantineSeverity::Rejected,
+                data_quality: DataQuality::Quarantined,
                 reason: QuarantineReason::NegativeOrZeroPrice,
                 detail: format!("non-positive index close={}", bar.close),
                 raw_excerpt: format!("close={}", bar.close),
@@ -186,6 +209,7 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
                     record_locator: format!("{}:{}", bar.index_name, bar.trade_date),
                     symbol: Some(bar.index_name.clone()),
                     severity: QuarantineSeverity::Rejected,
+                    data_quality: DataQuality::Quarantined,
                     reason: QuarantineReason::OhlcInvariantViolation,
                     detail: format!("index high ({h}) < low ({l})"),
                     raw_excerpt: format!("H={h} L={l}"),
@@ -224,6 +248,7 @@ pub fn validate_and_merge_identities(
                             record_locator: inst.listing.listing_id.as_str().to_string(),
                             symbol: Some(inst.symbol().as_str().to_string()),
                             severity: QuarantineSeverity::Rejected,
+                            data_quality: DataQuality::Quarantined,
                             reason: QuarantineReason::TickerIsinConflict,
                             detail: format!(
                                 "conflicting ISIN for listing {}: existing={} vs incoming={}",
@@ -263,7 +288,9 @@ pub fn validate_and_merge_identities(
 
 /// Builds a verified `Symbol -> ISIN` lookup map strictly from authoritative `RG` / `Main` identities
 /// where a single unambiguous `ISIN` exists per ticker. Never guesses or invents ISINs.
-pub fn build_unambiguous_isin_lookup(identities: &[InstrumentRegistration]) -> BTreeMap<String, Isin> {
+pub fn build_unambiguous_isin_lookup(
+    identities: &[InstrumentRegistration],
+) -> BTreeMap<String, Isin> {
     let mut candidates: BTreeMap<String, BTreeSet<Isin>> = BTreeMap::new();
     for inst in identities {
         if let Some(isin) = inst.isin() {

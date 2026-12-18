@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use aiges_domain::{
-    CanonicalInstrumentId, CorporateActionEvent, CorporateActionType, DailyBar, DomainError,
-    DomainResult, EvaluatedResearchRecord, IndexBar, InstrumentRegistration, Isin, ListingId,
-    MarketProfile, PriceAdjustmentBasis, ProvenanceRecord, QuarantineRecord, RawArtifact,
-    SaksiReport, SaksiTradeResult, SuspensionStatus, Symbol, TimestampSet, TradingStateEvent,
-    VenueSegment,
-};
 use aiges_domain::{utc_from_text, utc_to_text};
+use aiges_domain::{
+    Availability, CanonicalInstrumentId, CorporateActionEvent, CorporateActionType, DailyBar,
+    DataQuality, DomainError, DomainResult, EvaluatedResearchRecord, IndexBar,
+    InstrumentRegistration, Isin, ListingId, MarketProfile, PriceAdjustmentBasis, ProvenanceRecord,
+    QuarantineRecord, RawArtifact, SaksiReport, SaksiTradeResult, Symbol, TimestampSet,
+    TradingStateEvent, VenueSegment,
+};
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,9 @@ pub struct StoredBarSample {
     pub low: Option<f64>,
     pub close: f64,
     pub volume: Option<i64>,
-    pub suspension_status: String,
+    pub availability: Option<String>,
+    pub availability_note: Option<String>,
+    pub data_quality: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,13 +376,14 @@ impl SqliteMarketStore {
                     "INSERT OR REPLACE INTO daily_bars
                      (ticker, isin, board, trade_date, prev_close, open, high, low,
                       close, change, volume, value, frequency, offer, offer_volume, bid, bid_volume,
-                      remarks, adjustment_basis, suspension_status, source_product, source_file,
+                      remarks, adjustment_basis, availability, availability_note, data_quality,
+                      source_product, source_file,
                       event_time, source_published_at, received_at, available_at, valid_from, valid_to,
                       listing_id, source_time_raw, recorded_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                              ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                             ?18, ?19, ?20, ?21, ?22,
-                             ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+                             ?18, ?19, ?20, ?21, ?22, ?23, ?24,
+                             ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for b in daily_bars {
@@ -404,7 +407,9 @@ impl SqliteMarketStore {
                     b.bid_volume,
                     b.remarks,
                     b.adjustment_basis.as_str(),
-                    b.suspension_status.as_str(),
+                    b.availability.map(|a| a.as_str()),
+                    b.availability_note,
+                    b.data_quality.as_str(),
                     b.source_product,
                     b.source_file,
                     opt_ts(&b.timestamps.event_time),
@@ -636,7 +641,8 @@ impl SqliteMarketStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT source_product, trade_date, board, ticker, isin, open, high, low, close, volume, suspension_status
+                "SELECT source_product, trade_date, board, ticker, isin, open, high, low, close, volume,
+                        availability, availability_note, data_quality
                  FROM daily_bars
                  WHERE ticker = ?1
                  ORDER BY trade_date ASC, source_product ASC, board ASC
@@ -656,7 +662,9 @@ impl SqliteMarketStore {
                     low: r.get(7)?,
                     close: r.get(8)?,
                     volume: r.get(9)?,
-                    suspension_status: r.get(10)?,
+                    availability: r.get(10)?,
+                    availability_note: r.get(11)?,
+                    data_quality: r.get(12)?,
                 })
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -715,7 +723,8 @@ impl SqliteMarketStore {
             let mut stmt = self
                 .conn
                 .prepare(
-                    "SELECT source_product, trade_date, board, ticker, open, high, low, close, volume, COALESCE(isin,''), suspension_status
+                    "SELECT source_product, trade_date, board, ticker, open, high, low, close, volume,
+                            COALESCE(isin,''), availability, availability_note, data_quality
                      FROM daily_bars
                      ORDER BY source_product, trade_date, board, ticker",
                 )
@@ -723,7 +732,7 @@ impl SqliteMarketStore {
             let rows = stmt
                 .query_map([], |r| {
                     Ok(format!(
-                        "D|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.4}|{:?}|{}|{}\n",
+                        "D|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.4}|{:?}|{}|{}|{}|{}\n",
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
@@ -734,7 +743,10 @@ impl SqliteMarketStore {
                         r.get::<_, f64>(7)?,
                         r.get::<_, Option<i64>>(8)?,
                         r.get::<_, String>(9)?,
-                        r.get::<_, String>(10)?,
+                        r.get::<_, Option<String>>(10)?
+                            .unwrap_or_else(|| "UNKNOWN".to_string()),
+                        r.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                        r.get::<_, String>(12)?,
                     ))
                 })
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -807,7 +819,8 @@ impl SqliteMarketStore {
             .prepare(
                 "SELECT ticker, isin, board, trade_date, prev_close, open, high, low, close, change,
                         volume, value, frequency, offer, offer_volume, bid, bid_volume, remarks,
-                        adjustment_basis, suspension_status, source_product, source_file,
+                        adjustment_basis, availability, availability_note, data_quality,
+                        source_product, source_file,
                         event_time, source_published_at, received_at, available_at, valid_from, valid_to,
                         listing_id, source_time_raw, recorded_at
                  FROM daily_bars
@@ -823,7 +836,9 @@ impl SqliteMarketStore {
                 let board_s: String = r.get(2)?;
                 let date_s: String = r.get(3)?;
                 let adj_s: String = r.get(18)?;
-                let susp_s: String = r.get(19)?;
+                let availability_s: Option<String> = r.get(19)?;
+                let availability_note_s: Option<String> = r.get(20)?;
+                let quality_s: String = r.get(21)?;
                 Ok((
                     ticker_s,
                     isin_s,
@@ -844,18 +859,20 @@ impl SqliteMarketStore {
                     r.get::<_, Option<i64>>(16)?,
                     r.get::<_, Option<String>>(17)?,
                     adj_s,
-                    susp_s,
-                    r.get::<_, String>(20)?,
-                    r.get::<_, String>(21)?,
-                    r.get::<_, Option<String>>(22)?,
-                    r.get::<_, Option<String>>(23)?,
-                    r.get::<_, String>(24)?,
+                    availability_s,
+                    availability_note_s,
+                    quality_s,
+                    r.get::<_, String>(22)?,
+                    r.get::<_, String>(23)?,
+                    r.get::<_, Option<String>>(24)?,
                     r.get::<_, Option<String>>(25)?,
-                    r.get::<_, Option<String>>(26)?,
+                    r.get::<_, String>(26)?,
                     r.get::<_, Option<String>>(27)?,
-                    r.get::<_, String>(28)?,
+                    r.get::<_, Option<String>>(28)?,
                     r.get::<_, Option<String>>(29)?,
-                    r.get::<_, Option<String>>(30)?,
+                    r.get::<_, String>(30)?,
+                    r.get::<_, Option<String>>(31)?,
+                    r.get::<_, Option<String>>(32)?,
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -875,18 +892,18 @@ impl SqliteMarketStore {
                 "retroactively_adjusted" => PriceAdjustmentBasis::RetroactivelyAdjusted,
                 _ => PriceAdjustmentBasis::Unknown,
             };
-            let suspension_status = match t.19.as_str() {
-                "active" => SuspensionStatus::Active,
-                "unverified_zero_trade_or_notation" => {
-                    SuspensionStatus::UnverifiedZeroTradeOrNotation
-                }
-                "intraday_state_change" => SuspensionStatus::IntradayStateChange,
-                "confirmed_suspended" => SuspensionStatus::ConfirmedSuspended,
-                _ => SuspensionStatus::Unknown,
+            let availability = match t.19.as_deref() {
+                Some(raw) => Some(Availability::parse(raw).ok_or_else(|| {
+                    DomainError::StorageError(format!("unknown availability '{raw}'"))
+                })?),
+                None => None,
             };
+            let data_quality = DataQuality::parse(&t.21).ok_or_else(|| {
+                DomainError::StorageError(format!("unknown data_quality '{}'", t.21))
+            })?;
 
             out.push(DailyBar {
-                listing_id: ListingId::new(&t.28)?,
+                listing_id: ListingId::new(&t.30)?,
                 symbol: ticker,
                 isin,
                 segment: VenueSegment::new(&t.2)?,
@@ -906,18 +923,20 @@ impl SqliteMarketStore {
                 bid_volume: t.16,
                 remarks: t.17,
                 adjustment_basis,
-                suspension_status,
-                source_product: t.20,
-                source_file: t.21,
+                availability,
+                availability_note: t.20,
+                data_quality,
+                source_product: t.22,
+                source_file: t.23,
                 timestamps: TimestampSet {
-                    event_time: parse_opt_ts(t.22)?,
-                    source_published_at: parse_opt_ts(t.23)?,
-                    source_time_raw: t.29,
-                    received_at: parse_ts(&t.24)?,
-                    available_at: parse_opt_ts(t.25)?,
-                    valid_from: parse_opt_ts(t.26)?,
-                    valid_to: parse_opt_ts(t.27)?,
-                    recorded_at: parse_opt_ts(t.30)?,
+                    event_time: parse_opt_ts(t.24)?,
+                    source_published_at: parse_opt_ts(t.25)?,
+                    source_time_raw: t.31,
+                    received_at: parse_ts(&t.26)?,
+                    available_at: parse_opt_ts(t.27)?,
+                    valid_from: parse_opt_ts(t.28)?,
+                    valid_to: parse_opt_ts(t.29)?,
+                    recorded_at: parse_opt_ts(t.32)?,
                 },
             });
         }
@@ -1100,14 +1119,14 @@ impl SqliteMarketStore {
                 source_product: t.21,
                 source_file: t.22,
                 timestamps: TimestampSet {
-                    event_time: parse_opt_ts(t.25.0)?,
-                    source_published_at: parse_opt_ts(t.25.1)?,
-                    source_time_raw: t.25.5,
+                    event_time: parse_opt_ts(t.25 .0)?,
+                    source_published_at: parse_opt_ts(t.25 .1)?,
+                    source_time_raw: t.25 .5,
                     received_at: parse_ts(&t.23)?,
-                    available_at: parse_opt_ts(t.25.2)?,
-                    valid_from: parse_opt_ts(t.25.3)?,
-                    valid_to: parse_opt_ts(t.25.4)?,
-                    recorded_at: parse_opt_ts(t.25.6)?,
+                    available_at: parse_opt_ts(t.25 .2)?,
+                    valid_from: parse_opt_ts(t.25 .3)?,
+                    valid_to: parse_opt_ts(t.25 .4)?,
+                    recorded_at: parse_opt_ts(t.25 .6)?,
                 },
             });
         }
@@ -1490,7 +1509,9 @@ mod tests {
             bid_volume: Some(7),
             remarks: Some("note".into()),
             adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
-            suspension_status: SuspensionStatus::Active,
+            availability: None,
+            availability_note: None,
+            data_quality: DataQuality::Fresh,
             source_product: "idx_equity_eod_professional".into(),
             source_file: "MB210104.txt".into(),
             timestamps: bar_ts,
@@ -1554,12 +1575,26 @@ mod tests {
             explicit_limitations: vec![],
         };
         store
-            .persist_ingestion(&provenance, &[], &[], std::slice::from_ref(&bar), std::slice::from_ref(&index), std::slice::from_ref(&ca), &[], &[])
+            .persist_ingestion(
+                &provenance,
+                &[],
+                &[],
+                std::slice::from_ref(&bar),
+                std::slice::from_ref(&index),
+                std::slice::from_ref(&ca),
+                &[],
+                &[],
+            )
             .unwrap();
 
-        let bars = store.load_daily_bars_by_source("idx_equity_eod_professional").unwrap();
+        let bars = store
+            .load_daily_bars_by_source("idx_equity_eod_professional")
+            .unwrap();
         assert_eq!(bars.len(), 1);
-        assert!(bars[0].timestamps.recorded_at.is_some(), "storage must set recorded_at");
+        assert!(
+            bars[0].timestamps.recorded_at.is_some(),
+            "storage must set recorded_at"
+        );
         let mut expected = bar;
         expected.timestamps.recorded_at = bars[0].timestamps.recorded_at;
         assert_eq!(bars[0], expected);
@@ -1572,11 +1607,45 @@ mod tests {
         let cas = store.load_corporate_actions().unwrap();
         assert_eq!(cas.len(), 1);
         assert_eq!(cas[0].canonical_instrument_id, ca.canonical_instrument_id);
-        assert_eq!(cas[0].timestamps.source_time_raw.as_deref(), Some("2021-01-11T15:30:00"));
-        assert_eq!(cas[0].timestamps.available_at, None, "naive source time must not become availability");
+        assert_eq!(
+            cas[0].timestamps.source_time_raw.as_deref(),
+            Some("2021-01-11T15:30:00")
+        );
+        assert_eq!(
+            cas[0].timestamps.available_at, None,
+            "naive source time must not become availability"
+        );
         let mut expected = ca;
         expected.timestamps.recorded_at = cas[0].timestamps.recorded_at;
         assert_eq!(cas[0], expected);
+
+        // Storage must fail closed on unknown contract values instead of defaulting.
+        store
+            .conn
+            .execute("UPDATE daily_bars SET data_quality = 'BOGUS'", [])
+            .unwrap();
+        let err = store
+            .load_daily_bars_by_source("idx_equity_eod_professional")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("unknown data_quality"),
+            "unknown data_quality must be rejected, got: {err}"
+        );
+
+        store
+            .conn
+            .execute(
+                "UPDATE daily_bars SET data_quality = 'FRESH', availability = 'BOGUS'",
+                [],
+            )
+            .unwrap();
+        let err = store
+            .load_daily_bars_by_source("idx_equity_eod_professional")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("unknown availability"),
+            "unknown availability must be rejected, got: {err}"
+        );
     }
 
     fn summary(cohort: SaksiCohort) -> CohortSummary {

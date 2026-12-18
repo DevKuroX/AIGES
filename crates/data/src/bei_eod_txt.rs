@@ -1,6 +1,7 @@
 use aiges_domain::{
-    DailyBar, DomainResult, IndexBar, PriceAdjustmentBasis, QuarantineReason, QuarantineRecord,
-    QuarantineSeverity, SuspensionStatus, TimestampSet, VenueSegment,
+    Availability, DailyBar, DataQuality, DomainResult, IndexBar, PriceAdjustmentBasis,
+    QuarantineReason, QuarantineRecord, QuarantineSeverity, TimestampSet, VenueSegment,
+    AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
 };
 use chrono::NaiveDate;
 
@@ -18,9 +19,9 @@ pub fn parse_eod_professional_txt(
     let mut quarantine = Vec::new();
 
     // Locate header line containing `Code`, `Name`, `Remarks`, `Prev`, `High`, `Low`, `Close`, `Offer`, `Bid`
-    let header_line = content
-        .lines()
-        .find(|l| l.contains("Code") && l.contains("Prev") && l.contains("Close") && l.contains("Bid"));
+    let header_line = content.lines().find(|l| {
+        l.contains("Code") && l.contains("Prev") && l.contains("Close") && l.contains("Bid")
+    });
 
     let Some(hdr) = header_line else {
         quarantine.push(QuarantineRecord {
@@ -29,6 +30,7 @@ pub fn parse_eod_professional_txt(
             record_locator: "header".to_string(),
             symbol: None,
             severity: QuarantineSeverity::Rejected,
+            data_quality: DataQuality::Quarantined,
             reason: QuarantineReason::UnparseableRow,
             detail: "missing expected MB/DB column header".to_string(),
             raw_excerpt: content.lines().take(5).collect::<Vec<_>>().join(" | "),
@@ -45,12 +47,24 @@ pub fn parse_eod_professional_txt(
     let col_high_end = hdr.find("High").map(|i| i + 4).unwrap_or(col_prev_end + 11);
     let col_low_end = hdr.find("Low").map(|i| i + 3).unwrap_or(col_high_end + 11);
     let col_close_end = hdr.find("Close").map(|i| i + 5).unwrap_or(col_low_end + 11);
-    let col_change_end = hdr.find("Change").map(|i| i + 6).unwrap_or(col_close_end + 11);
-    let col_vol_end = hdr.find("Volume").map(|i| i + 6).unwrap_or(col_change_end + 19);
+    let col_change_end = hdr
+        .find("Change")
+        .map(|i| i + 6)
+        .unwrap_or(col_close_end + 11);
+    let col_vol_end = hdr
+        .find("Volume")
+        .map(|i| i + 6)
+        .unwrap_or(col_change_end + 19);
     let col_val_end = hdr.find("Value").map(|i| i + 5).unwrap_or(col_vol_end + 19);
     let col_freq_end = hdr.find("Freq").map(|i| i + 4).unwrap_or(col_val_end + 11);
-    let col_index_end = hdr.find("Index").map(|i| i + 5).unwrap_or(col_freq_end + 13);
-    let col_offer_end = hdr.find("Offer").map(|i| i + 5).unwrap_or(col_index_end + 11);
+    let col_index_end = hdr
+        .find("Index")
+        .map(|i| i + 5)
+        .unwrap_or(col_freq_end + 13);
+    let col_offer_end = hdr
+        .find("Offer")
+        .map(|i| i + 5)
+        .unwrap_or(col_index_end + 11);
     let col_offer_vol_end = hdr
         .find("Offer Vol")
         .map(|i| i + 9)
@@ -88,6 +102,7 @@ pub fn parse_eod_professional_txt(
                     record_locator: format!("line:{}", line_idx + 1),
                     symbol: Some(raw_code.to_string()),
                     severity: QuarantineSeverity::Rejected,
+                    data_quality: DataQuality::Quarantined,
                     reason: QuarantineReason::InvalidSymbol,
                     detail: err.to_string(),
                     raw_excerpt: line.chars().take(120).collect(),
@@ -98,7 +113,9 @@ pub fn parse_eod_professional_txt(
 
         // Remarks sits between `col_remarks` and start of `Prev` numeric field (approx `col_prev_end - 11`).
         let remarks_end = col_prev_end.saturating_sub(11).max(col_remarks);
-        let remarks_str = slice_safe(line, col_remarks, remarks_end).trim().to_string();
+        let remarks_str = slice_safe(line, col_remarks, remarks_end)
+            .trim()
+            .to_string();
         let remarks = if remarks_str.is_empty() {
             None
         } else {
@@ -117,6 +134,7 @@ pub fn parse_eod_professional_txt(
                     record_locator: format!("line:{}", line_idx + 1),
                     symbol: Some(ticker.as_str().to_string()),
                     severity: QuarantineSeverity::Rejected,
+                    data_quality: DataQuality::Quarantined,
                     reason: QuarantineReason::UnparseableRow,
                     detail: "missing or non-numeric Close price".to_string(),
                     raw_excerpt: line.chars().take(140).collect(),
@@ -131,9 +149,14 @@ pub fn parse_eod_professional_txt(
         let offer = parse_num_f64(slice_safe(line, col_index_end, col_offer_end));
         let offer_vol = parse_num_i64(slice_safe(line, col_offer_end + 6, col_offer_vol_end));
         let bid = parse_num_f64(slice_safe(line, col_offer_vol_end, col_bid_end));
-        let bid_vol = parse_num_i64(slice_safe(line, col_bid_end + 6, col_bid_vol_end.max(line.len())));
+        let bid_vol = parse_num_i64(slice_safe(
+            line,
+            col_bid_end + 6,
+            col_bid_vol_end.max(line.len()),
+        ));
 
-        let suspension_status = classify_eod_suspension(volume, frequency, high, low, remarks.as_deref());
+        let (availability, availability_note) =
+            classify_eod_availability(volume, frequency, high, low, remarks.as_deref());
 
         bars.push(DailyBar {
             listing_id: crate::bei_identity::equity_listing_id(&ticker, &board)?,
@@ -156,7 +179,9 @@ pub fn parse_eod_professional_txt(
             bid_volume: bid_vol,
             remarks,
             adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
-            suspension_status,
+            availability,
+            availability_note,
+            data_quality: DataQuality::Fresh,
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
             // Date-only source: the trading date is `trade_date`; no instant, publication or
@@ -193,6 +218,7 @@ pub fn parse_eod_basic_sq_txt(
             record_locator: "ruler".to_string(),
             symbol: None,
             severity: QuarantineSeverity::Rejected,
+            data_quality: DataQuality::Quarantined,
             reason: QuarantineReason::UnparseableRow,
             detail: "missing dashed column ruler in SQ file".to_string(),
             raw_excerpt: content.lines().take(12).collect::<Vec<_>>().join(" | "),
@@ -228,14 +254,21 @@ pub fn parse_eod_basic_sq_txt(
                     span_slice(line, spans[8]),
                     span_slice(line, spans[9]),
                     span_slice(line, spans[10]),
-                    spans.get(11).map(|&sp| span_slice(line, sp).trim()).unwrap_or("SQ"),
+                    spans
+                        .get(11)
+                        .map(|&sp| span_slice(line, sp).trim())
+                        .unwrap_or("SQ"),
                 )
             } else {
                 // Fallback for 11-column or older SQ layouts: parse numeric columns from right to left.
                 let code = span_slice(line, spans[1]).trim();
                 let rem = if spans.len() >= 11 {
                     let s = span_slice(line, spans[3]).trim().to_string();
-                    if s.is_empty() { None } else { Some(s) }
+                    if s.is_empty() {
+                        None
+                    } else {
+                        Some(s)
+                    }
                 } else {
                     None
                 };
@@ -262,6 +295,7 @@ pub fn parse_eod_basic_sq_txt(
                     record_locator: format!("line:{}", line_idx + 1),
                     symbol: Some(code_s.to_string()),
                     severity: QuarantineSeverity::Rejected,
+                    data_quality: DataQuality::Quarantined,
                     reason: QuarantineReason::InvalidSymbol,
                     detail: err.to_string(),
                     raw_excerpt: line.chars().take(120).collect(),
@@ -279,6 +313,7 @@ pub fn parse_eod_basic_sq_txt(
                     record_locator: format!("line:{}", line_idx + 1),
                     symbol: Some(ticker.as_str().to_string()),
                     severity: QuarantineSeverity::Rejected,
+                    data_quality: DataQuality::Quarantined,
                     reason: QuarantineReason::UnparseableRow,
                     detail: format!("invalid Close token in SQ: '{close_s}'"),
                     raw_excerpt: line.chars().take(120).collect(),
@@ -304,6 +339,7 @@ pub fn parse_eod_basic_sq_txt(
                         record_locator: format!("line:{}", line_idx + 1),
                         symbol: Some(ticker.as_str().to_string()),
                         severity: QuarantineSeverity::Rejected,
+                        data_quality: DataQuality::Quarantined,
                         reason: QuarantineReason::MissingSourceIdentity,
                         detail: format!("invalid board code in SQ: '{board_s}': {err}"),
                         raw_excerpt: line.chars().take(120).collect(),
@@ -312,7 +348,8 @@ pub fn parse_eod_basic_sq_txt(
                 }
             }
         };
-        let suspension_status = classify_eod_suspension(volume, frequency, None, None, remarks_opt.as_deref());
+        let (availability, availability_note) =
+            classify_eod_availability(volume, frequency, None, None, remarks_opt.as_deref());
 
         bars.push(DailyBar {
             listing_id: crate::bei_identity::equity_listing_id(&ticker, &board)?,
@@ -335,7 +372,9 @@ pub fn parse_eod_basic_sq_txt(
             bid_volume: None,
             remarks: remarks_opt,
             adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
-            suspension_status,
+            availability,
+            availability_note,
+            data_quality: DataQuality::Fresh,
             source_product: source_product.to_string(),
             source_file: source_file.to_string(),
             // Date-only source: the trading date is `trade_date`; no instant, publication or
@@ -366,6 +405,7 @@ pub fn parse_eod_indices_txt(
             record_locator: "ruler".to_string(),
             symbol: None,
             severity: QuarantineSeverity::Rejected,
+            data_quality: DataQuality::Quarantined,
             reason: QuarantineReason::UnparseableRow,
             detail: "missing dashed column ruler in IX file".to_string(),
             raw_excerpt: content.lines().take(12).collect::<Vec<_>>().join(" | "),
@@ -410,6 +450,7 @@ pub fn parse_eod_indices_txt(
                 record_locator: format!("line:{}", line_idx + 1),
                 symbol: Some(index_name),
                 severity: QuarantineSeverity::Rejected,
+                data_quality: DataQuality::Quarantined,
                 reason: QuarantineReason::UnparseableRow,
                 detail: format!("non-numeric Today/Close token in IX row: '{}'", toks[3]),
                 raw_excerpt: line.chars().take(140).collect(),
@@ -468,13 +509,13 @@ pub fn parse_bei_filename_date(file_name: &str) -> Option<NaiveDate> {
     }
 }
 
-fn classify_eod_suspension(
+fn classify_eod_availability(
     volume: Option<i64>,
     frequency: Option<i64>,
     high: Option<f64>,
     low: Option<f64>,
     remarks: Option<&str>,
-) -> SuspensionStatus {
+) -> (Option<Availability>, Option<String>) {
     let zero_activity = volume.unwrap_or(0) == 0 && frequency.unwrap_or(0) == 0;
     let zero_hl = high.map(|h| h == 0.0).unwrap_or(false) && low.map(|l| l == 0.0).unwrap_or(false);
     let has_special_l = remarks
@@ -482,9 +523,14 @@ fn classify_eod_suspension(
         .unwrap_or(false);
 
     if zero_activity || zero_hl || has_special_l {
-        SuspensionStatus::UnverifiedZeroTradeOrNotation
+        // EoD has no authoritative suspension flag: keep availability unknown and record why.
+        (
+            None,
+            Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE.to_string()),
+        )
     } else {
-        SuspensionStatus::Active
+        // Market Clock (T0-14) has not computed availability yet; never default to OPEN.
+        (None, None)
     }
 }
 
@@ -602,6 +648,9 @@ Date: Monday, 11 January 2021
         assert_eq!(b1[0].open, None);
         assert_eq!(b1[0].offer, Some(13100.0));
         assert_eq!(b1[0].bid, Some(13075.0));
+        assert_eq!(b1[0].availability, None);
+        assert_eq!(b1[0].availability_note, None);
+        assert_eq!(b1[0].data_quality, DataQuality::Fresh);
 
         let (b2, q2) = parse_eod_professional_txt(
             post_shift,
@@ -616,7 +665,10 @@ Date: Monday, 11 January 2021
         assert_eq!(b2.len(), 1);
         assert_eq!(b2[0].symbol.as_str(), "AALI");
         assert_eq!(b2[0].close, 12700.0);
-        assert_eq!(b2[0].remarks.as_deref(), Some("--M-1M3EM2000012--------------"));
+        assert_eq!(
+            b2[0].remarks.as_deref(),
+            Some("--M-1M3EM2000012--------------")
+        );
         assert_eq!(b2[0].offer, Some(12750.0));
         assert_eq!(b2[0].bid, Some(12700.0));
     }
@@ -647,5 +699,23 @@ Date: Monday, 11 January 2021
         assert_eq!(bars[1].index_name, "IDX Sector Transportation & Logistic");
         assert_eq!(bars[1].high, Some(958.304));
         assert_eq!(bars[1].low, Some(919.827));
+    }
+
+    #[test]
+    fn eod_zero_trade_keeps_availability_unknown_with_reason_and_never_defaults_open() {
+        // Active row: availability not computed yet (Market Clock T0-14), never OPEN.
+        let (availability, note) =
+            classify_eod_availability(Some(1_000), Some(10), Some(1_100.0), Some(1_000.0), None);
+        assert_eq!(availability, None);
+        assert_eq!(note, None);
+
+        // Zero-trade row: availability stays unknown, reason recorded.
+        let (availability, note) =
+            classify_eod_availability(Some(0), Some(0), Some(0.0), Some(0.0), None);
+        assert_eq!(availability, None);
+        assert_eq!(
+            note.as_deref(),
+            Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE)
+        );
     }
 }

@@ -1,6 +1,6 @@
 use aiges_domain::{
-    CorporateActionEvent, CorporateActionType, DomainError, DomainResult, QuarantineReason,
-    QuarantineRecord, QuarantineSeverity, TimestampSet,
+    CorporateActionEvent, CorporateActionType, DataQuality, DomainError, DomainResult,
+    QuarantineReason, QuarantineRecord, QuarantineSeverity, TimestampSet,
 };
 use chrono::NaiveDate;
 use quick_xml::events::Event;
@@ -62,8 +62,8 @@ pub fn parse_e0x3_xml(
                     continue;
                 }
                 let current = path.last().map(String::as_str).unwrap_or("");
-                let in_form_header = path.iter().any(|p| p == "formData")
-                    && path.iter().any(|p| p == "header");
+                let in_form_header =
+                    path.iter().any(|p| p == "formData") && path.iter().any(|p| p == "header");
                 let in_korp_dividen = path.iter().any(|p| p == "korpDividen");
 
                 if in_form_header {
@@ -124,6 +124,7 @@ pub fn parse_e0x3_xml(
                 record_locator: "mwData/req/raw/formData/header/kodeEmiten".to_string(),
                 symbol: Some(kode_emiten),
                 severity: QuarantineSeverity::Rejected,
+                data_quality: DataQuality::Quarantined,
                 reason: QuarantineReason::InvalidSymbol,
                 detail: err.to_string(),
                 raw_excerpt: form_code,
@@ -132,9 +133,7 @@ pub fn parse_e0x3_xml(
         }
     };
 
-    let submit_date = submit_datetime
-        .as_deref()
-        .and_then(parse_iso_date_prefix);
+    let submit_date = submit_datetime.as_deref().and_then(parse_iso_date_prefix);
     let reference_date = tgl_ex.or(tgl_cum);
     let is_post_ex_revision = match (submit_date, reference_date) {
         (Some(sub), Some(ref_d)) => sub > ref_d,
@@ -148,6 +147,7 @@ pub fn parse_e0x3_xml(
             record_locator: format!("formCode={form_code};dataVersion={data_version}"),
             symbol: Some(ticker.as_str().to_string()),
             severity: QuarantineSeverity::Warning,
+            data_quality: DataQuality::Quarantined,
             reason: QuarantineReason::PostExDateCorporateActionRevision,
             detail: format!(
                 "submitDateTime ({}) arrived AFTER ex/cum date ({}) on dataVersion={}; must NOT treat ex_date as available_at",
@@ -190,10 +190,16 @@ pub fn parse_e0x3_xml(
         // publication and availability time only when it carries an explicit offset;
         // otherwise the text is kept raw and availability stays unverified.
         timestamps: {
-            let published = submit_datetime.as_deref().and_then(|t| aiges_domain::utc_from_text(t).ok());
+            let published = submit_datetime
+                .as_deref()
+                .and_then(|t| aiges_domain::utc_from_text(t).ok());
             TimestampSet {
                 source_published_at: published,
-                source_time_raw: if published.is_none() { submit_datetime.clone() } else { None },
+                source_time_raw: if published.is_none() {
+                    submit_datetime.clone()
+                } else {
+                    None
+                },
                 available_at: published,
                 ..TimestampSet::received(received_at)
             }

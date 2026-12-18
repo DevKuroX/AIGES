@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::quality::DataQuality;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuarantineSeverity {
@@ -64,6 +66,8 @@ pub struct QuarantineRecord {
     pub record_locator: String,
     pub symbol: Option<String>,
     pub severity: QuarantineSeverity,
+    /// A quarantined record carries `QUARANTINED` data quality.
+    pub data_quality: DataQuality,
     pub reason: QuarantineReason,
     pub detail: String,
     pub raw_excerpt: String,
