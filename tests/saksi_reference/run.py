@@ -156,13 +156,15 @@ def market() -> tuple[dict, bool]:
 
 
 def summary(ex: dict, pf: dict, mk: dict) -> str:
-    rows = ["| ID | Status | Fill | Exit | Alasan | Ambigu | Total PnL | R (budget) | R (fill) | Catatan |",
+    rows = ["| ID | Status | Fill | Exit | Alasan | Ambigu | Total PnL | R | R saat fill (diagnostik) | Catatan |",
             "|---|---|---|---|---|---|---|---|---|---|"]
     for k, v in ex.items():
         m = v.get("money", {})
         note = []
         if v.get("fill_kind"):
             note.append(v["fill_kind"])
+        if v.get("zone_flag"):
+            note.append(v["zone_flag"])
         if v.get("stale_mark"):
             note.append(f"stale_mark {v['stale_mark']}")
         if m.get("swap_nights") is not None:
@@ -179,7 +181,7 @@ def summary(ex: dict, pf: dict, mk: dict) -> str:
             note.append(v["question"])
         rows.append(f"| {k} | {v['status']} | {v.get('fill_price') or '—'} | {v.get('exit_price') or '—'} | "
                     f"{v.get('exit_reason') or '—'} | {'ya' if v.get('ambiguous') else '—'} | "
-                    f"{m.get('total_pnl', '—')} | {m.get('R_budget', '—')} | {m.get('R_at_fill', '—')} | {'; '.join(note)} |")
+                    f"{m.get('total_pnl', '—')} | {m.get('R', '—')} | {m.get('R_at_fill', '—')} | {'; '.join(note)} |")
     txt = "# Expected result (dihasilkan `run.py`)\n\nJangan diedit manual. Jalankan ulang `python3 run.py`.\n\n"
     txt += "## Execution dan kualitas tick\n\n" + "\n".join(rows) + "\n\n"
     txt += "## Portfolio\n\n```json\n" + _dump(pf) + "```\n\n## Market\n\n```json\n" + _dump(mk) + "```\n"

@@ -116,6 +116,16 @@ class Execution(unittest.TestCase):
         self.assertEqual(run("E-22").fill_price, 110041)
 
 
+    def test_e23_fill_below_zone_is_flagged(self):
+        r = run("E-23")
+        # O-9: ask 109980 < lower bound 110000; buy limit still fills at the quote, flagged
+        self.assertEqual((r.fill_price, r.fill_kind, r.zone_flag), (109980, "marketable_at_activation", "below_zone"))
+
+    def test_r_uses_sizing_budget(self):
+        m = run("E-05").money
+        self.assertEqual(m["R"], m["R_budget"])  # O-12
+
+
 class Quality(unittest.TestCase):
     def test_q01_feed_gap_across_sl_is_incomplete(self):
         self.assertEqual(run("Q-01").status, "INCOMPLETE")
@@ -160,6 +170,13 @@ class Market(unittest.TestCase):
         self.assertTrue(all(d == 1 for d in ref_market.ewmac_direction(up)[1:]))
         down = list(range(100200, 100000, -1))
         self.assertTrue(all(d == -1 for d in ref_market.ewmac_direction(down)[1:]))
+
+    def test_zero_forecast_keeps_direction(self):
+        # O-10: flat series gives forecast exactly 0 -> no entry; after an up move, 0 keeps long
+        self.assertEqual(ref_market.ewmac_direction([100000] * 5), [0] * 5)
+        d = ref_market.ewmac_direction([100000, 100010] + [100010] * 0)
+        self.assertEqual(d, [0, 1])
+        self.assertEqual(ref_market.reversal_indices([0, 0, 1, 1, -1]), [4])
 
     def test_expected_cost(self):
         # -(10 + 2*2) * 0.1 * $1 - 2 * 3.50 * 0.1 = -1.40 - 0.70 = -2.10

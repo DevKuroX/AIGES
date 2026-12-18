@@ -236,6 +236,7 @@ class Result:
     fill_t: Optional[int] = None
     fill_price: Optional[int] = None
     fill_kind: Optional[str] = None   # marketable_at_activation | resting_crossed | market
+    zone_flag: Optional[str] = None   # O-9: below_zone | above_zone
     exit_t: Optional[int] = None
     exit_price: Optional[int] = None
     exit_reason: Optional[str] = None  # SL, TP, EXIT_EVENT, TIMEOUT
@@ -252,6 +253,7 @@ class Result:
             "fill_t": iso(self.fill_t) if self.fill_t is not None else None,
             "fill_price": self.fill_price,
             "fill_kind": self.fill_kind,
+            "zone_flag": self.zone_flag,
             "exit_t": iso(self.exit_t) if self.exit_t is not None else None,
             "exit_price": self.exit_price,
             "exit_reason": self.exit_reason,
@@ -333,8 +335,10 @@ def simulate(sc: dict) -> Result:
         crossed = (q.ask <= worst - 1) if long else (q.bid >= worst + 1)
         if crossed:
             exec_px = q.ask if long else q.bid
+            # O-9 (owner, 18 Dec 2026): a broker limit fills beyond the favourable
+            # bound too; the trade is flagged, not refused.
             if (long and exec_px < lo) or ((not long) and exec_px > hi):
-                raise Undecided("O-9: executable price beyond the favourable zone bound")
+                res.zone_flag = "below_zone" if long else "above_zone"
             if first_eligible:
                 price, kind = exec_px, "marketable_at_activation"
             else:
@@ -526,6 +530,9 @@ def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal,
         "total_pnl": _q2(total),
         "planned_risk_budget": _q2(pr_budget),
         "planned_risk_at_fill": _q2(pr_fill),
+        # O-12 (owner): R is total PnL over the planned risk used for sizing
+        # (worst zone price). R_at_fill is kept as a diagnostic only.
+        "R": (total / pr_budget).quantize(D("0.0001")),
         "R_budget": (total / pr_budget).quantize(D("0.0001")),
         "R_at_fill": (total / pr_fill).quantize(D("0.0001")),
         "actual_simulated_risk": _q2(-total) if total < 0 else D("0.00"),

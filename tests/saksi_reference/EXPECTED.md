@@ -4,7 +4,7 @@ Jangan diedit manual. Jalankan ulang `python3 run.py`.
 
 ## Execution dan kualitas tick
 
-| ID | Status | Fill | Exit | Alasan | Ambigu | Total PnL | R (budget) | R (fill) | Catatan |
+| ID | Status | Fill | Exit | Alasan | Ambigu | Total PnL | R | R saat fill (diagnostik) | Catatan |
 |---|---|---|---|---|---|---|---|---|---|
 | E-01 | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation |
 | E-02 | EXPIRED_UNFILLED | — | — | — | — | — | — | — |  |
@@ -29,6 +29,7 @@ Jangan diedit manual. Jalankan ulang `python3 run.py`.
 | E-20 | BLOCKED | — | — | — | — | — | — | — |  |
 | E-21 | FILLED_CLOSED | 90030 | 90328 | EXIT_EVENT | — | 32.29 | 0.9424 | 1.0078 | marketable_at_activation; konversi own_pair ask 0.90340; XC:executed |
 | E-22 | OPEN_AT_END | 110041 | — | — | — | — | — | — | marketable_at_activation |
+| E-23 | OPEN_AT_END | 109980 | — | — | — | — | — | — | marketable_at_activation; below_zone |
 | Q-01 | INCOMPLETE | 110040 | — | — | — | — | — | — | marketable_at_activation; quality feed_gaps |
 | Q-02 | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation; quality out_of_order |
 | Q-03 | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation; quality duplicates |
