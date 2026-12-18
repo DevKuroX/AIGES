@@ -66,6 +66,57 @@ impl EventDecision {
 #[serde(rename_all = "UPPERCASE")]
 pub enum Direction {
     Long,
+    Short,
+}
+
+impl Direction {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Long => "LONG",
+            Self::Short => "SHORT",
+        }
+    }
+
+    /// `+1` for long, `-1` for short. Every price difference in the direction of profit is
+    /// `sign × (later − earlier)`; this is the single place the mirror is defined.
+    pub fn sign(&self) -> f64 {
+        match self {
+            Self::Long => 1.0,
+            Self::Short => -1.0,
+        }
+    }
+
+    /// Price profit per unit from `entry` to `exit` before costs (negative = loss).
+    pub fn pnl_per_unit(&self, entry: f64, exit: f64) -> f64 {
+        self.sign() * (exit - entry)
+    }
+
+    /// Adverse distance per unit from `entry` to `stop_loss`; positive when the stop
+    /// lies on the losing side (below entry for long, above entry for short).
+    pub fn risk_per_unit(&self, entry: f64, stop_loss: f64) -> f64 {
+        self.sign() * (entry - stop_loss)
+    }
+
+    /// Valid geometry: stop on the losing side and target on the winning side of entry.
+    pub fn geometry_is_valid(&self, entry: f64, stop_loss: f64, take_profit: f64) -> bool {
+        self.risk_per_unit(entry, stop_loss) > 0.0 && self.pnl_per_unit(entry, take_profit) > 0.0
+    }
+
+    /// `true` when `price` is at or beyond `level` on the adverse side (stop reached).
+    pub fn reached_adverse(&self, price: f64, level: f64) -> bool {
+        match self {
+            Self::Long => price <= level,
+            Self::Short => price >= level,
+        }
+    }
+
+    /// `true` when `price` is at or beyond `level` on the favourable side (target reached).
+    pub fn reached_favourable(&self, price: f64, level: f64) -> bool {
+        match self {
+            Self::Long => price >= level,
+            Self::Short => price <= level,
+        }
+    }
 }
 
 /// Candidate entry posture within P0's limited order contract.
@@ -178,10 +229,28 @@ impl CostModel {
         }
     }
 
+    /// Round-trip cost of a **long** position (buy at entry, sell at exit).
+    /// Use [`CostModel::roundtrip_cost_for`] when the direction is not fixed.
     pub fn roundtrip_cost_idr(&self, entry_price: f64, exit_price: f64, shares: i64) -> f64 {
+        self.roundtrip_cost_for(Direction::Long, entry_price, exit_price, shares)
+    }
+
+    /// Round-trip cost by direction. Buy-side and sell-side rates follow the side of each leg:
+    /// long buys at entry and sells at exit; short sells at entry and buys back at exit.
+    pub fn roundtrip_cost_for(
+        &self,
+        direction: Direction,
+        entry_price: f64,
+        exit_price: f64,
+        shares: i64,
+    ) -> f64 {
         let s = shares as f64;
-        let buy_notional = entry_price * s;
-        let sell_notional = exit_price * s;
+        let (buy_price, sell_price) = match direction {
+            Direction::Long => (entry_price, exit_price),
+            Direction::Short => (exit_price, entry_price),
+        };
+        let buy_notional = buy_price * s;
+        let sell_notional = sell_price * s;
         let buy_cost = buy_notional * ((self.buy_fee_bps + self.slippage_bps_per_side) / 10_000.0);
         let sell_cost =
             sell_notional * ((self.sell_fee_and_tax_bps + self.slippage_bps_per_side) / 10_000.0);
@@ -268,4 +337,38 @@ pub struct EvaluatedResearchRecord {
     pub eligible_for_saksi_primary: bool,
     /// True iff `SIGNAL_CANDIDATE` AND rejected/locked out by Risk or Event (evaluated counterfactually in SAKSI).
     pub counterfactual_eligible: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direction_mirrors_profit_risk_and_level_checks() {
+        let (l, s) = (Direction::Long, Direction::Short);
+        assert_eq!(l.pnl_per_unit(100.0, 110.0), 10.0);
+        assert_eq!(s.pnl_per_unit(100.0, 110.0), -10.0);
+        assert_eq!(l.risk_per_unit(100.0, 95.0), 5.0);
+        assert_eq!(s.risk_per_unit(100.0, 105.0), 5.0);
+        assert!(l.geometry_is_valid(100.0, 95.0, 110.0));
+        assert!(!l.geometry_is_valid(100.0, 105.0, 90.0));
+        assert!(s.geometry_is_valid(100.0, 105.0, 90.0));
+        assert!(!s.geometry_is_valid(100.0, 95.0, 110.0));
+        assert!(l.reached_adverse(95.0, 95.0) && !l.reached_adverse(96.0, 95.0));
+        assert!(s.reached_adverse(105.0, 105.0) && !s.reached_adverse(104.0, 105.0));
+        assert!(l.reached_favourable(110.0, 110.0) && !l.reached_favourable(109.0, 110.0));
+        assert!(s.reached_favourable(90.0, 90.0) && !s.reached_favourable(91.0, 90.0));
+        assert_eq!(s.as_str(), "SHORT");
+    }
+
+    #[test]
+    fn short_cost_charges_sell_rate_on_entry_and_buy_rate_on_exit() {
+        let cm = CostModel::idx_exploratory_default();
+        // buy 15+10 bps, sell 25+10 bps
+        let long = cm.roundtrip_cost_for(Direction::Long, 10_000.0, 9_000.0, 100);
+        let short = cm.roundtrip_cost_for(Direction::Short, 10_000.0, 9_000.0, 100);
+        assert!((long - (1_000_000.0 * 0.0025 + 900_000.0 * 0.0035)).abs() < 1e-6);
+        assert!((short - (1_000_000.0 * 0.0035 + 900_000.0 * 0.0025)).abs() < 1e-6);
+        assert_eq!(cm.roundtrip_cost_idr(10_000.0, 9_000.0, 100), long);
+    }
 }

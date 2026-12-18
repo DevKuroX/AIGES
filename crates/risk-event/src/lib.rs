@@ -143,9 +143,13 @@ pub fn evaluate_risk(
     }
 
     // Tier 1 Research Risk Screening
-    let sl_dist = cand.entry_price - cand.stop_loss;
-    if sl_dist <= 0.0 || cand.take_profit_gross <= cand.entry_price {
-        reasons.push("invalid candidate price geometry (SL >= entry or TP <= entry)".to_string());
+    let dir = cand.direction;
+    let sl_dist = dir.risk_per_unit(cand.entry_price, cand.stop_loss);
+    if !dir.geometry_is_valid(cand.entry_price, cand.stop_loss, cand.take_profit_gross) {
+        reasons.push(format!(
+            "invalid candidate price geometry for {} (SL must be on the losing side and TP on the winning side of entry)",
+            dir.as_str()
+        ));
         return empty_risk_assessment(
             RiskDecision::Reject,
             rules,
@@ -159,7 +163,7 @@ pub fn evaluate_risk(
 
     let lot_size = profile.lot_size.max(1);
     let est_cost_per_share_at_sl =
-        cost_model.roundtrip_cost_idr(cand.entry_price, cand.stop_loss, 1);
+        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, 1);
     let risk_per_lot = (sl_dist + est_cost_per_share_at_sl) * lot_size as f64;
     let capital_per_lot = cand.entry_price * lot_size as f64;
 
@@ -217,9 +221,10 @@ pub fn evaluate_risk(
     };
 
     let cost_at_tp =
-        cost_model.roundtrip_cost_idr(cand.entry_price, cand.take_profit_gross, shares);
-    let cost_at_sl = cost_model.roundtrip_cost_idr(cand.entry_price, cand.stop_loss, shares);
-    let net_tp_idr = (cand.take_profit_gross - cand.entry_price) * shares as f64 - cost_at_tp;
+        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.take_profit_gross, shares);
+    let cost_at_sl = cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares);
+    let net_tp_idr =
+        dir.pnl_per_unit(cand.entry_price, cand.take_profit_gross) * shares as f64 - cost_at_tp;
     let planned_risk_idr = sl_dist * shares as f64 + cost_at_sl;
     let stressed_risk_idr = sl_dist * rules.gap_stress_multiplier * shares as f64 + cost_at_sl;
     let net_rr = if planned_risk_idr > 0.0 {
@@ -569,5 +574,66 @@ mod tests {
         let research = sample_candidate_output(34_000.0, 33_000.0, 36_000.0);
         let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
         assert_eq!(risk.risk_decision, RiskDecision::Halt);
+    }
+
+    #[test]
+    fn short_candidate_geometry_and_risk_mirror_long() {
+        let rules = RiskMasterRules::idx_exploratory_p0();
+        let cost = CostModel::idx_exploratory_default();
+        let profile = MarketProfile::idx_equity_default(
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            Some(200_000_000_000.0),
+            Some(0.02),
+            10.0,
+            false,
+        );
+        let port = PortfolioState::empty(100_000_000.0);
+        let as_short = |entry: f64, sl: f64, tp: f64| {
+            let mut r = sample_candidate_output(entry, sl, tp);
+            let c = r.candidate.as_mut().unwrap();
+            c.direction = Direction::Short;
+            c.entry_zone_low = entry;
+            c.entry_zone_high = entry + 25.0;
+            r
+        };
+
+        // Short: SL above entry, TP below. Same distances as the long ALLOW case above.
+        let short = evaluate_risk(
+            &as_short(34_000.0, 35_000.0, 31_500.0),
+            &profile,
+            &rules,
+            &cost,
+            &port,
+        );
+        assert_eq!(
+            short.risk_decision,
+            RiskDecision::Allow,
+            "{:?}",
+            short.reasons
+        );
+        assert!(short.lot_size_calculated >= 1);
+        assert!(short.planned_risk_idr > 0.0);
+        assert!(short.net_tp_idr > 0.0);
+        let shares = short.shares_calculated;
+        let expected_net_tp = 2_500.0 * shares as f64
+            - cost.roundtrip_cost_for(Direction::Short, 34_000.0, 31_500.0, shares);
+        assert!((short.net_tp_idr - expected_net_tp).abs() < 1e-6);
+        let expected_planned = 1_000.0 * shares as f64
+            + cost.roundtrip_cost_for(Direction::Short, 34_000.0, 35_000.0, shares);
+        assert!((short.planned_risk_idr - expected_planned).abs() < 1e-6);
+
+        // Long-shaped levels on a short candidate are invalid geometry.
+        let wrong = evaluate_risk(
+            &as_short(34_000.0, 33_000.0, 36_500.0),
+            &profile,
+            &rules,
+            &cost,
+            &port,
+        );
+        assert_eq!(wrong.risk_decision, RiskDecision::Reject);
+        assert!(wrong.reasons.iter().any(|r| r.contains("SHORT")));
     }
 }

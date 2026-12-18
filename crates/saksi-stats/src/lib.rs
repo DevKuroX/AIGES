@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use aiges_domain::{
-    CandidateLifecycle, CohortSummary, CostModel, DailyBar, DataOriginClass,
+    CandidateLifecycle, CohortSummary, CostModel, DailyBar, DataOriginClass, Direction,
     EvaluatedResearchRecord, EventDecision, MarketProfile, PreSignalSnapshot, ResearchDecision,
     RiskDecision, RiskMasterRules, SaksiCohort, SaksiOutcome, SaksiReport, SaksiTradeResult,
     SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot, Tier2SkipReason,
@@ -120,12 +120,19 @@ pub fn classify_cohort(rec: &EvaluatedResearchRecord) -> Option<SaksiCohort> {
     }
 }
 
+/// Floating PnL of an open simulated position at `mark`, by direction (short profits
+/// when the mark falls). Costs are not included: they are realized at exit.
+fn position_floating_pnl(p: &OpenPortfolioPos, mark: f64) -> f64 {
+    p.direction.pnl_per_unit(p.fill_price, mark) * p.shares as f64
+}
+
 #[derive(Debug, Clone)]
 struct OpenPortfolioPos {
     ticker: String,
     allocated_capital_idr: f64,
     shares: i64,
     fill_price: f64,
+    direction: Direction,
     exit_date: Option<NaiveDate>,
     net_pnl_idr: f64,
     realized: bool,
@@ -256,7 +263,7 @@ pub fn run_saksi_simulation(
                             })
                             .unwrap_or(p.fill_price)
                     };
-                    (mark - p.fill_price) * p.shares as f64
+                    position_floating_pnl(p, mark)
                 })
                 .sum();
             let daily_loss_pct = if equity_idr > 0.0 {
@@ -401,6 +408,12 @@ pub fn run_saksi_simulation(
                         allocated_capital_idr: fill_px * constrained.shares as f64,
                         shares: constrained.shares,
                         fill_price: fill_px,
+                        direction: rec
+                            .research
+                            .candidate
+                            .as_ref()
+                            .expect("filled trade always has a candidate")
+                            .direction,
                         exit_date: constrained.exit_date,
                         net_pnl_idr: constrained.net_pnl_idr,
                         realized: false,
@@ -517,9 +530,18 @@ pub fn simulate_single_candidate(
         .collect();
     future_bars.sort_by_key(|b| b.trade_date);
 
-    let planned_risk_per_share = (cand.entry_price - cand.stop_loss).max(1e-9);
+    let dir = cand.direction;
+    // Worst limit price of the entry zone: upper bound for long, lower bound for short
+    // (PRD SAKSI-C02).
+    let worst_entry = match dir {
+        Direction::Long => cand.entry_zone_high,
+        Direction::Short => cand.entry_zone_low,
+    };
+    let planned_risk_per_share = dir
+        .risk_per_unit(cand.entry_price, cand.stop_loss)
+        .max(1e-9);
     let planned_cost_at_sl =
-        cost_model.roundtrip_cost_idr(cand.entry_price, cand.stop_loss, shares);
+        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares);
     let planned_risk_idr = planned_risk_per_share * shares as f64 + planned_cost_at_sl;
 
     // --- PHASE 1: LIMIT FILL SEARCH (until valid_until or expiry_bars active bars) ---
@@ -538,12 +560,18 @@ pub fn simulate_single_candidate(
         active_bars_checked += 1;
 
         let bar_low = bar.low.filter(|&v| v > 0.0).unwrap_or(bar.close);
-        if bar_low <= cand.entry_zone_high {
-            // Conservative worst-consistent fill price within/below zone:
-            // if bar opens below zone_high, use open; otherwise zone_high (never cherry-picking bar low).
+        let bar_high = bar.high.filter(|&v| v > 0.0).unwrap_or(bar.close);
+        // Long buys when price trades down to the worst limit; short sells when it trades up.
+        let reached = match dir {
+            Direction::Long => bar_low <= worst_entry,
+            Direction::Short => bar_high >= worst_entry,
+        };
+        if reached {
+            // Conservative worst-consistent fill price: an open already beyond the limit on the
+            // favourable side fills at the open; otherwise at the limit (never the bar extreme).
             let fill_px = match bar.open.filter(|&o| o > 0.0) {
-                Some(open_px) if open_px < cand.entry_zone_high => open_px,
-                _ => cand.entry_zone_high,
+                Some(open_px) if dir.pnl_per_unit(open_px, worst_entry) > 0.0 => open_px,
+                _ => worst_entry,
             };
             fill_idx = Some(idx);
             fill_price_opt = Some(fill_px);
@@ -588,19 +616,22 @@ pub fn simulate_single_candidate(
             mae_r: None,
             bars_held: 0,
             audit_note: format!(
-                "limit zone_high={:.0} not reached within expiry ({} bars / {})",
-                cand.entry_zone_high, cand.expiry_bars, cand.valid_until
+                "{} limit {:.0} not reached within expiry ({} bars / {})",
+                dir.as_str(),
+                worst_entry,
+                cand.expiry_bars,
+                cand.valid_until
             ),
         };
     };
 
     let fill_date = future_bars[start_idx].trade_date;
     let risk_denom_idr = {
-        let actual_sl_dist = (fill_price - cand.stop_loss).max(1e-9);
+        let actual_sl_dist = dir.risk_per_unit(fill_price, cand.stop_loss).max(1e-9);
         actual_sl_dist * shares as f64
-            + cost_model.roundtrip_cost_idr(fill_price, cand.stop_loss, shares)
+            + cost_model.roundtrip_cost_for(dir, fill_price, cand.stop_loss, shares)
     };
-    let risk_per_share = (fill_price - cand.stop_loss).max(1e-9);
+    let risk_per_share = dir.risk_per_unit(fill_price, cand.stop_loss).max(1e-9);
 
     // --- PHASE 2: POSITION MONITORING (conservative TP/SL/Gap/Suspension/Timeout) ---
     let mut mfe_r = 0.0f64;
@@ -611,7 +642,7 @@ pub fn simulate_single_candidate(
     let mut stale_mark_price: Option<f64> = None;
 
     for (offset, bar) in future_bars[start_idx..].iter().enumerate() {
-        // Suspension handling (PRD Bab 7.3.1 #6): freeze without fill/TP/SL/timeout,
+        // Suspension handling (PRD v0.14 `SAKSI-C06`): freeze without fill/TP/SL/timeout,
         // retain exposure, record last valid price as `stale_mark_price`.
         if bar.has_known_availability_block() {
             exposure_retained_while_suspended = true;
@@ -623,23 +654,27 @@ pub fn simulate_single_candidate(
         let bar_high = bar.high.filter(|&v| v > 0.0).unwrap_or(bar.close);
         let bar_low = bar.low.filter(|&v| v > 0.0).unwrap_or(bar.close);
 
-        mfe_r = mfe_r.max((bar_high - fill_price) / risk_per_share);
-        mae_r = mae_r.min((bar_low - fill_price) / risk_per_share);
+        // Favourable extreme is the high for long and the low for short; adverse is the mirror.
+        let (favourable_px, adverse_px) = match dir {
+            Direction::Long => (bar_high, bar_low),
+            Direction::Short => (bar_low, bar_high),
+        };
+        mfe_r = mfe_r.max(dir.pnl_per_unit(fill_price, favourable_px) / risk_per_share);
+        mae_r = mae_r.min(dir.pnl_per_unit(fill_price, adverse_px) / risk_per_share);
 
         // On the fill bar itself (offset == 0), check conservatively if SL was breached
         // (and if both SL and TP touched on same bar -> AmbiguousConservativeSlFirst).
         let is_fill_bar = offset == 0;
-        let gapped_below_sl = !is_fill_bar
-            && (bar
-                .open
-                .map(|o| o > 0.0 && o < cand.stop_loss)
-                .unwrap_or(false)
-                || bar_high < cand.stop_loss);
+        // Strictly beyond SL on the adverse side: open past the stop, or the whole bar past it.
+        let beyond_sl = |px: f64| dir.pnl_per_unit(cand.stop_loss, px) < 0.0;
+        let gapped_through_sl = !is_fill_bar
+            && (bar.open.map(|o| o > 0.0 && beyond_sl(o)).unwrap_or(false)
+                || beyond_sl(favourable_px));
 
-        if gapped_below_sl {
+        if gapped_through_sl {
             let exit_px = bar
                 .open
-                .filter(|&o| o > 0.0 && o < cand.stop_loss)
+                .filter(|&o| o > 0.0 && beyond_sl(o))
                 .unwrap_or(bar.close);
             return build_closed_result(
                 rec,
@@ -668,9 +703,9 @@ pub fn simulate_single_candidate(
             );
         }
 
-        let hit_sl = bar_low <= cand.stop_loss;
-        let hit_tp = !is_fill_bar && bar_high >= cand.take_profit_gross
-            || (is_fill_bar && bar_high >= cand.take_profit_gross && hit_sl);
+        let hit_sl = dir.reached_adverse(adverse_px, cand.stop_loss);
+        let touched_tp = dir.reached_favourable(favourable_px, cand.take_profit_gross);
+        let hit_tp = !is_fill_bar && touched_tp || (is_fill_bar && touched_tp && hit_sl);
 
         if hit_sl && hit_tp {
             return build_closed_result(
@@ -722,8 +757,8 @@ pub fn simulate_single_candidate(
             );
         }
 
-        if !is_fill_bar && bar_high >= cand.take_profit_gross {
-            // Conservative: gap above TP capped at TP on OHLCV resolution (PRD Bab 7.3.1 #4)
+        if !is_fill_bar && touched_tp {
+            // Conservative: gap beyond TP capped at TP on OHLCV resolution (PRD v0.14 `SAKSI-C04`)
             return build_closed_result(
                 rec,
                 cohort,
@@ -879,8 +914,9 @@ fn build_closed_result(
     audit_note: String,
 ) -> SaksiTradeResult {
     let cand = rec.research.candidate.as_ref().unwrap();
-    let gross_pnl_idr = (exit_price - fill_price) * shares as f64;
-    let total_cost_idr = cost_model.roundtrip_cost_idr(fill_price, exit_price, shares);
+    let gross_pnl_idr = cand.direction.pnl_per_unit(fill_price, exit_price) * shares as f64;
+    let total_cost_idr =
+        cost_model.roundtrip_cost_for(cand.direction, fill_price, exit_price, shares);
     let net_pnl_idr = gross_pnl_idr - total_cost_idr;
     let actual_simulated_risk_idr = if net_pnl_idr < 0.0 { -net_pnl_idr } else { 0.0 };
     let r_multiple_net = if risk_denom_idr > 0.0 {
@@ -1779,5 +1815,309 @@ mod tests {
         assert!(audit.portfolio_snapshot.allocated_capital_used_idr > 0.0);
         assert!(audit.portfolio_snapshot.allocated_capital_requested_idr > 0.0);
         assert!(audit.portfolio_snapshot.allocation_cap_idr > 0.0);
+    }
+
+    // ---------------------------------------------------------------- T0-06 short oracle
+    // Mirror oracle: reflecting every price of a long scenario around a pivot P
+    // (x -> 2P - x, high <-> low) must give the same outcome, the same gross PnL, the same
+    // R-excursions and mirrored fill/exit prices for the equivalent short. Costs follow the
+    // side of each leg (short sells at entry, buys back at exit) and are checked separately.
+
+    const PIVOT: f64 = 10_000.0;
+
+    fn mirror(x: f64) -> f64 {
+        2.0 * PIVOT - x
+    }
+
+    fn mirror_bar(b: &DailyBar) -> DailyBar {
+        let mut m = b.clone();
+        m.open = b.open.map(mirror);
+        m.high = b.low.map(mirror);
+        m.low = b.high.map(mirror);
+        m.close = mirror(b.close);
+        m.prev_close = b.prev_close.map(mirror);
+        m
+    }
+
+    fn mirror_record(long: &EvaluatedResearchRecord) -> EvaluatedResearchRecord {
+        let mut r = long.clone();
+        let c = r.research.candidate.as_mut().unwrap();
+        let (lo, hi) = (c.entry_zone_low, c.entry_zone_high);
+        c.direction = Direction::Short;
+        c.entry_price = mirror(c.entry_price);
+        c.entry_zone_low = mirror(hi);
+        c.entry_zone_high = mirror(lo);
+        c.stop_loss = mirror(c.stop_loss);
+        c.take_profit_gross = mirror(c.take_profit_gross);
+        r
+    }
+
+    fn run_single(rec: &EvaluatedResearchRecord, bars: &[DailyBar]) -> SaksiTradeResult {
+        let snap = capture_pre_signal_snapshot(
+            rec,
+            bars,
+            None,
+            DataOriginClass::OfficialSchemaSample,
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
+        );
+        simulate_single_candidate(
+            rec,
+            SaksiCohort::PrimarySignalQuality,
+            snap,
+            bars,
+            &CostModel::idx_exploratory_default(),
+            10,
+            1_000,
+            10,
+        )
+    }
+
+    fn close_to(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    /// Long scenarios: (name, bars). Entry 10_000 (zone 9_975..10_000), SL 9_500, TP 11_000.
+    fn long_scenarios(d0: NaiveDate) -> Vec<(&'static str, Vec<DailyBar>)> {
+        let d = |n: i64| d0 + Duration::days(n);
+        let b = |n, o, h, l, c| mk_bar("BBCA", d(n), o, h, l, c, true);
+        vec![
+            (
+                "tp_clean",
+                vec![
+                    b(0, Some(10_100.0), 10_200.0, 10_050.0, 10_100.0),
+                    b(1, Some(10_050.0), 10_100.0, 9_950.0, 10_050.0),
+                    b(2, Some(10_200.0), 11_100.0, 10_150.0, 10_900.0),
+                ],
+            ),
+            (
+                "sl_clean",
+                vec![
+                    b(0, Some(10_100.0), 10_200.0, 10_050.0, 10_100.0),
+                    b(1, Some(10_050.0), 10_100.0, 9_950.0, 10_050.0),
+                    b(2, Some(9_900.0), 9_950.0, 9_450.0, 9_600.0),
+                ],
+            ),
+            (
+                "gap_through_sl",
+                vec![
+                    b(0, Some(10_100.0), 10_200.0, 10_050.0, 10_100.0),
+                    b(1, Some(10_050.0), 10_100.0, 9_950.0, 10_050.0),
+                    b(2, Some(9_200.0), 9_300.0, 9_100.0, 9_250.0),
+                ],
+            ),
+            (
+                "ambiguous_sl_first",
+                vec![
+                    b(0, Some(10_100.0), 10_200.0, 10_050.0, 10_100.0),
+                    b(1, Some(10_050.0), 10_100.0, 9_950.0, 10_050.0),
+                    b(2, Some(10_100.0), 11_200.0, 9_400.0, 10_800.0),
+                ],
+            ),
+            (
+                "open_beyond_limit_fills_at_open",
+                vec![
+                    b(0, Some(10_100.0), 10_200.0, 10_050.0, 10_100.0),
+                    b(1, Some(9_900.0), 10_000.0, 9_850.0, 9_950.0),
+                    b(2, Some(10_000.0), 10_100.0, 9_900.0, 10_050.0),
+                ],
+            ),
+            (
+                "unfilled",
+                vec![
+                    b(0, Some(10_100.0), 10_200.0, 10_050.0, 10_100.0),
+                    b(1, Some(10_150.0), 10_300.0, 10_100.0, 10_200.0),
+                    b(2, Some(10_200.0), 10_400.0, 10_150.0, 10_300.0),
+                    b(3, Some(10_300.0), 10_500.0, 10_250.0, 10_400.0),
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn oracle_short_mirrors_long_outcomes_prices_and_excursions() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let long_rec = mk_eval_record(
+            "sig-mirror",
+            "BBCA",
+            d0,
+            10_000.0,
+            9_500.0,
+            11_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
+        let short_rec = mirror_record(&long_rec);
+        let cm = CostModel::idx_exploratory_default();
+        for (name, bars) in long_scenarios(d0) {
+            let long = run_single(&long_rec, &bars);
+            let mirrored: Vec<DailyBar> = bars.iter().map(mirror_bar).collect();
+            let short = run_single(&short_rec, &mirrored);
+
+            // Guard: each long scenario really exercises the rule it is named after.
+            let expected = match name {
+                "tp_clean" => SaksiOutcome::TakeProfitHit,
+                "sl_clean" => SaksiOutcome::StopLossHit,
+                "gap_through_sl" => SaksiOutcome::GapThroughSl,
+                "ambiguous_sl_first" => SaksiOutcome::AmbiguousConservativeSlFirst,
+                "open_beyond_limit_fills_at_open" => SaksiOutcome::TimeoutClose,
+                "unfilled" => SaksiOutcome::UnfilledExpired,
+                other => panic!("unknown scenario {other}"),
+            };
+            assert_eq!(long.outcome, expected, "{name}: long scenario precondition");
+            if name == "open_beyond_limit_fills_at_open" {
+                assert_eq!(long.fill_price, Some(9_900.0), "{name}: fills at the open");
+            }
+            assert_eq!(long.outcome, short.outcome, "{name}: outcome");
+            assert_eq!(long.is_ambiguous, short.is_ambiguous, "{name}: ambiguous");
+            assert_eq!(long.fill_date, short.fill_date, "{name}: fill date");
+            assert_eq!(long.exit_date, short.exit_date, "{name}: exit date");
+            assert_eq!(long.bars_held, short.bars_held, "{name}: bars held");
+            assert_eq!(
+                long.fill_price.map(mirror),
+                short.fill_price,
+                "{name}: fill price"
+            );
+            assert_eq!(
+                long.exit_price.map(mirror),
+                short.exit_price,
+                "{name}: exit price"
+            );
+            assert!(
+                close_to(long.gross_pnl_idr, short.gross_pnl_idr),
+                "{name}: gross pnl"
+            );
+            assert_eq!(
+                long.mfe_r.is_some(),
+                short.mfe_r.is_some(),
+                "{name}: mfe presence"
+            );
+            if let (Some(a), Some(b)) = (long.mfe_r, short.mfe_r) {
+                assert!(close_to(a, b), "{name}: mfe");
+            }
+            if let (Some(a), Some(b)) = (long.mae_r, short.mae_r) {
+                assert!(close_to(a, b), "{name}: mae");
+            }
+            if let (Some(fill), Some(exit)) = (short.fill_price, short.exit_price) {
+                let expected = cm.roundtrip_cost_for(Direction::Short, fill, exit, short.shares);
+                assert!(
+                    close_to(short.total_cost_idr, expected),
+                    "{name}: short cost"
+                );
+                assert!(
+                    close_to(
+                        short.net_pnl_idr,
+                        short.gross_pnl_idr - short.total_cost_idr
+                    ),
+                    "{name}: net = gross - cost"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn oracle_short_direct_cases_without_mirror() {
+        // Short entry 10_000 (zone 10_000..10_025), SL 10_500, TP 9_000.
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let mut rec = mk_eval_record(
+            "sig-short",
+            "BBCA",
+            d0,
+            10_000.0,
+            10_500.0,
+            9_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
+        {
+            let c = rec.research.candidate.as_mut().unwrap();
+            c.direction = Direction::Short;
+            c.entry_zone_low = 10_000.0;
+            c.entry_zone_high = 10_025.0;
+        }
+        let d = |n: i64| d0 + Duration::days(n);
+        let b = |n, o, h, l, c| mk_bar("BBCA", d(n), o, h, l, c, true);
+
+        // Fill when the HIGH reaches the lower zone bound (sell limit), at the limit.
+        // Then price falls through TP: profit; TP capped at 9_000.
+        let tp = run_single(
+            &rec,
+            &[
+                b(0, Some(9_900.0), 9_950.0, 9_850.0, 9_900.0),
+                b(1, Some(9_950.0), 10_050.0, 9_900.0, 9_980.0),
+                b(2, Some(9_400.0), 9_450.0, 8_800.0, 8_900.0),
+            ],
+        );
+        assert_eq!(tp.outcome, SaksiOutcome::TakeProfitHit);
+        assert_eq!(tp.fill_price, Some(10_000.0));
+        assert_eq!(tp.exit_price, Some(9_000.0));
+        assert!(close_to(tp.gross_pnl_idr, 1_000.0 * 1_000.0));
+        assert!(tp.net_pnl_idr > 0.0);
+
+        // A low touching the limit is not a fill for a sell limit.
+        let unfilled = run_single(
+            &rec,
+            &[
+                b(0, Some(9_900.0), 9_950.0, 9_850.0, 9_900.0),
+                b(1, Some(9_900.0), 9_990.0, 9_700.0, 9_800.0),
+                b(2, Some(9_800.0), 9_950.0, 9_600.0, 9_700.0),
+                b(3, Some(9_700.0), 9_900.0, 9_500.0, 9_600.0),
+            ],
+        );
+        assert_eq!(unfilled.outcome, SaksiOutcome::UnfilledExpired);
+
+        // Gap up through SL: exit at the open above SL, loss larger than planned.
+        let gap = run_single(
+            &rec,
+            &[
+                b(0, Some(9_900.0), 9_950.0, 9_850.0, 9_900.0),
+                b(1, Some(9_950.0), 10_050.0, 9_900.0, 9_980.0),
+                b(2, Some(10_800.0), 10_900.0, 10_700.0, 10_750.0),
+            ],
+        );
+        assert_eq!(gap.outcome, SaksiOutcome::GapThroughSl);
+        assert_eq!(gap.exit_price, Some(10_800.0));
+        assert!(gap.net_pnl_idr < 0.0);
+        assert!(gap.actual_simulated_risk_idr > gap.planned_risk_idr);
+
+        // Costs: the short sells at entry and buys back at exit, so the sell-side rate
+        // applies to the entry notional.
+        let cm = CostModel::idx_exploratory_default();
+        let short_cost = cm.roundtrip_cost_for(Direction::Short, 10_000.0, 9_000.0, 1_000);
+        let long_cost = cm.roundtrip_cost_for(Direction::Long, 10_000.0, 9_000.0, 1_000);
+        assert!(close_to(tp.total_cost_idr, short_cost));
+        assert!(
+            short_cost > long_cost,
+            "sell-side rate must sit on the higher entry notional"
+        );
+    }
+
+    #[test]
+    fn floating_pnl_of_open_short_is_positive_when_price_falls() {
+        let pos = |direction| OpenPortfolioPos {
+            ticker: "BBCA".to_string(),
+            allocated_capital_idr: 0.0,
+            shares: 100,
+            fill_price: 10_000.0,
+            direction,
+            exit_date: None,
+            net_pnl_idr: 0.0,
+            realized: false,
+            frozen_suspended: false,
+            stale_mark_price: None,
+        };
+        assert_eq!(
+            position_floating_pnl(&pos(Direction::Long), 9_800.0),
+            -20_000.0
+        );
+        assert_eq!(
+            position_floating_pnl(&pos(Direction::Short), 9_800.0),
+            20_000.0
+        );
+        assert_eq!(
+            position_floating_pnl(&pos(Direction::Short), 10_300.0),
+            -30_000.0
+        );
     }
 }
