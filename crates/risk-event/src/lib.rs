@@ -47,7 +47,7 @@ pub fn evaluate_risk(
     let equity = portfolio.equity_idr;
     // Owner decision G-10: `max_margin_utilization_pct` is the ACCOUNT margin limit
     // (maximum total margin across all open positions), never a per-position allocation cap.
-    let capital_allocation_cap_idr = equity * rules.max_margin_utilization_pct;
+    let account_margin_cap_idr = equity * rules.max_margin_utilization_pct;
     let max_trade_risk_budget_idr = equity * rules.max_trade_risk_pct;
 
     let mut reasons = Vec::new();
@@ -69,7 +69,7 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
@@ -85,7 +85,7 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
@@ -102,7 +102,7 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
@@ -120,7 +120,7 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
@@ -139,7 +139,7 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
@@ -158,7 +158,7 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
@@ -168,7 +168,8 @@ pub fn evaluate_risk(
     let est_cost_per_share_at_sl =
         cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, Decimal::ONE);
     let risk_per_lot = (sl_dist + est_cost_per_share_at_sl) * lot_size;
-    let capital_per_lot = cand.entry_price * lot_size;
+    // Margin per lot = notional / leverage (IDX leverage 1 => full notional).
+    let capital_per_lot = cost_model.margin_required(cand.entry_price * lot_size);
 
     // rust_decimal panics on division by zero; fail closed on degenerate
     // sizing inputs instead of crashing the worker.
@@ -185,14 +186,14 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
     }
 
     let remaining_account_margin_idr =
-        (capital_allocation_cap_idr - portfolio.open_allocated_capital_idr).max(Decimal::ZERO);
+        (account_margin_cap_idr - portfolio.open_allocated_capital_idr).max(Decimal::ZERO);
     let effective_alloc_cap = remaining_account_margin_idr;
 
     let lots_by_risk = (max_trade_risk_budget_idr / risk_per_lot).floor();
@@ -209,14 +210,14 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
     }
     if lots_by_alloc < Decimal::ONE {
         reasons.push(format!(
-            "1 lot notional ({:.0} IDR) exceeds available account margin capacity ({:.0} IDR)",
+            "1 lot margin ({:.0} IDR) exceeds available account margin capacity ({:.0} IDR)",
             capital_per_lot.round_dp(0),
             effective_alloc_cap.round_dp(0)
         ));
@@ -225,7 +226,7 @@ pub fn evaluate_risk(
             rules,
             cost_model,
             equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             max_trade_risk_budget_idr,
             reasons,
         );
@@ -241,7 +242,8 @@ pub fn evaluate_risk(
     };
 
     let shares = final_lots * lot_size;
-    let allocated_capital_idr = shares * cand.entry_price;
+    // Allocated capital is the margin consumed by the position (notional / leverage).
+    let allocated_capital_idr = cost_model.margin_required(shares * cand.entry_price);
     let margin_utilization_pct = if equity > Decimal::ZERO {
         (portfolio.open_allocated_capital_idr + allocated_capital_idr) / equity
     } else {
@@ -275,7 +277,7 @@ pub fn evaluate_risk(
             cost_model_version: cost_model.version.clone(),
             cost_model_sha256: cost_model.sha256.clone(),
             equity_idr: equity,
-            capital_allocation_cap_idr,
+            account_margin_cap_idr,
             allocated_capital_idr,
             margin_utilization_pct,
             max_trade_risk_budget_idr,
@@ -307,7 +309,7 @@ pub fn evaluate_risk(
         cost_model_version: cost_model.version.clone(),
         cost_model_sha256: cost_model.sha256.clone(),
         equity_idr: equity,
-        capital_allocation_cap_idr,
+        account_margin_cap_idr,
         allocated_capital_idr,
         margin_utilization_pct,
         max_trade_risk_budget_idr,
@@ -470,7 +472,7 @@ fn empty_risk_assessment(
     rules: &RiskMasterRules,
     cost_model: &CostModel,
     equity_idr: Decimal,
-    capital_allocation_cap_idr: Decimal,
+    account_margin_cap_idr: Decimal,
     max_trade_risk_budget_idr: Decimal,
     reasons: Vec<String>,
 ) -> RiskAssessment {
@@ -481,7 +483,7 @@ fn empty_risk_assessment(
         cost_model_version: cost_model.version.clone(),
         cost_model_sha256: cost_model.sha256.clone(),
         equity_idr,
-        capital_allocation_cap_idr,
+        account_margin_cap_idr,
         allocated_capital_idr: Decimal::ZERO,
         margin_utilization_pct: Decimal::ZERO,
         max_trade_risk_budget_idr,
@@ -506,7 +508,7 @@ mod tests {
     use rust_decimal_macros::dec;
 
     const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
-    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_1.toml");
+    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_2.toml");
 
     fn test_rules() -> RiskMasterRules {
         aiges_domain::load_master_rules_from_str(RULES_TOML).expect("repo rules config must load")
@@ -593,7 +595,7 @@ mod tests {
         // Net-positive target (36,500): net RR ~1.90 >= 1.50 -> ALLOW
         let research = sample_candidate_output(dec!(34_000), dec!(33_000), dec!(36_500));
         let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
-        assert_eq!(risk.capital_allocation_cap_idr, dec!(30_000_000));
+        assert_eq!(risk.account_margin_cap_idr, dec!(30_000_000));
         assert_eq!(risk.max_trade_risk_budget_idr, dec!(1_000_000));
         assert_eq!(risk.risk_decision, RiskDecision::Allow);
         assert!(risk.lot_size_calculated >= Decimal::ONE);
@@ -739,7 +741,7 @@ mod tests {
         let research = sample_candidate_output(dec!(34_000), dec!(33_100), dec!(36_500));
         let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
 
-        assert_eq!(risk.capital_allocation_cap_idr, dec!(30_000_000));
+        assert_eq!(risk.account_margin_cap_idr, dec!(30_000_000));
         assert_eq!(
             risk.risk_decision,
             RiskDecision::Reduce,
@@ -784,6 +786,37 @@ mod tests {
             risk.cost_model_sha256,
             aiges_domain::config_sha256(COST_TOML)
         );
+    }
+
+    #[test]
+    fn margin_requirement_divides_notional_by_leverage() {
+        let rules = test_rules();
+        let mut cost = test_cost_model();
+        let profile = test_profile();
+        let port = PortfolioState::empty(dec!(100_000_000));
+        let research = sample_candidate_output(dec!(34_000), dec!(33_100), dec!(36_500));
+
+        // Leverage 1 (IDX): margin per lot = 34,000 * 100 = 3,400,000 IDR;
+        // 30M cap / 3.4M = 8 lots while risk budget allows 9 -> Reduce 8 lots.
+        let idx = evaluate_risk(&research, &profile, &rules, &cost, &port);
+        assert_eq!(idx.risk_decision, RiskDecision::Reduce);
+        assert_eq!(idx.lot_size_calculated, dec!(8));
+        assert_eq!(idx.allocated_capital_idr, dec!(27_200_000));
+
+        // Leverage 100: margin per lot = 3,400,000 / 100 = 34,000 IDR;
+        // 30M cap / 34,000 = 882 lots, so risk budget binds at 9 lots -> Allow 9.
+        // Margin allocated = 900 * 34,000 / 100 = 306,000; utilization = 0.00306.
+        cost.margin_leverage = dec!(100);
+        let leveraged = evaluate_risk(&research, &profile, &rules, &cost, &port);
+        assert_eq!(
+            leveraged.risk_decision,
+            RiskDecision::Allow,
+            "{:?}",
+            leveraged.reasons
+        );
+        assert_eq!(leveraged.lot_size_calculated, dec!(9));
+        assert_eq!(leveraged.allocated_capital_idr, dec!(306_000));
+        assert_eq!(leveraged.margin_utilization_pct, dec!(0.00306));
     }
 
     #[test]

@@ -68,7 +68,7 @@ enum Commands {
         #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
         rules_config: PathBuf,
         /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_1.toml")]
+        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_2.toml")]
         cost_model_config: PathBuf,
         /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
@@ -96,7 +96,7 @@ enum Commands {
         #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
         rules_config: PathBuf,
         /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_1.toml")]
+        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_2.toml")]
         cost_model_config: PathBuf,
         /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]

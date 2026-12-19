@@ -365,7 +365,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     ))
     .expect("repo rules config must load");
     let cost = aiges_domain::load_cost_model_from_str(include_str!(
-        "../../../config/cost_model.idx_exploratory_v0_1.toml"
+        "../../../config/cost_model.idx_exploratory_v0_2.toml"
     ))
     .expect("repo cost config must load");
     let profile_spec = aiges_domain::load_market_profile_spec_from_str(include_str!(

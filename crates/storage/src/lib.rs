@@ -1964,7 +1964,7 @@ mod tests {
                     conflicting_ticker: None,
                     allocated_capital_used_idr: dec!(30_000_000),
                     allocated_capital_requested_idr: dec!(10_000_000),
-                    allocation_cap_idr: dec!(100_000_000),
+                    margin_cap_idr: dec!(100_000_000),
                     realized_pnl_today_idr: Decimal::ZERO,
                     floating_pnl_idr: Decimal::ZERO,
                     daily_loss_pct: Decimal::ZERO,

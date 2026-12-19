@@ -94,7 +94,7 @@ impl SaksiCohort {
 /// Evaluation order is part of the simulator contract and must not be
 /// reordered without measuring the impact against the recorded baseline:
 /// hard daily loss, soft daily loss, max concurrent positions, duplicate
-/// ticker, then allocation cap.
+/// ticker, then account margin limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier2SkipReason {
@@ -102,7 +102,7 @@ pub enum Tier2SkipReason {
     SoftDailyLoss,
     MaxConcurrentPositions,
     DuplicateTicker,
-    AllocationCap,
+    MarginCap,
 }
 
 impl Tier2SkipReason {
@@ -112,7 +112,7 @@ impl Tier2SkipReason {
             Self::SoftDailyLoss => "soft_daily_loss",
             Self::MaxConcurrentPositions => "max_concurrent_positions",
             Self::DuplicateTicker => "duplicate_ticker",
-            Self::AllocationCap => "allocation_cap",
+            Self::MarginCap => "margin_cap",
         }
     }
 }
@@ -124,7 +124,7 @@ pub struct Tier2Breakdown {
     pub soft_daily_loss: usize,
     pub max_concurrent_positions: usize,
     pub duplicate_ticker: usize,
-    pub allocation_cap: usize,
+    pub margin_cap: usize,
 }
 
 impl Tier2Breakdown {
@@ -133,7 +133,7 @@ impl Tier2Breakdown {
             + self.soft_daily_loss
             + self.max_concurrent_positions
             + self.duplicate_ticker
-            + self.allocation_cap
+            + self.margin_cap
     }
 
     pub fn record(&mut self, reason: Tier2SkipReason) {
@@ -142,7 +142,7 @@ impl Tier2Breakdown {
             Tier2SkipReason::SoftDailyLoss => self.soft_daily_loss += 1,
             Tier2SkipReason::MaxConcurrentPositions => self.max_concurrent_positions += 1,
             Tier2SkipReason::DuplicateTicker => self.duplicate_ticker += 1,
-            Tier2SkipReason::AllocationCap => self.allocation_cap += 1,
+            Tier2SkipReason::MarginCap => self.margin_cap += 1,
         }
     }
 }
@@ -168,7 +168,8 @@ pub struct Tier2PortfolioSnapshot {
     pub conflicting_ticker: Option<String>,
     pub allocated_capital_used_idr: Decimal,
     pub allocated_capital_requested_idr: Decimal,
-    pub allocation_cap_idr: Decimal,
+    /// Account margin limit in IDR (`equity * max_margin_utilization_pct`).
+    pub margin_cap_idr: Decimal,
     pub realized_pnl_today_idr: Decimal,
     pub floating_pnl_idr: Decimal,
     pub daily_loss_pct: Decimal,

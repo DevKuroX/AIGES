@@ -14,13 +14,26 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::decision::{CostModel, RiskMasterRules};
+use crate::decision::{
+    CommissionCostModel, ComponentRate, CostModel, RiskMasterRules, RolloverProfile,
+    SpreadCostModel, SwapCostModel,
+};
 use crate::error::{DomainError, DomainResult};
 use crate::identity::MarketClass;
 use crate::profile::{MarketProfileSpec, TickSizeTier};
 
 pub const MASTER_RULES_EXPLORATORY_P0_VERSION: &str = "master-rules-exploratory-p0-v0.1";
-pub const COST_MODEL_IDX_EXPLORATORY_VERSION: &str = "idx-cost-exploratory-v0.1";
+pub const COST_MODEL_IDX_EXPLORATORY_VERSION: &str = "idx-cost-exploratory-v0.2";
+/// Synthetic non-IDX universal-model instance used in unit tests to prove
+/// per-lot commission, bid/ask spread, swap/rollover, and leverage components.
+/// It is never loaded by the IDX worker path.
+pub const COST_MODEL_SYNTHETIC_FOREX_VERSION: &str = "fx-cost-synthetic-v0.1";
+const KNOWN_COST_MODEL_VERSIONS: [&str; 2] = [
+    COST_MODEL_IDX_EXPLORATORY_VERSION,
+    COST_MODEL_SYNTHETIC_FOREX_VERSION,
+];
+/// Required swap rate unit for per-night swap models.
+pub const SWAP_UNIT_ACCOUNT_CURRENCY_PER_LOT_PER_NIGHT: &str = "account_currency_per_lot_per_night";
 /// Exploratory/test label required on every config document while OD-03 is open.
 pub const CONFIG_STATUS_EXPLORATORY_OD03: &str = "exploratory_assumption_od03_open";
 /// Market Profile specification (G-15, ARCHITECTURE Bab 7.4). The version string
@@ -192,20 +205,111 @@ pub fn load_master_rules(path: &Path) -> DomainResult<RiskMasterRules> {
 struct RawCostModel {
     version: Option<String>,
     status: Option<String>,
-    buy_fee_bps: Option<String>,
-    sell_fee_and_tax_bps: Option<String>,
+    account_currency: Option<String>,
+    contract_size: Option<String>,
+    spread: Option<RawSpread>,
+    commission: Option<RawCommission>,
+    swap: Option<RawSwap>,
     slippage_bps_per_side: Option<String>,
+    margin: Option<RawMargin>,
 }
 
-/// Parses and validates a cost model TOML document fail-closed.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpread {
+    mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCommission {
+    buy_bps: Option<String>,
+    sell_bps: Option<String>,
+    per_lot_per_side: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSwap {
+    mode: Option<String>,
+    long_per_lot_per_night: Option<String>,
+    short_per_lot_per_night: Option<String>,
+    unit: Option<String>,
+    rollover_time: Option<String>,
+    rollover_timezone: Option<String>,
+    day_multipliers: Option<RawDayMultipliers>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDayMultipliers {
+    monday: Option<String>,
+    tuesday: Option<String>,
+    wednesday: Option<String>,
+    thursday: Option<String>,
+    friday: Option<String>,
+    saturday: Option<String>,
+    sunday: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMargin {
+    leverage: Option<String>,
+}
+
+fn parse_component_rate(
+    field: &str,
+    raw: &str,
+    allow_negative: bool,
+) -> DomainResult<ComponentRate> {
+    let trimmed = raw.trim();
+    if trimmed == "not_applicable" {
+        return Ok(ComponentRate::NotApplicable);
+    }
+    let value = parse_decimal(field, trimmed)?;
+    if !allow_negative && value < Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "config field '{field}' must be >= 0 or 'not_applicable', got {value}"
+        )));
+    }
+    Ok(ComponentRate::Rate(value))
+}
+
+fn validate_hhmm(field: &str, raw: &str) -> DomainResult<String> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split(':');
+    let (Some(h), Some(m), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(DomainError::ValidationError(format!(
+            "config field '{field}' must be HH:MM, got '{raw}'"
+        )));
+    };
+    let hours = h.parse::<u32>().map_err(|_| {
+        DomainError::ValidationError(format!("config field '{field}' must be HH:MM, got '{raw}'"))
+    })?;
+    let minutes = m.parse::<u32>().map_err(|_| {
+        DomainError::ValidationError(format!("config field '{field}' must be HH:MM, got '{raw}'"))
+    })?;
+    if h.len() != 2 || m.len() != 2 || hours > 23 || minutes > 59 {
+        return Err(DomainError::ValidationError(format!(
+            "config field '{field}' must be HH:MM (00:00..23:59), got '{raw}'"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Parses and validates a universal cost & margin model TOML document fail-closed.
+/// Every component must be declared explicitly; `not_applicable` is a distinct
+/// state, never a fabricated zero.
 pub fn load_cost_model_from_str(content: &str) -> DomainResult<CostModel> {
     let raw: RawCostModel = toml::from_str(content)
         .map_err(|err| DomainError::ValidationError(format!("invalid cost model TOML: {err}")))?;
 
     let version = required(raw.version, "version")?;
-    if version != COST_MODEL_IDX_EXPLORATORY_VERSION {
+    if !KNOWN_COST_MODEL_VERSIONS.contains(&version.as_str()) {
         return Err(DomainError::ValidationError(format!(
-            "unknown cost model config version '{version}' (known: {COST_MODEL_IDX_EXPLORATORY_VERSION})"
+            "unknown cost model config version '{version}' (known: {})",
+            KNOWN_COST_MODEL_VERSIONS.join(", ")
         )));
     }
     let status = required(raw.status, "status")?;
@@ -215,14 +319,158 @@ pub fn load_cost_model_from_str(content: &str) -> DomainResult<CostModel> {
         )));
     }
 
-    let buy_fee_bps = parse_decimal("buy_fee_bps", &required(raw.buy_fee_bps, "buy_fee_bps")?)?;
-    require_non_negative("buy_fee_bps", buy_fee_bps)?;
+    let account_currency = required(raw.account_currency, "account_currency")?;
+    if account_currency.trim().is_empty() {
+        return Err(DomainError::ValidationError(
+            "config field 'account_currency' must not be empty".to_string(),
+        ));
+    }
 
-    let sell_fee_and_tax_bps = parse_decimal(
-        "sell_fee_and_tax_bps",
-        &required(raw.sell_fee_and_tax_bps, "sell_fee_and_tax_bps")?,
+    let contract_size = parse_decimal(
+        "contract_size",
+        &required(raw.contract_size, "contract_size")?,
     )?;
-    require_non_negative("sell_fee_and_tax_bps", sell_fee_and_tax_bps)?;
+    if contract_size <= Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'contract_size' must be > 0, got {contract_size}"
+        )));
+    }
+
+    let spread_raw = required(raw.spread, "spread")?;
+    let spread_mode = required(spread_raw.mode, "spread.mode")?;
+    let spread = match spread_mode.as_str() {
+        "not_applicable" => SpreadCostModel::NotApplicable,
+        "bid_ask" => SpreadCostModel::BidAsk,
+        other => {
+            return Err(DomainError::ValidationError(format!(
+                "config field 'spread.mode' must be 'not_applicable' or 'bid_ask', got '{other}'"
+            )))
+        }
+    };
+
+    let commission_raw = required(raw.commission, "commission")?;
+    let buy_bps = parse_component_rate(
+        "commission.buy_bps",
+        &required(commission_raw.buy_bps, "commission.buy_bps")?,
+        false,
+    )?;
+    let sell_bps = parse_component_rate(
+        "commission.sell_bps",
+        &required(commission_raw.sell_bps, "commission.sell_bps")?,
+        false,
+    )?;
+    let per_lot_per_side = parse_component_rate(
+        "commission.per_lot_per_side",
+        &required(
+            commission_raw.per_lot_per_side,
+            "commission.per_lot_per_side",
+        )?,
+        false,
+    )?;
+    let commission = CommissionCostModel {
+        buy_bps,
+        sell_bps,
+        per_lot_per_side,
+    };
+
+    let swap_raw = required(raw.swap, "swap")?;
+    let swap_mode = required(swap_raw.mode, "swap.mode")?;
+    let swap = match swap_mode.as_str() {
+        "not_applicable" => {
+            for (field, present) in [
+                (
+                    "swap.long_per_lot_per_night",
+                    swap_raw.long_per_lot_per_night.is_some(),
+                ),
+                (
+                    "swap.short_per_lot_per_night",
+                    swap_raw.short_per_lot_per_night.is_some(),
+                ),
+                ("swap.unit", swap_raw.unit.is_some()),
+                ("swap.rollover_time", swap_raw.rollover_time.is_some()),
+                (
+                    "swap.rollover_timezone",
+                    swap_raw.rollover_timezone.is_some(),
+                ),
+                ("swap.day_multipliers", swap_raw.day_multipliers.is_some()),
+            ] {
+                if present {
+                    return Err(DomainError::ValidationError(format!(
+                        "config field '{field}' must not be set when swap.mode = 'not_applicable'"
+                    )));
+                }
+            }
+            SwapCostModel::NotApplicable
+        }
+        "per_night" => {
+            let long_per_lot_per_night = parse_decimal(
+                "swap.long_per_lot_per_night",
+                &required(
+                    swap_raw.long_per_lot_per_night,
+                    "swap.long_per_lot_per_night",
+                )?,
+            )?;
+            let short_per_lot_per_night = parse_decimal(
+                "swap.short_per_lot_per_night",
+                &required(
+                    swap_raw.short_per_lot_per_night,
+                    "swap.short_per_lot_per_night",
+                )?,
+            )?;
+            let unit = required(swap_raw.unit, "swap.unit")?;
+            if unit != SWAP_UNIT_ACCOUNT_CURRENCY_PER_LOT_PER_NIGHT {
+                return Err(DomainError::ValidationError(format!(
+                    "config field 'swap.unit' must be '{SWAP_UNIT_ACCOUNT_CURRENCY_PER_LOT_PER_NIGHT}', got '{unit}'"
+                )));
+            }
+            let rollover_time = validate_hhmm(
+                "swap.rollover_time",
+                &required(swap_raw.rollover_time, "swap.rollover_time")?,
+            )?;
+            let rollover_timezone = required(swap_raw.rollover_timezone, "swap.rollover_timezone")?;
+            if rollover_timezone.trim().is_empty() {
+                return Err(DomainError::ValidationError(
+                    "config field 'swap.rollover_timezone' must not be empty".to_string(),
+                ));
+            }
+            let dm = required(swap_raw.day_multipliers, "swap.day_multipliers")?;
+            let day_fields = [
+                ("monday", dm.monday),
+                ("tuesday", dm.tuesday),
+                ("wednesday", dm.wednesday),
+                ("thursday", dm.thursday),
+                ("friday", dm.friday),
+                ("saturday", dm.saturday),
+                ("sunday", dm.sunday),
+            ];
+            let mut day_multipliers = [Decimal::ZERO; 7];
+            for (idx, (name, value)) in day_fields.into_iter().enumerate() {
+                let field = format!("swap.day_multipliers.{name}");
+                let multiplier = parse_decimal(&field, &required(value, &field)?)?;
+                if multiplier < Decimal::ZERO {
+                    return Err(DomainError::ValidationError(format!(
+                        "config field '{field}' must be >= 0, got {multiplier}"
+                    )));
+                }
+                day_multipliers[idx] = multiplier;
+            }
+            SwapCostModel::PerNight {
+                long_per_lot_per_night,
+                short_per_lot_per_night,
+                rollover: Box::new(RolloverProfile {
+                    time: rollover_time,
+                    timezone: rollover_timezone,
+                    unit,
+                    day_multipliers,
+                }),
+            }
+        }
+        other => {
+            return Err(DomainError::ValidationError(format!(
+                "config field 'swap.mode' must be 'not_applicable' or 'per_night', got '{other}'"
+            )))
+        }
+    };
 
     let slippage_bps_per_side = parse_decimal(
         "slippage_bps_per_side",
@@ -230,12 +478,27 @@ pub fn load_cost_model_from_str(content: &str) -> DomainResult<CostModel> {
     )?;
     require_non_negative("slippage_bps_per_side", slippage_bps_per_side)?;
 
+    let margin_raw = required(raw.margin, "margin")?;
+    let margin_leverage = parse_decimal(
+        "margin.leverage",
+        &required(margin_raw.leverage, "margin.leverage")?,
+    )?;
+    if margin_leverage <= Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'margin.leverage' must be > 0, got {margin_leverage}"
+        )));
+    }
+
     Ok(CostModel {
         version,
         sha256: config_sha256(content),
-        buy_fee_bps,
-        sell_fee_and_tax_bps,
+        account_currency,
+        contract_size,
+        spread,
+        commission,
+        swap,
         slippage_bps_per_side,
+        margin_leverage,
     })
 }
 
@@ -420,7 +683,43 @@ mod tests {
     use rust_decimal_macros::dec;
 
     const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
-    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_1.toml");
+    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_2.toml");
+
+    const FX_SYNTHETIC_TOML: &str = r#"
+version = "fx-cost-synthetic-v0.1"
+status = "exploratory_assumption_od03_open"
+account_currency = "USD"
+contract_size = "100000"
+slippage_bps_per_side = "0"
+
+[spread]
+mode = "bid_ask"
+
+[commission]
+buy_bps = "not_applicable"
+sell_bps = "not_applicable"
+per_lot_per_side = "3.50"
+
+[swap]
+mode = "per_night"
+long_per_lot_per_night = "-7"
+short_per_lot_per_night = "2"
+unit = "account_currency_per_lot_per_night"
+rollover_time = "17:00"
+rollover_timezone = "America/New_York"
+
+[swap.day_multipliers]
+monday = "1"
+tuesday = "1"
+wednesday = "3"
+thursday = "1"
+friday = "1"
+saturday = "0"
+sunday = "0"
+
+[margin]
+leverage = "100"
+"#;
 
     fn without_line(content: &str, prefix: &str) -> String {
         content
@@ -448,10 +747,65 @@ mod tests {
 
         let cost = load_cost_model_from_str(COST_TOML).unwrap();
         assert_eq!(cost.version, COST_MODEL_IDX_EXPLORATORY_VERSION);
-        assert_eq!(cost.buy_fee_bps, dec!(15));
-        assert_eq!(cost.sell_fee_and_tax_bps, dec!(25));
+        assert_eq!(cost.account_currency, "IDR");
+        assert_eq!(cost.contract_size, dec!(100));
+        assert_eq!(cost.spread, SpreadCostModel::NotApplicable);
+        assert_eq!(cost.commission.buy_bps, ComponentRate::Rate(dec!(15)));
+        assert_eq!(cost.commission.sell_bps, ComponentRate::Rate(dec!(25)));
+        assert_eq!(
+            cost.commission.per_lot_per_side,
+            ComponentRate::NotApplicable
+        );
+        assert_eq!(cost.swap, SwapCostModel::NotApplicable);
         assert_eq!(cost.slippage_bps_per_side, dec!(10));
+        assert_eq!(cost.margin_leverage, dec!(1));
         assert_eq!(cost.sha256, config_sha256(COST_TOML));
+        assert_eq!(cost.sha256.len(), 64);
+        assert!(cost.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn synthetic_forex_universal_model_parses_all_components() {
+        let cost = load_cost_model_from_str(FX_SYNTHETIC_TOML).unwrap();
+        assert_eq!(cost.version, COST_MODEL_SYNTHETIC_FOREX_VERSION);
+        assert_eq!(cost.account_currency, "USD");
+        assert_eq!(cost.contract_size, dec!(100_000));
+        assert_eq!(cost.spread, SpreadCostModel::BidAsk);
+        assert_eq!(cost.commission.buy_bps, ComponentRate::NotApplicable);
+        assert_eq!(cost.commission.sell_bps, ComponentRate::NotApplicable);
+        assert_eq!(
+            cost.commission.per_lot_per_side,
+            ComponentRate::Rate(dec!(3.50))
+        );
+        assert_eq!(cost.slippage_bps_per_side, dec!(0));
+        assert_eq!(cost.margin_leverage, dec!(100));
+        match &cost.swap {
+            SwapCostModel::PerNight {
+                long_per_lot_per_night,
+                short_per_lot_per_night,
+                rollover,
+            } => {
+                assert_eq!(*long_per_lot_per_night, dec!(-7));
+                assert_eq!(*short_per_lot_per_night, dec!(2));
+                assert_eq!(rollover.time, "17:00");
+                assert_eq!(rollover.timezone, "America/New_York");
+                assert_eq!(rollover.unit, SWAP_UNIT_ACCOUNT_CURRENCY_PER_LOT_PER_NIGHT);
+                assert_eq!(
+                    rollover.day_multipliers,
+                    [
+                        dec!(1),
+                        dec!(1),
+                        dec!(3),
+                        dec!(1),
+                        dec!(1),
+                        dec!(0),
+                        dec!(0)
+                    ]
+                );
+            }
+            other => panic!("expected per_night swap, got {other:?}"),
+        }
+        assert_eq!(cost.sha256, config_sha256(FX_SYNTHETIC_TOML));
         assert_eq!(cost.sha256.len(), 64);
     }
 
@@ -490,8 +844,8 @@ mod tests {
         for field in [
             "version",
             "status",
-            "buy_fee_bps",
-            "sell_fee_and_tax_bps",
+            "account_currency",
+            "contract_size",
             "slippage_bps_per_side",
         ] {
             let err = load_cost_model_from_str(&without_line(COST_TOML, field))
@@ -502,6 +856,30 @@ mod tests {
                 "field {field}: {err}"
             );
         }
+        for field in [
+            "buy_bps =",
+            "sell_bps =",
+            "per_lot_per_side =",
+            "[spread]",
+            "[commission]",
+            "[swap]",
+            "[margin]",
+            "leverage =",
+        ] {
+            let err = load_cost_model_from_str(&without_line(COST_TOML, field))
+                .expect_err("missing cost model component must be rejected");
+            assert!(
+                err.to_string().contains("missing required config field")
+                    || err.to_string().contains("invalid cost model TOML"),
+                "field {field}: {err}"
+            );
+        }
+        // Missing swap rollover sub-field on a per-night model.
+        let missing_day = without_line(FX_SYNTHETIC_TOML, "monday =");
+        assert_ne!(missing_day, FX_SYNTHETIC_TOML);
+        assert!(load_cost_model_from_str(&missing_day).is_err());
+        let missing_time = without_line(FX_SYNTHETIC_TOML, "rollover_time =");
+        assert!(load_cost_model_from_str(&missing_time).is_err());
     }
 
     #[test]
@@ -517,7 +895,12 @@ mod tests {
         );
         assert!(load_master_rules_from_str(&wrong).is_err());
         // Unparseable decimal string.
-        let wrong = COST_TOML.replace("buy_fee_bps = \"15\"", "buy_fee_bps = \"fifteen\"");
+        let wrong = COST_TOML.replace("buy_bps = \"15\"", "buy_bps = \"fifteen\"");
+        assert!(load_cost_model_from_str(&wrong).is_err());
+        // Unquoted numeric instead of decimal string.
+        let wrong = COST_TOML.replace("contract_size = \"100\"", "contract_size = 100");
+        assert!(load_cost_model_from_str(&wrong).is_err());
+        let wrong = COST_TOML.replace("leverage = \"1\"", "leverage = 1");
         assert!(load_cost_model_from_str(&wrong).is_err());
     }
 
@@ -563,18 +946,39 @@ mod tests {
             );
         }
         for (from, to) in [
-            ("buy_fee_bps = \"15\"", "buy_fee_bps = \"-1\""),
+            ("buy_bps = \"15\"", "buy_bps = \"-1\""),
+            ("sell_bps = \"25\"", "sell_bps = \"-1\""),
             (
-                "sell_fee_and_tax_bps = \"25\"",
-                "sell_fee_and_tax_bps = \"-1\"",
+                "per_lot_per_side = \"not_applicable\"",
+                "per_lot_per_side = \"-1\"",
             ),
             (
                 "slippage_bps_per_side = \"10\"",
                 "slippage_bps_per_side = \"-1\"",
             ),
+            ("contract_size = \"100\"", "contract_size = \"0\""),
+            ("leverage = \"1\"", "leverage = \"0\""),
         ] {
             let mutated = COST_TOML.replace(from, to);
             assert_ne!(mutated, COST_TOML, "case {to} did not replace");
+            assert!(load_cost_model_from_str(&mutated).is_err());
+        }
+        for (from, to) in [
+            ("rollover_time = \"17:00\"", "rollover_time = \"25:00\""),
+            ("rollover_time = \"17:00\"", "rollover_time = \"17\""),
+            (
+                "rollover_timezone = \"America/New_York\"",
+                "rollover_timezone = \"\"",
+            ),
+            ("wednesday = \"3\"", "wednesday = \"-1\""),
+            (
+                "unit = \"account_currency_per_lot_per_night\"",
+                "unit = \"pips\"",
+            ),
+            ("leverage = \"100\"", "leverage = \"0\""),
+        ] {
+            let mutated = FX_SYNTHETIC_TOML.replace(from, to);
+            assert_ne!(mutated, FX_SYNTHETIC_TOML, "case {to} did not replace");
             assert!(load_cost_model_from_str(&mutated).is_err());
         }
     }
@@ -604,6 +1008,22 @@ mod tests {
         assert!(err
             .to_string()
             .contains("unknown cost model config version"));
+
+        let wrong_cost_status = COST_TOML.replace(CONFIG_STATUS_EXPLORATORY_OD03, "final");
+        assert!(load_cost_model_from_str(&wrong_cost_status).is_err());
+
+        let unknown_cost_field = format!("{COST_TOML}\nunknown_field = \"x\"\n");
+        assert!(load_cost_model_from_str(&unknown_cost_field).is_err());
+
+        // "not_applicable" is explicit, not a silent zero, and must not carry
+        // contradictory component fields.
+        let conflict = COST_TOML.replacen("[swap]", "[swap]\nlong_per_lot_per_night = \"-7\"", 1);
+        assert_ne!(conflict, COST_TOML);
+        assert!(load_cost_model_from_str(&conflict).is_err());
+        let bad_spread_mode = COST_TOML.replace("mode = \"not_applicable\"", "mode = \"zero\"");
+        assert!(load_cost_model_from_str(&bad_spread_mode).is_err());
+        let bad_swap_mode = FX_SYNTHETIC_TOML.replace("mode = \"per_night\"", "mode = \"zero\"");
+        assert!(load_cost_model_from_str(&bad_swap_mode).is_err());
     }
 
     const PROFILE_TOML: &str = include_str!("../../../config/market_profile.idx_equity_v0_1.toml");
