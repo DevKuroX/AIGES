@@ -114,7 +114,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 | T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | Medium | S | T0-12 | G-18 | Belum mulai — prasyarat jalur sampel E2E BEI via `AIGES_BEI_SAMPLES_DIR` dan pesan `SKIPPED` jelas selesai (PR #26); fixture sintetis belum dibuat |
 | T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | High | S | T0-16 | PoC-02 | Belum mulai |
 | T0-19 | PoC-03 build core untuk target Android | Medium | S | T0-08 | PoC-03 | Belum mulai |
-| T0-20 | CI otomatis: build, test, clippy | Medium | S | — | RULES Bab 4 | Belum mulai |
+| T0-20 | CI otomatis: build, test, clippy | Medium | S | — | RULES Bab 4 | Selesai — workflow `.github/workflows/ci.yml` di Linux dan Windows untuk setiap PR dan push ke `main`: `cargo build --workspace --locked`, `cargo test --workspace --locked` (E2E BEI live dikecualikan dari hitungan lulus dan dijalankan terpisah yang mewajibkan penanda `SKIPPED`), `cargo clippy --workspace --all-targets --locked -- -D warnings`, suite referensi Python SAKSI (`unittest test_ref` + `run.py`) dan gagal bila `tests/saksi_reference` berubah; `cargo fmt --check` belum diaktifkan karena seluruh repo belum bersih rustfmt (mis. `crates/data/src/bei_identity.rs`); tanpa secret (PR #29) |
 | T0-21 | PoC-09 migrasi SQLite buatan sendiri | High | S | T0-01 | PoC-09; ADR-037, `TO-03` | Berjalan |
 
 ### 4.2 P0-A — Data Foundation
