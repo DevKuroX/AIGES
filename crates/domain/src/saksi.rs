@@ -242,7 +242,11 @@ pub struct SimulationManifest {
     pub simulator_version: String,
     pub engine_version: String,
     pub rules_version: String,
+    /// SHA-256 of the canonical master rules config document used for the run (ADR-032).
+    pub rules_sha256: String,
     pub cost_model_version: String,
+    /// SHA-256 of the canonical cost model config document used for the run (ADR-032).
+    pub cost_model_sha256: String,
     pub data_origin_class: DataOriginClass,
     pub fill_policy: String,
     pub tp_sl_ambiguity_policy: String,

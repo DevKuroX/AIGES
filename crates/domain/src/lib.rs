@@ -1,3 +1,4 @@
+pub mod config;
 pub mod decision;
 pub mod error;
 pub mod identity;
@@ -10,6 +11,11 @@ pub mod quality;
 pub mod quarantine;
 pub mod saksi;
 
+pub use config::{
+    canonical_config_text, config_sha256, load_cost_model, load_cost_model_from_str,
+    load_master_rules, load_master_rules_from_str, CONFIG_STATUS_EXPLORATORY_OD03,
+    COST_MODEL_IDX_EXPLORATORY_VERSION, MASTER_RULES_EXPLORATORY_P0_VERSION,
+};
 pub use decision::{
     CostModel, Direction, EntryMode, EvaluatedResearchRecord, EventAssessment, EventDecision,
     EvidenceItem, MarketContextSnapshot, MarketRegimeState, ResearchCandidate, ResearchDecision,

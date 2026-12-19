@@ -4,10 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
-use aiges_domain::{
-    CostModel, DailyBar, DataOriginClass, Decimal, EvaluatedResearchRecord, MarketProfile,
-    RiskMasterRules,
-};
+use aiges_domain::{DailyBar, DataOriginClass, Decimal, EvaluatedResearchRecord, MarketProfile};
 use aiges_research::{
     build_market_context, derive_market_profile, evaluate_pullback_baseline, BASELINE_PATTERN_ID,
     ENGINE_VERSION,
@@ -64,6 +61,12 @@ enum Commands {
         /// Hypothetical portfolio equity in IDR (exploratory screening parameter)
         #[arg(long, default_value_t = dec!(100_000_000))]
         equity_idr: Decimal,
+        /// Versioned master rules TOML config (fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
+        rules_config: PathBuf,
+        /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_1.toml")]
+        cost_model_config: PathBuf,
     },
     /// Runs P0-C end-to-end Research -> Tier-1 Risk/Event -> SAKSI Shadow Simulation + Tier-2 Portfolio
     /// -> Append-Only Evidence Ledger + Golden Replay verification on SQLite BEI data.
@@ -83,6 +86,12 @@ enum Commands {
         /// Maximum active holding bars before timeout close
         #[arg(long, default_value_t = DEFAULT_HORIZON_BARS)]
         horizon_bars: u32,
+        /// Versioned master rules TOML config (fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
+        rules_config: PathBuf,
+        /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_1.toml")]
+        cost_model_config: PathBuf,
     },
 }
 
@@ -240,6 +249,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             db,
             date,
             equity_idr,
+            rules_config,
+            cost_model_config,
         } => {
             let decision_date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")?;
             // The instant this run makes its decision. Replays that need a simulated
@@ -251,8 +262,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let corporate_actions = store.load_corporate_actions()?;
 
             let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
-            let rules = RiskMasterRules::idx_exploratory_p0();
-            let cost_model = CostModel::idx_exploratory_default();
+            let rules = aiges_domain::load_master_rules(&rules_config)?;
+            let cost_model = aiges_domain::load_cost_model(&cost_model_config)?;
             let portfolio = PortfolioState::empty(equity_idr);
 
             let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
@@ -366,7 +377,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     "decision_date": decision_date.to_string(),
                     "equity_idr": equity_idr,
                     "rules_version": rules.rules_version,
+                    "rules_sha256": rules.rules_sha256,
                     "cost_model_version": cost_model.version,
+                    "cost_model_sha256": cost_model.sha256,
                     "market_context": context,
                     "instruments_evaluated": records.len(),
                     "persisted_in_sqlite": persisted_count,
@@ -387,6 +400,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             end_date,
             equity_idr,
             horizon_bars,
+            rules_config,
+            cost_model_config,
         } => {
             let start = NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")?;
             let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")?;
@@ -408,8 +423,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     .push(b.clone());
             }
 
-            let rules = RiskMasterRules::idx_exploratory_p0();
-            let cost_model = CostModel::idx_exploratory_default();
+            let rules = aiges_domain::load_master_rules(&rules_config)?;
+            let cost_model = aiges_domain::load_cost_model(&cost_model_config)?;
             let screening_portfolio = PortfolioState::empty(equity_idr);
 
             let mut all_profiles_vec: Vec<MarketProfile> = Vec::new();

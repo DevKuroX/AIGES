@@ -45,7 +45,9 @@ pub fn evaluate_risk(
     portfolio: &PortfolioState,
 ) -> RiskAssessment {
     let equity = portfolio.equity_idr;
-    let capital_allocation_cap_idr = equity * rules.capital_allocation_cap_pct;
+    // Owner decision G-10: `max_margin_utilization_pct` is the ACCOUNT margin limit
+    // (maximum total margin across all open positions), never a per-position allocation cap.
+    let capital_allocation_cap_idr = equity * rules.max_margin_utilization_pct;
     let max_trade_risk_budget_idr = equity * rules.max_trade_risk_pct;
 
     let mut reasons = Vec::new();
@@ -189,10 +191,9 @@ pub fn evaluate_risk(
         );
     }
 
-    let remaining_equity_for_alloc = (equity * rules.max_margin_utilization_pct
-        - portfolio.open_allocated_capital_idr)
-        .max(Decimal::ZERO);
-    let effective_alloc_cap = capital_allocation_cap_idr.min(remaining_equity_for_alloc);
+    let remaining_account_margin_idr =
+        (capital_allocation_cap_idr - portfolio.open_allocated_capital_idr).max(Decimal::ZERO);
+    let effective_alloc_cap = remaining_account_margin_idr;
 
     let lots_by_risk = (max_trade_risk_budget_idr / risk_per_lot).floor();
     let lots_by_alloc = (effective_alloc_cap / capital_per_lot).floor();
@@ -215,7 +216,7 @@ pub fn evaluate_risk(
     }
     if lots_by_alloc < Decimal::ONE {
         reasons.push(format!(
-            "1 lot notional ({:.0} IDR) exceeds available capital allocation cap ({:.0} IDR)",
+            "1 lot notional ({:.0} IDR) exceeds available account margin capacity ({:.0} IDR)",
             capital_per_lot.round_dp(0),
             effective_alloc_cap.round_dp(0)
         ));
@@ -232,7 +233,7 @@ pub fn evaluate_risk(
 
     let (final_lots, was_reduced) = if lots_by_alloc < lots_by_risk {
         reasons.push(format!(
-            "position reduced from {lots_by_risk} lots (risk budget) to {lots_by_alloc} lots (capital allocation cap)"
+            "position reduced from {lots_by_risk} lots (risk budget) to {lots_by_alloc} lots (account margin limit)"
         ));
         (lots_by_alloc, true)
     } else {
@@ -270,7 +271,9 @@ pub fn evaluate_risk(
         return RiskAssessment {
             risk_decision: RiskDecision::Reject,
             rules_version: rules.rules_version.clone(),
+            rules_sha256: rules.rules_sha256.clone(),
             cost_model_version: cost_model.version.clone(),
+            cost_model_sha256: cost_model.sha256.clone(),
             equity_idr: equity,
             capital_allocation_cap_idr,
             allocated_capital_idr,
@@ -300,7 +303,9 @@ pub fn evaluate_risk(
     RiskAssessment {
         risk_decision: decision,
         rules_version: rules.rules_version.clone(),
+        rules_sha256: rules.rules_sha256.clone(),
         cost_model_version: cost_model.version.clone(),
+        cost_model_sha256: cost_model.sha256.clone(),
         equity_idr: equity,
         capital_allocation_cap_idr,
         allocated_capital_idr,
@@ -472,7 +477,9 @@ fn empty_risk_assessment(
     RiskAssessment {
         risk_decision: decision,
         rules_version: rules.rules_version.clone(),
+        rules_sha256: rules.rules_sha256.clone(),
         cost_model_version: cost_model.version.clone(),
+        cost_model_sha256: cost_model.sha256.clone(),
         equity_idr,
         capital_allocation_cap_idr,
         allocated_capital_idr: Decimal::ZERO,
@@ -497,6 +504,17 @@ mod tests {
         ResearchCandidate, Symbol, VenueSegment,
     };
     use rust_decimal_macros::dec;
+
+    const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
+    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_1.toml");
+
+    fn test_rules() -> RiskMasterRules {
+        aiges_domain::load_master_rules_from_str(RULES_TOML).expect("repo rules config must load")
+    }
+
+    fn test_cost_model() -> CostModel {
+        aiges_domain::load_cost_model_from_str(COST_TOML).expect("repo cost config must load")
+    }
 
     fn sample_candidate_output(entry: Decimal, sl: Decimal, tp: Decimal) -> ResearchOutput {
         let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
@@ -542,8 +560,8 @@ mod tests {
 
     #[test]
     fn separates_allocation_cap_from_risk_budget_and_preserves_rejected_candidate() {
-        let rules = RiskMasterRules::idx_exploratory_p0();
-        let cost = CostModel::idx_exploratory_default();
+        let rules = test_rules();
+        let cost = test_cost_model();
         let profile = MarketProfile::idx_equity_default(
             ListingId::new("bei:IDX:BBCA:MB").unwrap(),
             Symbol::new("BBCA").unwrap(),
@@ -598,8 +616,8 @@ mod tests {
 
     #[test]
     fn tier2_hard_daily_loss_halts_entries() {
-        let rules = RiskMasterRules::idx_exploratory_p0();
-        let cost = CostModel::idx_exploratory_default();
+        let rules = test_rules();
+        let cost = test_cost_model();
         let profile = MarketProfile::idx_equity_default(
             ListingId::new("bei:IDX:BBCA:MB").unwrap(),
             Symbol::new("BBCA").unwrap(),
@@ -620,8 +638,8 @@ mod tests {
 
     #[test]
     fn short_candidate_geometry_and_risk_mirror_long() {
-        let rules = RiskMasterRules::idx_exploratory_p0();
-        let cost = CostModel::idx_exploratory_default();
+        let rules = test_rules();
+        let cost = test_cost_model();
         let profile = MarketProfile::idx_equity_default(
             ListingId::new("bei:IDX:BBCA:MB").unwrap(),
             Symbol::new("BBCA").unwrap(),
@@ -681,8 +699,8 @@ mod tests {
 
     #[test]
     fn allocation_cap_lots_round_down_not_up_or_nearest() {
-        let rules = RiskMasterRules::idx_exploratory_p0();
-        let cost = CostModel::idx_exploratory_default();
+        let rules = test_rules();
+        let cost = test_cost_model();
         let profile = MarketProfile::idx_equity_default(
             ListingId::new("bei:IDX:BBCA:MB").unwrap(),
             Symbol::new("BBCA").unwrap(),
@@ -712,16 +730,94 @@ mod tests {
         assert_eq!(risk.allocated_capital_idr, dec!(27_200_000));
         assert!(
             risk.reasons.iter().any(|r| r
-                .contains("reduced from 9 lots (risk budget) to 8 lots (capital allocation cap)")),
+                .contains("reduced from 9 lots (risk budget) to 8 lots (account margin limit)")),
             "{:?}",
             risk.reasons
         );
     }
 
     #[test]
+    fn g10_account_margin_limit_applies_to_total_open_exposure_not_per_position() {
+        // Owner decision G-10 (ADR-032): `max_margin_utilization_pct` (0.30) is the ACCOUNT
+        // margin limit — total margin across ALL open positions — not a per-position cap.
+        // Deliberate behavior change vs. pre-G-10 sizing, same inputs both ways:
+        // equity 100M, open allocated capital 20M, candidate entry 34,000 / SL 33,100 / TP 36,500:
+        //   BEFORE G-10 (per-position allocation cap 30% = 30M, margin ceiling 100%):
+        //     effective cap = min(30M, 100M - 20M) = 30M -> floor(30M / 3.4M) = 8 lots
+        //     -> 800 shares, allocated 27,200,000, total margin utilization 47.2%.
+        //   AFTER G-10 (account margin limit 30% = 30M total):
+        //     remaining capacity = 30M - 20M = 10M -> floor(10M / 3.4M) = 2 lots
+        //     -> 200 shares, allocated 6,800,000, total margin utilization 26.8%.
+        let rules = test_rules();
+        let cost = test_cost_model();
+        let profile = MarketProfile::idx_equity_default(
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            Some(dec!(200_000_000_000)),
+            Some(dec!(0.02)),
+            dec!(10),
+            false,
+        );
+        let mut port = PortfolioState::empty(dec!(100_000_000));
+        port.open_allocated_capital_idr = dec!(20_000_000);
+        port.open_tickers = vec!["AALI".to_string()];
+
+        let research = sample_candidate_output(dec!(34_000), dec!(33_100), dec!(36_500));
+        let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
+
+        assert_eq!(risk.capital_allocation_cap_idr, dec!(30_000_000));
+        assert_eq!(
+            risk.risk_decision,
+            RiskDecision::Reduce,
+            "{:?}",
+            risk.reasons
+        );
+        assert_eq!(risk.lot_size_calculated, dec!(2));
+        assert_eq!(risk.shares_calculated, dec!(200));
+        assert_eq!(risk.allocated_capital_idr, dec!(6_800_000));
+        assert_eq!(risk.margin_utilization_pct, dec!(0.268));
+        assert!(
+            risk.reasons.iter().any(|r| r
+                .contains("reduced from 9 lots (risk budget) to 2 lots (account margin limit)")),
+            "{:?}",
+            risk.reasons
+        );
+
+        // The account margin limit is shared: once open exposure already reaches 30M,
+        // there is zero remaining margin capacity and the candidate is rejected.
+        let mut at_limit = PortfolioState::empty(dec!(100_000_000));
+        at_limit.open_allocated_capital_idr = dec!(30_000_000);
+        at_limit.open_tickers = vec!["AALI".to_string()];
+        let rejected = evaluate_risk(&research, &profile, &rules, &cost, &at_limit);
+        assert_eq!(rejected.risk_decision, RiskDecision::Reject);
+        assert_eq!(rejected.lot_size_calculated, Decimal::ZERO);
+        assert!(
+            rejected
+                .reasons
+                .iter()
+                .any(|r| r.contains("exceeds available account margin capacity")),
+            "{:?}",
+            rejected.reasons
+        );
+
+        // Config version + content hashes are recorded on every RiskAssessment (ADR-032).
+        assert_eq!(risk.rules_version, rules.rules_version);
+        assert_eq!(risk.rules_sha256, rules.rules_sha256);
+        assert_eq!(risk.rules_sha256, aiges_domain::config_sha256(RULES_TOML));
+        assert_eq!(risk.cost_model_version, cost.version);
+        assert_eq!(risk.cost_model_sha256, cost.sha256);
+        assert_eq!(
+            risk.cost_model_sha256,
+            aiges_domain::config_sha256(COST_TOML)
+        );
+    }
+
+    #[test]
     fn zero_entry_price_is_rejected_instead_of_dividing_by_zero() {
-        let rules = RiskMasterRules::idx_exploratory_p0();
-        let cost = CostModel::idx_exploratory_default();
+        let rules = test_rules();
+        let cost = test_cost_model();
         let profile = MarketProfile::idx_equity_default(
             ListingId::new("bei:IDX:BBCA:MB").unwrap(),
             Symbol::new("BBCA").unwrap(),

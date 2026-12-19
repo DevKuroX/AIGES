@@ -360,8 +360,14 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     assert!(ctx.ihsg_close.is_some());
     assert!(ctx.top_movers_derived.iter().all(|m| m.context_only));
 
-    let rules = aiges_domain::RiskMasterRules::idx_exploratory_p0();
-    let cost = aiges_domain::CostModel::idx_exploratory_default();
+    let rules = aiges_domain::load_master_rules_from_str(include_str!(
+        "../../../config/master_rules.idx_exploratory_p0.toml"
+    ))
+    .expect("repo rules config must load");
+    let cost = aiges_domain::load_cost_model_from_str(include_str!(
+        "../../../config/cost_model.idx_exploratory_v0_1.toml"
+    ))
+    .expect("repo cost config must load");
     let port = aiges_risk_event::PortfolioState::empty(dec!(100_000_000));
 
     let mut by_listing: std::collections::BTreeMap<String, Vec<DailyBar>> =
