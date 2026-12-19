@@ -281,6 +281,7 @@ pub(crate) fn run_bei_ingestion(
 
     // 5. Compute deterministic canonical digest (excludes wall-clock `received_at`)
     let canonical_digest_sha256 = compute_canonical_digest(
+        PIPELINE_VERSION,
         &artifacts,
         &instruments,
         &daily_bars,
@@ -816,7 +817,9 @@ fn sha256_bytes(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
-fn compute_canonical_digest(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_canonical_digest(
+    pipeline_version: &str,
     artifacts: &[RawArtifact],
     instruments: &[InstrumentRegistration],
     daily_bars: &[DailyBar],
@@ -826,7 +829,7 @@ fn compute_canonical_digest(
     quarantine: &[QuarantineRecord],
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(PIPELINE_VERSION.as_bytes());
+    hasher.update(pipeline_version.as_bytes());
     for a in artifacts {
         hasher.update(a.source_product.as_bytes());
         hasher.update(a.sha256_hex.as_bytes());

@@ -15,6 +15,8 @@ pub enum DataOriginClass {
     ReconstructedHistorical,
     /// Forward-recorded data captured live with actual `received_at` / `available_at`.
     ForwardRecorded,
+    /// Deterministic synthetic fixture generated in-process for tests (never real market data).
+    SyntheticFixture,
 }
 
 impl DataOriginClass {
@@ -23,6 +25,7 @@ impl DataOriginClass {
             Self::OfficialSchemaSample => "official_schema_sample",
             Self::ReconstructedHistorical => "reconstructed_historical",
             Self::ForwardRecorded => "forward_recorded",
+            Self::SyntheticFixture => "synthetic_fixture",
         }
     }
 }
@@ -81,7 +84,9 @@ impl TimestampSet {
     }
 
     pub fn point_in_time(&self, decision_time: DateTime<Utc>) -> PointInTime {
-        if self.valid_from.is_some_and(|f| decision_time < f) || self.valid_to.is_some_and(|t| decision_time > t) {
+        if self.valid_from.is_some_and(|f| decision_time < f)
+            || self.valid_to.is_some_and(|t| decision_time > t)
+        {
             return PointInTime::OutsideValidity;
         }
         match self.available_at {
@@ -102,7 +107,9 @@ pub fn utc_to_text(t: &DateTime<Utc>) -> String {
 pub fn utc_from_text(raw: &str) -> DomainResult<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(raw.trim())
         .map(|t| t.with_timezone(&Utc))
-        .map_err(|e| DomainError::ValidationError(format!("timestamp without valid offset '{raw}': {e}")))
+        .map_err(|e| {
+            DomainError::ValidationError(format!("timestamp without valid offset '{raw}': {e}"))
+        })
 }
 
 /// Immutable raw source artifact metadata stored before normalization.
@@ -167,7 +174,10 @@ mod tests {
 
     #[test]
     fn offsets_are_converted_and_missing_offsets_rejected() {
-        assert_eq!(utc_to_text(&t("2021-01-11T15:30:00+07:00")), "2021-01-11T08:30:00.000000Z");
+        assert_eq!(
+            utc_to_text(&t("2021-01-11T15:30:00+07:00")),
+            "2021-01-11T08:30:00.000000Z"
+        );
         assert!(utc_from_text("2021-01-11T15:30:00").is_err());
         assert!(utc_from_text("2021-01-11").is_err());
         let x = t("2021-01-11T08:30:00.123456Z");
@@ -178,7 +188,10 @@ mod tests {
     fn point_in_time_blocks_look_ahead_and_flags_unknown_availability() {
         let mut ts = TimestampSet::received(t("2026-12-15T10:00:00Z"));
         let decision = t("2021-01-05T09:00:00Z");
-        assert_eq!(ts.point_in_time(decision), PointInTime::AvailabilityUnverified);
+        assert_eq!(
+            ts.point_in_time(decision),
+            PointInTime::AvailabilityUnverified
+        );
         ts.available_at = Some(t("2021-01-05T09:00:00Z"));
         assert_eq!(ts.point_in_time(decision), PointInTime::Available);
         ts.available_at = Some(t("2021-01-05T09:00:01Z"));
