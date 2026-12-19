@@ -4,7 +4,7 @@
 |---|---|
 | PoC | PoC-01 ([`docs/roadmap/ROADMAP.md`](../../../docs/roadmap/ROADMAP.md) Bab 6) |
 | Pertanyaan | Apakah menulis tick bid/ask ke SQLite cukup cepat untuk Price Recorder, atau perlu format biner khusus? |
-| Status | **Sebagian** — diulang di PC Windows owner (3 run); throughput SQLite batch 1000 di bawah target asumsi 40.000 tick/detik; beban puncak nyata belum terukur; menunggu keputusan owner |
+| Status | **Sebagian** — diulang di PC Windows owner (3 run); throughput SQLite batch 1000 di bawah target asumsi 40.000 tick/detik; diterima owner sebagai Sebagian (19 Des 2026); beban puncak nyata dan format rekaman diputuskan di P0-A (`A-11`, PoC-10) |
 | Tanggal | 18–19 Desember 2026 |
 
 ## Metode
@@ -83,3 +83,10 @@ Probe Dukascopy satu jam (15 Des 2026 12:00 UTC, PRD Bab 11): EURUSD 5.256 tick,
 Diulang di perangkat target owner (PC Windows dan VPS) dengan throughput SQLite batch ≥ 10× beban puncak terukur dari adapter nyata.
 
 Status PC Windows (19 Des 2026): **belum lulus terhadap asumsi puncak tertinggi 4.000 tick/detik** — batch 1000 `NORMAL` rata-rata 23.726 tick/detik (59,3% dari target 40.000). Beban puncak nyata tetap harus diukur di P0-A sebelum status akhir ditetapkan.
+
+## Keputusan owner (19 Des 2026)
+
+- Hasil Windows 23.726 tick/detik diterima sebagai **Sebagian**. Angka hasil tidak diubah.
+- Target 40.000 tick/detik berasal dari asumsi lama (100 instrumen tick penuh). Dengan rekaman bertingkat `FR-DATA-10`, kapasitas watchlist tick penuh di PC ini sekitar **60 instrumen** pada lonjakan 10×.
+- Keputusan final kapasitas dan format rekaman ada di P0-A (`A-11`, PoC-10) setelah beban nyata dan perangkat target terukur.
+- PoC-01 tidak menghalangi T0-21, T0-19, T0-15; gerbang "berhenti bila di bawah kriteria" hanya berlaku untuk PoC-01 sendiri.
