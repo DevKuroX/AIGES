@@ -469,7 +469,7 @@ fn process_eod_full_zip(
     names.sort();
 
     // First extract `SO*.DBF` (`Stock First Transaction` -> Open prices keyed by (date, ticker))
-    let mut open_map: BTreeMap<(String, String), f64> = BTreeMap::new();
+    let mut open_map: BTreeMap<(String, String), aiges_domain::Decimal> = BTreeMap::new();
     for name in &names {
         let stem = name.rsplit('/').next().unwrap_or(name).to_uppercase();
         if stem.starts_with("SO") && stem.ends_with(".ZIP") {
@@ -825,15 +825,21 @@ fn compute_canonical_digest(
     for b in daily_bars {
         hasher.update(
             format!(
-                "D|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:.4}|{:?}|{:?}|{}|{}|{}\n",
+                "D|{}|{}|{}|{}|{}|{}|{}|{:.4}|{:?}|{:?}|{}|{}|{}\n",
                 b.source_product,
                 b.trade_date,
                 b.segment.as_str(),
                 b.symbol,
-                b.open,
-                b.high,
-                b.low,
-                b.close,
+                b.open
+                    .map(|v| format!("Some({})", aiges_domain::decimal_legacy_debug_text(&v)))
+                    .unwrap_or_else(|| "None".to_string()),
+                b.high
+                    .map(|v| format!("Some({})", aiges_domain::decimal_legacy_debug_text(&v)))
+                    .unwrap_or_else(|| "None".to_string()),
+                b.low
+                    .map(|v| format!("Some({})", aiges_domain::decimal_legacy_debug_text(&v)))
+                    .unwrap_or_else(|| "None".to_string()),
+                b.close.round_dp(4),
                 b.volume,
                 b.isin.as_ref().map(ToString::to_string),
                 b.availability.map(|a| a.as_str()).unwrap_or("UNKNOWN"),
@@ -847,7 +853,10 @@ fn compute_canonical_digest(
         hasher.update(
             format!(
                 "X|{}|{}|{}|{:.4}\n",
-                ix.source_product, ix.trade_date, ix.index_name, ix.close
+                ix.source_product,
+                ix.trade_date,
+                ix.index_name,
+                ix.close.round_dp(4)
             )
             .as_bytes(),
         );

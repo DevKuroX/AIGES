@@ -4,14 +4,15 @@ use aiges_data::bei_e0x3_xml::parse_e0x3_xml;
 use aiges_data::ingest_bei_directory;
 use aiges_data::validator::{validate_and_merge_identities, validate_daily_bars};
 use aiges_domain::{
-    DailyBar, DataOriginClass, DataQuality, EquityReference, InstrumentRegistration, Isin,
+    DailyBar, DataOriginClass, DataQuality, Decimal, EquityReference, InstrumentRegistration, Isin,
     ListingId, PriceAdjustmentBasis, QuarantineReason, QuarantineSeverity, Symbol, TimestampSet,
     VenueSegment,
 };
 use aiges_storage::SqliteMarketStore;
 use chrono::NaiveDate;
+use rust_decimal_macros::dec;
 
-fn sample_bar(ticker: &str, close: f64) -> DailyBar {
+fn sample_bar(ticker: &str, close: Decimal) -> DailyBar {
     DailyBar {
         listing_id: ListingId::new(&format!("bei:IDX:{}:MB", ticker)).unwrap(),
         symbol: Symbol::new(ticker).unwrap(),
@@ -20,14 +21,14 @@ fn sample_bar(ticker: &str, close: f64) -> DailyBar {
         trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
         prev_close: Some(close),
         open: None,
-        high: Some(close + 100.0),
-        low: Some(close - 100.0),
+        high: Some(close + dec!(100)),
+        low: Some(close - dec!(100)),
         close,
-        change: Some(0.0),
+        change: Some(Decimal::ZERO),
         volume: Some(1_000),
-        value: Some(close * 1_000.0),
+        value: Some(close * dec!(1_000)),
         frequency: Some(10),
-        offer: Some(close + 25.0),
+        offer: Some(close + dec!(25)),
         offer_volume: Some(500),
         bid: Some(close),
         bid_volume: Some(500),
@@ -46,22 +47,22 @@ fn sample_bar(ticker: &str, close: f64) -> DailyBar {
 
 #[test]
 fn validator_rejects_anomalies_duplicates_and_crossed_quotes_fail_closed() {
-    let valid_bar = sample_bar("BBCA", 34_000.0);
-    let dup_bar = sample_bar("BBCA", 34_000.0);
+    let valid_bar = sample_bar("BBCA", dec!(34_000));
+    let dup_bar = sample_bar("BBCA", dec!(34_000));
 
-    let mut bad_ohlc = sample_bar("TLKM", 3_500.0);
-    bad_ohlc.high = Some(3_400.0);
-    bad_ohlc.low = Some(3_600.0);
+    let mut bad_ohlc = sample_bar("TLKM", dec!(3_500));
+    bad_ohlc.high = Some(dec!(3_400));
+    bad_ohlc.low = Some(dec!(3_600));
 
-    let mut zero_close = sample_bar("BBRI", 0.0);
-    zero_close.high = Some(0.0);
-    zero_close.low = Some(0.0);
+    let mut zero_close = sample_bar("BBRI", Decimal::ZERO);
+    zero_close.high = Some(Decimal::ZERO);
+    zero_close.low = Some(Decimal::ZERO);
 
-    let mut crossed_quote = sample_bar("BMRI", 6_500.0);
-    crossed_quote.bid = Some(6_525.0);
-    crossed_quote.offer = Some(6_500.0);
+    let mut crossed_quote = sample_bar("BMRI", dec!(6_500));
+    crossed_quote.bid = Some(dec!(6_525));
+    crossed_quote.offer = Some(dec!(6_500));
 
-    let mut missing_src = sample_bar("ASII", 6_000.0);
+    let mut missing_src = sample_bar("ASII", dec!(6_000));
     missing_src.source_product.clear();
 
     let res = validate_daily_bars(vec![
@@ -352,7 +353,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
 
     let rules = aiges_domain::RiskMasterRules::idx_exploratory_p0();
     let cost = aiges_domain::CostModel::idx_exploratory_default();
-    let port = aiges_risk_event::PortfolioState::empty(100_000_000.0);
+    let port = aiges_risk_event::PortfolioState::empty(dec!(100_000_000));
 
     let mut by_listing: std::collections::BTreeMap<String, Vec<DailyBar>> =
         std::collections::BTreeMap::new();
@@ -384,7 +385,8 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
             decision_date,
             &profile,
             &ctx,
-        );
+        )
+        .unwrap();
         let d_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
         let risk = aiges_risk_event::evaluate_risk(&research, &profile, &rules, &cost, &port);
         let event = aiges_risk_event::evaluate_event_gate(decision_date, d_bar, &profile, &cas);
@@ -437,7 +439,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         &saksi_profiles_map,
         &rules,
         &cost,
-        100_000_000.0,
+        dec!(100_000_000),
         DataOriginClass::OfficialSchemaSample,
         10,
         aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
@@ -448,7 +450,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         &saksi_profiles_map,
         &rules,
         &cost,
-        100_000_000.0,
+        dec!(100_000_000),
         DataOriginClass::OfficialSchemaSample,
         10,
         aiges_domain::utc_from_text("2026-12-16T08:00:00Z").unwrap(),

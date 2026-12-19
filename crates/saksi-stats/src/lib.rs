@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 
 use aiges_domain::{
-    CandidateLifecycle, CohortSummary, CostModel, DailyBar, DataOriginClass, Direction,
+    CandidateLifecycle, CohortSummary, CostModel, DailyBar, DataOriginClass, Decimal, Direction,
     EvaluatedResearchRecord, EventDecision, MarketProfile, PreSignalSnapshot, ResearchDecision,
     RiskDecision, RiskMasterRules, SaksiCohort, SaksiOutcome, SaksiReport, SaksiTradeResult,
     SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot, Tier2SkipReason,
 };
 use chrono::NaiveDate;
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal_macros::dec;
 use sha2::{Digest, Sha256};
 
 pub const SIMULATOR_VERSION: &str = "aiges-saksi-p0c-v0.2.0";
@@ -38,8 +40,8 @@ pub fn capture_pre_signal_snapshot(
     let (bid, ask, spread_bps, last_price, source_published_at, instrument_state) =
         if let Some(b) = decision_bar {
             let sp = match (b.bid, b.offer) {
-                (Some(bd), Some(ak)) if bd > 0.0 && ak > bd => {
-                    Some((ak - bd) / ((ak + bd) / 2.0) * 10_000.0)
+                (Some(bd), Some(ak)) if bd > Decimal::ZERO && ak > bd => {
+                    Some((ak - bd) / ((ak + bd) / dec!(2)) * dec!(10_000))
                 }
                 _ => None,
             };
@@ -122,22 +124,22 @@ pub fn classify_cohort(rec: &EvaluatedResearchRecord) -> Option<SaksiCohort> {
 
 /// Floating PnL of an open simulated position at `mark`, by direction (short profits
 /// when the mark falls). Costs are not included: they are realized at exit.
-fn position_floating_pnl(p: &OpenPortfolioPos, mark: f64) -> f64 {
-    p.direction.pnl_per_unit(p.fill_price, mark) * p.shares as f64
+fn position_floating_pnl(p: &OpenPortfolioPos, mark: Decimal) -> Decimal {
+    p.direction.pnl_per_unit(p.fill_price, mark) * p.shares
 }
 
 #[derive(Debug, Clone)]
 struct OpenPortfolioPos {
     ticker: String,
-    allocated_capital_idr: f64,
-    shares: i64,
-    fill_price: f64,
+    allocated_capital_idr: Decimal,
+    shares: Decimal,
+    fill_price: Decimal,
     direction: Direction,
     exit_date: Option<NaiveDate>,
-    net_pnl_idr: f64,
+    net_pnl_idr: Decimal,
     realized: bool,
     frozen_suspended: bool,
-    stale_mark_price: Option<f64>,
+    stale_mark_price: Option<Decimal>,
 }
 
 /// Runs deterministic conservative P0-C shadow simulation across evaluated records:
@@ -152,7 +154,7 @@ pub fn run_saksi_simulation(
     profiles_by_ticker: &BTreeMap<String, MarketProfile>,
     rules: &RiskMasterRules,
     cost_model: &CostModel,
-    initial_equity_idr: f64,
+    initial_equity_idr: Decimal,
     origin_class: DataOriginClass,
     horizon_bars: u32,
     received_at: chrono::DateTime<chrono::Utc>,
@@ -173,7 +175,7 @@ pub fn run_saksi_simulation(
     // but never reads or mutates this book.
     let mut equity_idr = initial_equity_idr;
     let mut open_positions: Vec<OpenPortfolioPos> = Vec::new();
-    let mut realized_pnl_by_date: BTreeMap<NaiveDate, f64> = BTreeMap::new();
+    let mut realized_pnl_by_date: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
 
     for rec in &sorted_records {
         match rec.research.research_decision {
@@ -204,11 +206,14 @@ pub fn run_saksi_simulation(
         let pre_snapshot =
             capture_pre_signal_snapshot(rec, ticker_bars, profile, origin_class, received_at);
 
-        let lot_size = profile.map(|p| p.lot_size).unwrap_or(100).max(1);
-        let sim_lots = if rec.risk.lot_size_calculated >= 1 {
+        let lot_size = profile
+            .map(|p| p.lot_size)
+            .unwrap_or(dec!(100))
+            .max(Decimal::ONE);
+        let sim_lots = if rec.risk.lot_size_calculated >= Decimal::ONE {
             rec.risk.lot_size_calculated
         } else {
-            1 // Reference 1-lot unit for counterfactual R-multiple calculation only
+            Decimal::ONE // Reference 1-lot unit for counterfactual R-multiple calculation only
         };
         let sim_shares = sim_lots * lot_size;
 
@@ -235,7 +240,8 @@ pub fn run_saksi_simulation(
                         if ex_d <= rec.research.decision_date {
                             pos.realized = true;
                             equity_idr += pos.net_pnl_idr;
-                            *realized_pnl_by_date.entry(ex_d).or_insert(0.0) += pos.net_pnl_idr;
+                            *realized_pnl_by_date.entry(ex_d).or_insert(Decimal::ZERO) +=
+                                pos.net_pnl_idr;
                         }
                     }
                 }
@@ -243,12 +249,12 @@ pub fn run_saksi_simulation(
             open_positions.retain(|p| !p.realized);
 
             // Compute the exact pre-decision Tier-2 state.
-            let open_alloc: f64 = open_positions.iter().map(|p| p.allocated_capital_idr).sum();
+            let open_alloc: Decimal = open_positions.iter().map(|p| p.allocated_capital_idr).sum();
             let realized_today = realized_pnl_by_date
                 .get(&rec.research.decision_date)
                 .copied()
-                .unwrap_or(0.0);
-            let floating_pnl: f64 = open_positions
+                .unwrap_or(Decimal::ZERO);
+            let floating_pnl: Decimal = open_positions
                 .iter()
                 .map(|p| {
                     let mark = if p.frozen_suspended {
@@ -266,10 +272,10 @@ pub fn run_saksi_simulation(
                     position_floating_pnl(p, mark)
                 })
                 .sum();
-            let daily_loss_pct = if equity_idr > 0.0 {
-                (-(realized_today + floating_pnl)).max(0.0) / equity_idr
+            let daily_loss_pct = if equity_idr > Decimal::ZERO {
+                (-(realized_today + floating_pnl)).max(Decimal::ZERO) / equity_idr
             } else {
-                1.0
+                Decimal::ONE
             };
             let allocation_cap_idr = equity_idr * rules.max_margin_utilization_pct;
             let conflicting_ticker = open_positions
@@ -303,8 +309,8 @@ pub fn run_saksi_simulation(
                     Tier2SkipReason::HardDailyLoss,
                     format!(
                         "Tier-2 HARD daily loss stop active ({:.2}% >= {:.2}%)",
-                        daily_loss_pct * 100.0,
-                        rules.hard_daily_loss_pct * 100.0
+                        (daily_loss_pct * dec!(100)).round_dp(2),
+                        (rules.hard_daily_loss_pct * dec!(100)).round_dp(2)
                     ),
                 ))
             } else if daily_loss_pct >= rules.soft_daily_loss_pct {
@@ -312,8 +318,8 @@ pub fn run_saksi_simulation(
                     Tier2SkipReason::SoftDailyLoss,
                     format!(
                         "Tier-2 SOFT daily loss stop active ({:.2}% >= {:.2}%)",
-                        daily_loss_pct * 100.0,
-                        rules.soft_daily_loss_pct * 100.0
+                        (daily_loss_pct * dec!(100)).round_dp(2),
+                        (rules.soft_daily_loss_pct * dec!(100)).round_dp(2)
                     ),
                 ))
             } else if open_positions.len() >= rules.max_concurrent_positions {
@@ -334,8 +340,10 @@ pub fn run_saksi_simulation(
                 Some((
                     Tier2SkipReason::AllocationCap,
                     format!(
-                        "Tier-2 portfolio capital allocation exhausted (open={open_alloc:.0} + req={:.0} > cap={:.0})",
-                        rec.risk.allocated_capital_idr, allocation_cap_idr
+                        "Tier-2 portfolio capital allocation exhausted (open={:.0} + req={:.0} > cap={:.0})",
+                        open_alloc.round_dp(0),
+                        rec.risk.allocated_capital_idr.round_dp(0),
+                        allocation_cap_idr.round_dp(0)
                     ),
                 ))
             } else {
@@ -372,13 +380,13 @@ pub fn run_saksi_simulation(
                     is_ambiguous: false,
                     stale_mark_price: None,
                     exposure_retained_while_suspended: false,
-                    lots: 0,
-                    shares: 0,
-                    gross_pnl_idr: 0.0,
-                    total_cost_idr: 0.0,
-                    net_pnl_idr: 0.0,
+                    lots: Decimal::ZERO,
+                    shares: Decimal::ZERO,
+                    gross_pnl_idr: Decimal::ZERO,
+                    total_cost_idr: Decimal::ZERO,
+                    net_pnl_idr: Decimal::ZERO,
                     planned_risk_idr: rec.risk.planned_risk_idr,
-                    actual_simulated_risk_idr: 0.0,
+                    actual_simulated_risk_idr: Decimal::ZERO,
                     r_multiple_net: None,
                     mfe_r: None,
                     mae_r: None,
@@ -405,7 +413,7 @@ pub fn run_saksi_simulation(
                 if let Some(fill_px) = constrained.fill_price {
                     open_positions.push(OpenPortfolioPos {
                         ticker: ticker_key.to_string(),
-                        allocated_capital_idr: fill_px * constrained.shares as f64,
+                        allocated_capital_idr: fill_px * constrained.shares,
                         shares: constrained.shares,
                         fill_price: fill_px,
                         direction: rec
@@ -513,8 +521,8 @@ pub fn simulate_single_candidate(
     pre_signal_snapshot: PreSignalSnapshot,
     bars_all: &[DailyBar],
     cost_model: &CostModel,
-    lots: i64,
-    shares: i64,
+    lots: Decimal,
+    shares: Decimal,
     horizon_bars: u32,
 ) -> SaksiTradeResult {
     let cand = rec
@@ -539,14 +547,14 @@ pub fn simulate_single_candidate(
     };
     let planned_risk_per_share = dir
         .risk_per_unit(cand.entry_price, cand.stop_loss)
-        .max(1e-9);
+        .max(dec!(0.000000001));
     let planned_cost_at_sl =
         cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares);
-    let planned_risk_idr = planned_risk_per_share * shares as f64 + planned_cost_at_sl;
+    let planned_risk_idr = planned_risk_per_share * shares + planned_cost_at_sl;
 
     // --- PHASE 1: LIMIT FILL SEARCH (until valid_until or expiry_bars active bars) ---
     let mut fill_idx: Option<usize> = None;
-    let mut fill_price_opt: Option<f64> = None;
+    let mut fill_price_opt: Option<Decimal> = None;
     let mut active_bars_checked = 0u32;
 
     for (idx, bar) in future_bars.iter().enumerate() {
@@ -559,8 +567,8 @@ pub fn simulate_single_candidate(
         }
         active_bars_checked += 1;
 
-        let bar_low = bar.low.filter(|&v| v > 0.0).unwrap_or(bar.close);
-        let bar_high = bar.high.filter(|&v| v > 0.0).unwrap_or(bar.close);
+        let bar_low = bar.low.filter(|&v| v > Decimal::ZERO).unwrap_or(bar.close);
+        let bar_high = bar.high.filter(|&v| v > Decimal::ZERO).unwrap_or(bar.close);
         // Long buys when price trades down to the worst limit; short sells when it trades up.
         let reached = match dir {
             Direction::Long => bar_low <= worst_entry,
@@ -569,8 +577,8 @@ pub fn simulate_single_candidate(
         if reached {
             // Conservative worst-consistent fill price: an open already beyond the limit on the
             // favourable side fills at the open; otherwise at the limit (never the bar extreme).
-            let fill_px = match bar.open.filter(|&o| o > 0.0) {
-                Some(open_px) if dir.pnl_per_unit(open_px, worst_entry) > 0.0 => open_px,
+            let fill_px = match bar.open.filter(|&o| o > Decimal::ZERO) {
+                Some(open_px) if dir.pnl_per_unit(open_px, worst_entry) > Decimal::ZERO => open_px,
                 _ => worst_entry,
             };
             fill_idx = Some(idx);
@@ -604,13 +612,13 @@ pub fn simulate_single_candidate(
             is_ambiguous: false,
             stale_mark_price: None,
             exposure_retained_while_suspended: false,
-            lots: 0,
-            shares: 0,
-            gross_pnl_idr: 0.0,
-            total_cost_idr: 0.0,
-            net_pnl_idr: 0.0,
+            lots: Decimal::ZERO,
+            shares: Decimal::ZERO,
+            gross_pnl_idr: Decimal::ZERO,
+            total_cost_idr: Decimal::ZERO,
+            net_pnl_idr: Decimal::ZERO,
             planned_risk_idr,
-            actual_simulated_risk_idr: 0.0,
+            actual_simulated_risk_idr: Decimal::ZERO,
             r_multiple_net: None,
             mfe_r: None,
             mae_r: None,
@@ -618,7 +626,7 @@ pub fn simulate_single_candidate(
             audit_note: format!(
                 "{} limit {:.0} not reached within expiry ({} bars / {})",
                 dir.as_str(),
-                worst_entry,
+                worst_entry.round_dp(0),
                 cand.expiry_bars,
                 cand.valid_until
             ),
@@ -627,11 +635,15 @@ pub fn simulate_single_candidate(
 
     let fill_date = future_bars[start_idx].trade_date;
     let risk_denom_idr = {
-        let actual_sl_dist = dir.risk_per_unit(fill_price, cand.stop_loss).max(1e-9);
-        actual_sl_dist * shares as f64
+        let actual_sl_dist = dir
+            .risk_per_unit(fill_price, cand.stop_loss)
+            .max(dec!(0.000000001));
+        actual_sl_dist * shares
             + cost_model.roundtrip_cost_for(dir, fill_price, cand.stop_loss, shares)
     };
-    let risk_per_share = dir.risk_per_unit(fill_price, cand.stop_loss).max(1e-9);
+    let risk_per_share = dir
+        .risk_per_unit(fill_price, cand.stop_loss)
+        .max(dec!(0.000000001));
 
     // --- PHASE 2: POSITION MONITORING (conservative TP/SL/Gap/Suspension/Timeout) ---
     let mut mfe_r = 0.0f64;
@@ -639,7 +651,7 @@ pub fn simulate_single_candidate(
     let mut active_bars_held = 0u32;
     let mut last_valid_price = fill_price;
     let mut exposure_retained_while_suspended = false;
-    let mut stale_mark_price: Option<f64> = None;
+    let mut stale_mark_price: Option<Decimal> = None;
 
     for (offset, bar) in future_bars[start_idx..].iter().enumerate() {
         // Suspension handling (PRD v0.14 `SAKSI-C06`): freeze without fill/TP/SL/timeout,
@@ -651,30 +663,41 @@ pub fn simulate_single_candidate(
         }
 
         // Clear stale mark once trading resumes (reopen gap rule applies immediately below)
-        let bar_high = bar.high.filter(|&v| v > 0.0).unwrap_or(bar.close);
-        let bar_low = bar.low.filter(|&v| v > 0.0).unwrap_or(bar.close);
+        let bar_high = bar.high.filter(|&v| v > Decimal::ZERO).unwrap_or(bar.close);
+        let bar_low = bar.low.filter(|&v| v > Decimal::ZERO).unwrap_or(bar.close);
 
         // Favourable extreme is the high for long and the low for short; adverse is the mirror.
         let (favourable_px, adverse_px) = match dir {
             Direction::Long => (bar_high, bar_low),
             Direction::Short => (bar_low, bar_high),
         };
-        mfe_r = mfe_r.max(dir.pnl_per_unit(fill_price, favourable_px) / risk_per_share);
-        mae_r = mae_r.min(dir.pnl_per_unit(fill_price, adverse_px) / risk_per_share);
+        mfe_r = mfe_r.max(
+            (dir.pnl_per_unit(fill_price, favourable_px) / risk_per_share)
+                .to_f64()
+                .unwrap_or(0.0),
+        );
+        mae_r = mae_r.min(
+            (dir.pnl_per_unit(fill_price, adverse_px) / risk_per_share)
+                .to_f64()
+                .unwrap_or(0.0),
+        );
 
         // On the fill bar itself (offset == 0), check conservatively if SL was breached
         // (and if both SL and TP touched on same bar -> AmbiguousConservativeSlFirst).
         let is_fill_bar = offset == 0;
         // Strictly beyond SL on the adverse side: open past the stop, or the whole bar past it.
-        let beyond_sl = |px: f64| dir.pnl_per_unit(cand.stop_loss, px) < 0.0;
+        let beyond_sl = |px: Decimal| dir.pnl_per_unit(cand.stop_loss, px) < Decimal::ZERO;
         let gapped_through_sl = !is_fill_bar
-            && (bar.open.map(|o| o > 0.0 && beyond_sl(o)).unwrap_or(false)
+            && (bar
+                .open
+                .map(|o| o > Decimal::ZERO && beyond_sl(o))
+                .unwrap_or(false)
                 || beyond_sl(favourable_px));
 
         if gapped_through_sl {
             let exit_px = bar
                 .open
-                .filter(|&o| o > 0.0 && beyond_sl(o))
+                .filter(|&o| o > Decimal::ZERO && beyond_sl(o))
                 .unwrap_or(bar.close);
             return build_closed_result(
                 rec,
@@ -698,7 +721,8 @@ pub fn simulate_single_candidate(
                 active_bars_held + 1,
                 format!(
                     "gap strictly beyond SL ({:.0}): exited at executable price {:.0} (actual loss > 1R)",
-                    cand.stop_loss, exit_px
+                    cand.stop_loss.round_dp(0),
+                    exit_px.round_dp(0)
                 ),
             );
         }
@@ -753,7 +777,7 @@ pub fn simulate_single_candidate(
                 mfe_r,
                 mae_r,
                 active_bars_held + 1,
-                format!("SL {:.0} reached cleanly", cand.stop_loss),
+                format!("SL {:.0} reached cleanly", cand.stop_loss.round_dp(0)),
             );
         }
 
@@ -779,7 +803,10 @@ pub fn simulate_single_candidate(
                 mfe_r,
                 mae_r,
                 active_bars_held + 1,
-                format!("TP {:.0} reached cleanly", cand.take_profit_gross),
+                format!(
+                    "TP {:.0} reached cleanly",
+                    cand.take_profit_gross.round_dp(0)
+                ),
             );
         }
 
@@ -809,7 +836,7 @@ pub fn simulate_single_candidate(
                 active_bars_held,
                 format!(
                     "horizon timeout after {active_bars_held} active bars at close {:.0}",
-                    bar.close
+                    bar.close.round_dp(0)
                 ),
             );
         }
@@ -844,18 +871,19 @@ pub fn simulate_single_candidate(
                 exposure_retained_while_suspended: true,
                 lots,
                 shares,
-                gross_pnl_idr: 0.0,
-                total_cost_idr: 0.0,
-                net_pnl_idr: 0.0,
+                gross_pnl_idr: Decimal::ZERO,
+                total_cost_idr: Decimal::ZERO,
+                net_pnl_idr: Decimal::ZERO,
                 planned_risk_idr,
-                actual_simulated_risk_idr: 0.0,
+                actual_simulated_risk_idr: Decimal::ZERO,
                 r_multiple_net: None,
                 mfe_r: Some(mfe_r),
                 mae_r: Some(mae_r),
                 bars_held: active_bars_held,
                 audit_note: format!(
                     "frozen in suspension at window end ({}): exposure retained, stale_mark={:.0}, inability to sell distinguished from realized loss",
-                    last_bar.trade_date, last_valid_price
+                    last_bar.trade_date,
+                    last_valid_price.round_dp(0)
                 ),
             };
         }
@@ -882,7 +910,8 @@ pub fn simulate_single_candidate(
             active_bars_held,
             format!(
                 "observation sample ended on {} before horizon ({active_bars_held}/{horizon_bars} bars); marked closed at {:.0}",
-                last_bar.trade_date, last_bar.close
+                last_bar.trade_date,
+                last_bar.close.round_dp(0)
             ),
         );
     }
@@ -896,31 +925,35 @@ fn build_closed_result(
     cohort: SaksiCohort,
     pre_signal_snapshot: PreSignalSnapshot,
     fill_date: NaiveDate,
-    fill_price: f64,
+    fill_price: Decimal,
     exit_date: NaiveDate,
-    exit_price: f64,
+    exit_price: Decimal,
     outcome: SaksiOutcome,
     is_ambiguous: bool,
-    stale_mark_price: Option<f64>,
+    stale_mark_price: Option<Decimal>,
     exposure_retained_while_suspended: bool,
-    lots: i64,
-    shares: i64,
+    lots: Decimal,
+    shares: Decimal,
     cost_model: &CostModel,
-    planned_risk_idr: f64,
-    risk_denom_idr: f64,
+    planned_risk_idr: Decimal,
+    risk_denom_idr: Decimal,
     mfe_r: f64,
     mae_r: f64,
     bars_held: u32,
     audit_note: String,
 ) -> SaksiTradeResult {
     let cand = rec.research.candidate.as_ref().unwrap();
-    let gross_pnl_idr = cand.direction.pnl_per_unit(fill_price, exit_price) * shares as f64;
+    let gross_pnl_idr = cand.direction.pnl_per_unit(fill_price, exit_price) * shares;
     let total_cost_idr =
         cost_model.roundtrip_cost_for(cand.direction, fill_price, exit_price, shares);
     let net_pnl_idr = gross_pnl_idr - total_cost_idr;
-    let actual_simulated_risk_idr = if net_pnl_idr < 0.0 { -net_pnl_idr } else { 0.0 };
-    let r_multiple_net = if risk_denom_idr > 0.0 {
-        Some(net_pnl_idr / risk_denom_idr)
+    let actual_simulated_risk_idr = if net_pnl_idr < Decimal::ZERO {
+        -net_pnl_idr
+    } else {
+        Decimal::ZERO
+    };
+    let r_multiple_net = if risk_denom_idr > Decimal::ZERO {
+        (net_pnl_idr / risk_denom_idr).to_f64()
     } else {
         None
     };
@@ -982,8 +1015,8 @@ fn summarize_cohort(cohort: SaksiCohort, results: &[SaksiTradeResult]) -> Cohort
     let mut mfe_values: Vec<f64> = Vec::new();
     let mut mae_values: Vec<f64> = Vec::new();
     let mut wins = 0usize;
-    let mut total_net_pnl_idr = 0.0;
-    let mut total_cost_idr = 0.0;
+    let mut total_net_pnl_idr = Decimal::ZERO;
+    let mut total_cost_idr = Decimal::ZERO;
 
     for r in &subset {
         match r.outcome {
@@ -1096,6 +1129,21 @@ fn summarize_cohort(cohort: SaksiCohort, results: &[SaksiTradeResult]) -> Cohort
     }
 }
 
+/// Formats an optional decimal price using the same textual shape as the historical
+/// floating-point debug output (integral values keep a `.0` suffix) while staying exact.
+fn debug_optional_price(value: Option<Decimal>) -> String {
+    match value {
+        None => "None".to_string(),
+        Some(v) => {
+            let mut text = v.normalize().to_string();
+            if !text.contains('.') {
+                text.push_str(".0");
+            }
+            format!("Some({text})")
+        }
+    }
+}
+
 /// Deterministic SHA-256 over simulation manifest + sorted results (excludes wall-clock `received_at`).
 pub fn compute_golden_replay_digest(
     manifest: &SimulationManifest,
@@ -1117,27 +1165,33 @@ pub fn compute_golden_replay_digest(
     for r in results {
         hasher.update(
             format!(
-                "R|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{:.2}|{:.2}|{:?}|{:?}|{:?}\n",
+                "R|{}|{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{}|{:.2}|{:.2}|{:?}|{:?}|{:?}\n",
                 r.signal_id,
                 r.cohort.as_str(),
                 r.symbol,
                 r.decision_date,
                 r.evaluation_sequence,
                 r.fill_date,
-                r.fill_price,
+                debug_optional_price(r.fill_price),
                 r.exit_date,
-                r.exit_price,
+                debug_optional_price(r.exit_price),
                 r.outcome.as_str(),
                 r.is_ambiguous,
                 r.exposure_retained_while_suspended,
-                r.net_pnl_idr,
-                r.total_cost_idr,
+                r.net_pnl_idr.round_dp(2),
+                r.total_cost_idr.round_dp(2),
                 r.r_multiple_net.map(|v| (v * 10_000.0).round() as i64),
                 r.tier2_audit.as_ref().and_then(|a| a.skip_reason),
                 r.tier2_audit.as_ref().map(|a| (
                     a.portfolio_snapshot.open_positions_count,
-                    (a.portfolio_snapshot.allocated_capital_used_idr * 100.0).round() as i64,
-                    (a.portfolio_snapshot.daily_loss_pct * 1_000_000.0).round() as i64,
+                    (a.portfolio_snapshot.allocated_capital_used_idr * dec!(100))
+                        .round()
+                        .to_i64()
+                        .unwrap_or(0),
+                    (a.portfolio_snapshot.daily_loss_pct * dec!(1_000_000))
+                        .round()
+                        .to_i64()
+                        .unwrap_or(0),
                 )),
             )
             .as_bytes(),
@@ -1155,6 +1209,11 @@ mod tests {
         Symbol, TimestampSet, VenueSegment, AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
     };
     use chrono::Duration;
+    use rust_decimal::prelude::FromPrimitive;
+
+    fn d(value: f64) -> Decimal {
+        Decimal::from_f64(value).expect("test literal fits Decimal")
+    }
 
     fn mk_bar(
         ticker: &str,
@@ -1165,6 +1224,10 @@ mod tests {
         close: f64,
         active: bool,
     ) -> DailyBar {
+        let open = open.map(d);
+        let high = d(high);
+        let low = d(low);
+        let close = d(close);
         DailyBar {
             listing_id: ListingId::new(&format!("bei:IDX:{}:MB", ticker)).unwrap(),
             symbol: Symbol::new(ticker).unwrap(),
@@ -1176,11 +1239,15 @@ mod tests {
             high: Some(high),
             low: Some(low),
             close,
-            change: Some(0.0),
+            change: Some(Decimal::ZERO),
             volume: Some(if active { 100_000 } else { 0 }),
-            value: Some(if active { close * 100_000.0 } else { 0.0 }),
+            value: Some(if active {
+                close * dec!(100_000)
+            } else {
+                Decimal::ZERO
+            }),
             frequency: Some(if active { 100 } else { 0 }),
-            offer: Some(close + 25.0),
+            offer: Some(close + dec!(25)),
             offer_volume: Some(1_000),
             bid: Some(close),
             bid_volume: Some(1_000),
@@ -1213,6 +1280,9 @@ mod tests {
         event_decision: EventDecision,
         lots: i64,
     ) -> EvaluatedResearchRecord {
+        let entry = d(entry);
+        let sl = d(sl);
+        let tp = d(tp);
         let research = ResearchOutput {
             signal_id: sig_id.to_string(),
             decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
@@ -1231,7 +1301,7 @@ mod tests {
                 direction: Direction::Long,
                 entry_mode: EntryMode::WaitLimitLevel,
                 entry_price: entry,
-                entry_zone_low: entry - 25.0,
+                entry_zone_low: entry - dec!(25),
                 entry_zone_high: entry,
                 stop_loss: sl,
                 take_profit_gross: tp,
@@ -1244,8 +1314,8 @@ mod tests {
             market_context: MarketContextSnapshot {
                 trade_date: decision_date,
                 decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
-                ihsg_close: Some(6100.0),
-                ihsg_sma: Some(6000.0),
+                ihsg_close: Some(dec!(6100)),
+                ihsg_sma: Some(dec!(6000)),
                 ihsg_regime: MarketRegimeState::Uptrend,
                 top_movers_derived: vec![],
                 context_note: "oracle".to_string(),
@@ -1255,18 +1325,18 @@ mod tests {
             risk_decision,
             rules_version: "rules-v1".to_string(),
             cost_model_version: "cost-v1".to_string(),
-            equity_idr: 100_000_000.0,
-            capital_allocation_cap_idr: 30_000_000.0,
-            allocated_capital_idr: lots as f64 * 100.0 * entry,
-            margin_utilization_pct: (lots as f64 * 100.0 * entry) / 100_000_000.0,
-            max_trade_risk_budget_idr: 1_000_000.0,
-            planned_risk_idr: (entry - sl) * lots as f64 * 100.0,
-            stressed_risk_idr: (entry - sl) * 1.5 * lots as f64 * 100.0,
-            estimated_roundtrip_cost_idr: 0.0,
-            net_tp_idr: (tp - entry) * lots as f64 * 100.0,
-            net_rr: 2.0,
-            lot_size_calculated: lots,
-            shares_calculated: lots * 100,
+            equity_idr: dec!(100_000_000),
+            capital_allocation_cap_idr: dec!(30_000_000),
+            allocated_capital_idr: Decimal::from(lots) * dec!(100) * entry,
+            margin_utilization_pct: (Decimal::from(lots) * dec!(100) * entry) / dec!(100_000_000),
+            max_trade_risk_budget_idr: dec!(1_000_000),
+            planned_risk_idr: (entry - sl) * Decimal::from(lots) * dec!(100),
+            stressed_risk_idr: (entry - sl) * dec!(1.5) * Decimal::from(lots) * dec!(100),
+            estimated_roundtrip_cost_idr: Decimal::ZERO,
+            net_tp_idr: (tp - entry) * Decimal::from(lots) * dec!(100),
+            net_rr: dec!(2),
+            lot_size_calculated: Decimal::from(lots),
+            shares_calculated: Decimal::from(lots) * dec!(100),
             reasons: vec![],
         };
         let event = EventAssessment {
@@ -1343,7 +1413,7 @@ mod tests {
             &BTreeMap::new(),
             &RiskMasterRules::idx_exploratory_p0(),
             &CostModel::idx_exploratory_default(),
-            100_000_000.0,
+            dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
@@ -1360,7 +1430,7 @@ mod tests {
             SaksiOutcome::AmbiguousConservativeSlFirst
         );
         assert!(out.results[1].is_ambiguous);
-        assert!(out.results[1].net_pnl_idr < 0.0);
+        assert!(out.results[1].net_pnl_idr < Decimal::ZERO);
         assert_eq!(out.report.primary_cohort.ambiguous_conservative_sl_first, 1);
     }
 
@@ -1408,7 +1478,7 @@ mod tests {
             &BTreeMap::new(),
             &RiskMasterRules::idx_exploratory_p0(),
             &CostModel::idx_exploratory_default(),
-            100_000_000.0,
+            dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
@@ -1419,7 +1489,7 @@ mod tests {
             .find(|r| r.cohort == SaksiCohort::PrimaryPortfolioConstrained)
             .unwrap();
         assert_eq!(r.outcome, SaksiOutcome::GapThroughSl);
-        assert_eq!(r.exit_price, Some(2_600.0));
+        assert_eq!(r.exit_price, Some(dec!(2_600)));
         assert!(r.actual_simulated_risk_idr > r.planned_risk_idr);
         assert!(r.r_multiple_net.unwrap() < -3.0);
     }
@@ -1462,7 +1532,7 @@ mod tests {
             &BTreeMap::new(),
             &RiskMasterRules::idx_exploratory_p0(),
             &CostModel::idx_exploratory_default(),
-            100_000_000.0,
+            dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
@@ -1474,7 +1544,7 @@ mod tests {
             .unwrap();
         assert_eq!(r.outcome, SaksiOutcome::FrozenSuspendedStaleMark);
         assert!(r.exposure_retained_while_suspended);
-        assert_eq!(r.stale_mark_price, Some(98.0));
+        assert_eq!(r.stale_mark_price, Some(dec!(98)));
         assert_eq!(r.lifecycle_final, CandidateLifecycle::Active);
         assert!(r.r_multiple_net.is_none());
     }
@@ -1645,7 +1715,7 @@ mod tests {
             &BTreeMap::new(),
             &RiskMasterRules::idx_exploratory_p0(),
             &base_cost,
-            100_000_000.0,
+            dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
@@ -1656,7 +1726,7 @@ mod tests {
             &BTreeMap::new(),
             &RiskMasterRules::idx_exploratory_p0(),
             &base_cost,
-            100_000_000.0,
+            dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T05:00:00Z").unwrap(),
@@ -1693,14 +1763,14 @@ mod tests {
 
         // Fill/cost sensitivity: higher slippage strictly lowers net expectancy R
         let mut stress_cost = base_cost.clone();
-        stress_cost.slippage_bps_per_side = 50.0;
+        stress_cost.slippage_bps_per_side = dec!(50);
         let out_stress = run_saksi_simulation(
             &recs,
             &map,
             &BTreeMap::new(),
             &RiskMasterRules::idx_exploratory_p0(),
             &stress_cost,
-            100_000_000.0,
+            dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
@@ -1774,7 +1844,7 @@ mod tests {
             &BTreeMap::new(),
             &rules,
             &CostModel::idx_exploratory_default(),
-            100_000_000.0,
+            dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
@@ -1812,9 +1882,9 @@ mod tests {
             audit.portfolio_snapshot.open_tickers,
             vec!["AALI".to_string()]
         );
-        assert!(audit.portfolio_snapshot.allocated_capital_used_idr > 0.0);
-        assert!(audit.portfolio_snapshot.allocated_capital_requested_idr > 0.0);
-        assert!(audit.portfolio_snapshot.allocation_cap_idr > 0.0);
+        assert!(audit.portfolio_snapshot.allocated_capital_used_idr > Decimal::ZERO);
+        assert!(audit.portfolio_snapshot.allocated_capital_requested_idr > Decimal::ZERO);
+        assert!(audit.portfolio_snapshot.allocation_cap_idr > Decimal::ZERO);
     }
 
     // ---------------------------------------------------------------- T0-06 short oracle
@@ -1823,10 +1893,10 @@ mod tests {
     // R-excursions and mirrored fill/exit prices for the equivalent short. Costs follow the
     // side of each leg (short sells at entry, buys back at exit) and are checked separately.
 
-    const PIVOT: f64 = 10_000.0;
+    const PIVOT: Decimal = dec!(10_000);
 
-    fn mirror(x: f64) -> f64 {
-        2.0 * PIVOT - x
+    fn mirror(x: Decimal) -> Decimal {
+        dec!(2) * PIVOT - x
     }
 
     fn mirror_bar(b: &DailyBar) -> DailyBar {
@@ -1866,8 +1936,8 @@ mod tests {
             snap,
             bars,
             &CostModel::idx_exploratory_default(),
-            10,
-            1_000,
+            dec!(10),
+            dec!(1_000),
             10,
         )
     }
@@ -1966,7 +2036,11 @@ mod tests {
             };
             assert_eq!(long.outcome, expected, "{name}: long scenario precondition");
             if name == "open_beyond_limit_fills_at_open" {
-                assert_eq!(long.fill_price, Some(9_900.0), "{name}: fills at the open");
+                assert_eq!(
+                    long.fill_price,
+                    Some(dec!(9_900)),
+                    "{name}: fills at the open"
+                );
             }
             assert_eq!(long.outcome, short.outcome, "{name}: outcome");
             assert_eq!(long.is_ambiguous, short.is_ambiguous, "{name}: ambiguous");
@@ -1983,10 +2057,7 @@ mod tests {
                 short.exit_price,
                 "{name}: exit price"
             );
-            assert!(
-                close_to(long.gross_pnl_idr, short.gross_pnl_idr),
-                "{name}: gross pnl"
-            );
+            assert_eq!(long.gross_pnl_idr, short.gross_pnl_idr, "{name}: gross pnl");
             assert_eq!(
                 long.mfe_r.is_some(),
                 short.mfe_r.is_some(),
@@ -2000,15 +2071,10 @@ mod tests {
             }
             if let (Some(fill), Some(exit)) = (short.fill_price, short.exit_price) {
                 let expected = cm.roundtrip_cost_for(Direction::Short, fill, exit, short.shares);
-                assert!(
-                    close_to(short.total_cost_idr, expected),
-                    "{name}: short cost"
-                );
-                assert!(
-                    close_to(
-                        short.net_pnl_idr,
-                        short.gross_pnl_idr - short.total_cost_idr
-                    ),
+                assert_eq!(short.total_cost_idr, expected, "{name}: short cost");
+                assert_eq!(
+                    short.net_pnl_idr,
+                    short.gross_pnl_idr - short.total_cost_idr,
                     "{name}: net = gross - cost"
                 );
             }
@@ -2033,8 +2099,8 @@ mod tests {
         {
             let c = rec.research.candidate.as_mut().unwrap();
             c.direction = Direction::Short;
-            c.entry_zone_low = 10_000.0;
-            c.entry_zone_high = 10_025.0;
+            c.entry_zone_low = dec!(10_000);
+            c.entry_zone_high = dec!(10_025);
         }
         let d = |n: i64| d0 + Duration::days(n);
         let b = |n, o, h, l, c| mk_bar("BBCA", d(n), o, h, l, c, true);
@@ -2050,10 +2116,10 @@ mod tests {
             ],
         );
         assert_eq!(tp.outcome, SaksiOutcome::TakeProfitHit);
-        assert_eq!(tp.fill_price, Some(10_000.0));
-        assert_eq!(tp.exit_price, Some(9_000.0));
-        assert!(close_to(tp.gross_pnl_idr, 1_000.0 * 1_000.0));
-        assert!(tp.net_pnl_idr > 0.0);
+        assert_eq!(tp.fill_price, Some(dec!(10_000)));
+        assert_eq!(tp.exit_price, Some(dec!(9_000)));
+        assert_eq!(tp.gross_pnl_idr, dec!(1_000_000));
+        assert!(tp.net_pnl_idr > Decimal::ZERO);
 
         // A low touching the limit is not a fill for a sell limit.
         let unfilled = run_single(
@@ -2077,16 +2143,18 @@ mod tests {
             ],
         );
         assert_eq!(gap.outcome, SaksiOutcome::GapThroughSl);
-        assert_eq!(gap.exit_price, Some(10_800.0));
-        assert!(gap.net_pnl_idr < 0.0);
+        assert_eq!(gap.exit_price, Some(dec!(10_800)));
+        assert!(gap.net_pnl_idr < Decimal::ZERO);
         assert!(gap.actual_simulated_risk_idr > gap.planned_risk_idr);
 
         // Costs: the short sells at entry and buys back at exit, so the sell-side rate
         // applies to the entry notional.
         let cm = CostModel::idx_exploratory_default();
-        let short_cost = cm.roundtrip_cost_for(Direction::Short, 10_000.0, 9_000.0, 1_000);
-        let long_cost = cm.roundtrip_cost_for(Direction::Long, 10_000.0, 9_000.0, 1_000);
-        assert!(close_to(tp.total_cost_idr, short_cost));
+        let short_cost =
+            cm.roundtrip_cost_for(Direction::Short, dec!(10_000), dec!(9_000), dec!(1_000));
+        let long_cost =
+            cm.roundtrip_cost_for(Direction::Long, dec!(10_000), dec!(9_000), dec!(1_000));
+        assert_eq!(tp.total_cost_idr, short_cost);
         assert!(
             short_cost > long_cost,
             "sell-side rate must sit on the higher entry notional"
@@ -2097,27 +2165,27 @@ mod tests {
     fn floating_pnl_of_open_short_is_positive_when_price_falls() {
         let pos = |direction| OpenPortfolioPos {
             ticker: "BBCA".to_string(),
-            allocated_capital_idr: 0.0,
-            shares: 100,
-            fill_price: 10_000.0,
+            allocated_capital_idr: Decimal::ZERO,
+            shares: dec!(100),
+            fill_price: dec!(10_000),
             direction,
             exit_date: None,
-            net_pnl_idr: 0.0,
+            net_pnl_idr: Decimal::ZERO,
             realized: false,
             frozen_suspended: false,
             stale_mark_price: None,
         };
         assert_eq!(
-            position_floating_pnl(&pos(Direction::Long), 9_800.0),
-            -20_000.0
+            position_floating_pnl(&pos(Direction::Long), dec!(9_800)),
+            dec!(-20_000)
         );
         assert_eq!(
-            position_floating_pnl(&pos(Direction::Short), 9_800.0),
-            20_000.0
+            position_floating_pnl(&pos(Direction::Short), dec!(9_800)),
+            dec!(20_000)
         );
         assert_eq!(
-            position_floating_pnl(&pos(Direction::Short), 10_300.0),
-            -30_000.0
+            position_floating_pnl(&pos(Direction::Short), dec!(10_300)),
+            dec!(-30_000)
         );
     }
 }

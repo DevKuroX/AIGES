@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aiges_domain::{
-    DailyBar, DataQuality, IndexBar, InstrumentRegistration, Isin, QuarantineReason,
+    DailyBar, DataQuality, Decimal, IndexBar, InstrumentRegistration, Isin, QuarantineReason,
     QuarantineRecord, QuarantineSeverity,
 };
 
@@ -70,15 +70,11 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
         }
 
         // 3. Price positivity / finiteness
-        if !bar.close.is_finite()
-            || bar.close <= 0.0
-            || bar.open.map(|v| !v.is_finite() || v < 0.0).unwrap_or(false)
-            || bar.high.map(|v| !v.is_finite() || v < 0.0).unwrap_or(false)
-            || bar.low.map(|v| !v.is_finite() || v < 0.0).unwrap_or(false)
-            || bar
-                .prev_close
-                .map(|v| !v.is_finite() || v < 0.0)
-                .unwrap_or(false)
+        if bar.close <= Decimal::ZERO
+            || bar.open.map(|v| v < Decimal::ZERO).unwrap_or(false)
+            || bar.high.map(|v| v < Decimal::ZERO).unwrap_or(false)
+            || bar.low.map(|v| v < Decimal::ZERO).unwrap_or(false)
+            || bar.prev_close.map(|v| v < Decimal::ZERO).unwrap_or(false)
         {
             bar.data_quality = DataQuality::Invalid;
             quarantine.push(QuarantineRecord {
@@ -101,10 +97,10 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
 
         // 4. OHLC invariants (only when stock actually traded, i.e., high > 0 and low > 0)
         if let (Some(h), Some(l)) = (bar.high, bar.low) {
-            if h > 0.0 || l > 0.0 {
+            if h > Decimal::ZERO || l > Decimal::ZERO {
                 let mut ohlc_bad = h < l || bar.close > h || bar.close < l;
                 if let Some(o) = bar.open {
-                    if o > 0.0 && (o > h || o < l) {
+                    if o > Decimal::ZERO && (o > h || o < l) {
                         ohlc_bad = true;
                     }
                 }
@@ -132,7 +128,7 @@ pub fn validate_daily_bars(bars: Vec<DailyBar>) -> ValidatedBars {
 
         // 5. Crossed bid/offer check (`bid >= ask` when both sides present > 0; PRD FR-DATA-05)
         if let (Some(bid), Some(offer)) = (bar.bid, bar.offer) {
-            if bid > 0.0 && offer > 0.0 && bid >= offer {
+            if bid > Decimal::ZERO && offer > Decimal::ZERO && bid >= offer {
                 bar.data_quality = DataQuality::Invalid;
                 quarantine.push(QuarantineRecord {
                     source_product: bar.source_product.clone(),
@@ -187,7 +183,7 @@ pub fn validate_index_bars(bars: Vec<IndexBar>) -> (Vec<IndexBar>, Vec<Quarantin
             });
             continue;
         }
-        if !bar.close.is_finite() || bar.close <= 0.0 {
+        if bar.close <= Decimal::ZERO {
             quarantine.push(QuarantineRecord {
                 source_product: bar.source_product.clone(),
                 source_file: bar.source_file.clone(),

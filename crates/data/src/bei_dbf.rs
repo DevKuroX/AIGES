@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use aiges_domain::{DomainError, DomainResult};
+use aiges_domain::{Decimal, DomainError, DomainResult};
 
 /// Pure-Rust minimal dBase III/IV (`.DBF`) reader for BEI `SO*.DBF` (`STK_FIRST` Open price)
 /// and `CP*.DBF` (`STK_CLOS` Close price).
@@ -98,7 +98,7 @@ pub struct SoFirstTradeRow {
     pub trade_date: String,
     pub ticker: String,
     pub name: String,
-    pub open_price: f64,
+    pub open_price: Decimal,
 }
 
 /// Parses BEI `SO*.DBF` (`Stock First Transaction`), returning `STK_FIRST` as Open price.
@@ -106,14 +106,22 @@ pub fn parse_so_dbf(bytes: &[u8], source_name: &str) -> DomainResult<Vec<SoFirst
     let table = parse_dbf(bytes, source_name)?;
     let mut out = Vec::new();
     for row in table.rows {
-        let Some(code) = row.get("STK_CODE").map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        let Some(code) = row
+            .get("STK_CODE")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
-        let Some(first_str) = row.get("STK_FIRST").map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        let Some(first_str) = row
+            .get("STK_FIRST")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
-        if let Ok(open_price) = first_str.replace(',', "").parse::<f64>() {
-            if open_price > 0.0 {
+        if let Ok(open_price) = first_str.replace(',', "").parse::<Decimal>() {
+            if open_price > Decimal::ZERO {
                 out.push(SoFirstTradeRow {
                     trade_date: row.get("STK_CDAT").cloned().unwrap_or_default(),
                     ticker: code.to_uppercase(),

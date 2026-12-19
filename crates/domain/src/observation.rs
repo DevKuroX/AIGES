@@ -8,6 +8,7 @@
 //! `OrderBook`, `Funding`, and `OpenInterest` are deliberately not added yet; they arrive
 //! with the first adapter that actually provides them (ROADMAP T0-04 handoff).
 
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DomainError, DomainResult};
@@ -253,18 +254,18 @@ impl BarPeriod {
 /// replaced by a synthetic quote.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuoteObservation {
-    pub bid: ObservationValue<f64>,
-    pub ask: ObservationValue<f64>,
-    pub bid_size: ObservationValue<f64>,
-    pub ask_size: ObservationValue<f64>,
+    pub bid: ObservationValue<Decimal>,
+    pub ask: ObservationValue<Decimal>,
+    pub bid_size: ObservationValue<Decimal>,
+    pub ask_size: ObservationValue<Decimal>,
 }
 
 /// Trade observation with its price semantic stated explicitly (for example `Trade` or `Last`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TradeObservation {
     pub price_semantic: PriceSemantic,
-    pub price: ObservationValue<f64>,
-    pub size: ObservationValue<f64>,
+    pub price: ObservationValue<Decimal>,
+    pub size: ObservationValue<Decimal>,
 }
 
 /// OHLC bar observation with explicit period, price basis, adjustment basis, and volume kind.
@@ -274,13 +275,13 @@ pub struct BarObservation {
     /// `Missing` when the source does not establish the bar's price basis.
     pub price_basis: ObservationValue<BarPriceBasis>,
     pub adjustment_basis: ObservationValue<PriceAdjustmentBasis>,
-    pub open: ObservationValue<f64>,
-    pub high: ObservationValue<f64>,
-    pub low: ObservationValue<f64>,
-    pub close: ObservationValue<f64>,
-    pub volume: ObservationValue<f64>,
+    pub open: ObservationValue<Decimal>,
+    pub high: ObservationValue<Decimal>,
+    pub low: ObservationValue<Decimal>,
+    pub close: ObservationValue<Decimal>,
+    pub volume: ObservationValue<Decimal>,
     pub volume_kind: ObservationValue<VolumeKind>,
-    pub turnover: ObservationValue<f64>,
+    pub turnover: ObservationValue<Decimal>,
     pub trade_count: ObservationValue<u64>,
 }
 
@@ -433,7 +434,7 @@ impl From<&DailyBar> for Observation {
             low: option_to_present(bar.low, "low not present in source row"),
             close: ObservationValue::present(bar.close),
             volume: option_to_present(
-                bar.volume.map(|v| v as f64),
+                bar.volume.map(Decimal::from),
                 "volume not present in source row",
             ),
             volume_kind,
@@ -485,6 +486,7 @@ mod tests {
     use crate::market::AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE;
     use crate::provenance::utc_from_text;
     use chrono::NaiveDate;
+    use rust_decimal_macros::dec;
 
     fn sample_daily_bar(volume: Option<i64>, frequency: Option<i64>) -> DailyBar {
         DailyBar {
@@ -493,14 +495,14 @@ mod tests {
             isin: None,
             segment: VenueSegment::new("MB").unwrap(),
             trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
-            prev_close: Some(1_000.0),
+            prev_close: Some(dec!(1000)),
             open: None,
-            high: Some(1_050.0),
-            low: Some(990.0),
-            close: 1_025.0,
-            change: Some(25.0),
+            high: Some(dec!(1050)),
+            low: Some(dec!(990)),
+            close: dec!(1025),
+            change: Some(dec!(25)),
             volume,
-            value: Some(12_345.0),
+            value: Some(dec!(12345)),
             frequency,
             offer: None,
             offer_volume: None,
@@ -630,15 +632,15 @@ mod tests {
             ObservationValue::present(PriceAdjustmentBasis::RawUnadjusted)
         );
         assert!(matches!(bar_obs.open, ObservationValue::Missing { .. }));
-        assert_eq!(bar_obs.high, ObservationValue::present(1_050.0));
-        assert_eq!(bar_obs.low, ObservationValue::present(990.0));
-        assert_eq!(bar_obs.close, ObservationValue::present(1_025.0));
-        assert_eq!(bar_obs.volume, ObservationValue::present(1_000.0));
+        assert_eq!(bar_obs.high, ObservationValue::present(dec!(1050)));
+        assert_eq!(bar_obs.low, ObservationValue::present(dec!(990)));
+        assert_eq!(bar_obs.close, ObservationValue::present(dec!(1025)));
+        assert_eq!(bar_obs.volume, ObservationValue::present(dec!(1000)));
         assert_eq!(
             bar_obs.volume_kind,
             ObservationValue::present(VolumeKind::Exchange)
         );
-        assert_eq!(bar_obs.turnover, ObservationValue::present(12_345.0));
+        assert_eq!(bar_obs.turnover, ObservationValue::present(dec!(12345)));
         assert_eq!(bar_obs.trade_count, ObservationValue::present(10));
     }
 
@@ -658,7 +660,7 @@ mod tests {
             bar_obs.price_basis,
             ObservationValue::Missing { .. }
         ));
-        assert_eq!(bar_obs.volume, ObservationValue::present(0.0));
+        assert_eq!(bar_obs.volume, ObservationValue::present(dec!(0)));
         assert_eq!(
             bar_obs.volume_kind,
             ObservationValue::present(VolumeKind::Exchange)
@@ -691,8 +693,8 @@ mod tests {
         let quote = Observation {
             listing_id: ListingId::new("fx:EXNESS:EURUSD:spot").unwrap(),
             kind: ObservationKind::Quote(QuoteObservation {
-                bid: ObservationValue::present(1.1000),
-                ask: ObservationValue::present(1.1002),
+                bid: ObservationValue::present(dec!(1.1000)),
+                ask: ObservationValue::present(dec!(1.1002)),
                 bid_size: ObservationValue::missing("size not provided"),
                 ask_size: ObservationValue::missing("size not provided"),
             }),
@@ -710,7 +712,7 @@ mod tests {
 
         let trade = ObservationKind::Trade(TradeObservation {
             price_semantic: PriceSemantic::Trade,
-            price: ObservationValue::present(1.1001),
+            price: ObservationValue::present(dec!(1.1001)),
             size: ObservationValue::missing("size not provided"),
         });
         assert_eq!(

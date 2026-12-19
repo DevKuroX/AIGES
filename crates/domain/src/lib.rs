@@ -2,6 +2,7 @@ pub mod decision;
 pub mod error;
 pub mod identity;
 pub mod market;
+pub mod numeric;
 pub mod observation;
 pub mod profile;
 pub mod provenance;
@@ -24,6 +25,10 @@ pub use market::{
     CorporateActionEvent, CorporateActionType, DailyBar, IndexBar, PriceAdjustmentBasis,
     TradingStateEvent, AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
 };
+pub use numeric::{
+    decimal_from_canonical_text, decimal_legacy_debug_text, decimal_to_canonical_text,
+    round_down_to_increment, round_up_to_increment,
+};
 pub use observation::{
     BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, InstrumentEventObservation,
     InstrumentEventType, Observation, ObservationKind, ObservationValue, PriceSemantic,
@@ -36,6 +41,8 @@ pub use provenance::{
 };
 pub use quality::{Availability, DataQuality};
 pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};
+pub use rust_decimal::Decimal;
+pub use rust_decimal_macros::dec;
 pub use saksi::{
     CandidateLifecycle, CohortSummary, PreSignalSnapshot, SaksiCohort, SaksiOutcome, SaksiReport,
     SaksiTradeResult, SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,

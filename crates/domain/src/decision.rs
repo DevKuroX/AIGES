@@ -1,4 +1,6 @@
 use chrono::{DateTime, NaiveDate, Utc};
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{Isin, ListingId, Symbol, VenueSegment};
@@ -79,31 +81,37 @@ impl Direction {
 
     /// `+1` for long, `-1` for short. Every price difference in the direction of profit is
     /// `sign × (later − earlier)`; this is the single place the mirror is defined.
-    pub fn sign(&self) -> f64 {
+    pub fn sign(&self) -> Decimal {
         match self {
-            Self::Long => 1.0,
-            Self::Short => -1.0,
+            Self::Long => dec!(1),
+            Self::Short => dec!(-1),
         }
     }
 
     /// Price profit per unit from `entry` to `exit` before costs (negative = loss).
-    pub fn pnl_per_unit(&self, entry: f64, exit: f64) -> f64 {
+    pub fn pnl_per_unit(&self, entry: Decimal, exit: Decimal) -> Decimal {
         self.sign() * (exit - entry)
     }
 
     /// Adverse distance per unit from `entry` to `stop_loss`; positive when the stop
     /// lies on the losing side (below entry for long, above entry for short).
-    pub fn risk_per_unit(&self, entry: f64, stop_loss: f64) -> f64 {
+    pub fn risk_per_unit(&self, entry: Decimal, stop_loss: Decimal) -> Decimal {
         self.sign() * (entry - stop_loss)
     }
 
     /// Valid geometry: stop on the losing side and target on the winning side of entry.
-    pub fn geometry_is_valid(&self, entry: f64, stop_loss: f64, take_profit: f64) -> bool {
-        self.risk_per_unit(entry, stop_loss) > 0.0 && self.pnl_per_unit(entry, take_profit) > 0.0
+    pub fn geometry_is_valid(
+        &self,
+        entry: Decimal,
+        stop_loss: Decimal,
+        take_profit: Decimal,
+    ) -> bool {
+        self.risk_per_unit(entry, stop_loss) > Decimal::ZERO
+            && self.pnl_per_unit(entry, take_profit) > Decimal::ZERO
     }
 
     /// `true` when `price` is at or beyond `level` on the adverse side (stop reached).
-    pub fn reached_adverse(&self, price: f64, level: f64) -> bool {
+    pub fn reached_adverse(&self, price: Decimal, level: Decimal) -> bool {
         match self {
             Self::Long => price <= level,
             Self::Short => price >= level,
@@ -111,7 +119,7 @@ impl Direction {
     }
 
     /// `true` when `price` is at or beyond `level` on the favourable side (target reached).
-    pub fn reached_favourable(&self, price: f64, level: f64) -> bool {
+    pub fn reached_favourable(&self, price: Decimal, level: Decimal) -> bool {
         match self {
             Self::Long => price >= level,
             Self::Short => price <= level,
@@ -150,8 +158,8 @@ pub struct TopMoverSnapshotItem {
     pub rank: usize,
     pub listing_id: ListingId,
     pub symbol: Symbol,
-    pub pct_change: f64,
-    pub value_idr: f64,
+    pub pct_change: Decimal,
+    pub value_idr: Decimal,
     /// Strictly true — Top Mover is market context only, never an entry trigger.
     pub context_only: bool,
 }
@@ -161,8 +169,8 @@ pub struct MarketContextSnapshot {
     pub trade_date: NaiveDate,
     /// Instant the decision is made; point-in-time filter for every input (ARCHITECTURE Bab 7.5).
     pub decision_time: DateTime<Utc>,
-    pub ihsg_close: Option<f64>,
-    pub ihsg_sma: Option<f64>,
+    pub ihsg_close: Option<Decimal>,
+    pub ihsg_sma: Option<Decimal>,
     pub ihsg_regime: MarketRegimeState,
     pub top_movers_derived: Vec<TopMoverSnapshotItem>,
     pub context_note: String,
@@ -174,11 +182,11 @@ pub struct MarketContextSnapshot {
 pub struct ResearchCandidate {
     pub direction: Direction,
     pub entry_mode: EntryMode,
-    pub entry_price: f64,
-    pub entry_zone_low: f64,
-    pub entry_zone_high: f64,
-    pub stop_loss: f64,
-    pub take_profit_gross: f64,
+    pub entry_price: Decimal,
+    pub entry_zone_low: Decimal,
+    pub entry_zone_high: Decimal,
+    pub stop_loss: Decimal,
+    pub take_profit_gross: Decimal,
     pub invalidation_condition: String,
     pub expiry_bars: u32,
     pub valid_until: NaiveDate,
@@ -212,26 +220,31 @@ pub struct ResearchOutput {
 pub struct CostModel {
     pub version: String,
     /// Buy brokerage + exchange/clearing fees in basis points (e.g., 15 bps = 0.15%).
-    pub buy_fee_bps: f64,
+    pub buy_fee_bps: Decimal,
     /// Sell brokerage + IDX sales tax (0.10%) + exchange fees in basis points (e.g., 25 bps = 0.25%).
-    pub sell_fee_and_tax_bps: f64,
+    pub sell_fee_and_tax_bps: Decimal,
     /// Conservative one-way slippage assumption in basis points.
-    pub slippage_bps_per_side: f64,
+    pub slippage_bps_per_side: Decimal,
 }
 
 impl CostModel {
     pub fn idx_exploratory_default() -> Self {
         Self {
             version: "idx-cost-exploratory-v0.1".to_string(),
-            buy_fee_bps: 15.0,
-            sell_fee_and_tax_bps: 25.0,
-            slippage_bps_per_side: 10.0,
+            buy_fee_bps: dec!(15),
+            sell_fee_and_tax_bps: dec!(25),
+            slippage_bps_per_side: dec!(10),
         }
     }
 
     /// Round-trip cost of a **long** position (buy at entry, sell at exit).
     /// Use [`CostModel::roundtrip_cost_for`] when the direction is not fixed.
-    pub fn roundtrip_cost_idr(&self, entry_price: f64, exit_price: f64, shares: i64) -> f64 {
+    pub fn roundtrip_cost_idr(
+        &self,
+        entry_price: Decimal,
+        exit_price: Decimal,
+        shares: Decimal,
+    ) -> Decimal {
         self.roundtrip_cost_for(Direction::Long, entry_price, exit_price, shares)
     }
 
@@ -240,20 +253,20 @@ impl CostModel {
     pub fn roundtrip_cost_for(
         &self,
         direction: Direction,
-        entry_price: f64,
-        exit_price: f64,
-        shares: i64,
-    ) -> f64 {
-        let s = shares as f64;
+        entry_price: Decimal,
+        exit_price: Decimal,
+        shares: Decimal,
+    ) -> Decimal {
         let (buy_price, sell_price) = match direction {
             Direction::Long => (entry_price, exit_price),
             Direction::Short => (exit_price, entry_price),
         };
-        let buy_notional = buy_price * s;
-        let sell_notional = sell_price * s;
-        let buy_cost = buy_notional * ((self.buy_fee_bps + self.slippage_bps_per_side) / 10_000.0);
+        let buy_notional = buy_price * shares;
+        let sell_notional = sell_price * shares;
+        let buy_cost =
+            buy_notional * (self.buy_fee_bps + self.slippage_bps_per_side) / dec!(10_000);
         let sell_cost =
-            sell_notional * ((self.sell_fee_and_tax_bps + self.slippage_bps_per_side) / 10_000.0);
+            sell_notional * (self.sell_fee_and_tax_bps + self.slippage_bps_per_side) / dec!(10_000);
         buy_cost + sell_cost
     }
 }
@@ -264,19 +277,19 @@ impl CostModel {
 pub struct RiskMasterRules {
     pub rules_version: String,
     /// Maximum % of equity allocated to a single strategy/position (NOT max loss!).
-    pub capital_allocation_cap_pct: f64,
+    pub capital_allocation_cap_pct: Decimal,
     /// Maximum margin utilization % (1.0 = 100% cash, no leverage for P0 IDX).
-    pub max_margin_utilization_pct: f64,
+    pub max_margin_utilization_pct: Decimal,
     /// Maximum planned loss % of equity per trade (risk budget).
-    pub max_trade_risk_pct: f64,
+    pub max_trade_risk_pct: Decimal,
     /// Multiplier applied to stop distance for gap/slippage stressed risk estimation.
-    pub gap_stress_multiplier: f64,
+    pub gap_stress_multiplier: Decimal,
     /// Minimum net Reward-to-Risk ratio after all fees and slippage.
-    pub min_net_rr: f64,
+    pub min_net_rr: Decimal,
     /// Portfolio soft daily loss limit % (halts new entries).
-    pub soft_daily_loss_pct: f64,
+    pub soft_daily_loss_pct: Decimal,
     /// Portfolio hard daily loss limit % (locks trading day).
-    pub hard_daily_loss_pct: f64,
+    pub hard_daily_loss_pct: Decimal,
     pub max_concurrent_positions: usize,
 }
 
@@ -284,13 +297,13 @@ impl RiskMasterRules {
     pub fn idx_exploratory_p0() -> Self {
         Self {
             rules_version: "master-rules-exploratory-p0-v0.1".to_string(),
-            capital_allocation_cap_pct: 0.30,
-            max_margin_utilization_pct: 1.00,
-            max_trade_risk_pct: 0.01, // 1% planned risk per trade (distinct from 30% capital allocation!)
-            gap_stress_multiplier: 1.50,
-            min_net_rr: 1.50,
-            soft_daily_loss_pct: 0.03,
-            hard_daily_loss_pct: 0.05,
+            capital_allocation_cap_pct: dec!(0.30),
+            max_margin_utilization_pct: dec!(1.00),
+            max_trade_risk_pct: dec!(0.01), // 1% planned risk per trade (distinct from 30% capital allocation!)
+            gap_stress_multiplier: dec!(1.50),
+            min_net_rr: dec!(1.50),
+            soft_daily_loss_pct: dec!(0.03),
+            hard_daily_loss_pct: dec!(0.05),
             max_concurrent_positions: 3,
         }
     }
@@ -302,18 +315,18 @@ pub struct RiskAssessment {
     pub risk_decision: RiskDecision,
     pub rules_version: String,
     pub cost_model_version: String,
-    pub equity_idr: f64,
-    pub capital_allocation_cap_idr: f64,
-    pub allocated_capital_idr: f64,
-    pub margin_utilization_pct: f64,
-    pub max_trade_risk_budget_idr: f64,
-    pub planned_risk_idr: f64,
-    pub stressed_risk_idr: f64,
-    pub estimated_roundtrip_cost_idr: f64,
-    pub net_tp_idr: f64,
-    pub net_rr: f64,
-    pub lot_size_calculated: i64,
-    pub shares_calculated: i64,
+    pub equity_idr: Decimal,
+    pub capital_allocation_cap_idr: Decimal,
+    pub allocated_capital_idr: Decimal,
+    pub margin_utilization_pct: Decimal,
+    pub max_trade_risk_budget_idr: Decimal,
+    pub planned_risk_idr: Decimal,
+    pub stressed_risk_idr: Decimal,
+    pub estimated_roundtrip_cost_idr: Decimal,
+    pub net_tp_idr: Decimal,
+    pub net_rr: Decimal,
+    pub lot_size_calculated: Decimal,
+    pub shares_calculated: Decimal,
     pub reasons: Vec<String>,
 }
 
@@ -346,18 +359,25 @@ mod tests {
     #[test]
     fn direction_mirrors_profit_risk_and_level_checks() {
         let (l, s) = (Direction::Long, Direction::Short);
-        assert_eq!(l.pnl_per_unit(100.0, 110.0), 10.0);
-        assert_eq!(s.pnl_per_unit(100.0, 110.0), -10.0);
-        assert_eq!(l.risk_per_unit(100.0, 95.0), 5.0);
-        assert_eq!(s.risk_per_unit(100.0, 105.0), 5.0);
-        assert!(l.geometry_is_valid(100.0, 95.0, 110.0));
-        assert!(!l.geometry_is_valid(100.0, 105.0, 90.0));
-        assert!(s.geometry_is_valid(100.0, 105.0, 90.0));
-        assert!(!s.geometry_is_valid(100.0, 95.0, 110.0));
-        assert!(l.reached_adverse(95.0, 95.0) && !l.reached_adverse(96.0, 95.0));
-        assert!(s.reached_adverse(105.0, 105.0) && !s.reached_adverse(104.0, 105.0));
-        assert!(l.reached_favourable(110.0, 110.0) && !l.reached_favourable(109.0, 110.0));
-        assert!(s.reached_favourable(90.0, 90.0) && !s.reached_favourable(91.0, 90.0));
+        assert_eq!(l.pnl_per_unit(dec!(100), dec!(110)), dec!(10));
+        assert_eq!(s.pnl_per_unit(dec!(100), dec!(110)), dec!(-10));
+        assert_eq!(l.risk_per_unit(dec!(100), dec!(95)), dec!(5));
+        assert_eq!(s.risk_per_unit(dec!(100), dec!(105)), dec!(5));
+        assert!(l.geometry_is_valid(dec!(100), dec!(95), dec!(110)));
+        assert!(!l.geometry_is_valid(dec!(100), dec!(105), dec!(90)));
+        assert!(s.geometry_is_valid(dec!(100), dec!(105), dec!(90)));
+        assert!(!s.geometry_is_valid(dec!(100), dec!(95), dec!(110)));
+        assert!(l.reached_adverse(dec!(95), dec!(95)) && !l.reached_adverse(dec!(96), dec!(95)));
+        assert!(
+            s.reached_adverse(dec!(105), dec!(105)) && !s.reached_adverse(dec!(104), dec!(105))
+        );
+        assert!(
+            l.reached_favourable(dec!(110), dec!(110))
+                && !l.reached_favourable(dec!(109), dec!(110))
+        );
+        assert!(
+            s.reached_favourable(dec!(90), dec!(90)) && !s.reached_favourable(dec!(91), dec!(90))
+        );
         assert_eq!(s.as_str(), "SHORT");
     }
 
@@ -365,10 +385,19 @@ mod tests {
     fn short_cost_charges_sell_rate_on_entry_and_buy_rate_on_exit() {
         let cm = CostModel::idx_exploratory_default();
         // buy 15+10 bps, sell 25+10 bps
-        let long = cm.roundtrip_cost_for(Direction::Long, 10_000.0, 9_000.0, 100);
-        let short = cm.roundtrip_cost_for(Direction::Short, 10_000.0, 9_000.0, 100);
-        assert!((long - (1_000_000.0 * 0.0025 + 900_000.0 * 0.0035)).abs() < 1e-6);
-        assert!((short - (1_000_000.0 * 0.0035 + 900_000.0 * 0.0025)).abs() < 1e-6);
-        assert_eq!(cm.roundtrip_cost_idr(10_000.0, 9_000.0, 100), long);
+        let long = cm.roundtrip_cost_for(Direction::Long, dec!(10000), dec!(9000), dec!(100));
+        let short = cm.roundtrip_cost_for(Direction::Short, dec!(10000), dec!(9000), dec!(100));
+        assert_eq!(
+            long,
+            dec!(1000000) * dec!(0.0025) + dec!(900000) * dec!(0.0035)
+        );
+        assert_eq!(
+            short,
+            dec!(1000000) * dec!(0.0035) + dec!(900000) * dec!(0.0025)
+        );
+        assert_eq!(
+            cm.roundtrip_cost_idr(dec!(10000), dec!(9000), dec!(100)),
+            long
+        );
     }
 }

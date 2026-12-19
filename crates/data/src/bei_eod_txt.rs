@@ -1,5 +1,5 @@
 use aiges_domain::{
-    Availability, DailyBar, DataQuality, DomainResult, IndexBar, PriceAdjustmentBasis,
+    Availability, DailyBar, DataQuality, Decimal, DomainResult, IndexBar, PriceAdjustmentBasis,
     QuarantineReason, QuarantineRecord, QuarantineSeverity, TimestampSet, VenueSegment,
     AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
 };
@@ -122,10 +122,10 @@ pub fn parse_eod_professional_txt(
             Some(remarks_str)
         };
 
-        let prev_close = parse_num_f64(slice_safe(line, remarks_end, col_prev_end));
-        let high = parse_num_f64(slice_safe(line, col_prev_end, col_high_end));
-        let low = parse_num_f64(slice_safe(line, col_high_end, col_low_end));
-        let close = match parse_num_f64(slice_safe(line, col_low_end, col_close_end)) {
+        let prev_close = parse_num_decimal(slice_safe(line, remarks_end, col_prev_end));
+        let high = parse_num_decimal(slice_safe(line, col_prev_end, col_high_end));
+        let low = parse_num_decimal(slice_safe(line, col_high_end, col_low_end));
+        let close = match parse_num_decimal(slice_safe(line, col_low_end, col_close_end)) {
             Some(c) => c,
             None => {
                 quarantine.push(QuarantineRecord {
@@ -142,13 +142,13 @@ pub fn parse_eod_professional_txt(
                 continue;
             }
         };
-        let change = parse_num_f64(slice_safe(line, col_close_end, col_change_end));
+        let change = parse_num_decimal(slice_safe(line, col_close_end, col_change_end));
         let volume = parse_num_i64(slice_safe(line, col_change_end, col_vol_end));
-        let value = parse_num_f64(slice_safe(line, col_vol_end, col_val_end));
+        let value = parse_num_decimal(slice_safe(line, col_vol_end, col_val_end));
         let frequency = parse_num_i64(slice_safe(line, col_val_end, col_freq_end));
-        let offer = parse_num_f64(slice_safe(line, col_index_end, col_offer_end));
+        let offer = parse_num_decimal(slice_safe(line, col_index_end, col_offer_end));
         let offer_vol = parse_num_i64(slice_safe(line, col_offer_end + 6, col_offer_vol_end));
-        let bid = parse_num_f64(slice_safe(line, col_offer_vol_end, col_bid_end));
+        let bid = parse_num_decimal(slice_safe(line, col_offer_vol_end, col_bid_end));
         let bid_vol = parse_num_i64(slice_safe(
             line,
             col_bid_end + 6,
@@ -304,7 +304,7 @@ pub fn parse_eod_basic_sq_txt(
             }
         };
 
-        let close = match parse_num_f64(close_s) {
+        let close = match parse_num_decimal(close_s) {
             Some(c) => c,
             None => {
                 quarantine.push(QuarantineRecord {
@@ -322,11 +322,11 @@ pub fn parse_eod_basic_sq_txt(
             }
         };
 
-        let prev_close = parse_num_f64(prev_s);
-        let change = parse_num_f64(change_s);
+        let prev_close = parse_num_decimal(prev_s);
+        let change = parse_num_decimal(change_s);
         let frequency = parse_num_i64(freq_s);
         let volume = parse_num_i64(vol_s);
-        let value = parse_num_f64(val_s);
+        let value = parse_num_decimal(val_s);
         let board = if board_s.is_empty() {
             crate::bei_identity::segment(crate::bei_identity::SEG_ALL_BOARDS)
         } else {
@@ -440,10 +440,10 @@ pub fn parse_eod_indices_txt(
         }
         let toks = &all_toks[num_start..];
 
-        let prev_close = parse_num_f64(toks[0]);
-        let high = parse_num_f64(toks[1]);
-        let low = parse_num_f64(toks[2]);
-        let Some(close) = parse_num_f64(toks[3]) else {
+        let prev_close = parse_num_decimal(toks[0]);
+        let high = parse_num_decimal(toks[1]);
+        let low = parse_num_decimal(toks[2]);
+        let Some(close) = parse_num_decimal(toks[3]) else {
             quarantine.push(QuarantineRecord {
                 source_product: source_product.to_string(),
                 source_file: source_file.to_string(),
@@ -457,12 +457,12 @@ pub fn parse_eod_indices_txt(
             });
             continue;
         };
-        let change = parse_num_f64(toks[4]);
+        let change = parse_num_decimal(toks[4]);
         let constituent_count = parse_num_i64(toks[5]);
         let volume = parse_num_i64(toks[6]);
-        let value = parse_num_f64(toks[7]);
+        let value = parse_num_decimal(toks[7]);
         let frequency = parse_num_i64(toks[8]);
-        let market_cap = parse_num_f64(toks[9]);
+        let market_cap = parse_num_decimal(toks[9]);
 
         bars.push(IndexBar {
             listing_id: crate::bei_identity::index_listing_id(&index_name)?,
@@ -512,12 +512,13 @@ pub fn parse_bei_filename_date(file_name: &str) -> Option<NaiveDate> {
 fn classify_eod_availability(
     volume: Option<i64>,
     frequency: Option<i64>,
-    high: Option<f64>,
-    low: Option<f64>,
+    high: Option<Decimal>,
+    low: Option<Decimal>,
     remarks: Option<&str>,
 ) -> (Option<Availability>, Option<String>) {
     let zero_activity = volume.unwrap_or(0) == 0 && frequency.unwrap_or(0) == 0;
-    let zero_hl = high.map(|h| h == 0.0).unwrap_or(false) && low.map(|l| l == 0.0).unwrap_or(false);
+    let zero_hl = high.map(|h| h == Decimal::ZERO).unwrap_or(false)
+        && low.map(|l| l == Decimal::ZERO).unwrap_or(false);
     let has_special_l = remarks
         .map(|r| r.len() > 21 && r.as_bytes().get(21) == Some(&b'L'))
         .unwrap_or(false);
@@ -575,12 +576,12 @@ fn slice_safe(line: &str, start: usize, end: usize) -> &str {
     &line[s..e2]
 }
 
-fn parse_num_f64(raw: &str) -> Option<f64> {
+fn parse_num_decimal(raw: &str) -> Option<Decimal> {
     let cleaned = raw.trim().replace(',', "");
     if cleaned.is_empty() || cleaned == "-" {
         return None;
     }
-    cleaned.parse::<f64>().ok()
+    cleaned.parse::<Decimal>().ok()
 }
 
 fn parse_num_i64(raw: &str) -> Option<i64> {
@@ -594,6 +595,7 @@ fn parse_num_i64(raw: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_decimal_macros::dec;
 
     #[test]
     fn parses_bei_filename_dates() {
@@ -641,13 +643,13 @@ Date: Monday, 11 January 2021
         assert!(q1.is_empty());
         assert_eq!(b1.len(), 1);
         assert_eq!(b1[0].symbol.as_str(), "AALI");
-        assert_eq!(b1[0].prev_close, Some(12325.0));
-        assert_eq!(b1[0].high, Some(13200.0));
-        assert_eq!(b1[0].low, Some(12000.0));
-        assert_eq!(b1[0].close, 13075.0);
+        assert_eq!(b1[0].prev_close, Some(dec!(12325)));
+        assert_eq!(b1[0].high, Some(dec!(13200)));
+        assert_eq!(b1[0].low, Some(dec!(12000)));
+        assert_eq!(b1[0].close, dec!(13075));
         assert_eq!(b1[0].open, None);
-        assert_eq!(b1[0].offer, Some(13100.0));
-        assert_eq!(b1[0].bid, Some(13075.0));
+        assert_eq!(b1[0].offer, Some(dec!(13100)));
+        assert_eq!(b1[0].bid, Some(dec!(13075)));
         assert_eq!(b1[0].availability, None);
         assert_eq!(b1[0].availability_note, None);
         assert_eq!(b1[0].data_quality, DataQuality::Fresh);
@@ -689,13 +691,13 @@ Date: Monday, 11 January 2021
         assert!(q2.is_empty());
         assert_eq!(b2.len(), 1);
         assert_eq!(b2[0].symbol.as_str(), "AALI");
-        assert_eq!(b2[0].close, 12700.0);
+        assert_eq!(b2[0].close, dec!(12700));
         assert_eq!(
             b2[0].remarks.as_deref(),
             Some("--M-1M3EM2000012--------------")
         );
-        assert_eq!(b2[0].offer, Some(12750.0));
-        assert_eq!(b2[0].bid, Some(12700.0));
+        assert_eq!(b2[0].offer, Some(dec!(12750)));
+        assert_eq!(b2[0].bid, Some(dec!(12700)));
     }
 
     #[test]
@@ -717,26 +719,31 @@ Date: Monday, 11 January 2021
         assert!(q.is_empty());
         assert_eq!(bars.len(), 2);
         assert_eq!(bars[0].index_name, "IDX Sector Consumer Non-Cyclicals");
-        assert_eq!(bars[0].prev_close, Some(786.367));
-        assert_eq!(bars[0].high, Some(787.929));
-        assert_eq!(bars[0].low, Some(770.534));
-        assert_eq!(bars[0].close, 781.652);
+        assert_eq!(bars[0].prev_close, Some(dec!(786.367)));
+        assert_eq!(bars[0].high, Some(dec!(787.929)));
+        assert_eq!(bars[0].low, Some(dec!(770.534)));
+        assert_eq!(bars[0].close, dec!(781.652));
         assert_eq!(bars[1].index_name, "IDX Sector Transportation & Logistic");
-        assert_eq!(bars[1].high, Some(958.304));
-        assert_eq!(bars[1].low, Some(919.827));
+        assert_eq!(bars[1].high, Some(dec!(958.304)));
+        assert_eq!(bars[1].low, Some(dec!(919.827)));
     }
 
     #[test]
     fn eod_zero_trade_keeps_availability_unknown_with_reason_and_never_defaults_open() {
         // Active row: availability not computed yet (Market Clock T0-14), never OPEN.
-        let (availability, note) =
-            classify_eod_availability(Some(1_000), Some(10), Some(1_100.0), Some(1_000.0), None);
+        let (availability, note) = classify_eod_availability(
+            Some(1_000),
+            Some(10),
+            Some(dec!(1100)),
+            Some(dec!(1000)),
+            None,
+        );
         assert_eq!(availability, None);
         assert_eq!(note, None);
 
         // Zero-trade row: availability stays unknown, reason recorded.
         let (availability, note) =
-            classify_eod_availability(Some(0), Some(0), Some(0.0), Some(0.0), None);
+            classify_eod_availability(Some(0), Some(0), Some(dec!(0)), Some(dec!(0)), None);
         assert_eq!(availability, None);
         assert_eq!(
             note.as_deref(),
