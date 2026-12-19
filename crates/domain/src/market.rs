@@ -68,9 +68,10 @@ pub struct DailyBar {
 }
 
 impl DailyBar {
-    /// Legacy bridge until Market Clock (T0-14) exists: a bar is blocked only when
-    /// availability is known non-open or carries an unverified-state note. `None`
-    /// availability is not treated as `OPEN`; it simply carries no known block.
+    /// Observation-level availability block: true when availability is known non-open
+    /// or carries an unverified-state note. `None` availability on the bar is not
+    /// treated as `OPEN`; venue calendar availability is computed separately by Market
+    /// Clock at `decision_time` (T0-14).
     pub fn has_known_availability_block(&self) -> bool {
         matches!(
             self.availability,

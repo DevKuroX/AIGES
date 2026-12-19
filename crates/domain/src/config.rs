@@ -15,8 +15,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::decision::{
-    CommissionCostModel, ComponentRate, CostModel, RiskMasterRules, RolloverProfile,
-    SpreadCostModel, SwapCostModel,
+    CommissionCostModel, ComponentRate, CostModel, EventGateConfig, RiskMasterRules,
+    RolloverProfile, SpreadCostModel, SwapCostModel,
 };
 use crate::error::{DomainError, DomainResult};
 use crate::identity::MarketClass;
@@ -41,6 +41,11 @@ pub const CONFIG_STATUS_EXPLORATORY_OD03: &str = "exploratory_assumption_od03_op
 pub const MARKET_PROFILE_IDX_EQUITY_VERSION: &str = "idx-profile-v0.1";
 pub const MARKET_PROFILE_IDX_EQUITY_STATUS: &str = "exploratory_p0_idx_equity_spec";
 pub const MARKET_PROFILE_IDX_EQUITY_SOURCE: &str = "config/market_profile.idx_equity_v0_1.toml";
+/// Event Gate shock-detection configuration (G-06, T0-14). Values are the legacy
+/// in-code constants moved to versioned, hashed data unchanged.
+pub const EVENT_GATE_EXPLORATORY_P0_VERSION: &str = "event-gate-exploratory-p0-v0.1";
+pub const EVENT_GATE_EXPLORATORY_P0_STATUS: &str = "exploratory_p0_event_gate";
+pub const EVENT_GATE_EXPLORATORY_P0_SOURCE: &str = "config/event_gate.idx_exploratory_v0_1.toml";
 
 /// Canonical text of a config document: LF line endings, no trailing whitespace,
 /// exactly one trailing newline. Hashing this form keeps the SHA-256 identical
@@ -677,6 +682,66 @@ pub fn load_market_profile_spec(path: &Path) -> DomainResult<MarketProfileSpec> 
     load_market_profile_spec_from_str(&read_config_file(path)?)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEventGateConfig {
+    version: Option<String>,
+    status: Option<String>,
+    shock_move_lockout_pct: Option<String>,
+    shock_range_warning_pct: Option<String>,
+}
+
+fn require_percent(field: &str, value: Decimal) -> DomainResult<()> {
+    if value <= Decimal::ZERO || value > Decimal::from(100) {
+        return Err(DomainError::ValidationError(format!(
+            "config field '{field}' must be > 0 and <= 100, got {value}"
+        )));
+    }
+    Ok(())
+}
+
+/// Parses and validates an Event Gate configuration TOML document fail-closed.
+/// Shock thresholds are data, not code; missing/invalid fields are errors.
+pub fn load_event_gate_config_from_str(content: &str) -> DomainResult<EventGateConfig> {
+    let raw: RawEventGateConfig = toml::from_str(content)
+        .map_err(|err| DomainError::ValidationError(format!("invalid event gate TOML: {err}")))?;
+
+    let version = required(raw.version, "version")?;
+    if version != EVENT_GATE_EXPLORATORY_P0_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown event gate config version '{version}' (known: {EVENT_GATE_EXPLORATORY_P0_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != EVENT_GATE_EXPLORATORY_P0_STATUS {
+        return Err(DomainError::ValidationError(format!(
+            "event gate config status must be '{EVENT_GATE_EXPLORATORY_P0_STATUS}', got '{status}'"
+        )));
+    }
+    let shock_move_lockout_pct = parse_decimal(
+        "shock_move_lockout_pct",
+        &required(raw.shock_move_lockout_pct, "shock_move_lockout_pct")?,
+    )?;
+    require_percent("shock_move_lockout_pct", shock_move_lockout_pct)?;
+    let shock_range_warning_pct = parse_decimal(
+        "shock_range_warning_pct",
+        &required(raw.shock_range_warning_pct, "shock_range_warning_pct")?,
+    )?;
+    require_percent("shock_range_warning_pct", shock_range_warning_pct)?;
+
+    Ok(EventGateConfig {
+        version,
+        sha256: config_sha256(content),
+        shock_move_lockout_pct,
+        shock_range_warning_pct,
+    })
+}
+
+/// Loads an Event Gate configuration TOML file fail-closed.
+pub fn load_event_gate_config(path: &Path) -> DomainResult<EventGateConfig> {
+    load_event_gate_config_from_str(&read_config_file(path)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1124,5 +1189,78 @@ leverage = "100"
     fn loading_a_missing_file_is_an_error() {
         assert!(load_master_rules(Path::new("definitely-missing-master-rules.toml")).is_err());
         assert!(load_cost_model(Path::new("definitely-missing-cost-model.toml")).is_err());
+        assert!(load_event_gate_config(Path::new("definitely-missing-event-gate.toml")).is_err());
+    }
+
+    const EVENT_GATE_TOML: &str =
+        include_str!("../../../config/event_gate.idx_exploratory_v0_1.toml");
+
+    #[test]
+    fn repo_event_gate_config_loads_legacy_thresholds_with_canonical_hash() {
+        let config = load_event_gate_config_from_str(EVENT_GATE_TOML).unwrap();
+        assert_eq!(config.version, EVENT_GATE_EXPLORATORY_P0_VERSION);
+        assert_eq!(config.shock_move_lockout_pct, dec!(15));
+        assert_eq!(config.shock_range_warning_pct, dec!(18));
+        assert_eq!(config.sha256, config_sha256(EVENT_GATE_TOML));
+        assert_eq!(config.sha256.len(), 64);
+        assert!(config.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn event_gate_config_rejects_missing_invalid_and_unknown_fields_fail_closed() {
+        for prefix in [
+            "version",
+            "status",
+            "shock_move_lockout_pct",
+            "shock_range_warning_pct",
+        ] {
+            let mutated = without_line(EVENT_GATE_TOML, prefix);
+            assert!(
+                load_event_gate_config_from_str(&mutated).is_err(),
+                "missing event gate field must be rejected: {prefix}"
+            );
+        }
+        // Wrong type: numeric instead of decimal string.
+        let wrong_type = EVENT_GATE_TOML.replace(
+            "shock_range_warning_pct = \"18\"",
+            "shock_range_warning_pct = 18",
+        );
+        assert_ne!(wrong_type, EVENT_GATE_TOML);
+        assert!(load_event_gate_config_from_str(&wrong_type).is_err());
+        // Unparseable decimal string.
+        let bad_decimal = EVENT_GATE_TOML.replace(
+            "shock_move_lockout_pct = \"15\"",
+            "shock_move_lockout_pct = \"fifteen\"",
+        );
+        assert!(load_event_gate_config_from_str(&bad_decimal).is_err());
+        // Out-of-range values.
+        for (from, to) in [
+            (
+                "shock_move_lockout_pct = \"15\"",
+                "shock_move_lockout_pct = \"0\"",
+            ),
+            (
+                "shock_move_lockout_pct = \"15\"",
+                "shock_move_lockout_pct = \"-1\"",
+            ),
+            (
+                "shock_range_warning_pct = \"18\"",
+                "shock_range_warning_pct = \"101\"",
+            ),
+        ] {
+            let mutated = EVENT_GATE_TOML.replace(from, to);
+            assert_ne!(mutated, EVENT_GATE_TOML);
+            assert!(load_event_gate_config_from_str(&mutated).is_err());
+        }
+        // Unknown version / status / field.
+        let unknown_version = EVENT_GATE_TOML.replace(
+            EVENT_GATE_EXPLORATORY_P0_VERSION,
+            "event-gate-exploratory-p0-v9.9",
+        );
+        assert!(load_event_gate_config_from_str(&unknown_version).is_err());
+        let wrong_status = EVENT_GATE_TOML.replace(EVENT_GATE_EXPLORATORY_P0_STATUS, "final");
+        assert!(load_event_gate_config_from_str(&wrong_status).is_err());
+        let unknown_field = format!("{EVENT_GATE_TOML}\nunknown_field = \"x\"\n");
+        assert!(load_event_gate_config_from_str(&unknown_field).is_err());
     }
 }
