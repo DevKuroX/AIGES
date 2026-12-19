@@ -24,7 +24,7 @@
 - Kontrol SCM `Stop`/`Shutdown` meminta stop bersih lewat mekanisme stop yang sudah ada (file `engine.stop` di data dir, dikonsumsi loop daemon). `Interrogate` melaporkan status; kontrol lain `NotImplemented`.
 - Lock instance tetap memakai `File::try_lock` OS (`engine.lock`); dilepas otomatis saat proses mati sehingga crash tidak menyisakan lock yang menghalangi start ulang.
 - Log service ditulis append ke `<data_dir>\engine.log` dengan timestamp UTC (`2026-12-20T01:02:03.000Z [INFO] ...`), karena service tidak punya console.
-- `service-install` (butuh admin): membuat data dir, memberi hak Modify kepada `NT AUTHORITY\LocalService` (`*S-1-5-19`) pada data dir serta hak RX pada direktori induk aplikasi dan bin dir, menyalin binary ke `<data_dir parent>\bin\aiges-worker.exe` (agar dapat dibaca LocalService), mendaftarkan service `AIGESEngine` start type otomatis, akun `NT AUTHORITY\LocalService` (tanpa fallback LocalSystem), lalu memverifikasi hasil konfigurasi; gagal verifikasi → rollback dan lapor error. Recovery action: restart otomatis 5 dtk / 30 dtk / 60 dtk, reset 24 jam, aktif juga untuk non-crash failure.
+- `service-install` (butuh admin): data dir wajib berada di direktori khusus bernama `AIGES` (default `C:\ProgramData\AIGES\engine`; layout lain ditolak agar ACL folder sistem tidak pernah diubah). ACL `C:\ProgramData\AIGES` diganti tanpa warisan dari `C:\ProgramData` (warisan bawaan memberi `BUILTIN\Users` hak menambah file/folder): hanya SYSTEM dan Administrators (Full), LocalService RX, dan LocalService Modify khusus pada data dir; lalu ACL diverifikasi lewat SID (tidak bergantung bahasa Windows) dan instalasi ditolak bila Users/Everyone/Authenticated Users/Interactive masih punya akses. Binary disalin ke `%ProgramFiles%\AIGES\bin\aiges-worker.exe` (bawaan hanya admin yang dapat menulis, sehingga user biasa tidak dapat menaruh DLL di samping exe service) dan diverifikasi tidak dapat ditulis principal luas; mendaftarkan service `AIGESEngine` start type otomatis, akun `NT AUTHORITY\LocalService` (tanpa fallback LocalSystem), lalu memverifikasi hasil konfigurasi; gagal verifikasi → rollback dan lapor error. Recovery action: restart otomatis 5 dtk / 30 dtk / 60 dtk, reset 24 jam, aktif juga untuk non-crash failure.
 - `service-uninstall` (butuh admin): stop bersih bila berjalan lalu hapus service; data dir dan database tidak dihapus.
 - `submit-job` / `job-status`: entry point operator sementara (sampai Engine API `FR-PLAT-02`) untuk mengantrekan job ke DB service dan memeriksa job/report.
 - Kode khusus Windows berada di belakang `cfg(windows)` (`apps/worker/src/service_windows.rs`); logika tidak bergantung SCM ada di `apps/worker/src/service.rs` (pemetaan kontrol, state machine lifecycle, path data dir, format log) dan diuji lintas platform.
@@ -40,7 +40,7 @@
 | `rustfmt --check` file diubah | Bersih |
 | `cargo build --release -p aiges-worker --locked` (msvc) | Lulus; `target/release/aiges-worker.exe` 6.109.696 byte |
 | `aiges-worker.exe service-run --data-dir target/tmp-service-run-test` dari console | Gagal tertutup (exit 1): `service-run must be started by the Windows Service Control Manager ...`; tidak membuat data dir, lock, atau log |
-| Unit test lintas platform (`service.rs`) | 5 lulus: path data dir default/override, bin dir, pemetaan Stop/Shutdown→clean stop, urutan lifecycle, format log UTC + append |
+| Unit test lintas platform (`service.rs`) | 8 lulus (setelah revisi ACL 20 Des): path data dir default/override, bin dir di Program Files, penolakan layout data dir tanpa direktori `AIGES`, deteksi hak tulis (nama dan mask generik), penolakan principal luas, pemetaan Stop/Shutdown→clean stop, urutan lifecycle, format log UTC + append |
 | Unit test Windows (`service_windows.rs`) | 4 lulus: pemetaan `ServiceControl`, status per fase, recovery actions restart, akun LocalService (bukan LocalSystem) |
 | Integrasi `t0_18_service.rs` | 3 lulus: `submit-job` ke daemon berjalan diproses dan report tercatat via `job-status`; payload tidak sesuai kontrak ditolak; `service-run` di luar SCM gagal tertutup |
 | Digest BEI | pipeline `7b708dc0a69064a31958c622b4863afb1db7c5f74654302d0c7c6336e4f261ba`, SQLite `60762d53a85e7a57a73804a612bc3d764a387973affcb65da4524a94be0bc0dd` (identik) |
@@ -69,10 +69,21 @@ sc.exe qfailure AIGESEngine | Out-File "$ev\sc-qfailure.txt" -Encoding utf8
 Start-Service -Name AIGESEngine
 Get-Service -Name AIGESEngine | Format-List Name, Status, StartType | Tee-Object "$ev\service-status-a.txt"
 Get-Content C:\ProgramData\AIGES\engine\engine.log -Tail 20
+
+# Bukti ACL (SID, tidak bergantung bahasa Windows)
+foreach ($d in 'C:\ProgramData\AIGES','C:\ProgramData\AIGES\engine',"$env:ProgramFiles\AIGES\bin") {
+    "== $d"
+    (Get-Acl -LiteralPath $d).Access | ForEach-Object {
+        $r = $_
+        $sid = try { $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $r.IdentityReference.Value }
+        "$sid | $($r.IdentityReference) | $($r.AccessControlType) | $($r.FileSystemRights)"
+    }
+} | Tee-Object "$ev\acl.txt"
 ```
 
 Bukti yang diharapkan:
-- Output `service-install`: `installed: true`, `account: "NT AUTHORITY\\LocalService"`, `start_type: "AUTO_START"`, `recovery_actions` berisi 3 restart (5/30/60 dtk), `installed_executable: C:\ProgramData\AIGES\bin\aiges-worker.exe`.
+- `acl.txt`: pada `C:\ProgramData\AIGES` dan `...\engine` hanya `S-1-5-18` (SYSTEM), `S-1-5-32-544` (Administrators), dan `S-1-5-19` (LocalService; Modify hanya di `engine`); **tidak ada** `S-1-5-32-545` (Users), `S-1-1-0`, `S-1-5-11`, `S-1-5-4`. Pada bin dir, Users boleh ada tetapi hanya baca/eksekusi.
+- Output `service-install`: `installed: true`, `account: "NT AUTHORITY\\LocalService"`, `start_type: "AUTO_START"`, `recovery_actions` berisi 3 restart (5/30/60 dtk), `installed_executable: C:\Program Files\AIGES\bin\aiges-worker.exe`.
 - `sc.exe qc AIGESEngine`: `START_TYPE : 2 AUTO_START`, `SERVICE_START_NAME : NT AUTHORITY\LocalService`.
 - `sc.exe qfailure AIGESEngine`: `RESTART` dengan delay 5000/30000/60000 ms.
 - `Get-Service`: `Status : Running`.
@@ -85,7 +96,9 @@ Bukti yang diharapkan:
 # Salin sampel BEI ke data dir agar dapat dibaca akun LocalService (warisan ACL dari service-install)
 Copy-Item -Recurse -Force C:\Users\devkurox\workspace\AIGES\data\bei-samples C:\ProgramData\AIGES\engine\bei-samples
 
-$worker = "C:\ProgramData\AIGES\bin\aiges-worker.exe"
+# submit-job/job-status ditulis ke DB service: jalankan di PowerShell Administrator
+# (data dir tidak lagi dapat ditulis user biasa).
+$worker = "$env:ProgramFiles\AIGES\bin\aiges-worker.exe"
 $db = "C:\ProgramData\AIGES\engine\aiges.sqlite"
 $params = '{"dir":"C:\\ProgramData\\AIGES\\engine\\bei-samples"}'
 & $worker submit-job --db $db --job-type verify_reproducibility --params-json $params `
@@ -168,7 +181,7 @@ Get-Service -Name AIGESEngine | Format-List Name, Status | Tee-Object "$ev\stop-
 Get-Content C:\ProgramData\AIGES\engine\engine.log -Tail 15
 Get-ChildItem C:\ProgramData\AIGES\engine\engine.stop -ErrorAction SilentlyContinue   # harus tidak ada setelah stop bersih
 
-& "C:\ProgramData\AIGES\bin\aiges-worker.exe" service-uninstall | Tee-Object "$ev\service-uninstall.json"
+& "$env:ProgramFiles\AIGES\bin\aiges-worker.exe" service-uninstall | Tee-Object "$ev\service-uninstall.json"
 sc.exe query AIGESEngine    # diharapkan gagal: service tidak terpasang (1060)
 Get-ChildItem C:\ProgramData\AIGES\engine | Select-Object Name, Length | Out-File "$ev\data-dir-after-uninstall.txt" -Encoding utf8
 ```
@@ -182,8 +195,8 @@ Bukti yang diharapkan: log mencatat `SCM stop/shutdown received; requested clean
 ## Risiko dan keterbatasan
 
 - Stop bersih bersifat kooperatif: bila `Stop-Service` dikirim saat job panjang sedang dieksekusi, loop daemon baru membaca `engine.stop` setelah job selesai (checkpoint job tidak memeriksa stop file). SCM memberi `wait_hint` 30 detik; job yang lebih lama dapat memicu timeout SCM/recovery action.
-- `service-install` menyalin binary ke `C:\ProgramData\AIGES\bin\aiges-worker.exe`; memperbarui binary saat service berjalan harus `service-uninstall` dulu karena file exe terkunci.
-- Akun LocalService hanya diberi hak pada data dir (`engine`) dan bin dir. Job yang merujuk config/data di luar data dir harus memakai path yang dapat dibaca LocalService (mis. disalin ke data dir) atau diberi ACL manual.
+- `service-install` menyalin binary ke `%ProgramFiles%\AIGES\bin\aiges-worker.exe`; memperbarui binary saat service berjalan harus `service-uninstall` dulu karena file exe terkunci.
+- Data dir hanya dapat ditulis SYSTEM, Administrators, dan LocalService; `submit-job`/`job-status` harus dijalankan dari PowerShell Administrator. Akun LocalService hanya diberi hak pada data dir (`engine`) dan bin dir. Job yang merujuk config/data di luar data dir harus memakai path yang dapat dibaca LocalService (mis. disalin ke data dir) atau diberi ACL manual.
 - `service-install`/`service-uninstall` memakai `icacls` untuk ACL LocalService; kegagalan ACL menghentikan instalasi (tanpa fallback LocalSystem).
 - `submit-job` adalah entry point operator sementara sampai Engine API (`FR-PLAT-02`); ia menulis satu baris job ke SQLite WAL di sela writer daemon (busy timeout 5 dtk).
 - Belum ada Engine API, Tauri, maupun Windows Service untuk Linux (systemd) di luar scope T0-18.

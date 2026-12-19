@@ -45,14 +45,112 @@ pub fn resolve_data_dir(override_dir: Option<PathBuf>) -> PathBuf {
     override_dir.unwrap_or_else(default_data_dir)
 }
 
-/// Directory holding the installed service binary (`<data_dir parent>/bin`), readable by
-/// the LocalService account regardless of where the build output lives.
-pub fn service_bin_dir(data_dir: &Path) -> PathBuf {
-    let parent = data_dir
+/// Default `%ProgramFiles%` when the environment variable is unavailable.
+pub const DEFAULT_PROGRAM_FILES: &str = r"C:\Program Files";
+/// Required final path component of the application directory that contains the data
+/// directory. Install hardens this directory's ACL, so it must be AIGES-owned and never a
+/// shared system directory such as `C:\ProgramData` itself.
+pub const SERVICE_APP_DIR_NAME: &str = "AIGES";
+
+/// Directory holding the installed service binary: `<ProgramFiles>\AIGES\bin`.
+/// `Program Files` is writable only by administrators by default, so a standard user cannot
+/// plant a DLL next to the service executable (DLL search order starts at the exe folder).
+pub fn service_bin_dir(program_files: Option<&Path>) -> PathBuf {
+    program_files
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_PROGRAM_FILES))
+        .join(SERVICE_APP_DIR_NAME)
+        .join("bin")
+}
+
+/// Returns the application directory (parent of `data_dir`) whose ACL `service-install`
+/// replaces. Refuses any layout where that parent is not a dedicated `AIGES` directory, so
+/// hardening can never strip permissions from `C:\ProgramData`, a drive root, or a profile.
+pub fn validate_service_app_dir(data_dir: &Path) -> Result<PathBuf, String> {
+    let app_dir = data_dir
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(data_dir);
-    parent.join("bin")
+        .ok_or_else(|| {
+            format!(
+                "service data directory '{}' has no parent application directory",
+                data_dir.display()
+            )
+        })?;
+    let named_aiges = app_dir
+        .file_name()
+        .map(|n| {
+            n.to_string_lossy()
+                .eq_ignore_ascii_case(SERVICE_APP_DIR_NAME)
+        })
+        .unwrap_or(false);
+    let has_grandparent = app_dir
+        .parent()
+        .map(|p| !p.as_os_str().is_empty())
+        .unwrap_or(false);
+    if !named_aiges || !has_grandparent {
+        return Err(format!(
+            "service data directory must be '<somewhere>\\{SERVICE_APP_DIR_NAME}\\<data>' \
+             (default C:\\ProgramData\\AIGES\\engine); refusing '{}' because install replaces \
+             the ACL of its parent directory",
+            data_dir.display()
+        ));
+    }
+    Ok(app_dir.to_path_buf())
+}
+
+/// Well-known broad principals that must not be able to write AIGES service directories:
+/// Users, Everyone, Authenticated Users, Interactive. (`CREATOR OWNER` is not listed: it only
+/// applies to objects created by a principal that already has create rights, and the
+/// default `Program Files` ACL carries it for administrators' subfolders.)
+pub const BROAD_PRINCIPAL_SIDS: [&str; 4] = ["S-1-5-32-545", "S-1-1-0", "S-1-5-11", "S-1-5-4"];
+
+/// Whether a .NET `FileSystemRights` rendering (names or a raw integer for generic rights)
+/// grants any write-type access.
+pub fn rights_allow_write(rights: &str) -> bool {
+    let trimmed = rights.trim();
+    if let Ok(raw) = trimmed.parse::<i64>() {
+        let mask = raw as u32;
+        const GENERIC_ALL: u32 = 0x1000_0000;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        // FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_WRITE_EA|FILE_DELETE_CHILD|FILE_WRITE_ATTRIBUTES
+        // |DELETE|WRITE_DAC|WRITE_OWNER
+        const SPECIFIC_WRITE: u32 =
+            0x0002 | 0x0004 | 0x0010 | 0x0040 | 0x0100 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000;
+        return mask & (GENERIC_ALL | GENERIC_WRITE | SPECIFIC_WRITE) != 0;
+    }
+    const WRITE_NAMES: [&str; 9] = [
+        "FullControl",
+        "Modify",
+        "Write",
+        "AppendData",
+        "CreateFiles",
+        "CreateDirectories",
+        "Delete",
+        "ChangePermissions",
+        "TakeOwnership",
+    ];
+    trimmed
+        .split(',')
+        .map(str::trim)
+        .any(|part| WRITE_NAMES.iter().any(|name| part.starts_with(name)))
+}
+
+/// Checks ACL entries given as `(sid, rights)` pairs. With `deny_any_broad_ace` every ACE
+/// for a broad principal is refused (AIGES-owned data/app directories); otherwise only
+/// write-type ACEs are refused (binary directory, where read/execute for Users is normal).
+pub fn find_broad_write_access(
+    entries: &[(String, String)],
+    deny_any_broad_ace: bool,
+) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|(sid, rights)| {
+            BROAD_PRINCIPAL_SIDS.contains(&sid.trim())
+                && (deny_any_broad_ace || rights_allow_write(rights))
+        })
+        .map(|(sid, rights)| format!("{}:{}", sid.trim(), rights.trim()))
+        .collect()
 }
 
 /// SCM control events that matter to the engine, independent of the Windows crate types.
@@ -244,12 +342,74 @@ mod tests {
     }
 
     #[test]
-    fn service_bin_dir_is_sibling_of_data_dir() {
-        let data_dir = Path::new("root").join("AIGES").join("engine");
+    fn service_bin_dir_is_under_program_files_not_the_data_tree() {
+        let pf = Path::new("PF");
         assert_eq!(
-            service_bin_dir(&data_dir),
-            Path::new("root").join("AIGES").join("bin")
+            service_bin_dir(Some(pf)),
+            Path::new("PF").join("AIGES").join("bin")
         );
+        assert_eq!(
+            service_bin_dir(None),
+            PathBuf::from(DEFAULT_PROGRAM_FILES)
+                .join("AIGES")
+                .join("bin")
+        );
+        assert_eq!(
+            service_bin_dir(Some(Path::new(""))),
+            PathBuf::from(DEFAULT_PROGRAM_FILES)
+                .join("AIGES")
+                .join("bin")
+        );
+    }
+
+    #[test]
+    fn app_dir_must_be_a_dedicated_aiges_directory() {
+        let ok = Path::new("root").join("AIGES").join("engine");
+        assert_eq!(
+            validate_service_app_dir(&ok).unwrap(),
+            Path::new("root").join("AIGES")
+        );
+        let lower = Path::new("root").join("aiges").join("engine");
+        assert!(validate_service_app_dir(&lower).is_ok());
+        // Parent would be a shared system directory: refused.
+        assert!(validate_service_app_dir(&Path::new("ProgramData").join("engine")).is_err());
+        assert!(validate_service_app_dir(Path::new("engine")).is_err());
+        // `AIGES` directly at the top level (no grandparent) is refused too.
+        assert!(validate_service_app_dir(&Path::new("AIGES").join("engine")).is_err());
+    }
+
+    #[test]
+    fn write_rights_detection_covers_names_and_generic_masks() {
+        assert!(rights_allow_write("FullControl"));
+        assert!(rights_allow_write("Modify, Synchronize"));
+        assert!(rights_allow_write("CreateFiles, AppendData"));
+        assert!(rights_allow_write("268435456")); // GENERIC_ALL
+        assert!(rights_allow_write("1073741824")); // GENERIC_WRITE
+        assert!(!rights_allow_write("ReadAndExecute, Synchronize"));
+        assert!(!rights_allow_write("-1610612736")); // GENERIC_READ | GENERIC_EXECUTE
+    }
+
+    #[test]
+    fn broad_principals_are_refused_on_data_dirs_and_write_refused_on_bin_dir() {
+        let users_read = ("S-1-5-32-545".to_string(), "ReadAndExecute".to_string());
+        let users_add = (
+            "S-1-5-32-545".to_string(),
+            "CreateFiles, AppendData".to_string(),
+        );
+        let admins = ("S-1-5-32-544".to_string(), "FullControl".to_string());
+        let local_service = ("S-1-5-19".to_string(), "Modify, Synchronize".to_string());
+        // Default C:\ProgramData inheritance (Users add-file) is exactly what must be caught.
+        assert_eq!(
+            find_broad_write_access(&[admins.clone(), users_add.clone()], false).len(),
+            1
+        );
+        // Data/app dirs: any broad ACE refused, even read.
+        assert_eq!(
+            find_broad_write_access(&[users_read.clone(), local_service.clone()], true).len(),
+            1
+        );
+        // Bin dir: Users read/execute is fine.
+        assert!(find_broad_write_access(&[users_read, admins, local_service], false).is_empty());
     }
 
     #[test]

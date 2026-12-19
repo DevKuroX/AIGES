@@ -26,9 +26,10 @@ use windows_service::{define_windows_service, Error as WindowsServiceError};
 use crate::clock::SystemClock;
 use crate::daemon::{request_stop, run_daemon_with_log};
 use crate::service::{
-    map_service_control, service_bin_dir, ServiceControlAction, ServiceControlSignal,
-    ServiceLifecycle, ServiceLogger, ServicePhase, ServiceRunConfig, LOCAL_SERVICE_ACCOUNT,
-    LOCAL_SERVICE_SID, SERVICE_DESCRIPTION, SERVICE_DISPLAY_NAME, SERVICE_NAME,
+    find_broad_write_access, map_service_control, service_bin_dir, validate_service_app_dir,
+    ServiceControlAction, ServiceControlSignal, ServiceLifecycle, ServiceLogger, ServicePhase,
+    ServiceRunConfig, LOCAL_SERVICE_ACCOUNT, LOCAL_SERVICE_SID, SERVICE_DESCRIPTION,
+    SERVICE_DISPLAY_NAME, SERVICE_NAME,
 };
 
 /// Service exit code reported when the engine daemon fails or the single-instance lock is
@@ -338,6 +339,98 @@ fn grant_local_service_access(dir: &Path, rights: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn run_icacls(target: &Path, args: &[&str]) -> Result<(), String> {
+    let output = std::process::Command::new("icacls")
+        .arg(target)
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to run icacls for '{}': {e}", target.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "icacls {:?} on '{}' failed (exit {:?}); service-install requires an elevated \
+             (Administrator) PowerShell: {}{}",
+            args,
+            target.display(),
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Replaces the inherited `C:\ProgramData` ACL on the AIGES application directory. Default
+/// `C:\ProgramData` inheritance lets BUILTIN\Users add files and folders in every subfolder;
+/// the hardened ACL keeps only SYSTEM and Administrators (full control) and LocalService
+/// (read/traverse; Modify only on the data directory). SIDs keep it locale-independent.
+fn harden_service_dirs(app_dir: &Path, data_dir: &Path) -> Result<(), String> {
+    run_icacls(
+        app_dir,
+        &[
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "*S-1-5-19:(OI)(CI)RX",
+            "/C",
+            "/Q",
+        ],
+    )?;
+    // Drop any explicit ACEs left on the data tree so it inherits only the hardened ACL.
+    run_icacls(data_dir, &["/reset", "/T", "/C", "/Q"])?;
+    grant_local_service_access(data_dir, "M")
+}
+
+/// Reads a directory's allow ACEs as `(sid, rights)` through PowerShell `Get-Acl`, with
+/// identities translated to SIDs so the check does not depend on the Windows display language.
+fn read_allow_aces(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    let literal = dir.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$ErrorActionPreference='Stop'; (Get-Acl -LiteralPath '{literal}').Access | \
+         Where-Object {{ $_.AccessControlType -eq 'Allow' }} | ForEach-Object {{ $r = $_; \
+         $sid = try {{ $r.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }} \
+         catch {{ $r.IdentityReference.Value }}; $sid + '|' + [string]$r.FileSystemRights }}"
+    );
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .map_err(|e| format!("failed to read ACL of '{}': {e}", dir.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "failed to read ACL of '{}' (exit {:?}): {}",
+            dir.display(),
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (sid, rights) = line.trim().split_once('|')?;
+            Some((sid.to_string(), rights.to_string()))
+        })
+        .collect())
+}
+
+fn verify_no_broad_write(dir: &Path, deny_any_broad_ace: bool) -> Result<(), String> {
+    let entries = read_allow_aces(dir)?;
+    if entries.is_empty() {
+        return Err(format!(
+            "ACL of '{}' returned no allow entries; refusing to continue unverified",
+            dir.display()
+        ));
+    }
+    let offending = find_broad_write_access(&entries, deny_any_broad_ace);
+    if !offending.is_empty() {
+        return Err(format!(
+            "'{}' still grants broad principals access ({}); refusing to install",
+            dir.display(),
+            offending.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 fn paths_equal(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(ca), Ok(cb)) => ca == cb,
@@ -442,22 +535,21 @@ pub fn install_service(data_dir: &Path) -> Result<ServiceInstallOutcome, String>
             data_dir.display()
         )
     })?;
+    let app_dir = validate_service_app_dir(&data_dir)?;
     std::fs::create_dir_all(&data_dir).map_err(|e| {
         format!(
             "failed to create service data directory '{}': {e}",
             data_dir.display()
         )
     })?;
-    // LocalService needs traverse/read on the application directory above the data dir
-    // (never on a filesystem root).
-    if let Some(app_dir) = data_dir.parent() {
-        if app_dir.parent().is_some() {
-            grant_local_service_access(app_dir, "RX")?;
-        }
-    }
-    grant_local_service_access(&data_dir, "M")?;
+    harden_service_dirs(&app_dir, &data_dir)?;
+    verify_no_broad_write(&app_dir, true)?;
+    verify_no_broad_write(&data_dir, true)?;
 
-    let bin_dir = service_bin_dir(&data_dir);
+    // Binary goes under Program Files (admin-writable only) so no standard user can plant a
+    // DLL beside the service executable.
+    let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
+    let bin_dir = service_bin_dir(program_files.as_deref());
     std::fs::create_dir_all(&bin_dir).map_err(|e| {
         format!(
             "failed to create service bin directory '{}': {e}",
@@ -482,6 +574,7 @@ pub fn install_service(data_dir: &Path) -> Result<ServiceInstallOutcome, String>
         })?;
     }
     grant_local_service_access(&bin_dir, "RX")?;
+    verify_no_broad_write(&bin_dir, false)?;
 
     let service_info = ServiceInfo {
         name: OsString::from(SERVICE_NAME),
