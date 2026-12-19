@@ -264,7 +264,10 @@ pub fn run_saksi_simulation(
                             .get(&p.ticker)
                             .and_then(|bs| {
                                 bs.iter()
-                                    .rfind(|b| b.trade_date <= rec.research.decision_date)
+                                    .rfind(|b| {
+                                        b.trade_date <= rec.research.decision_date
+                                            && !b.has_data_quality_block()
+                                    })
                                     .map(|b| b.close)
                             })
                             .unwrap_or(p.fill_price)
@@ -561,8 +564,8 @@ pub fn simulate_single_candidate(
         if bar.trade_date > cand.valid_until || active_bars_checked >= cand.expiry_bars {
             break;
         }
-        if bar.has_known_availability_block() {
-            // Cannot fill while suspended/inactive
+        if bar.has_known_availability_block() || bar.has_data_quality_block() {
+            // Cannot fill on suspended/inactive bars or non-FRESH data (STALE/GAP/...).
             continue;
         }
         active_bars_checked += 1;
@@ -654,9 +657,10 @@ pub fn simulate_single_candidate(
     let mut stale_mark_price: Option<Decimal> = None;
 
     for (offset, bar) in future_bars[start_idx..].iter().enumerate() {
-        // Suspension handling (PRD v0.14 `SAKSI-C06`): freeze without fill/TP/SL/timeout,
-        // retain exposure, record last valid price as `stale_mark_price`.
-        if bar.has_known_availability_block() {
+        // Suspension handling (PRD v0.14 `SAKSI-C06`) and non-FRESH data quality
+        // (STALE/GAP/...): freeze without TP/SL/gap/timeout, retain exposure, and
+        // record the last valid price as `stale_mark_price`.
+        if bar.has_known_availability_block() || bar.has_data_quality_block() {
             exposure_retained_while_suspended = true;
             stale_mark_price = Some(last_valid_price);
             continue;
@@ -844,7 +848,7 @@ pub fn simulate_single_candidate(
 
     // End of observed window reached: distinguish suspended freeze vs active window-end timeout
     if let Some(last_bar) = future_bars.last() {
-        if last_bar.has_known_availability_block() {
+        if last_bar.has_known_availability_block() || last_bar.has_data_quality_block() {
             return SaksiTradeResult {
                 signal_id: rec.research.signal_id.clone(),
                 cohort,
@@ -881,8 +885,10 @@ pub fn simulate_single_candidate(
                 mae_r: Some(mae_r),
                 bars_held: active_bars_held,
                 audit_note: format!(
-                    "frozen in suspension at window end ({}): exposure retained, stale_mark={:.0}, inability to sell distinguished from realized loss",
+                    "frozen at window end ({}; availability={}, data_quality={}): exposure retained, stale_mark={:.0}, inability to sell distinguished from realized loss",
                     last_bar.trade_date,
+                    last_bar.availability_label(),
+                    last_bar.data_quality.as_str(),
                     last_valid_price.round_dp(0)
                 ),
             };
@@ -2187,5 +2193,317 @@ mod tests {
             position_floating_pnl(&pos(Direction::Short), dec!(10_300)),
             dec!(-30_000)
         );
+    }
+    #[test]
+    fn oracle_stale_or_gap_bars_never_fill_or_trigger_exit() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        for quality in [DataQuality::Stale, DataQuality::Gap] {
+            let rec = mk_eval_record(
+                "sig-quality",
+                "QUAL",
+                d0,
+                100.0,
+                90.0,
+                130.0,
+                RiskDecision::Allow,
+                EventDecision::Clear,
+                100,
+            );
+            let mut bars = vec![
+                // Decision day bar.
+                mk_bar("QUAL", d0, Some(102.0), 104.0, 100.0, 101.0, true),
+                // Stale/gap bar touches the entry zone AND TP; must neither fill nor exit.
+                mk_bar(
+                    "QUAL",
+                    d0 + Duration::days(1),
+                    Some(100.0),
+                    140.0,
+                    95.0,
+                    100.0,
+                    true,
+                ),
+                // Fresh bar fills the limit at 100.
+                mk_bar(
+                    "QUAL",
+                    d0 + Duration::days(2),
+                    Some(101.0),
+                    102.0,
+                    99.0,
+                    100.5,
+                    true,
+                ),
+                // Stale/gap bar after fill touches TP; must freeze instead of taking profit.
+                mk_bar(
+                    "QUAL",
+                    d0 + Duration::days(3),
+                    Some(100.0),
+                    150.0,
+                    99.0,
+                    100.0,
+                    true,
+                ),
+                // Fresh bar closes the horizon normally.
+                mk_bar(
+                    "QUAL",
+                    d0 + Duration::days(4),
+                    Some(100.5),
+                    102.0,
+                    99.0,
+                    101.0,
+                    true,
+                ),
+            ];
+            bars[1].data_quality = quality;
+            bars[3].data_quality = quality;
+            let mut map = BTreeMap::new();
+            map.insert("QUAL".to_string(), bars);
+
+            let out = run_saksi_simulation(
+                &[rec],
+                &map,
+                &BTreeMap::new(),
+                &RiskMasterRules::idx_exploratory_p0(),
+                &CostModel::idx_exploratory_default(),
+                dec!(100_000_000),
+                DataOriginClass::OfficialSchemaSample,
+                2,
+                aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
+            );
+            let r = out
+                .results
+                .iter()
+                .find(|r| r.cohort == SaksiCohort::PrimaryPortfolioConstrained)
+                .unwrap();
+            assert_eq!(
+                r.outcome,
+                SaksiOutcome::TimeoutClose,
+                "{} bars must not fill or trigger TP: {}",
+                quality.as_str(),
+                r.audit_note
+            );
+            assert_eq!(r.fill_date, Some(d0 + Duration::days(2)));
+            assert_eq!(r.exit_date, Some(d0 + Duration::days(4)));
+            assert_eq!(r.bars_held, 2);
+            assert!(r.exposure_retained_while_suspended);
+            assert_eq!(r.stale_mark_price, Some(dec!(100.5)));
+        }
+    }
+
+    #[test]
+    fn oracle_window_ending_on_stale_bar_freezes_with_stale_mark() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let rec = mk_eval_record(
+            "sig-quality-end",
+            "QUAL",
+            d0,
+            100.0,
+            90.0,
+            130.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            100,
+        );
+        let mut bars = vec![
+            mk_bar("QUAL", d0, Some(102.0), 104.0, 100.0, 101.0, true),
+            mk_bar(
+                "QUAL",
+                d0 + Duration::days(1),
+                Some(100.0),
+                101.0,
+                97.0,
+                98.0,
+                true,
+            ),
+            mk_bar(
+                "QUAL",
+                d0 + Duration::days(2),
+                Some(98.0),
+                140.0,
+                97.0,
+                98.0,
+                true,
+            ),
+        ];
+        bars[2].data_quality = DataQuality::Stale;
+        let mut map = BTreeMap::new();
+        map.insert("QUAL".to_string(), bars);
+
+        let out = run_saksi_simulation(
+            &[rec],
+            &map,
+            &BTreeMap::new(),
+            &RiskMasterRules::idx_exploratory_p0(),
+            &CostModel::idx_exploratory_default(),
+            dec!(100_000_000),
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
+        );
+        let r = out
+            .results
+            .iter()
+            .find(|r| r.cohort == SaksiCohort::PrimaryPortfolioConstrained)
+            .unwrap();
+        assert_eq!(r.outcome, SaksiOutcome::FrozenSuspendedStaleMark);
+        assert!(r.exposure_retained_while_suspended);
+        assert_eq!(r.stale_mark_price, Some(dec!(98)));
+        assert!(r.audit_note.contains("data_quality=STALE"));
+    }
+
+    #[test]
+    fn oracle_floating_mark_uses_last_fresh_bar_not_stale_or_gap_bar() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        for quality in [DataQuality::Stale, DataQuality::Gap] {
+            // A fills at 100 on d0+1 (600 lots = 60_000 shares) and stays open
+            // until its d0+4 timeout, so it is an open Tier-2 position when B is
+            // evaluated on d0+2.
+            let rec_a = mk_eval_record(
+                "sig-fresh-mark-a",
+                "AAA",
+                d0,
+                100.0,
+                90.0,
+                130.0,
+                RiskDecision::Allow,
+                EventDecision::Clear,
+                600,
+            );
+            let rec_b = mk_eval_record(
+                "sig-fresh-mark-b",
+                "BBB",
+                d0 + Duration::days(2),
+                4_000.0,
+                3_800.0,
+                4_500.0,
+                RiskDecision::Allow,
+                EventDecision::Clear,
+                10,
+            );
+            let mut a_bars = vec![
+                mk_bar("AAA", d0, Some(101.0), 102.0, 100.0, 101.0, true),
+                // Fill bar: low 99 touches the 100 limit, closes at 105.
+                mk_bar(
+                    "AAA",
+                    d0 + Duration::days(1),
+                    Some(102.0),
+                    106.0,
+                    99.0,
+                    105.0,
+                    true,
+                ),
+                // Last bar before B's decision date is non-FRESH with a crash close.
+                mk_bar(
+                    "AAA",
+                    d0 + Duration::days(2),
+                    Some(105.0),
+                    106.0,
+                    5.0,
+                    10.0,
+                    true,
+                ),
+                mk_bar(
+                    "AAA",
+                    d0 + Duration::days(3),
+                    Some(104.0),
+                    106.0,
+                    99.0,
+                    104.0,
+                    true,
+                ),
+                mk_bar(
+                    "AAA",
+                    d0 + Duration::days(4),
+                    Some(105.0),
+                    106.0,
+                    99.0,
+                    105.0,
+                    true,
+                ),
+            ];
+            a_bars[2].data_quality = quality;
+            let b_bars = vec![
+                mk_bar(
+                    "BBB",
+                    d0 + Duration::days(2),
+                    Some(4_000.0),
+                    4_050.0,
+                    3_950.0,
+                    4_000.0,
+                    true,
+                ),
+                mk_bar(
+                    "BBB",
+                    d0 + Duration::days(3),
+                    Some(4_000.0),
+                    4_050.0,
+                    3_950.0,
+                    4_000.0,
+                    true,
+                ),
+                mk_bar(
+                    "BBB",
+                    d0 + Duration::days(4),
+                    Some(4_000.0),
+                    4_050.0,
+                    3_950.0,
+                    4_000.0,
+                    true,
+                ),
+            ];
+            let mut map = BTreeMap::new();
+            map.insert("AAA".to_string(), a_bars);
+            map.insert("BBB".to_string(), b_bars);
+
+            let out = run_saksi_simulation(
+                &[rec_a, rec_b],
+                &map,
+                &BTreeMap::new(),
+                &RiskMasterRules::idx_exploratory_p0(),
+                &CostModel::idx_exploratory_default(),
+                dec!(100_000_000),
+                DataOriginClass::OfficialSchemaSample,
+                10,
+                aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
+            );
+
+            let a = out
+                .results
+                .iter()
+                .find(|r| {
+                    r.symbol.as_str() == "AAA"
+                        && r.cohort == SaksiCohort::PrimaryPortfolioConstrained
+                })
+                .unwrap();
+            assert_eq!(a.outcome, SaksiOutcome::TimeoutClose, "{}", a.audit_note);
+            assert_eq!(a.fill_date, Some(d0 + Duration::days(1)));
+            assert_eq!(a.exit_date, Some(d0 + Duration::days(4)));
+
+            let b = out
+                .results
+                .iter()
+                .find(|r| {
+                    r.symbol.as_str() == "BBB"
+                        && r.cohort == SaksiCohort::PrimaryPortfolioConstrained
+                })
+                .unwrap();
+            let audit = b
+                .tier2_audit
+                .as_ref()
+                .expect("B must reach Tier-2 evaluation");
+            let snapshot = &audit.portfolio_snapshot;
+            assert_eq!(snapshot.open_positions_count, 1);
+            assert_eq!(snapshot.open_tickers, vec!["AAA".to_string()]);
+            // Mark must be the last FRESH close (105), not the non-FRESH close (10):
+            // (105 - 100) * 60_000 shares = +300_000 IDR floating.
+            assert_eq!(
+                snapshot.floating_pnl_idr,
+                dec!(300_000),
+                "{} bar must not be used as the floating mark",
+                quality.as_str()
+            );
+            assert_eq!(snapshot.daily_loss_pct, Decimal::ZERO);
+            assert_eq!(audit.skip_reason, None);
+            assert_eq!(b.outcome, SaksiOutcome::TimeoutClose, "{}", b.audit_note);
+        }
     }
 }

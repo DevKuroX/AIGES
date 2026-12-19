@@ -79,3 +79,6 @@ research/**/extracted/
 research/**/raw/
 research/**/raw_daily/
 *.bi5
+
+# Local agent workspace state (untracked by design)
+.workbuddy-ai/

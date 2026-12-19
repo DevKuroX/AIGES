@@ -258,6 +258,15 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
 
     // 1. Provenance: all 8 BEI official samples registered
     assert_eq!(b1.artifacts.len(), 8);
+    assert_eq!(
+        b1.observations.len(),
+        b1.daily_bars.len(),
+        "BEI adapter must emit one normalized universal observation per daily bar"
+    );
+    assert!(b1
+        .observations
+        .iter()
+        .all(|o| matches!(o.kind, aiges_domain::ObservationKind::Bar(_))));
 
     // 2. Reproducibility: identical canonical digest across different wall-clock timestamps
     assert_eq!(

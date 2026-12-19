@@ -88,6 +88,15 @@ impl DailyBar {
         self.availability_note.as_deref() == Some(AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE)
     }
 
+    /// Fail-closed data-quality gate for Research, Risk, and SAKSI.
+    ///
+    /// Only `FRESH` is valid for a decision or simulation input. `DELAYED`, `STALE`,
+    /// `GAP`, `INVALID`, `QUARANTINED`, and `PROVIDER_UNAVAILABLE` must never pass as
+    /// if the bar were a trustworthy observation.
+    pub fn has_data_quality_block(&self) -> bool {
+        self.data_quality != DataQuality::Fresh
+    }
+
     /// Diagnostic label for legacy payloads; does not claim a computed availability.
     pub fn availability_label(&self) -> &str {
         self.availability
@@ -284,5 +293,30 @@ mod tests {
             zero_trade.availability_label(),
             AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE
         );
+    }
+
+    #[test]
+    fn data_quality_block_blocks_every_non_fresh_state() {
+        let mut fresh = bar(None, None);
+        assert!(!fresh.has_data_quality_block());
+        for quality in [
+            DataQuality::Delayed,
+            DataQuality::Stale,
+            DataQuality::Gap,
+            DataQuality::Invalid,
+            DataQuality::Quarantined,
+            DataQuality::ProviderUnavailable,
+        ] {
+            fresh.data_quality = quality;
+            assert!(
+                fresh.has_data_quality_block(),
+                "{} must be blocked",
+                quality.as_str()
+            );
+        }
+        // Availability and data quality remain independent.
+        let suspended_fresh = bar(Some(Availability::HaltSuspended), None);
+        assert!(suspended_fresh.has_known_availability_block());
+        assert!(!suspended_fresh.has_data_quality_block());
     }
 }

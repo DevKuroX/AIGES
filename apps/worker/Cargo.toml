@@ -7,6 +7,10 @@ edition.workspace = true
 name = "aiges-worker"
 path = "src/main.rs"
 
+[lib]
+name = "aiges_worker"
+path = "src/lib.rs"
+
 [dependencies]
 rust_decimal.workspace = true
 rust_decimal_macros.workspace = true

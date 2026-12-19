@@ -5,8 +5,8 @@ use std::path::Path;
 
 use aiges_domain::{
     CorporateActionEvent, DailyBar, DataOriginClass, DomainError, DomainResult, IndexBar,
-    InstrumentRegistration, IntegrityReport, ProvenanceRecord, QuarantineRecord, RawArtifact,
-    TradingStateEvent,
+    InstrumentRegistration, IntegrityReport, Observation, ProvenanceRecord, QuarantineRecord,
+    RawArtifact, TradingStateEvent,
 };
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
@@ -32,6 +32,8 @@ pub struct IngestionBatch {
     pub artifacts: Vec<RawArtifact>,
     pub instruments: Vec<InstrumentRegistration>,
     pub daily_bars: Vec<DailyBar>,
+    /// Normalized universal observations mapped from `daily_bars` (T0-04 contract).
+    pub observations: Vec<Observation>,
     pub index_bars: Vec<IndexBar>,
     pub corporate_actions: Vec<CorporateActionEvent>,
     pub trading_states: Vec<TradingStateEvent>,
@@ -46,6 +48,22 @@ pub struct IngestionBatch {
 /// 3. Validates fail-closed and separates Symbol vs ISIN identity cleanly.
 /// 4. Computes a deterministic `canonical_digest_sha256` independent of wall-clock `received_at`.
 pub fn ingest_bei_directory(
+    dir: &Path,
+    origin_class: DataOriginClass,
+    received_at: chrono::DateTime<chrono::Utc>,
+) -> DomainResult<IngestionBatch> {
+    let adapter = crate::adapter::BeiMarketDataAdapter::new();
+    let request =
+        crate::adapter::HistoricalRequest::local_directory(dir, origin_class, received_at);
+    crate::adapter::fetch_historical_checked(
+        &adapter,
+        &request,
+        &crate::adapter::CapabilityRequirement::bar(),
+    )
+}
+
+/// Actual BEI ingestion implementation used by [`BeiMarketDataAdapter`].
+pub(crate) fn run_bei_ingestion(
     dir: &Path,
     origin_class: DataOriginClass,
     received_at: chrono::DateTime<chrono::Utc>,
@@ -259,6 +277,8 @@ pub fn ingest_bei_directory(
             ))
     });
 
+    let observations: Vec<Observation> = daily_bars.iter().map(Observation::from).collect();
+
     // 5. Compute deterministic canonical digest (excludes wall-clock `received_at`)
     let canonical_digest_sha256 = compute_canonical_digest(
         &artifacts,
@@ -337,6 +357,7 @@ pub fn ingest_bei_directory(
         artifacts,
         instruments,
         daily_bars,
+        observations,
         index_bars,
         corporate_actions,
         trading_states,
