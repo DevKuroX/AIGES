@@ -1652,4 +1652,115 @@ mod tests {
             .unwrap_or("")
             .contains("no valid structural take-profit"));
     }
+
+    fn eval_bars(bars: &[DailyBar], decision_date: NaiveDate) -> ResearchOutput {
+        let ticker = Symbol::new("BBCA").unwrap();
+        let derivation = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            bars,
+            decision_date,
+            false,
+            test_recorded_at(),
+        );
+        eval_registered(
+            &ticker,
+            None,
+            &mb(),
+            bars,
+            decision_date,
+            &derivation.profile,
+            &derivation.derived,
+            &sample_ctx(decision_date),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn g11_structural_tp_is_rounded_down_to_tick_never_up() {
+        // Same series as g11_take_profit_is_prior_swing_high_not_fixed_2r, but the prior
+        // swing high is 36,310 (not on the 25 tick grid). TP must be 36,300 (down),
+        // never 36,325 (up): rounding up would promise a target the market never printed.
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let closes = [
+            dec!(33_000),
+            dec!(33_200),
+            dec!(33_500),
+            dec!(34_000),
+            dec!(34_500),
+            dec!(35_000),
+            dec!(35_500),
+            dec!(36_000),
+            dec!(35_600),
+            dec!(35_000),
+        ];
+        let mut bars: Vec<DailyBar> = closes
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                mk_bar(
+                    base + Duration::days(i as i64),
+                    c,
+                    c + dec!(300),
+                    c - dec!(300),
+                    dec!(200_000_000_000),
+                )
+            })
+            .collect();
+        bars[7].high = Some(dec!(36_310));
+        let out = eval_bars(&bars, base + Duration::days(9));
+        assert_eq!(
+            out.research_decision,
+            ResearchDecision::SignalCandidate,
+            "{:?}",
+            out.abstain_reason
+        );
+        let cand = out.candidate.expect("candidate must be populated");
+        assert_eq!(cand.take_profit_gross, dec!(36_300));
+    }
+
+    #[test]
+    fn g11_tick_rounded_tp_not_above_entry_abstains() {
+        // Prior swing high sits strictly above entry but inside the same tick step, so
+        // after rounding down to the tick it is no longer above entry => abstain.
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let decision_date = base + Duration::days(9);
+        let mk = |prior_high: Decimal| {
+            let mut bars: Vec<DailyBar> = (0..9)
+                .map(|i| {
+                    mk_bar(
+                        base + Duration::days(i),
+                        dec!(33_800),
+                        dec!(33_900),
+                        dec!(33_700),
+                        dec!(200_000_000_000),
+                    )
+                })
+                .collect();
+            bars[4].high = Some(prior_high);
+            bars.push(mk_bar(
+                decision_date,
+                dec!(34_400),
+                dec!(35_000),
+                dec!(34_300),
+                dec!(200_000_000_000),
+            ));
+            bars
+        };
+        // Entry is 34,225 (tick 25). Prior high 34,240 > entry, but rounds down to 34,225.
+        let inside = eval_bars(&mk(dec!(34_240)), decision_date);
+        assert_eq!(inside.research_decision, ResearchDecision::AbstainNoSetup);
+        assert!(inside.candidate.is_none());
+        assert!(inside
+            .abstain_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("tick-rounded prior swing high (34225) is not above entry 34225"));
+        // Control: one full tick above entry is a valid structural TP.
+        let above = eval_bars(&mk(dec!(34_250)), decision_date);
+        assert_eq!(above.research_decision, ResearchDecision::SignalCandidate);
+        assert_eq!(above.candidate.unwrap().take_profit_gross, dec!(34_250));
+    }
 }
