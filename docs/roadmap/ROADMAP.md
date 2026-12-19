@@ -34,7 +34,7 @@ Per 18 Desember 2026, berdasarkan dokumen dan audit kode ([`dev-notes/2026-12-18
 | Tahap 0 | **BERJALAN**: rencana disetujui dan perintah coding diberikan owner 18 Des 2026 | Bab 4.1 |
 | Suite uji sintetis SAKSI | Desain v1 **terkunci**; evaluator referensi Python dan expected result tersedia (`tests/saksi_reference/`). Perubahan v1.1 (P-11 stres) berstatus Proposed Change sampai `OD-22` diputuskan. Implementasi SAKSI yang cocok suite v1 belum dimulai (simulator legacy tetap ada) | Dev note suite; C-07 |
 | P0-A s.d. P0-D, P1, P2 | NOT STARTED | — |
-| PoC | PoC-01 dan PoC-09 sebagian (hasil sandbox); PoC-10 baru didaftarkan; lainnya belum | Bab 6 |
+| PoC | PoC-01 sebagian (sandbox 388.413 tick/detik; Windows owner 3 run rata-rata 23.726 tick/detik batch 1000 — di bawah target asumsi 40.000, menunggu keputusan owner); PoC-09 sebagian (hasil sandbox); PoC-10 baru didaftarkan; lainnya belum | Bab 6 |
 
 Kode lama bukan bukti milestone mana pun dan tidak membuat gerbang lulus.
 
@@ -96,7 +96,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
 | T0-01 | Putuskan ADR-030 s.d. ADR-034 dan ADR-037, serta `TO-03` | Critical | S | — | `TO-01`, `TO-03` | Selesai |
-| T0-02 | PoC-01 throughput rekaman tick | High | S | — | PoC-01 | Berjalan |
+| T0-02 | PoC-01 throughput rekaman tick | High | S | — | PoC-01 | Selesai dijalankan di Windows (PR #37) — 3 run di PC owner (Windows 10 Pro 19045, Celeron N4000 2c/2t, 11,8 GB, SSD SATA 128 GB, WinDefend stopped/real-time off): SQLite WAL batch 1000 rata-rata 23.726 tick/detik (24.720 / 22.846 / 23.612), batch 100 5.467, batch 1 3.691, FULL batch 1000 20.466, biner flush 18.397.510, biner fsync 252.360; **di bawah target asumsi 40.000 tick/detik** (10× perkiraan puncak 4.000; beban puncak nyata belum terukur sampai P0-A) → PoC-01 tetap Sebagian, **menunggu keputusan owner** sebelum task berikutnya |
 | T0-03 | `domain`: identitas berlapis (instrumen kanonis, listing, venue, provider) | Critical | L | T0-01 | G-01, G-19; ADR-026 | Selesai — build, test, clippy bersih; 3 uji mutasi; round-trip storage (PR #9, #10). Ingest BEI end-to-end belum teruji, dilacak di `T0-17` |
 | T0-04 | `domain`: observasi, semantik harga, basis bar, jenis volume | Critical | M | T0-03 | G-02 | Selesai — tipe observasi universal (`Quote`, `Trade`, `Bar`, `InstrumentEvent`), `PriceSemantic`, `BarPriceBasis`, `VolumeKind`, `Missing`/`NotApplicable`, pemetaan `DailyBar`; build/test/clippy bersih (commit `fb0d5e8`) |
 | T0-05 | `domain`: enum `Availability` dan `DataQuality` terpisah | Critical | S | T0-03 | G-03 | Selesai — enum terpisah, `Option<Availability>`, alasan zero-trade, pemetaan validator, test; build/test/clippy bersih (commit `a3193ee`) |
@@ -218,7 +218,7 @@ PoC menjawab pertanyaan teknis dengan data, sebelum keputusan atau fase yang ber
 
 | ID | Pertanyaan | Metode | Kriteria lulus | Dibutuhkan sebelum | Status |
 |---|---|---|---|---|---|
-| PoC-01 | Apakah SQLite cukup untuk merekam tick tanpa format biner khusus? | Tulis 2 juta tick bid/ask: SQLite WAL per batch vs file biner append ([`research/poc/tick-recording/`](../../research/poc/tick-recording/README.md)) | Throughput SQLite batch ≥ 10× beban puncak terukur di perangkat target | A-11 | Sebagian — sandbox: 388.413 tick/detik (batch 1000) vs perkiraan puncak 1.000–4.000 |
+| PoC-01 | Apakah SQLite cukup untuk merekam tick tanpa format biner khusus? | Tulis 2 juta tick bid/ask: SQLite WAL per batch vs file biner append ([`research/poc/tick-recording/`](../../research/poc/tick-recording/README.md)) | Throughput SQLite batch ≥ 10× beban puncak terukur di perangkat target | A-11 | Sebagian — sandbox: 388.413 tick/detik (batch 1000); Windows owner (3 run): rata-rata 23.726 tick/detik batch 1000 (24.720 / 22.846 / 23.612) vs asumsi puncak 4.000 → target 40.000 belum tercapai (59,3%); beban puncak nyata belum terukur (asumsi sampai P0-A); menunggu keputusan owner |
 | PoC-02 | Apakah engine dapat di-build dan berjalan sebagai Windows Service? | Build `x86_64-pc-windows-msvc`, instal sebagai service, restart OS | Engine kembali berjalan setelah restart tanpa login pengguna | T0-18, FR-PLAT-03 | Belum mulai |
 | PoC-03 | Apakah core dapat di-build untuk Android? | Build crate core untuk `aarch64-linux-android`, jalankan test di emulator/perangkat | Build dan test core lulus | T0-19, `OD-16` | Menunggu owner — NDK/SDK Android, target Rust, dan emulator belum terpasang; daftar instalasi persis di [`research/poc/android-core-build/README.md`](../../research/poc/android-core-build/README.md) |
 | PoC-04 | Apakah client Tauri 2 Android dapat terhubung ke engine dan menerima notifikasi? | Aplikasi Tauri minimal: koneksi Engine API ke engine di PC/VPS, event stream, notifikasi | Koneksi TLS + token berhasil; notifikasi diterima saat aplikasi di latar belakang | P1-E4 | Belum mulai |
