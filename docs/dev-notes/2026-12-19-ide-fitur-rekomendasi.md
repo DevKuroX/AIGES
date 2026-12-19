@@ -5,10 +5,10 @@
 | Tanggal | 19 Desember 2026 |
 | Jenis | Dokumen pendukung — ide dan gagasan dari sesi diskusi. **Bukan source of truth, bukan perintah implementasi, bukan persetujuan coding.** Implementasi hanya atas perintah eksplisit owner |
 | Status | Draf awal — menunggu review dan keputusan owner per item |
-| Revisi | 20 Des 2026 — koreksi klaim yang tidak didukung sumber: angka spread per sesi yang tidak ada di probe Dukascopy (#4, #8) diubah menjadi hipotesis yang diukur; klaim "~7 varian" (#1) dan peluang rentetan kalah (#14) dikoreksi; rujukan yang belum terverifikasi ditandai atau dihapus (#3, #5, #11, #12); tumpang tindih dengan requirement yang sudah ada dicatat per ide |
+| Revisi | 20 Des 2026 — koreksi klaim yang tidak didukung sumber: angka spread per sesi yang tidak ada di probe Dukascopy (#4, #8) diubah menjadi hipotesis yang diukur; klaim "~7 varian" (#1) dan peluang rentetan kalah (#14) dikoreksi; rujukan yang belum terverifikasi ditandai atau dihapus (#3, #5, #11, #12); tumpang tindih dengan requirement yang sudah ada dicatat per ide. Ditambah ide #16 (MT5 sebagai jembatan provider, hybrid tanpa bundling) |
 | Dibaca bersama | `docs/PRD.md` v0.14, `docs/ARCHITECTURE.md` v0.14, `docs/roadmap/ROADMAP.md` v1.11, `docs/research/REFERENCE-HARVEST-MATRIX.md` |
 
-Dokumen ini mencatat 15 ide fitur. Sebagian belum ada di PRD/ROADMAP; sebagian lain sudah tercakup sebagian oleh requirement yang ada (dicatat per ide), beserta alasan konkrit mengapa setiap ide relevan dan kapan paling masuk akal dikerjakan. Setiap ide dinilai dari tiga sudut: **masalah nyata yang dipecahkan**, **bukti atau logika yang mendasari**, dan **risiko kalau tidak ada**.
+Dokumen ini mencatat 16 ide fitur. Sebagian belum ada di PRD/ROADMAP; sebagian lain sudah tercakup sebagian oleh requirement yang ada (dicatat per ide), beserta alasan konkrit mengapa setiap ide relevan dan kapan paling masuk akal dikerjakan. Setiap ide dinilai dari tiga sudut: **masalah nyata yang dipecahkan**, **bukti atau logika yang mendasari**, dan **risiko kalau tidak ada**.
 
 ---
 
@@ -447,6 +447,31 @@ Model biaya tetap menggunakan asumsi flat yang tidak mencerminkan kondisi aktual
 
 ---
 
+## 16. MT5 sebagai Jembatan Provider (Hybrid, Tidak Di-bundel)
+
+### Masalah
+AIGES butuh jalur eksekusi dan data ke broker, dan Exness adalah provider pertama. Membangun adapter broker dari nol (autentikasi, order, data tick, rekonsiliasi) besar dan berisiko. MetaTrader 5 sudah matang, dipakai Exness, dan kini punya MCP server bawaan dengan banyak tools (data, chart, akun, order) yang dapat dipakai sebagai jembatan.
+
+### Dasar
+MT5 menyediakan jalur resmi tanpa UI manual: installer `mt5setup.exe` mendukung mode otomatis `/auto` dengan `/path` untuk direktori kustom, dan terminal dapat dijalankan dengan `/portable` sehingga seluruh data tersimpan di folder instalasi, bukan AppData. MT5 juga mengekspos MCP server lokal (contoh `http://127.0.0.1:22346/mcp`) dengan Bearer token yang dibuat di pengaturan terminal. (Sumber: dokumentasi resmi MetaQuotes; semua detail ini sudah diverifikasi terhadap help MT5, bukan asumsi.)
+
+### Solusi yang diusulkan (hybrid, tanpa bundling)
+AIGES **tidak** mem-bundel `terminal64.exe` (menghindari soal redistribusi binary MetaQuotes dan agar update jadi urusan MetaQuotes):
+1. Deteksi apakah MT5 sudah terpasang → jika ada, pakai yang itu.
+2. Jika tidak ada, AIGES mengunduh `mt5setup.exe` dari sumber resmi lalu menjalankannya `/auto /path:"<folder di luar Program Files>"` (di luar Program Files agar mode portable tidak butuh admin tiap kali), lalu menjalankan `terminal64.exe /portable`.
+3. Login broker dilakukan sekali di UI MT5, atau lewat UI AIGES yang menyimpan kredensial di OS credential store — AIGES tidak pernah menulis password broker sebagai teks biasa.
+4. Token MCP diambil dari pengaturan/UI MT5 (dibuat sendiri), **bukan** dibaca dari memori proses. Scan memori proses lain ditolak: pola itu dikenali sebagai pencurian kredensial oleh antivirus/EDR dan rapuh antar-versi.
+
+Pembatasan arsitektur yang wajib dijaga: MT5 adalah **client lokal, bukan backend AIGES**. Tools data/chart/akun boleh dipakai UI secara bebas. Tetapi tools yang memasang/mengubah/menutup order tidak boleh menjadi jalur otomasi yang melewati Event Gate, Risk Engine, dan token otorisasi (`FR-BOT-18`, aturan inti RULES Bab 5). Adapter MT5 berada di engine, bukan di aplikasi Tauri.
+
+### Kapan
+P2, dan hanya setelah PoC yang menjawab, bukan sebelum: (a) apakah MCP terminal dapat dipakai engine dengan aman — idempotensi order, konfirmasi status/fill, heartbeat, reconnect; (b) apakah kontrak tools MCP stabil antar-update MT5 (installer web selalu mengambil build terbaru, jadi versi bisa berubah di bawah AIGES); (c) apakah MT5 (aplikasi GUI) dapat hidup berdampingan dengan engine yang berjalan sebagai Windows Service tanpa sesi desktop; (d) apakah EULA MetaQuotes dan ketentuan Exness mengizinkan pola unduh-dan-install ini untuk perangkat lunak komersial. Semua ini `FR-BOT-18` dan P2-E2.
+
+### Risiko tanpa ini
+Adapter broker dibangun dari nol — lebih lama dan lebih rawan. Sebaliknya, mengerjakan jembatan MT5 tanpa PoC di atas berisiko menanamkan ketergantungan yang tidak teruji (idempotensi, stabilitas antar-versi) ke komponen yang nantinya memegang akun Exness nyata.
+
+---
+
 ## Ringkasan Prioritas
 
 | # | Ide | Fase Paling Tepat | Impact | Kompleksitas |
@@ -466,6 +491,7 @@ Model biaya tetap menggunakan asumsi flat yang tidak mencerminkan kondisi aktual
 | 11 | MT5 Bridge Health Dashboard | P2-E2 (wajib) | Kritis untuk bridge | Rendah |
 | 8 | Order Timing Optimizer | P0-A (data), P2 (penggunaan) | Medium | Medium |
 | 15 | Broker Execution Quality Monitor Extended | P2-E1 | Tinggi | Medium |
+| 16 | MT5 sebagai Jembatan Provider (hybrid, tanpa bundling) | P2-E1/E2 (PoC dulu) | Tinggi | Tinggi |
 
 **Tiga yang paling mendesak sebelum P0-B dimulai:**
 1. **Ide #1** — Automatic Hypothesis Registry: mencegah multiple testing bias yang tidak terdeteksi sejak awal.
