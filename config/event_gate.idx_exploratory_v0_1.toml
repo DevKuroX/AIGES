@@ -1,0 +1,18 @@
+# AIGES Event Gate configuration — IDX exploratory P0 (T0-14, G-06).
+#
+# STATUS: EXPLORATORY / TEST ASSUMPTION ONLY. These shock-detection thresholds
+# were hardcoded constants in `risk-event` (15% single-day move, 18% intraday
+# range). They are moved to versioned, hashed data with the same values; the
+# numbers have not been validated against an official methodology (OD-03).
+#
+# Venue calendar data is NOT stored here: Market Clock reads the venue calendar
+# from the database. The official calendar source per market is OD-06 (open);
+# until a verified provider exists, missing calendar coverage is reported as
+# `deferred_no_provider` and never defaulted to OPEN.
+version = "event-gate-exploratory-p0-v0.1"
+status = "exploratory_p0_event_gate"
+
+# Single-day absolute close move (%) that triggers LOCKOUT (legacy 15%).
+shock_move_lockout_pct = "15"
+# Intraday high-low range (%) that triggers WARNING (legacy 18%, G-06).
+shock_range_warning_pct = "18"

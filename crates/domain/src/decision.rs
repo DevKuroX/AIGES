@@ -512,6 +512,23 @@ pub struct RiskMasterRules {
     pub max_concurrent_positions: usize,
 }
 
+/// Versioned Event Gate configuration (G-06, ADR-032).
+///
+/// Shock-detection thresholds are data, not code: they are loaded from a versioned
+/// TOML document and carry the document version plus the SHA-256 of the canonical
+/// content. Values are exploratory until OD-03 is resolved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventGateConfig {
+    /// Config document version.
+    pub version: String,
+    /// SHA-256 of the canonical config document content.
+    pub sha256: String,
+    /// Single-day absolute close move (%) that triggers LOCKOUT.
+    pub shock_move_lockout_pct: Decimal,
+    /// Intraday high-low range (%) that triggers WARNING.
+    pub shock_range_warning_pct: Decimal,
+}
+
 /// Independent Risk Guard assessment (Tier 1 Screening + Tier 2 Portfolio checks).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RiskAssessment {

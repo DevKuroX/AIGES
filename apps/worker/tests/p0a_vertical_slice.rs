@@ -343,20 +343,24 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
 
     // 6. Vertical Slice #2: Data -> Shared MarketProfile -> Research -> 2-Tier Risk -> Event -> SQLite
     let decision_date = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+    // Recorded after the seeded legacy calendar's recorded_at so point-in-time
+    // Market Clock selection can see the database calendar.
+    let decision_time = aiges_domain::utc_from_text("2030-01-01T00:00:00Z").unwrap();
     let prof_bars = s1
         .load_daily_bars_by_source("idx_equity_eod_professional")
         .unwrap();
     let ihsg = s1.load_index_bars_by_name("Composite Index").unwrap();
     let cas = s1.load_corporate_actions().unwrap();
+    let calendars = s1.load_venue_calendars().unwrap();
+    let listing_venues = s1.load_listing_venues().unwrap();
+    assert!(calendars
+        .iter()
+        .any(|c| c.calendar_id == "legacy-idx-calendar-v0"
+            && c.source == "legacy_hardcoded_unverified"));
     assert!(!prof_bars.is_empty());
     assert!(!ihsg.is_empty());
 
-    let ctx = aiges_research::build_market_context(
-        decision_date,
-        aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
-        &ihsg,
-        &prof_bars,
-    );
+    let ctx = aiges_research::build_market_context(decision_date, decision_time, &ihsg, &prof_bars);
     assert!(ctx.ihsg_close.is_some());
     assert!(ctx.top_movers_derived.iter().all(|m| m.context_only));
 
@@ -372,6 +376,10 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         "../../../config/market_profile.idx_equity_v0_1.toml"
     ))
     .expect("repo market profile config must load");
+    let event_config = aiges_domain::load_event_gate_config_from_str(include_str!(
+        "../../../config/event_gate.idx_exploratory_v0_1.toml"
+    ))
+    .expect("repo event gate config must load");
     let port = aiges_risk_event::PortfolioState::empty(dec!(100_000_000));
 
     let mut by_listing: std::collections::BTreeMap<String, Vec<DailyBar>> =
@@ -396,7 +404,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
             &t_bars,
             decision_date,
             false,
-            aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
+            decision_time,
         );
         let profile = &derivation.profile;
         let derived = &derivation.derived;
@@ -416,7 +424,21 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         .unwrap();
         let d_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
         let risk = aiges_risk_event::evaluate_risk(&research, profile, &rules, &cost, &port);
-        let event = aiges_risk_event::evaluate_event_gate(decision_date, d_bar, profile, &cas);
+        let clock = aiges_risk_event::evaluate_market_clock(
+            &last.listing_id,
+            listing_venues.get(&last.listing_id),
+            decision_date,
+            decision_time,
+            &calendars,
+        );
+        let event = aiges_risk_event::evaluate_event_gate(
+            decision_date,
+            d_bar,
+            profile,
+            &cas,
+            &clock,
+            &event_config,
+        );
         let rec = aiges_risk_event::combine_decisions(research, risk, event);
 
         // Enforce strict invariant: ABSTAIN never carries synthetic candidate parameters

@@ -7,7 +7,8 @@ use aiges_domain::{
     DailyBar, DataQuality, Decimal, DomainError, DomainResult, EvaluatedResearchRecord, IndexBar,
     InstrumentRegistration, Isin, ListingId, MarketProfileDerivation, PriceAdjustmentBasis,
     ProvenanceRecord, QuarantineRecord, RawArtifact, SaksiReport, SaksiTradeResult, Symbol,
-    TimestampSet, TradingStateEvent, VenueSegment,
+    TimestampSet, TradingStateEvent, VenueCalendar, VenueCalendarDay, VenueCalendarSession,
+    VenueId, VenueSegment,
 };
 use aiges_domain::{utc_from_text, utc_to_text};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -27,6 +28,11 @@ fn parse_ts(v: &str) -> DomainResult<DateTime<Utc>> {
 
 fn parse_opt_ts(v: Option<String>) -> DomainResult<Option<DateTime<Utc>>> {
     v.as_deref().map(parse_ts).transpose()
+}
+
+fn parse_date_text(v: &str) -> DomainResult<NaiveDate> {
+    NaiveDate::parse_from_str(v, "%Y-%m-%d")
+        .map_err(|e| DomainError::StorageError(format!("invalid calendar date '{v}': {e}")))
 }
 
 fn dec_text(value: Decimal) -> String {
@@ -1161,6 +1167,232 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    /// Persists one versioned venue calendar with provenance, days, and optional sessions.
+    /// Calendar versions are immutable records: inserting a duplicate `calendar_id` fails
+    /// instead of overwriting provenance.
+    pub fn persist_venue_calendar(&mut self, calendar: &VenueCalendar) -> DomainResult<()> {
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO venue_calendars
+             (calendar_id, venue_id, calendar_version, source, source_status,
+              valid_from, valid_to, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                calendar.calendar_id,
+                calendar.venue_id.as_str(),
+                calendar.calendar_version,
+                calendar.source,
+                calendar.source_status,
+                calendar.valid_from.to_string(),
+                calendar.valid_to.to_string(),
+                utc_to_text(&calendar.recorded_at),
+            ],
+        )
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        {
+            let mut day_stmt = tx
+                .prepare(
+                    "INSERT INTO venue_calendar_days
+                     (calendar_id, calendar_date, availability, note)
+                     VALUES (?1, ?2, ?3, ?4)",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let mut session_stmt = tx
+                .prepare(
+                    "INSERT INTO venue_calendar_sessions
+                     (calendar_id, calendar_date, session_sequence,
+                      open_time_local, close_time_local, timezone)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            for day in &calendar.days {
+                day_stmt
+                    .execute(params![
+                        calendar.calendar_id,
+                        day.calendar_date.to_string(),
+                        day.availability.as_str(),
+                        day.note.as_deref(),
+                    ])
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                for session in &day.sessions {
+                    session_stmt
+                        .execute(params![
+                            calendar.calendar_id,
+                            day.calendar_date.to_string(),
+                            i64::from(session.sequence),
+                            session.open_time_local,
+                            session.close_time_local,
+                            session.timezone,
+                        ])
+                        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                }
+            }
+        }
+        tx.commit()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Loads every stored venue calendar version with its days and optional sessions.
+    /// Ordering is deterministic: venue, validity start, calendar version, calendar id.
+    pub fn load_venue_calendars(&self) -> DomainResult<Vec<VenueCalendar>> {
+        let calendar_rows = {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT calendar_id, venue_id, calendar_version, source, source_status,
+                            valid_from, valid_to, recorded_at
+                     FROM venue_calendars
+                     ORDER BY venue_id, valid_from, calendar_version, calendar_id",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                    ))
+                })
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| DomainError::StorageError(e.to_string()))?
+        };
+
+        let mut calendars = Vec::with_capacity(calendar_rows.len());
+        for row in calendar_rows {
+            let calendar_id = row.0;
+            let venue_id = VenueId::new(&row.1)?;
+            let valid_from = parse_date_text(&row.5)?;
+            let valid_to = parse_date_text(&row.6)?;
+            let recorded_at = parse_ts(&row.7)?;
+
+            let sessions_by_date: BTreeMap<NaiveDate, Vec<VenueCalendarSession>> = {
+                let mut stmt = self
+                    .conn
+                    .prepare(
+                        "SELECT calendar_date, session_sequence, open_time_local,
+                                close_time_local, timezone
+                         FROM venue_calendar_sessions
+                         WHERE calendar_id = ?1
+                         ORDER BY calendar_date, session_sequence",
+                    )
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![calendar_id], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                        ))
+                    })
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let mut grouped: BTreeMap<NaiveDate, Vec<VenueCalendarSession>> = BTreeMap::new();
+                for session_row in rows {
+                    let (date_text, sequence, open_time_local, close_time_local, timezone) =
+                        session_row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+                    let date = parse_date_text(&date_text)?;
+                    let sequence = u32::try_from(sequence).map_err(|_| {
+                        DomainError::StorageError(format!(
+                            "invalid session sequence {sequence} for calendar {calendar_id}"
+                        ))
+                    })?;
+                    grouped.entry(date).or_default().push(VenueCalendarSession {
+                        sequence,
+                        open_time_local,
+                        close_time_local,
+                        timezone,
+                    });
+                }
+                grouped
+            };
+
+            let days: Vec<VenueCalendarDay> = {
+                let mut stmt = self
+                    .conn
+                    .prepare(
+                        "SELECT calendar_date, availability, note
+                         FROM venue_calendar_days
+                         WHERE calendar_id = ?1
+                         ORDER BY calendar_date",
+                    )
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![calendar_id], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                        ))
+                    })
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let mut days = Vec::new();
+                for day_row in rows {
+                    let (date_text, availability_text, note) =
+                        day_row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+                    let calendar_date = parse_date_text(&date_text)?;
+                    let availability = Availability::parse(&availability_text).ok_or_else(|| {
+                        DomainError::StorageError(format!(
+                            "unknown availability '{availability_text}' for calendar {calendar_id} on {calendar_date}"
+                        ))
+                    })?;
+                    let sessions = sessions_by_date
+                        .get(&calendar_date)
+                        .cloned()
+                        .unwrap_or_default();
+                    days.push(VenueCalendarDay {
+                        calendar_date,
+                        availability,
+                        note,
+                        sessions,
+                    });
+                }
+                days
+            };
+
+            calendars.push(VenueCalendar {
+                calendar_id,
+                venue_id,
+                calendar_version: row.2,
+                source: row.3,
+                source_status: row.4,
+                valid_from,
+                valid_to,
+                recorded_at,
+                days,
+            });
+        }
+        Ok(calendars)
+    }
+
+    /// Maps each persisted listing to its registered venue (for Market Clock lookups).
+    pub fn load_listing_venues(&self) -> DomainResult<BTreeMap<ListingId, VenueId>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT listing_id, venue_id FROM listings ORDER BY listing_id")
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let (listing_text, venue_text) =
+                row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            out.insert(ListingId::new(&listing_text)?, VenueId::new(&venue_text)?);
+        }
+        Ok(out)
+    }
+
     pub fn persist_research_evaluation(
         &mut self,
         derivations: &[MarketProfileDerivation],
@@ -2044,7 +2276,13 @@ mod tests {
             let applied_at = rows[0].2.clone();
             (versions, applied_at)
         };
-        assert_eq!(versions, vec![(1, "universal_schema".to_string())]);
+        assert_eq!(
+            versions,
+            vec![
+                (1, "universal_schema".to_string()),
+                (2, "venue_calendar".to_string())
+            ]
+        );
 
         let store = SqliteMarketStore::open(&path).unwrap();
         let (count, unchanged_applied_at): (i64, String) = store
@@ -2055,7 +2293,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2070,7 +2308,7 @@ mod tests {
                 .conn
                 .execute(
                     "INSERT INTO schema_migrations (version, name, checksum)
-                     VALUES (2, 'future', 'deadbeef')",
+                     VALUES (3, 'future', 'deadbeef')",
                     [],
                 )
                 .unwrap();
@@ -2081,7 +2319,7 @@ mod tests {
         };
         let message = err.to_string();
         assert!(
-            message.contains("newer") && message.contains("version 2"),
+            message.contains("newer") && message.contains("version 3"),
             "unexpected error: {message}"
         );
         assert!(path.exists(), "open() must not delete the database file");
@@ -2089,7 +2327,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 2, "rejected database must keep its version rows");
+        assert_eq!(rows, 3, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }
@@ -2576,5 +2814,113 @@ mod tests {
                 &[],
             )
             .is_err());
+    }
+
+    #[test]
+    fn migration_0002_seeds_legacy_venue_calendar_with_labeled_provenance() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let calendars = store.load_venue_calendars().unwrap();
+        assert_eq!(calendars.len(), 1);
+        let cal = &calendars[0];
+        assert_eq!(cal.calendar_id, "legacy-idx-calendar-v0");
+        assert_eq!(cal.venue_id.as_str(), "IDX");
+        assert_eq!(cal.calendar_version, "legacy-idx-calendar-v0");
+        assert_eq!(cal.source, "legacy_hardcoded_unverified");
+        assert_eq!(cal.source_status, "legacy_hardcoded_unverified");
+        assert_eq!(cal.valid_from, NaiveDate::from_ymd_opt(2020, 1, 1).unwrap());
+        assert_eq!(cal.valid_to, NaiveDate::from_ymd_opt(2021, 12, 31).unwrap());
+        assert!(cal.recorded_at > utc_from_text("2020-01-01T00:00:00Z").unwrap());
+        // 2020 (leap) + 2021 = 731 calendar days.
+        assert_eq!(cal.days.len(), 731);
+
+        let day = |y, m, d| {
+            cal.day_on(NaiveDate::from_ymd_opt(y, m, d).unwrap())
+                .expect("seeded calendar day must exist")
+        };
+        for (y, m, d) in [(2020, 1, 1), (2021, 1, 1), (2021, 2, 12)] {
+            let holiday = day(y, m, d);
+            assert_eq!(holiday.availability, Availability::Holiday);
+            assert_eq!(holiday.note.as_deref(), Some("legacy_hardcoded_unverified"));
+        }
+        assert_eq!(
+            day(2021, 2, 5).availability,
+            Availability::Open,
+            "2021-02-05 was a Friday in the legacy rule"
+        );
+        assert_eq!(
+            day(2021, 2, 5).note.as_deref(),
+            Some("legacy_weekday_rule_unverified")
+        );
+        assert_eq!(day(2021, 1, 2).availability, Availability::Closed);
+        assert_eq!(day(2021, 1, 2).note.as_deref(), Some("weekend"));
+        // No new holiday dates invented: a normal weekday stays OPEN.
+        assert_eq!(day(2021, 5, 13).availability, Availability::Open);
+        assert!(cal.days.iter().all(|d| d.sessions.is_empty()));
+
+        // Calendar versions are immutable provenance: duplicate insert is rejected.
+        assert!(store.persist_venue_calendar(cal).is_err());
+    }
+
+    #[test]
+    fn venue_calendar_round_trips_with_sessions_and_listing_venues() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let calendar = aiges_domain::VenueCalendar {
+            calendar_id: "synthetic-cal-v1".to_string(),
+            venue_id: VenueId::new("SYNTH").unwrap(),
+            calendar_version: "v1".to_string(),
+            source: "unit_test_fixture".to_string(),
+            source_status: "synthetic_test_only".to_string(),
+            valid_from: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            valid_to: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+            recorded_at: utc_from_text("2026-01-01T00:00:00Z").unwrap(),
+            days: vec![aiges_domain::VenueCalendarDay {
+                calendar_date: NaiveDate::from_ymd_opt(2026, 2, 27).unwrap(),
+                availability: Availability::Open,
+                note: Some("synthetic_session_day".to_string()),
+                sessions: vec![
+                    aiges_domain::VenueCalendarSession {
+                        sequence: 1,
+                        open_time_local: "09:00".to_string(),
+                        close_time_local: "12:00".to_string(),
+                        timezone: "Asia/Jakarta".to_string(),
+                    },
+                    aiges_domain::VenueCalendarSession {
+                        sequence: 2,
+                        open_time_local: "13:30".to_string(),
+                        close_time_local: "15:50".to_string(),
+                        timezone: "Asia/Jakarta".to_string(),
+                    },
+                ],
+            }],
+        };
+        store.persist_venue_calendar(&calendar).unwrap();
+        let loaded = store.load_venue_calendars().unwrap();
+        assert_eq!(loaded.len(), 2);
+        let round = loaded
+            .iter()
+            .find(|c| c.calendar_id == "synthetic-cal-v1")
+            .expect("inserted calendar must load");
+        assert_eq!(round, &calendar);
+
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO venues (venue_id) VALUES ('IDX');
+                 INSERT INTO providers (provider_id) VALUES ('bei');
+                 INSERT INTO canonical_instruments
+                 (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
+                 VALUES ('inst-bbca', 'equity', NULL, 'ID1000109507', '[]');
+                 INSERT INTO listings
+                 (listing_id, canonical_instrument_id, venue_id, provider_id, symbol,
+                  venue_segment, price_currency, settlement_currency, contract_type, source_product)
+                 VALUES ('bei:IDX:BBCA:MB', 'inst-bbca', 'IDX', 'bei', 'BBCA',
+                         'MB', 'IDR', 'IDR', 'spot', 'unit_test');",
+            )
+            .unwrap();
+        let venues = store.load_listing_venues().unwrap();
+        assert_eq!(
+            venues.get(&ListingId::new("bei:IDX:BBCA:MB").unwrap()),
+            Some(&VenueId::new("IDX").unwrap())
+        );
     }
 }

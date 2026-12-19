@@ -12,7 +12,9 @@ use aiges_research::{
     build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
     BASELINE_PATTERN_ID, ENGINE_VERSION,
 };
-use aiges_risk_event::{combine_decisions, evaluate_event_gate, evaluate_risk, PortfolioState};
+use aiges_risk_event::{
+    combine_decisions, evaluate_event_gate, evaluate_market_clock, evaluate_risk, PortfolioState,
+};
 use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
 use aiges_storage::{SqliteMarketStore, StorageReadbackSummary};
 use aiges_worker::fetch_for_research_saksi;
@@ -73,6 +75,9 @@ enum Commands {
         /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
         market_profile_config: PathBuf,
+        /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
+        event_gate_config: PathBuf,
     },
     /// Runs P0-C end-to-end Research -> Tier-1 Risk/Event -> SAKSI Shadow Simulation + Tier-2 Portfolio
     /// -> Append-Only Evidence Ledger + Golden Replay verification on SQLite BEI data.
@@ -101,6 +106,9 @@ enum Commands {
         /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
         market_profile_config: PathBuf,
+        /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
+        event_gate_config: PathBuf,
     },
 }
 
@@ -261,20 +269,24 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             rules_config,
             cost_model_config,
             market_profile_config,
+            event_gate_config,
         } => {
             let decision_date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")?;
+            let mut store = SqliteMarketStore::open(&db)?;
             // The instant this run makes its decision. Replays that need a simulated
             // decision instant pass it explicitly (P0-B/P0-C harness).
             let decision_time = Utc::now();
-            let mut store = SqliteMarketStore::open(&db)?;
             let bars = store.load_daily_bars_by_source("idx_equity_eod_professional")?;
             let ihsg_bars = store.load_index_bars_by_name("Composite Index")?;
             let corporate_actions = store.load_corporate_actions()?;
+            let calendars = store.load_venue_calendars()?;
+            let listing_venues = store.load_listing_venues()?;
 
             let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
             let rules = aiges_domain::load_master_rules(&rules_config)?;
             let cost_model = aiges_domain::load_cost_model(&cost_model_config)?;
             let profile_spec = aiges_domain::load_market_profile_spec(&market_profile_config)?;
+            let event_config = aiges_domain::load_event_gate_config(&event_gate_config)?;
             let portfolio = PortfolioState::empty(equity_idr);
 
             let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
@@ -322,8 +334,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 )?;
                 let decision_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
                 let risk = evaluate_risk(&research, profile, &rules, &cost_model, &portfolio);
-                let event =
-                    evaluate_event_gate(decision_date, decision_bar, profile, &corporate_actions);
+                let clock = evaluate_market_clock(
+                    &last_bar.listing_id,
+                    listing_venues.get(&last_bar.listing_id),
+                    decision_date,
+                    decision_time,
+                    &calendars,
+                );
+                let event = evaluate_event_gate(
+                    decision_date,
+                    decision_bar,
+                    profile,
+                    &corporate_actions,
+                    &clock,
+                    &event_config,
+                );
                 let combined = combine_decisions(research, risk, event);
                 derivations.push(derivation);
                 records.push(combined);
@@ -399,6 +424,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     "rules_sha256": rules.rules_sha256,
                     "cost_model_version": cost_model.version,
                     "cost_model_sha256": cost_model.sha256,
+                    "event_gate_config_version": event_config.version,
+                    "event_gate_config_sha256": event_config.sha256,
                     "market_context": context,
                     "instruments_evaluated": records.len(),
                     "persisted_in_sqlite": persisted_count,
@@ -422,6 +449,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             rules_config,
             cost_model_config,
             market_profile_config,
+            event_gate_config,
         } => {
             let start = NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")?;
             let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")?;
@@ -429,6 +457,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let bars = store.load_daily_bars_by_source("idx_equity_eod_professional")?;
             let ihsg_bars = store.load_index_bars_by_name("Composite Index")?;
             let corporate_actions = store.load_corporate_actions()?;
+            let calendars = store.load_venue_calendars()?;
+            let listing_venues = store.load_listing_venues()?;
 
             let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
             let mut all_dates: std::collections::BTreeSet<NaiveDate> =
@@ -446,6 +476,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let rules = aiges_domain::load_master_rules(&rules_config)?;
             let cost_model = aiges_domain::load_cost_model(&cost_model_config)?;
             let profile_spec = aiges_domain::load_market_profile_spec(&market_profile_config)?;
+            let event_config = aiges_domain::load_event_gate_config(&event_gate_config)?;
             let screening_portfolio = PortfolioState::empty(equity_idr);
 
             let mut all_derivations: Vec<MarketProfileDerivation> = Vec::new();
@@ -498,6 +529,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         Some(d_bar),
                         profile,
                         &corporate_actions,
+                        &evaluate_market_clock(
+                            &d_bar.listing_id,
+                            listing_venues.get(&d_bar.listing_id),
+                            decision_date,
+                            decision_time,
+                            &calendars,
+                        ),
+                        &event_config,
                     );
                     let combined = combine_decisions(research, risk, event);
                     latest_profiles_map.insert(t_key.clone(), profile.clone());
@@ -551,6 +590,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
+                    "event_gate_config_version": event_config.version,
+                    "event_gate_config_sha256": event_config.sha256,
                     "tier2_breakdown": sim.report.primary_portfolio_constrained_cohort.as_ref().map(|c| c.tier2_breakdown),
                     "saksi_report": sim.report,
                     "golden_replay_exact_match": golden_replay_exact_match,

@@ -1,10 +1,122 @@
 use aiges_domain::{
-    CorporateActionEvent, CostModel, DailyBar, Decimal, EvaluatedResearchRecord, EventAssessment,
-    EventDecision, MarketProfile, ResearchDecision, ResearchOutput, RiskAssessment, RiskDecision,
-    RiskMasterRules,
+    Availability, CorporateActionEvent, CostModel, DailyBar, Decimal, EvaluatedResearchRecord,
+    EventAssessment, EventDecision, EventGateConfig, ListingId, MarketProfile, ResearchDecision,
+    ResearchOutput, RiskAssessment, RiskDecision, RiskMasterRules, VenueCalendar, VenueId,
 };
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal_macros::dec;
+
+/// Status label recorded when no venue calendar covers the venue/date (`FR-EVENT-08`).
+pub const DEFERRED_NO_PROVIDER: &str = "deferred_no_provider";
+
+/// Output of Market Clock for one listing at a decision instant (`ARCHITECTURE 10.4`).
+///
+/// `availability` is `None` whenever the venue calendar is missing for the venue/date
+/// (or was not yet recorded at `decision_time`); it is never defaulted to `OPEN`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarketClockAssessment {
+    pub availability: Option<Availability>,
+    pub calendar_status: String,
+    pub calendar_id: Option<String>,
+    pub calendar_version: Option<String>,
+    pub calendar_source: Option<String>,
+    pub reason: Option<String>,
+}
+
+fn deferred_no_provider(reason: String) -> MarketClockAssessment {
+    MarketClockAssessment {
+        availability: None,
+        calendar_status: DEFERRED_NO_PROVIDER.to_string(),
+        calendar_id: None,
+        calendar_version: None,
+        calendar_source: None,
+        reason: Some(reason),
+    }
+}
+
+/// Pure Market Clock: computes `Availability` for one listing from venue calendar data.
+///
+/// No system clock and no I/O: `decision_date`, `decision_time`, and the calendar
+/// records are all explicit inputs (`ARCHITECTURE 5.4`). A calendar version is
+/// applicable only when it belongs to the listing's venue, its validity window covers
+/// `decision_date`, and it was recorded at or before `decision_time` (point-in-time).
+/// When nothing applies, availability stays `None` with status `deferred_no_provider`
+/// (`FR-EVENT-08`), never `OPEN`.
+pub fn evaluate_market_clock(
+    listing_id: &ListingId,
+    venue_id: Option<&VenueId>,
+    decision_date: NaiveDate,
+    decision_time: DateTime<Utc>,
+    calendars: &[VenueCalendar],
+) -> MarketClockAssessment {
+    let Some(venue_id) = venue_id else {
+        return deferred_no_provider(format!(
+            "listing {listing_id} has no registered venue; venue calendar unavailable for {decision_date} (deferred_no_provider; FR-EVENT-08)"
+        ));
+    };
+
+    let mut applicable: Vec<&VenueCalendar> = calendars
+        .iter()
+        .filter(|cal| {
+            &cal.venue_id == venue_id
+                && cal.covers_date(decision_date)
+                && cal.recorded_at <= decision_time
+        })
+        .collect();
+    if applicable.is_empty() {
+        return deferred_no_provider(format!(
+            "no venue calendar for venue {venue_id} covering {decision_date} recorded at or before {decision_time} (deferred_no_provider; FR-EVENT-08; OD-06 open)"
+        ));
+    }
+    // Deterministic selection: latest recorded_at, then calendar_version, then calendar_id.
+    applicable.sort_by(|a, b| {
+        a.recorded_at
+            .cmp(&b.recorded_at)
+            .then_with(|| a.calendar_version.cmp(&b.calendar_version))
+            .then_with(|| a.calendar_id.cmp(&b.calendar_id))
+    });
+    let cal = applicable
+        .last()
+        .expect("applicable calendar list is non-empty");
+
+    let Some(day) = cal.day_on(decision_date) else {
+        return deferred_no_provider(format!(
+            "venue calendar {} (venue {}) has no entry for {decision_date} (deferred_no_provider; FR-EVENT-08)",
+            cal.calendar_id, cal.venue_id
+        ));
+    };
+
+    let availability = day.availability;
+    let calendar_status = match availability {
+        Availability::Open => "open_trading_day",
+        Availability::Closed | Availability::Holiday => "closed_holiday_or_weekend",
+        Availability::HaltSuspended | Availability::Maintenance | Availability::Reopening => {
+            "closed_venue_state"
+        }
+    }
+    .to_string();
+    let reason = if availability == Availability::Open {
+        None
+    } else {
+        Some(format!(
+            "{decision_date} venue {} availability is {} (calendar={} version={} source={})",
+            cal.venue_id,
+            availability.as_str(),
+            cal.calendar_id,
+            cal.calendar_version,
+            cal.source
+        ))
+    };
+
+    MarketClockAssessment {
+        availability: Some(availability),
+        calendar_status,
+        calendar_id: Some(cal.calendar_id.clone()),
+        calendar_version: Some(cal.calendar_version.clone()),
+        calendar_source: Some(cal.source.clone()),
+        reason,
+    }
+}
 
 /// Portfolio snapshot for Tier 2 Portfolio Risk Control (used in P0-C SAKSI and P2).
 #[derive(Debug, Clone)]
@@ -324,10 +436,11 @@ pub fn evaluate_risk(
     }
 }
 
-/// Evaluates IDX Event Gate:
-/// - Trading calendar (active P0: Mon-Fri + official holidays)
+/// Evaluates the Event Gate from the Market Clock assessment and versioned config:
+/// - Venue availability from Market Clock (calendar in database); missing calendar is
+///   explicit `deferred_no_provider` WARNING, never silently OPEN and never automatic LOCKOUT
 /// - Suspension / zero-trade state (`LOCKOUT`)
-/// - Unscheduled price shock bar (`LOCKOUT`)
+/// - Unscheduled price shock bar (`LOCKOUT` / `WARNING`) using thresholds from config
 /// - Post-ex-date / unverified corporate action (`WARNING`)
 /// - Macro economic calendar explicitly reported as `deferred_no_provider`
 /// - News metadata explicitly reported as `optional_not_loaded`
@@ -336,20 +449,30 @@ pub fn evaluate_event_gate(
     decision_bar: Option<&DailyBar>,
     profile: &MarketProfile,
     corporate_actions: &[CorporateActionEvent],
+    market_clock: &MarketClockAssessment,
+    config: &EventGateConfig,
 ) -> EventAssessment {
     let mut reasons = Vec::new();
     let mut decision = EventDecision::Clear;
+    let trading_calendar_status = market_clock.calendar_status.clone();
 
-    let is_trading_day = is_idx_trading_day(decision_date);
-    let trading_calendar_status = if is_trading_day {
-        "open_trading_day".to_string()
-    } else {
-        decision = EventDecision::Lockout;
-        reasons.push(format!(
-            "{decision_date} is an IDX weekend or exchange holiday"
-        ));
-        "closed_holiday_or_weekend".to_string()
-    };
+    match market_clock.availability {
+        Some(Availability::Open) => {}
+        Some(other) => {
+            decision = EventDecision::Lockout;
+            reasons.push(market_clock.reason.clone().unwrap_or_else(|| {
+                format!("{decision_date} venue availability is {}", other.as_str())
+            }));
+        }
+        None => {
+            // FR-EVENT-08: missing calendar/provider is recorded explicitly and fails
+            // closed as WARNING without automatic LOCKOUT; availability stays None.
+            decision = EventDecision::Warning;
+            reasons.push(market_clock.reason.clone().unwrap_or_else(|| {
+                format!("venue calendar unavailable for {decision_date}: {DEFERRED_NO_PROVIDER}")
+            }));
+        }
+    }
 
     if let Some(bar) = decision_bar {
         if bar.has_known_availability_block() {
@@ -368,24 +491,29 @@ pub fn evaluate_event_gate(
             ));
         }
 
-        // Unscheduled shock detection from measurable price move (>= 15% single-day move or >= 18% range)
+        // Unscheduled shock detection from measurable price move and intraday range,
+        // using versioned thresholds from EventGateConfig (never hardcoded constants).
         if let Some(prev) = bar.prev_close.filter(|&p| p > Decimal::ZERO) {
             let abs_move_pct = ((bar.close - prev) / prev).abs() * dec!(100);
-            if abs_move_pct >= dec!(15) {
+            if abs_move_pct >= config.shock_move_lockout_pct {
                 decision = EventDecision::Lockout;
                 reasons.push(format!(
-                    "unscheduled shock move detected ({:.2}% >= 15.0%)",
-                    abs_move_pct.round_dp(2)
+                    "unscheduled shock move detected ({:.2}% >= {:.2}%)",
+                    abs_move_pct.round_dp(2),
+                    config.shock_move_lockout_pct
                 ));
             }
         }
         if let (Some(h), Some(l)) = (bar.high, bar.low) {
             if l > Decimal::ZERO
-                && ((h - l) / l) * dec!(100) >= dec!(18)
+                && ((h - l) / l) * dec!(100) >= config.shock_range_warning_pct
                 && decision != EventDecision::Lockout
             {
                 decision = EventDecision::Warning;
-                reasons.push("elevated intraday range volatility (>= 18%)".to_string());
+                reasons.push(format!(
+                    "elevated intraday range volatility (>= {}%)",
+                    config.shock_range_warning_pct
+                ));
             }
         }
     } else {
@@ -414,7 +542,7 @@ pub fn evaluate_event_gate(
     }
 
     if reasons.is_empty() {
-        reasons.push("IDX trading calendar open, no suspension/shock detected".to_string());
+        reasons.push("venue trading calendar open, no suspension/shock detected".to_string());
     }
 
     EventAssessment {
@@ -455,18 +583,6 @@ pub fn combine_decisions(
     }
 }
 
-/// Simple IDX trading calendar (Mon–Fri excluding verified Indonesian national holidays in sample years).
-pub fn is_idx_trading_day(date: NaiveDate) -> bool {
-    if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
-        return false;
-    }
-    // Known official IDX holidays covering the 2020-2021 sample window (e.g., New Year, Imlek 2021-02-12)
-    let known_holidays = [(2020, 1, 1), (2021, 1, 1), (2021, 2, 12)];
-    !known_holidays
-        .iter()
-        .any(|&(y, m, d)| date == NaiveDate::from_ymd_opt(y, m, d).unwrap())
-}
-
 fn empty_risk_assessment(
     decision: RiskDecision,
     rules: &RiskMasterRules,
@@ -502,13 +618,17 @@ fn empty_risk_assessment(
 mod tests {
     use super::*;
     use aiges_domain::{
-        Direction, EntryMode, ListingId, MarketContextSnapshot, MarketRegimeState,
-        ResearchCandidate, Symbol, VenueSegment,
+        Availability, DataQuality, Direction, EntryMode, ListingId, MarketContextSnapshot,
+        MarketRegimeState, PriceAdjustmentBasis, ResearchCandidate, Symbol, TimestampSet,
+        VenueCalendarDay, VenueSegment, AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
     };
     use rust_decimal_macros::dec;
 
     const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
     const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_2.toml");
+    const EVENT_GATE_TOML: &str =
+        include_str!("../../../config/event_gate.idx_exploratory_v0_1.toml");
+    const TEST_DECISION_TIME: &str = "2026-12-18T00:00:00Z";
 
     fn test_rules() -> RiskMasterRules {
         aiges_domain::load_master_rules_from_str(RULES_TOML).expect("repo rules config must load")
@@ -516,6 +636,97 @@ mod tests {
 
     fn test_cost_model() -> CostModel {
         aiges_domain::load_cost_model_from_str(COST_TOML).expect("repo cost config must load")
+    }
+
+    fn test_event_config() -> EventGateConfig {
+        aiges_domain::load_event_gate_config_from_str(EVENT_GATE_TOML)
+            .expect("repo event gate config must load")
+    }
+
+    fn test_listing() -> ListingId {
+        ListingId::new("bei:IDX:BBCA:MB").unwrap()
+    }
+
+    fn test_calendar_day(y: i32, m: u32, d: u32, availability: Availability) -> VenueCalendarDay {
+        VenueCalendarDay {
+            calendar_date: NaiveDate::from_ymd_opt(y, m, d).unwrap(),
+            availability,
+            note: Some("unit_test_fixture".to_string()),
+            sessions: vec![],
+        }
+    }
+
+    fn test_idx_calendar() -> VenueCalendar {
+        VenueCalendar {
+            calendar_id: "test-idx-calendar".to_string(),
+            venue_id: VenueId::new("IDX").unwrap(),
+            calendar_version: "v1".to_string(),
+            source: "legacy_hardcoded_unverified".to_string(),
+            source_status: "legacy_hardcoded_unverified".to_string(),
+            valid_from: NaiveDate::from_ymd_opt(2020, 1, 1).unwrap(),
+            valid_to: NaiveDate::from_ymd_opt(2021, 12, 31).unwrap(),
+            recorded_at: aiges_domain::utc_from_text("2020-01-01T00:00:00Z").unwrap(),
+            days: vec![
+                test_calendar_day(2021, 1, 2, Availability::Closed),
+                test_calendar_day(2021, 1, 4, Availability::Open),
+                test_calendar_day(2021, 2, 5, Availability::Open),
+                test_calendar_day(2021, 2, 12, Availability::Holiday),
+            ],
+        }
+    }
+
+    fn open_clock(decision_date: NaiveDate) -> MarketClockAssessment {
+        let venue = VenueId::new("IDX").unwrap();
+        evaluate_market_clock(
+            &test_listing(),
+            Some(&venue),
+            decision_date,
+            aiges_domain::utc_from_text(TEST_DECISION_TIME).unwrap(),
+            &[test_idx_calendar()],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn test_decision_bar(
+        decision_date: NaiveDate,
+        prev_close: Option<Decimal>,
+        high: Option<Decimal>,
+        low: Option<Decimal>,
+        close: Decimal,
+        data_quality: DataQuality,
+        availability: Option<Availability>,
+        availability_note: Option<&str>,
+    ) -> DailyBar {
+        DailyBar {
+            listing_id: test_listing(),
+            symbol: Symbol::new("BBCA").unwrap(),
+            isin: None,
+            segment: VenueSegment::new("MB").unwrap(),
+            trade_date: decision_date,
+            prev_close,
+            open: None,
+            high,
+            low,
+            close,
+            change: Some(Decimal::ZERO),
+            volume: Some(1_000),
+            value: Some(dec!(34_000_000)),
+            frequency: Some(10),
+            offer: Some(dec!(34_025)),
+            offer_volume: Some(100),
+            bid: Some(dec!(34_000)),
+            bid_volume: Some(100),
+            remarks: None,
+            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+            availability,
+            availability_note: availability_note.map(str::to_string),
+            data_quality,
+            source_product: "test".to_string(),
+            source_file: "test.txt".to_string(),
+            timestamps: TimestampSet::received(
+                aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
+            ),
+        }
     }
 
     fn test_profile() -> MarketProfile {
@@ -842,41 +1053,21 @@ mod tests {
 
     #[test]
     fn event_gate_locks_out_stale_or_gap_decision_bar() {
-        use aiges_domain::{
-            Availability, DailyBar, DataQuality, PriceAdjustmentBasis, TimestampSet,
-            AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
-        };
         let decision_date = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
         let profile = test_profile();
-        let bar_with_quality = |quality: DataQuality| DailyBar {
-            listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            symbol: Symbol::new("BBCA").unwrap(),
-            isin: None,
-            segment: aiges_domain::VenueSegment::new("MB").unwrap(),
-            trade_date: decision_date,
-            prev_close: Some(dec!(34_000)),
-            open: None,
-            high: Some(dec!(34_300)),
-            low: Some(dec!(33_700)),
-            close: dec!(34_000),
-            change: Some(Decimal::ZERO),
-            volume: Some(1_000),
-            value: Some(dec!(34_000_000)),
-            frequency: Some(10),
-            offer: Some(dec!(34_025)),
-            offer_volume: Some(100),
-            bid: Some(dec!(34_000)),
-            bid_volume: Some(100),
-            remarks: None,
-            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
-            availability: None,
-            availability_note: None,
-            data_quality: quality,
-            source_product: "test".to_string(),
-            source_file: "test.txt".to_string(),
-            timestamps: TimestampSet::received(
-                aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
-            ),
+        let clock = open_clock(decision_date);
+        let config = test_event_config();
+        let bar_with_quality = |quality: DataQuality| {
+            test_decision_bar(
+                decision_date,
+                Some(dec!(34_000)),
+                Some(dec!(34_300)),
+                Some(dec!(33_700)),
+                dec!(34_000),
+                quality,
+                None,
+                None,
+            )
         };
 
         let fresh = evaluate_event_gate(
@@ -884,6 +1075,8 @@ mod tests {
             Some(&bar_with_quality(DataQuality::Fresh)),
             &profile,
             &[],
+            &clock,
+            &config,
         );
         assert_eq!(
             fresh.event_decision,
@@ -891,6 +1084,7 @@ mod tests {
             "{:?}",
             fresh.reasons
         );
+        assert_eq!(fresh.trading_calendar_status, "open_trading_day");
 
         for quality in [DataQuality::Stale, DataQuality::Gap] {
             let locked = evaluate_event_gate(
@@ -898,6 +1092,8 @@ mod tests {
                 Some(&bar_with_quality(quality)),
                 &profile,
                 &[],
+                &clock,
+                &config,
             );
             assert_eq!(
                 locked.event_decision,
@@ -915,12 +1111,282 @@ mod tests {
         // Data-quality lockout remains independent from availability semantics.
         let mut suspended = bar_with_quality(DataQuality::Fresh);
         suspended.availability = Some(Availability::HaltSuspended);
-        let suspended_out = evaluate_event_gate(decision_date, Some(&suspended), &profile, &[]);
+        let suspended_out = evaluate_event_gate(
+            decision_date,
+            Some(&suspended),
+            &profile,
+            &[],
+            &clock,
+            &config,
+        );
         assert_eq!(suspended_out.event_decision, EventDecision::Lockout);
         assert!(suspended_out
             .reasons
             .iter()
             .any(|r| r.contains("HALT_SUSPENDED")));
         let _ = AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE;
+    }
+
+    #[test]
+    fn market_clock_missing_calendar_is_none_deferred_no_provider_not_open() {
+        let listing = test_listing();
+        let venue = VenueId::new("IDX").unwrap();
+        let decision_date = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let decision_time = aiges_domain::utc_from_text(TEST_DECISION_TIME).unwrap();
+
+        // No calendar at all.
+        let missing =
+            evaluate_market_clock(&listing, Some(&venue), decision_date, decision_time, &[]);
+        assert_eq!(missing.availability, None, "must never default to OPEN");
+        assert_eq!(missing.calendar_status, DEFERRED_NO_PROVIDER);
+        assert!(missing
+            .reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("deferred_no_provider"));
+
+        // Unknown venue for the listing.
+        let no_venue = evaluate_market_clock(&listing, None, decision_date, decision_time, &[]);
+        assert_eq!(no_venue.availability, None);
+        assert_eq!(no_venue.calendar_status, DEFERRED_NO_PROVIDER);
+
+        // Calendar exists but does not cover this date (validity window or missing day row).
+        let calendar = test_idx_calendar();
+        let outside_window = evaluate_market_clock(
+            &listing,
+            Some(&venue),
+            NaiveDate::from_ymd_opt(2026, 2, 27).unwrap(),
+            decision_time,
+            std::slice::from_ref(&calendar),
+        );
+        assert_eq!(outside_window.availability, None);
+        assert_eq!(outside_window.calendar_status, DEFERRED_NO_PROVIDER);
+        let missing_day = evaluate_market_clock(
+            &listing,
+            Some(&venue),
+            NaiveDate::from_ymd_opt(2021, 3, 1).unwrap(),
+            decision_time,
+            &[calendar],
+        );
+        assert_eq!(missing_day.availability, None);
+        assert_eq!(missing_day.calendar_status, DEFERRED_NO_PROVIDER);
+
+        // Event Gate records explicit WARNING (not Clear/OPEN, not automatic Lockout).
+        let bar = test_decision_bar(
+            decision_date,
+            Some(dec!(34_000)),
+            Some(dec!(34_300)),
+            Some(dec!(33_700)),
+            dec!(34_000),
+            DataQuality::Fresh,
+            None,
+            None,
+        );
+        let event = evaluate_event_gate(
+            decision_date,
+            Some(&bar),
+            &test_profile(),
+            &[],
+            &missing,
+            &test_event_config(),
+        );
+        assert_eq!(event.event_decision, EventDecision::Warning);
+        assert_eq!(event.trading_calendar_status, DEFERRED_NO_PROVIDER);
+        assert!(event
+            .reasons
+            .iter()
+            .any(|r| r.contains("deferred_no_provider")));
+    }
+
+    #[test]
+    fn market_clock_holiday_and_weekend_lock_out_event_gate() {
+        let config = test_event_config();
+        let profile = test_profile();
+
+        for (date, expected_availability) in [
+            (
+                NaiveDate::from_ymd_opt(2021, 2, 12).unwrap(),
+                Availability::Holiday,
+            ),
+            (
+                NaiveDate::from_ymd_opt(2021, 1, 2).unwrap(),
+                Availability::Closed,
+            ),
+        ] {
+            let clock = open_clock(date);
+            assert_eq!(clock.availability, Some(expected_availability));
+            assert_eq!(clock.calendar_status, "closed_holiday_or_weekend");
+            let bar = test_decision_bar(
+                date,
+                Some(dec!(34_000)),
+                Some(dec!(34_300)),
+                Some(dec!(33_700)),
+                dec!(34_000),
+                DataQuality::Fresh,
+                None,
+                None,
+            );
+            let event = evaluate_event_gate(date, Some(&bar), &profile, &[], &clock, &config);
+            assert_eq!(
+                event.event_decision,
+                EventDecision::Lockout,
+                "{date} {expected_availability:?} must lock out: {:?}",
+                event.reasons
+            );
+            assert_eq!(event.trading_calendar_status, "closed_holiday_or_weekend");
+            assert!(event
+                .reasons
+                .iter()
+                .any(|r| r.contains(expected_availability.as_str())));
+        }
+    }
+
+    #[test]
+    fn market_clock_uses_decision_time_not_system_clock_and_selects_latest_known_version() {
+        let listing = test_listing();
+        let venue = VenueId::new("IDX").unwrap();
+        let decision_date = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+
+        let mut early = test_idx_calendar();
+        early.recorded_at = aiges_domain::utc_from_text("2026-12-15T00:00:00Z").unwrap();
+
+        // decision_time BEFORE recorded_at -> calendar is not yet known: deferred, None.
+        let before = evaluate_market_clock(
+            &listing,
+            Some(&venue),
+            decision_date,
+            aiges_domain::utc_from_text("2026-12-14T23:59:59Z").unwrap(),
+            &[early.clone()],
+        );
+        assert_eq!(before.availability, None);
+        assert_eq!(before.calendar_status, DEFERRED_NO_PROVIDER);
+
+        // At/after recorded_at -> visible and OPEN.
+        let at = evaluate_market_clock(
+            &listing,
+            Some(&venue),
+            decision_date,
+            aiges_domain::utc_from_text("2026-12-15T00:00:00Z").unwrap(),
+            &[early.clone()],
+        );
+        assert_eq!(at.availability, Some(Availability::Open));
+
+        // Two versions: a later-recorded version flips the day to HOLIDAY and is only
+        // selected once decision_time reaches its recorded_at.
+        let mut later = early.clone();
+        later.calendar_id = "test-idx-calendar-v2".to_string();
+        later.calendar_version = "v2".to_string();
+        later.recorded_at = aiges_domain::utc_from_text("2026-12-20T00:00:00Z").unwrap();
+        later.days = vec![test_calendar_day(2021, 2, 5, Availability::Holiday)];
+
+        let picks_v1 = evaluate_market_clock(
+            &listing,
+            Some(&venue),
+            decision_date,
+            aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
+            &[early.clone(), later.clone()],
+        );
+        assert_eq!(picks_v1.availability, Some(Availability::Open));
+        assert_eq!(picks_v1.calendar_version.as_deref(), Some("v1"));
+
+        let picks_v2 = evaluate_market_clock(
+            &listing,
+            Some(&venue),
+            decision_date,
+            aiges_domain::utc_from_text("2026-12-21T00:00:00Z").unwrap(),
+            &[early, later],
+        );
+        assert_eq!(picks_v2.availability, Some(Availability::Holiday));
+        assert_eq!(picks_v2.calendar_version.as_deref(), Some("v2"));
+    }
+
+    #[test]
+    fn event_gate_shock_thresholds_are_read_from_config() {
+        let decision_date = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let profile = test_profile();
+        let clock = open_clock(decision_date);
+
+        // 16% single-day move: legacy 15% config locks out; a 20% config does not.
+        let move_bar = test_decision_bar(
+            decision_date,
+            Some(dec!(100)),
+            Some(dec!(102)),
+            Some(dec!(100)),
+            dec!(116),
+            DataQuality::Fresh,
+            None,
+            None,
+        );
+        let legacy = test_event_config();
+        let locked = evaluate_event_gate(
+            decision_date,
+            Some(&move_bar),
+            &profile,
+            &[],
+            &clock,
+            &legacy,
+        );
+        assert_eq!(locked.event_decision, EventDecision::Lockout);
+        assert!(locked.reasons.iter().any(|r| r.contains("shock move")));
+
+        let relaxed_toml = EVENT_GATE_TOML.replace(
+            "shock_move_lockout_pct = \"15\"",
+            "shock_move_lockout_pct = \"20\"",
+        );
+        let relaxed = aiges_domain::load_event_gate_config_from_str(&relaxed_toml).unwrap();
+        let not_locked = evaluate_event_gate(
+            decision_date,
+            Some(&move_bar),
+            &profile,
+            &[],
+            &clock,
+            &relaxed,
+        );
+        assert_ne!(
+            not_locked.event_decision,
+            EventDecision::Lockout,
+            "20% config must not lock out a 16% move: {:?}",
+            not_locked.reasons
+        );
+
+        // 13% intraday range: legacy 18% config stays Clear; a 10% config warns.
+        let range_bar = test_decision_bar(
+            decision_date,
+            Some(dec!(100)),
+            Some(dec!(113)),
+            Some(dec!(100)),
+            dec!(100),
+            DataQuality::Fresh,
+            None,
+            None,
+        );
+        let clear = evaluate_event_gate(
+            decision_date,
+            Some(&range_bar),
+            &profile,
+            &[],
+            &clock,
+            &legacy,
+        );
+        assert_eq!(clear.event_decision, EventDecision::Clear);
+
+        let strict_toml = EVENT_GATE_TOML.replace(
+            "shock_range_warning_pct = \"18\"",
+            "shock_range_warning_pct = \"10\"",
+        );
+        let strict = aiges_domain::load_event_gate_config_from_str(&strict_toml).unwrap();
+        let warned = evaluate_event_gate(
+            decision_date,
+            Some(&range_bar),
+            &profile,
+            &[],
+            &clock,
+            &strict,
+        );
+        assert_eq!(warned.event_decision, EventDecision::Warning);
+        assert!(warned
+            .reasons
+            .iter()
+            .any(|r| r.contains("range") && r.contains("10")));
     }
 }

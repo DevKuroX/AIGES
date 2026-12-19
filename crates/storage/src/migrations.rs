@@ -21,11 +21,18 @@ pub(crate) struct Migration {
     pub sql: &'static str,
 }
 
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "universal_schema",
-    sql: include_str!("../migrations/0001_universal_schema.sql"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "universal_schema",
+        sql: include_str!("../migrations/0001_universal_schema.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "venue_calendar",
+        sql: include_str!("../migrations/0002_venue_calendar.sql"),
+    },
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MigrationError {

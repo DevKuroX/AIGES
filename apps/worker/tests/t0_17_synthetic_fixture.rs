@@ -92,11 +92,17 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
         .unwrap();
     let stored_index = store.load_index_bars_by_name("Composite Index").unwrap();
     let corporate_actions = store.load_corporate_actions().unwrap();
+    let calendars = store.load_venue_calendars().unwrap();
+    let listing_venues = store.load_listing_venues().unwrap();
 
     // 3. Research -> Risk -> Event from stored (round-tripped) data only.
     let ctx = build_market_context(decision_date, decision_time, &stored_index, &stored_bars);
     let rules = aiges_domain::load_master_rules_from_str(RULES_TOML).unwrap();
     let cost = aiges_domain::load_cost_model_from_str(COST_TOML).unwrap();
+    let event_config = aiges_domain::load_event_gate_config_from_str(include_str!(
+        "../../../config/event_gate.idx_exploratory_v0_1.toml"
+    ))
+    .unwrap();
     let profile_spec: MarketProfileSpec =
         aiges_domain::load_market_profile_spec_from_str(PROFILE_TOML).unwrap();
     let portfolio = PortfolioState::empty(dec!(100_000_000));
@@ -142,11 +148,20 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
         )
         .unwrap();
         let risk = evaluate_risk(&research, &derivation.profile, &rules, &cost, &portfolio);
+        let clock = aiges_risk_event::evaluate_market_clock(
+            &decision_bar.listing_id,
+            listing_venues.get(&decision_bar.listing_id),
+            decision_date,
+            decision_time,
+            &calendars,
+        );
         let event = evaluate_event_gate(
             decision_date,
             Some(decision_bar),
             &derivation.profile,
             &corporate_actions,
+            &clock,
+            &event_config,
         );
         let rec = combine_decisions(research, risk, event);
         if rec.research.research_decision != ResearchDecision::SignalCandidate {
