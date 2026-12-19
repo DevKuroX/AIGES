@@ -660,8 +660,9 @@ mod tests {
                 "missing market profile field must be rejected: {prefix}"
             );
         }
-        // Missing tier sub-field.
-        let missing_tick = PROFILE_TOML.replacen("tick_size = \"1\"\n", "", 1);
+        // Missing tier sub-field (line-ending agnostic: checkout may use LF or CRLF).
+        let missing_tick = without_line(PROFILE_TOML, "tick_size = \"1\"");
+        assert_ne!(missing_tick, PROFILE_TOML);
         assert!(load_market_profile_spec_from_str(&missing_tick).is_err());
         // Wrong type: numeric instead of decimal string.
         let wrong_type = PROFILE_TOML.replace("lot_size = \"100\"", "lot_size = 100");
