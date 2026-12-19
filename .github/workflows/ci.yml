@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build workspace
+        run: cargo build --workspace --locked
+
+      # The live BEI E2E test self-skips when provider samples are absent (they are
+      # never committed). It is excluded here and exercised in the dedicated step
+      # below, which requires the explicit SKIPPED marker instead of counting it as
+      # a pass.
+      - name: Test workspace (excluding live provider E2E)
+        run: cargo test --workspace --locked -- --skip end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility
+
+      - name: Live BEI E2E without provider samples (must report SKIPPED)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(cargo test -p aiges-worker --test p0a_vertical_slice end_to_end_live_bei_samples --locked -- --nocapture 2>&1)"
+          printf '%s\n' "$out"
+          if printf '%s\n' "$out" | grep -q "SKIPPED: live BEI E2E test"; then
+            echo "::notice title=Live BEI E2E SKIPPED::Provider samples are not present in CI; the live BEI E2E test is SKIPPED and is not counted as passed."
+          else
+            echo "::error::Expected the live BEI E2E test to report SKIPPED without provider samples"
+            exit 1
+          fi
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # `cargo fmt --check` is intentionally NOT enabled: the repository is not
+      # fully rustfmt-clean yet (e.g. crates/data/src/bei_identity.rs). Enabling it
+      # would fail on untouched legacy files; it can be turned on once the whole
+      # repository is formatted (see T0-20 PR description).
+
+  saksi-reference:
+    name: SAKSI Python reference suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tzdata
+        run: python -m pip install --upgrade pip tzdata
+
+      - name: Run reference evaluator tests and self-check
+        run: |
+          cd tests/saksi_reference
+          python -m unittest test_ref
+          python run.py
+
+      - name: Fixtures and expected results must be unchanged
+        run: |
+          if [ -n "$(git status --porcelain tests/saksi_reference)" ]; then
+            echo "::error::SAKSI reference suite modified fixtures or expected results"
+            git status --porcelain tests/saksi_reference
+            exit 1
+          fi
+          echo "tests/saksi_reference is clean"
