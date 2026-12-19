@@ -34,8 +34,8 @@
 | Pemeriksaan | Hasil |
 |---|---|
 | `cargo build --workspace --locked` | Lulus |
-| `cargo test --workspace --locked` | 159 test lulus, 0 gagal (158 dijalankan; 1 test E2E BEI self-skip tanpa sampel) |
-| `AIGES_BEI_SAMPLES_DIR=data/bei-samples cargo test --workspace --locked` | 159 test lulus, 0 gagal |
+| `cargo test --workspace --locked` | 162 test lulus, 0 gagal (161 dijalankan; 1 test E2E BEI self-skip tanpa sampel) |
+| `AIGES_BEI_SAMPLES_DIR=data/bei-samples cargo test --workspace --locked` | 162 test lulus, 0 gagal (CI Windows setelah revisi ACL) |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | Bersih |
 | `rustfmt --check` file diubah | Bersih |
 | `cargo build --release -p aiges-worker --locked` (msvc) | Lulus; `target/release/aiges-worker.exe` 6.109.696 byte |
