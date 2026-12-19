@@ -3,8 +3,8 @@ use std::path::Path;
 
 use aiges_domain::{
     decimal_from_canonical_text, decimal_legacy_debug_text, decimal_to_canonical_text,
-    Availability, CanonicalInstrumentId, CorporateActionEvent, CorporateActionType, DailyBar,
-    DataQuality, Decimal, DomainError, DomainResult, EvaluatedResearchRecord, IndexBar,
+    Availability, CanonicalInstrumentId, ContractType, CorporateActionEvent, CorporateActionType,
+    DailyBar, DataQuality, Decimal, DomainError, DomainResult, EvaluatedResearchRecord, IndexBar,
     InstrumentRegistration, Isin, ListingId, MarketProfileDerivation, PriceAdjustmentBasis,
     ProvenanceRecord, QuarantineRecord, RawArtifact, SaksiReport, SaksiTradeResult, Symbol,
     TimestampSet, TradingStateEvent, VenueSegment,
@@ -15,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const SCHEMA_SQL: &str = include_str!("schema.sql");
+mod migrations;
 
 fn opt_ts(v: &Option<DateTime<Utc>>) -> Option<String> {
     v.as_ref().map(utc_to_text)
@@ -43,6 +43,15 @@ fn parse_dec(raw: &str) -> DomainResult<Decimal> {
 
 fn parse_opt_dec(raw: Option<String>) -> DomainResult<Option<Decimal>> {
     raw.as_deref().map(parse_dec).transpose()
+}
+
+fn contract_type_text(contract_type: &ContractType) -> String {
+    match contract_type {
+        ContractType::Spot => "spot".to_string(),
+        ContractType::Cfd => "cfd".to_string(),
+        ContractType::Future => "future".to_string(),
+        ContractType::Other(raw) => raw.clone(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,250 +149,46 @@ impl SqliteMarketStore {
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
         }
-        let conn = Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
-        if Self::has_legacy_decimal_schema(&conn)? {
-            // T0-08 changed price/money columns from REAL to canonical decimal TEXT.
-            // Never delete the database implicitly: it may hold immutable SAKSI
-            // evidence and deleting a locked file can fail silently on Windows.
-            // Versioned migrations remain T0-15.
+        let mut conn =
+            Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
+        // Versionless legacy databases are refused before any schema or journal-mode
+        // change. Never auto-adopt, overwrite, or delete them: they may hold immutable
+        // SAKSI evidence and deleting a locked file can fail silently on Windows.
+        let has_version_table = migrations::table_exists(&conn, "schema_migrations")
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        if !has_version_table
+            && migrations::has_user_objects(&conn)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?
+        {
             return Err(DomainError::StorageError(format!(
-                "legacy REAL decimal schema detected in database '{}': price/money columns must be canonical decimal TEXT; delete this local database manually or wait for versioned migration (T0-15)",
+                "database '{}' has no schema_migrations table (versionless legacy schema, including legacy REAL decimal schema): refusing to auto-adopt or modify it; back it up and delete it manually, or recreate it as a new database for T0-15 versioned migrations",
                 path.display()
             )));
         }
-        let store = Self { conn };
-        store.init_schema()?;
-        Ok(store)
-    }
-
-    fn has_legacy_decimal_schema(conn: &Connection) -> DomainResult<bool> {
-        // Columns that T0-08 stores as canonical decimal TEXT. Statistics
-        // (r_multiple_net, mfe_r, mae_r) intentionally remain REAL.
-        const DECIMAL_TEXT_COLUMNS: &[(&str, &[&str])] = &[
-            (
-                "daily_bars",
-                &[
-                    "prev_close",
-                    "open",
-                    "high",
-                    "low",
-                    "close",
-                    "change",
-                    "value",
-                    "offer",
-                    "bid",
-                ],
-            ),
-            (
-                "index_bars",
-                &[
-                    "prev_close",
-                    "open",
-                    "high",
-                    "low",
-                    "close",
-                    "change",
-                    "value",
-                    "market_cap",
-                ],
-            ),
-            (
-                "market_profiles",
-                &[
-                    "lot_size",
-                    "avg_daily_value_idr",
-                    "atr_pct",
-                    "estimated_spread_bps",
-                ],
-            ),
-            (
-                "evaluated_research_records",
-                &[
-                    "planned_risk_idr",
-                    "stressed_risk_idr",
-                    "allocated_capital_idr",
-                    "net_tp_idr",
-                    "net_rr",
-                ],
-            ),
-            (
-                "saksi_evidence_ledger",
-                &[
-                    "fill_price",
-                    "exit_price",
-                    "stale_mark_price",
-                    "lots",
-                    "shares",
-                    "gross_pnl_idr",
-                    "total_cost_idr",
-                    "net_pnl_idr",
-                    "planned_risk_idr",
-                    "actual_simulated_risk_idr",
-                ],
-            ),
-        ];
-        for (table, decimal_columns) in DECIMAL_TEXT_COLUMNS {
-            let mut stmt = conn
-                .prepare(&format!("PRAGMA table_info({table})"))
-                .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?))
-                })
-                .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            for row in rows {
-                let (name, declared_type) =
-                    row.map_err(|e| DomainError::StorageError(e.to_string()))?;
-                if decimal_columns.contains(&name.as_str())
-                    && !declared_type.eq_ignore_ascii_case("TEXT")
-                {
-                    return Ok(true);
-                }
-            }
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(DomainError::StorageError(format!(
+                "database '{}' journal_mode is '{mode}', expected WAL",
+                path.display()
+            )));
         }
-        Ok(false)
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        migrations::migrate(&mut conn, migrations::MIGRATIONS)
+            .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
+        Ok(Self { conn })
     }
 
     pub fn open_in_memory() -> DomainResult<Self> {
-        let conn =
+        let mut conn =
             Connection::open_in_memory().map_err(|e| DomainError::StorageError(e.to_string()))?;
-        let store = Self { conn };
-        store.init_schema()?;
-        Ok(store)
-    }
-
-    fn init_schema(&self) -> DomainResult<()> {
-        self.conn
-            .execute_batch(SCHEMA_SQL)
-            .map_err(|e| DomainError::StorageError(format!("schema init failed: {e}")))?;
-        self.migrate_saksi_evidence_ledger()
-    }
-
-    fn table_columns(&self, table: &str) -> DomainResult<Vec<(String, i64)>> {
-        let mut stmt = self
-            .conn
-            .prepare(&format!("PRAGMA table_info({table})"))
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(5)?))
-            })
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        let mut columns = Vec::new();
-        for row in rows {
-            columns.push(row.map_err(|e| DomainError::StorageError(e.to_string()))?);
-        }
-        Ok(columns)
-    }
-
-    fn ensure_column(&self, table: &str, column: &str, definition: &str) -> DomainResult<()> {
-        let columns = self.table_columns(table)?;
-        if columns.iter().any(|(name, _)| name == column) {
-            return Ok(());
-        }
-        self.conn
-            .execute_batch(&format!(
-                "ALTER TABLE {table} ADD COLUMN {column} {definition};"
-            ))
-            .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))
-    }
-
-    fn migrate_saksi_evidence_ledger(&self) -> DomainResult<()> {
-        self.ensure_column("saksi_runs", "payload_hash_sha256", "TEXT")?;
-        self.ensure_column("saksi_evidence_ledger", "tier2_skip_reason", "TEXT")?;
-        self.ensure_column("saksi_evidence_ledger", "tier2_snapshot_json", "TEXT")?;
-        self.ensure_column("saksi_evidence_ledger", "payload_hash_sha256", "TEXT")?;
-
-        let mut pk: Vec<(i64, String)> = self
-            .table_columns("saksi_evidence_ledger")?
-            .into_iter()
-            .filter(|(_, pk)| *pk > 0)
-            .map(|(name, pk)| (pk, name))
-            .collect();
-        pk.sort();
-        let pk_names: Vec<&str> = pk.iter().map(|(_, name)| name.as_str()).collect();
-        if pk_names == ["run_id", "signal_id", "cohort"] {
-            return Ok(());
-        }
-
-        // Vertical Slice #3 used PRIMARY KEY (run_id, signal_id). Vertical
-        // Slice #4 stores the same signal in two isolated Primary cohorts,
-        // so cohort becomes part of evidence identity. Rebuild once while
-        // preserving every existing row; triggers are recreated by SCHEMA_SQL.
-        self.conn
-            .execute_batch(
-                "
-                PRAGMA foreign_keys = OFF;
-                BEGIN;
-                DROP TRIGGER IF EXISTS trg_saksi_evidence_no_update;
-                DROP TRIGGER IF EXISTS trg_saksi_evidence_no_delete;
-                ALTER TABLE saksi_evidence_ledger RENAME TO saksi_evidence_ledger_legacy;
-                CREATE TABLE saksi_evidence_ledger (
-                    run_id                            TEXT NOT NULL,
-                    signal_id                         TEXT NOT NULL,
-                    cohort                            TEXT NOT NULL,
-                    lifecycle_final                   TEXT NOT NULL,
-                    ticker                            TEXT NOT NULL,
-                    isin                              TEXT,
-                    board                             TEXT NOT NULL,
-                    decision_date                     TEXT NOT NULL,
-                    fill_date                         TEXT,
-                    fill_price                        TEXT,
-                    exit_date                         TEXT,
-                    exit_price                        TEXT,
-                    outcome                           TEXT NOT NULL,
-                    is_ambiguous                      INTEGER NOT NULL,
-                    stale_mark_price                  TEXT,
-                    exposure_retained_while_suspended INTEGER NOT NULL,
-                    lots                              TEXT NOT NULL,
-                    shares                            TEXT NOT NULL,
-                    gross_pnl_idr                     TEXT NOT NULL,
-                    total_cost_idr                    TEXT NOT NULL,
-                    net_pnl_idr                       TEXT NOT NULL,
-                    planned_risk_idr                  TEXT NOT NULL,
-                    actual_simulated_risk_idr         TEXT NOT NULL,
-                    r_multiple_net                    REAL,
-                    mfe_r                             REAL,
-                    mae_r                             REAL,
-                    bars_held                         INTEGER NOT NULL,
-                    tier2_skip_reason                 TEXT,
-                    tier2_snapshot_json               TEXT,
-                    pre_signal_json                   TEXT NOT NULL,
-                    payload_json                      TEXT NOT NULL,
-                    payload_hash_sha256               TEXT,
-                    PRIMARY KEY (run_id, signal_id, cohort),
-                    FOREIGN KEY (run_id) REFERENCES saksi_runs(run_id),
-                    FOREIGN KEY (signal_id) REFERENCES evaluated_research_records(signal_id)
-                );
-                INSERT INTO saksi_evidence_ledger (
-                    run_id, signal_id, cohort, lifecycle_final, ticker, isin, board,
-                    decision_date, fill_date, fill_price, exit_date, exit_price, outcome,
-                    is_ambiguous, stale_mark_price, exposure_retained_while_suspended,
-                    lots, shares, gross_pnl_idr, total_cost_idr, net_pnl_idr,
-                    planned_risk_idr, actual_simulated_risk_idr, r_multiple_net,
-                    mfe_r, mae_r, bars_held, tier2_skip_reason, tier2_snapshot_json,
-                    pre_signal_json, payload_json, payload_hash_sha256
-                )
-                SELECT
-                    run_id, signal_id, cohort, lifecycle_final, ticker, isin, board,
-                    decision_date, fill_date, fill_price, exit_date, exit_price, outcome,
-                    is_ambiguous, stale_mark_price, exposure_retained_while_suspended,
-                    lots, shares, gross_pnl_idr, total_cost_idr, net_pnl_idr,
-                    planned_risk_idr, actual_simulated_risk_idr, r_multiple_net,
-                    mfe_r, mae_r, bars_held, tier2_skip_reason, tier2_snapshot_json,
-                    pre_signal_json, payload_json, payload_hash_sha256
-                FROM saksi_evidence_ledger_legacy;
-                DROP TABLE saksi_evidence_ledger_legacy;
-                CREATE INDEX IF NOT EXISTS idx_saksi_ledger_cohort
-                    ON saksi_evidence_ledger(cohort, outcome);
-                COMMIT;
-                PRAGMA foreign_keys = ON;
-                ",
-            )
+        migrations::migrate(&mut conn, migrations::MIGRATIONS)
             .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
-        self.conn
-            .execute_batch(SCHEMA_SQL)
-            .map_err(|e| DomainError::StorageError(format!("schema init failed: {e}")))
+        Ok(Self { conn })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -427,10 +232,11 @@ impl SqliteMarketStore {
         {
             let mut stmt = tx
                 .prepare(
-                    "INSERT OR REPLACE INTO raw_artifacts
+                    "INSERT INTO raw_artifacts
                      (artifact_id, run_id, provider, source_product, file_name, file_size_bytes,
                       sha256_hex, origin_class, schema_version, received_at, limitations_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                     ON CONFLICT(run_id, artifact_id) DO NOTHING",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for a in artifacts {
@@ -454,34 +260,101 @@ impl SqliteMarketStore {
         }
 
         {
-            let mut stmt = tx
+            let mut venue_stmt = tx
                 .prepare(
-                    "INSERT OR REPLACE INTO instruments
-                     (exchange, asset_class, ticker, board, isin, issuer_id, name, currency,
-                      ipo_price, listed_shares, tradeable_shares, delisting_or_maturity_date, source_product,
-                      listing_id, canonical_instrument_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                    "INSERT INTO venues (venue_id) VALUES (?1)
+                     ON CONFLICT(venue_id) DO NOTHING",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let mut provider_stmt = tx
+                .prepare(
+                    "INSERT INTO providers (provider_id) VALUES (?1)
+                     ON CONFLICT(provider_id) DO NOTHING",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let mut canonical_stmt = tx
+                .prepare(
+                    "INSERT INTO canonical_instruments
+                     (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(canonical_instrument_id) DO UPDATE SET
+                        market_class = excluded.market_class,
+                        underlying = excluded.underlying,
+                        isin = COALESCE(excluded.isin, canonical_instruments.isin),
+                        external_ids_json = excluded.external_ids_json",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let mut listing_stmt = tx
+                .prepare(
+                    "INSERT INTO listings
+                     (listing_id, canonical_instrument_id, venue_id, provider_id, symbol,
+                      venue_segment, price_currency, settlement_currency, contract_type,
+                      valid_from, valid_to, name, isin, issuer_id, ipo_price, listed_shares,
+                      tradeable_shares, delisting_or_maturity_date, source_product)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                             ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                     ON CONFLICT(listing_id) DO UPDATE SET
+                        canonical_instrument_id = excluded.canonical_instrument_id,
+                        venue_id = excluded.venue_id,
+                        provider_id = excluded.provider_id,
+                        symbol = excluded.symbol,
+                        venue_segment = excluded.venue_segment,
+                        price_currency = excluded.price_currency,
+                        settlement_currency = excluded.settlement_currency,
+                        contract_type = excluded.contract_type,
+                        valid_from = excluded.valid_from,
+                        valid_to = excluded.valid_to,
+                        name = excluded.name,
+                        isin = excluded.isin,
+                        issuer_id = excluded.issuer_id,
+                        ipo_price = excluded.ipo_price,
+                        listed_shares = excluded.listed_shares,
+                        tradeable_shares = excluded.tradeable_shares,
+                        delisting_or_maturity_date = excluded.delisting_or_maturity_date,
+                        source_product = excluded.source_product",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for inst in instruments {
-                stmt.execute(params![
-                    inst.listing.venue_id.as_str(),
-                    inst.instrument.market_class.as_str(),
-                    inst.symbol().as_str(),
-                    inst.segment().map(|s| s.as_str()).unwrap_or(""),
-                    inst.isin().map(|i| i.as_str()),
-                    inst.equity.as_ref().and_then(|e| e.issuer_id),
-                    inst.name,
-                    inst.listing.price_currency.as_str(),
-                    inst.equity.as_ref().and_then(|e| e.ipo_price),
-                    inst.equity.as_ref().and_then(|e| e.listed_shares),
-                    inst.equity.as_ref().and_then(|e| e.tradeable_shares),
-                    inst.delisting_or_maturity_date,
-                    inst.source_product,
-                    inst.listing.listing_id.as_str(),
-                    inst.instrument.canonical_instrument_id.as_str(),
-                ])
-                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let external_ids_json = serde_json::to_string(&inst.instrument.external_ids)
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                venue_stmt
+                    .execute(params![inst.listing.venue_id.as_str()])
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                provider_stmt
+                    .execute(params![inst.listing.provider_id.as_str()])
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                canonical_stmt
+                    .execute(params![
+                        inst.instrument.canonical_instrument_id.as_str(),
+                        inst.instrument.market_class.as_str(),
+                        inst.instrument.underlying.as_ref().map(|u| u.as_str()),
+                        inst.isin().map(|i| i.as_str()),
+                        external_ids_json,
+                    ])
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                listing_stmt
+                    .execute(params![
+                        inst.listing.listing_id.as_str(),
+                        inst.listing.canonical_instrument_id.as_str(),
+                        inst.listing.venue_id.as_str(),
+                        inst.listing.provider_id.as_str(),
+                        inst.symbol().as_str(),
+                        inst.segment().map(|s| s.as_str()).unwrap_or(""),
+                        inst.listing.price_currency.as_str(),
+                        inst.listing.settlement_currency.as_str(),
+                        contract_type_text(&inst.listing.contract_type),
+                        inst.listing.valid_from.map(|d| d.to_string()),
+                        inst.listing.valid_to.map(|d| d.to_string()),
+                        inst.name,
+                        inst.isin().map(|i| i.as_str()),
+                        inst.equity.as_ref().and_then(|e| e.issuer_id),
+                        inst.equity.as_ref().and_then(|e| e.ipo_price),
+                        inst.equity.as_ref().and_then(|e| e.listed_shares),
+                        inst.equity.as_ref().and_then(|e| e.tradeable_shares),
+                        inst.delisting_or_maturity_date,
+                        inst.source_product,
+                    ])
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
         }
 
@@ -489,7 +362,7 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT OR REPLACE INTO daily_bars
-                     (ticker, isin, board, trade_date, prev_close, open, high, low,
+                     (symbol, isin, venue_segment, trade_date, prev_close, open, high, low,
                       close, change, volume, value, frequency, offer, offer_volume, bid, bid_volume,
                       remarks, adjustment_basis, availability, availability_note, data_quality,
                       source_product, source_file,
@@ -589,7 +462,7 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO corporate_action_events
-                     (form_code, form_name, data_id, data_version, correction_from, ticker, isin,
+                     (form_code, form_name, data_id, data_version, correction_from, symbol, isin,
                       issuer_name, issuer_status, action_type, raw_jenis_form, letter_number, subject,
                       submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
                       ratio_numerator, ratio_denominator, is_post_ex_revision, source_product, source_file,
@@ -646,7 +519,7 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO trading_state_events
-                     (exchange, session_date, orderbook_id, ticker, isin, board,
+                     (venue_id, session_date, orderbook_id, symbol, isin, venue_segment,
                       timestamp_ns, trading_state, reason, source_product, source_file)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 )
@@ -673,7 +546,7 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO quarantine_records
-                     (run_id, source_product, source_file, record_locator, ticker,
+                     (run_id, source_product, source_file, record_locator, symbol,
                       severity, reason, detail, raw_excerpt)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 )
@@ -729,10 +602,8 @@ impl SqliteMarketStore {
         Ok(StorageReadbackSummary {
             ingestion_runs: count("SELECT COUNT(*) FROM ingestion_runs")?,
             raw_artifacts: count("SELECT COUNT(*) FROM raw_artifacts")?,
-            instruments_total: count("SELECT COUNT(*) FROM instruments")?,
-            instruments_with_isin: count(
-                "SELECT COUNT(*) FROM instruments WHERE isin IS NOT NULL",
-            )?,
+            instruments_total: count("SELECT COUNT(*) FROM listings")?,
+            instruments_with_isin: count("SELECT COUNT(*) FROM listings WHERE isin IS NOT NULL")?,
             daily_bars_total: count("SELECT COUNT(*) FROM daily_bars")?,
             daily_bars_with_open: count("SELECT COUNT(*) FROM daily_bars WHERE open IS NOT NULL")?,
             daily_bars_missing_open: count("SELECT COUNT(*) FROM daily_bars WHERE open IS NULL")?,
@@ -756,11 +627,11 @@ impl SqliteMarketStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT source_product, trade_date, board, ticker, isin, open, high, low, close, volume,
+                "SELECT source_product, trade_date, venue_segment, symbol, isin, open, high, low, close, volume,
                         availability, availability_note, data_quality
                  FROM daily_bars
-                 WHERE ticker = ?1
-                 ORDER BY trade_date ASC, source_product ASC, board ASC
+                 WHERE symbol = ?1
+                 ORDER BY trade_date ASC, source_product ASC, venue_segment ASC
                  LIMIT ?2",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -809,7 +680,7 @@ impl SqliteMarketStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT ticker, board, source_product FROM instruments WHERE isin = ?1 ORDER BY ticker, board",
+                "SELECT symbol, venue_segment, source_product FROM listings WHERE isin = ?1 ORDER BY symbol, venue_segment",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         let rows = stmt
@@ -830,7 +701,7 @@ impl SqliteMarketStore {
         {
             let mut stmt = self
                 .conn
-                .prepare("SELECT ticker, board, COALESCE(isin,''), COALESCE(issuer_id,-1) FROM instruments ORDER BY ticker, board")
+                .prepare("SELECT symbol, venue_segment, COALESCE(isin,''), COALESCE(issuer_id,-1) FROM listings ORDER BY symbol, venue_segment")
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let rows = stmt
                 .query_map([], |r| {
@@ -853,10 +724,10 @@ impl SqliteMarketStore {
             let mut stmt = self
                 .conn
                 .prepare(
-                    "SELECT source_product, trade_date, board, ticker, open, high, low, close, volume,
+                    "SELECT source_product, trade_date, venue_segment, symbol, open, high, low, close, volume,
                             COALESCE(isin,''), availability, availability_note, data_quality
                      FROM daily_bars
-                     ORDER BY source_product, trade_date, board, ticker",
+                     ORDER BY source_product, trade_date, venue_segment, symbol",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let rows = stmt
@@ -943,9 +814,9 @@ impl SqliteMarketStore {
             let mut stmt = self
                 .conn
                 .prepare(
-                    "SELECT ticker, form_code, data_version, COALESCE(submit_datetime,''), COALESCE(ex_date,''), is_post_ex_revision
+                    "SELECT symbol, form_code, data_version, COALESCE(submit_datetime,''), COALESCE(ex_date,''), is_post_ex_revision
                      FROM corporate_action_events
-                     ORDER BY ticker, form_code, data_version, submit_datetime",
+                     ORDER BY symbol, form_code, data_version, submit_datetime",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let rows = stmt
@@ -974,7 +845,7 @@ impl SqliteMarketStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT ticker, isin, board, trade_date, prev_close, open, high, low, close, change,
+                "SELECT symbol, isin, venue_segment, trade_date, prev_close, open, high, low, close, change,
                         volume, value, frequency, offer, offer_volume, bid, bid_volume, remarks,
                         adjustment_basis, availability, availability_note, data_quality,
                         source_product, source_file,
@@ -982,7 +853,7 @@ impl SqliteMarketStore {
                         listing_id, source_time_raw, recorded_at
                  FROM daily_bars
                  WHERE source_product = ?1
-                 ORDER BY ticker ASC, trade_date ASC",
+                 ORDER BY symbol ASC, trade_date ASC",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
@@ -1186,7 +1057,7 @@ impl SqliteMarketStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT form_code, form_name, data_id, data_version, correction_from, ticker, isin,
+                "SELECT form_code, form_name, data_id, data_version, correction_from, symbol, isin,
                         issuer_name, issuer_status, raw_jenis_form, letter_number, subject,
                         submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
                         ratio_numerator, ratio_denominator, is_post_ex_revision, source_product, source_file,
@@ -1304,18 +1175,18 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT OR REPLACE INTO market_profiles
-                     (profile_version, ticker, isin, effective_from, effective_to, lot_size,
+                     (profile_version, listing_id, symbol, isin, effective_from, effective_to, lot_size,
                       session_timezone, avg_daily_value_idr, atr_pct, estimated_spread_bps,
                       has_unverified_corporate_action, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let mut derived_stmt = tx
                 .prepare(
                     "INSERT OR REPLACE INTO derived_market_metrics
-                     (profile_version, ticker, effective_from, metric, value, window_start,
+                     (profile_version, listing_id, symbol, effective_from, metric, value, window_start,
                       window_end, bars_considered, recorded_at, formula_version, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for derivation in derivations {
@@ -1341,6 +1212,7 @@ impl SqliteMarketStore {
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
                 stmt.execute(params![
                     p.profile_version,
+                    p.listing_id.as_str(),
                     p.symbol.as_str(),
                     p.isin.as_ref().map(|i| i.as_str()),
                     p.effective_from.to_string(),
@@ -1369,6 +1241,7 @@ impl SqliteMarketStore {
                     derived_stmt
                         .execute(params![
                             p.profile_version,
+                            p.listing_id.as_str(),
                             p.symbol.as_str(),
                             p.effective_from.to_string(),
                             metric_name,
@@ -1389,11 +1262,11 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT OR REPLACE INTO evaluated_research_records
-                     (signal_id, decision_date, ticker, isin, board, engine_version, pattern_id,
+                     (signal_id, decision_date, listing_id, symbol, isin, venue_segment, engine_version, pattern_id,
                       pattern_version, profile_version, research_decision, risk_decision, event_decision,
                       eligible_for_saksi_primary, counterfactual_eligible, planned_risk_idr,
                       stressed_risk_idr, allocated_capital_idr, net_tp_idr, net_rr, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for rec in records {
@@ -1402,6 +1275,7 @@ impl SqliteMarketStore {
                 stmt.execute(params![
                     rec.research.signal_id,
                     rec.research.decision_date.to_string(),
+                    rec.research.listing_id.as_str(),
                     rec.research.symbol.as_str(),
                     rec.research.isin.as_ref().map(|i| i.as_str()),
                     rec.research.segment.as_str(),
@@ -1574,19 +1448,19 @@ impl SqliteMarketStore {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO saksi_evidence_ledger
-                     (run_id, signal_id, cohort, lifecycle_final, ticker, isin, board, decision_date,
-                      fill_date, fill_price, exit_date, exit_price, outcome, is_ambiguous,
+                     (run_id, signal_id, cohort, lifecycle_final, listing_id, symbol, isin, venue_segment,
+                      decision_date, fill_date, fill_price, exit_date, exit_price, outcome, is_ambiguous,
                       stale_mark_price, exposure_retained_while_suspended, lots, shares,
                       gross_pnl_idr, total_cost_idr, net_pnl_idr, planned_risk_idr,
                       actual_simulated_risk_idr, r_multiple_net, mfe_r, mae_r, bars_held,
                       tier2_skip_reason, tier2_snapshot_json, pre_signal_json, payload_json,
                       payload_hash_sha256)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                             ?9, ?10, ?11, ?12, ?13, ?14,
-                             ?15, ?16, ?17, ?18,
-                             ?19, ?20, ?21, ?22,
-                             ?23, ?24, ?25, ?26, ?27,
-                             ?28, ?29, ?30, ?31, ?32)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                             ?10, ?11, ?12, ?13, ?14, ?15,
+                             ?16, ?17, ?18, ?19,
+                             ?20, ?21, ?22, ?23,
+                             ?24, ?25, ?26, ?27, ?28,
+                             ?29, ?30, ?31, ?32, ?33)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for (r, payload_json, payload_hash) in &prepared_results {
@@ -1603,6 +1477,7 @@ impl SqliteMarketStore {
                     r.signal_id,
                     r.cohort.as_str(),
                     r.lifecycle_final.as_str(),
+                    r.listing_id.as_str(),
                     r.symbol.as_str(),
                     r.isin.as_ref().map(|i| i.as_str()),
                     r.segment.as_str(),
@@ -2009,12 +1884,12 @@ mod tests {
             .conn
             .execute(
                 "INSERT INTO evaluated_research_records
-                 (signal_id, decision_date, ticker, board, engine_version, pattern_id,
+                 (signal_id, decision_date, listing_id, symbol, venue_segment, engine_version, pattern_id,
                   pattern_version, profile_version, research_decision, risk_decision,
                   event_decision, eligible_for_saksi_primary, counterfactual_eligible,
                   planned_risk_idr, stressed_risk_idr, allocated_capital_idr,
                   net_tp_idr, net_rr, payload_json)
-                 VALUES ('signal-1', '2021-01-18', 'BBCA', 'main_board', 'engine',
+                 VALUES ('signal-1', '2021-01-18', 'bei:IDX:BBCA:MB', 'BBCA', 'main_board', 'engine',
                          'pattern', '1', 'profile', 'SIGNAL_CANDIDATE', 'ALLOW',
                          'CLEAR', 1, 0, 1, 1, 1, 1, 1, '{}')",
                 [],
@@ -2100,86 +1975,220 @@ mod tests {
             .is_err());
     }
 
+    fn temp_sqlite_path(label: &str) -> std::path::PathBuf {
+        let unique = format!(
+            "aiges-{label}-{}-{}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        std::env::temp_dir().join(unique)
+    }
+
+    fn cleanup_sqlite(path: &Path) {
+        let _ = std::fs::remove_file(path);
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let _ = std::fs::remove_file(std::path::PathBuf::from(sidecar));
+        }
+    }
+
     #[test]
-    fn saksi_ledger_migrates_legacy_primary_key_without_losing_rows() {
-        let store = store_with_signal();
+    fn opening_fresh_database_applies_universal_schema_and_reopen_is_noop() {
+        let path = temp_sqlite_path("fresh-schema");
+        let (versions, applied_at) = {
+            let store = SqliteMarketStore::open(&path).unwrap();
+            let mode: String = store
+                .conn
+                .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode.to_lowercase(), "wal");
+            let has_listings: i64 = store
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='listings'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(has_listings, 1);
+            let has_legacy_instruments: i64 = store
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='instruments'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(has_legacy_instruments, 0);
+            let mut stmt = store
+                .conn
+                .prepare("SELECT version, name, applied_at FROM schema_migrations ORDER BY version")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            let versions: Vec<(i64, String)> =
+                rows.iter().map(|(v, n, _)| (*v, n.clone())).collect();
+            let applied_at = rows[0].2.clone();
+            (versions, applied_at)
+        };
+        assert_eq!(versions, vec![(1, "universal_schema".to_string())]);
+
+        let store = SqliteMarketStore::open(&path).unwrap();
+        let (count, unchanged_applied_at): (i64, String) = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*), MIN(applied_at) FROM schema_migrations",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(unchanged_applied_at, applied_at);
+        drop(store);
+        cleanup_sqlite(&path);
+    }
+
+    #[test]
+    fn newer_schema_version_is_rejected_at_open_without_deleting_database() {
+        let path = temp_sqlite_path("newer-schema");
+        {
+            let store = SqliteMarketStore::open(&path).unwrap();
+            store
+                .conn
+                .execute(
+                    "INSERT INTO schema_migrations (version, name, checksum)
+                     VALUES (2, 'future', 'deadbeef')",
+                    [],
+                )
+                .unwrap();
+        }
+        let err = match SqliteMarketStore::open(&path) {
+            Ok(_) => panic!("newer schema version must be rejected, not opened"),
+            Err(err) => err,
+        };
+        let message = err.to_string();
+        assert!(
+            message.contains("newer") && message.contains("version 2"),
+            "unexpected error: {message}"
+        );
+        assert!(path.exists(), "open() must not delete the database file");
+        let conn = Connection::open(&path).unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 2, "rejected database must keep its version rows");
+        drop(conn);
+        cleanup_sqlite(&path);
+    }
+
+    #[test]
+    fn raw_artifacts_update_and_delete_are_rejected_by_triggers() {
+        let store = SqliteMarketStore::open_in_memory().unwrap();
         store
             .conn
             .execute_batch(
-                "
-                DROP TRIGGER trg_saksi_evidence_no_update;
-                DROP TRIGGER trg_saksi_evidence_no_delete;
-                DROP TABLE saksi_evidence_ledger;
-                CREATE TABLE saksi_evidence_ledger (
-                    run_id TEXT NOT NULL,
-                    signal_id TEXT NOT NULL,
-                    cohort TEXT NOT NULL,
-                    lifecycle_final TEXT NOT NULL,
-                    ticker TEXT NOT NULL,
-                    isin TEXT,
-                    board TEXT NOT NULL,
-                    decision_date TEXT NOT NULL,
-                    fill_date TEXT,
-                    fill_price REAL,
-                    exit_date TEXT,
-                    exit_price REAL,
-                    outcome TEXT NOT NULL,
-                    is_ambiguous INTEGER NOT NULL,
-                    stale_mark_price REAL,
-                    exposure_retained_while_suspended INTEGER NOT NULL,
-                    lots INTEGER NOT NULL,
-                    shares INTEGER NOT NULL,
-                    gross_pnl_idr REAL NOT NULL,
-                    total_cost_idr REAL NOT NULL,
-                    net_pnl_idr REAL NOT NULL,
-                    planned_risk_idr REAL NOT NULL,
-                    actual_simulated_risk_idr REAL NOT NULL,
-                    r_multiple_net REAL,
-                    mfe_r REAL,
-                    mae_r REAL,
-                    bars_held INTEGER NOT NULL,
-                    pre_signal_json TEXT NOT NULL,
-                    payload_json TEXT NOT NULL,
-                    PRIMARY KEY (run_id, signal_id),
-                    FOREIGN KEY (run_id) REFERENCES saksi_runs(run_id),
-                    FOREIGN KEY (signal_id) REFERENCES evaluated_research_records(signal_id)
-                );
-                INSERT INTO saksi_runs (
-                    run_id, simulator_version, engine_version, rules_version,
-                    cost_model_version, data_origin_class, golden_replay_digest_sha256,
-                    manifest_json, report_json
-                ) VALUES (
-                    'legacy', 'v1', 'engine', 'rules', 'cost', 'official_schema_sample',
-                    'digest', '{}', '{}'
-                );
-                INSERT INTO saksi_evidence_ledger (
-                    run_id, signal_id, cohort, lifecycle_final, ticker, board,
-                    decision_date, outcome, is_ambiguous,
-                    exposure_retained_while_suspended, lots, shares, gross_pnl_idr,
-                    total_cost_idr, net_pnl_idr, planned_risk_idr,
-                    actual_simulated_risk_idr, bars_held, pre_signal_json, payload_json
-                ) VALUES (
-                    'legacy', 'signal-1', 'primary_passed_risk_and_event', 'CLOSED',
-                    'BBCA', 'main_board', '2021-01-18', 'timeout_close', 0, 0, 1,
-                    100, 0, 0, 0, 1, 0, 1, '{}', '{}'
-                );
-                ",
+                "INSERT INTO ingestion_runs
+                 (run_id, pipeline_version, origin_class, started_at, artifact_count,
+                  canonical_digest_sha256, limitations_json)
+                 VALUES ('run-1', 'pipeline', 'official_schema_sample',
+                         '2026-12-19T00:00:00Z', 1, 'digest', '[]');
+                 INSERT INTO raw_artifacts
+                 (artifact_id, run_id, provider, source_product, file_name, file_size_bytes,
+                  sha256_hex, origin_class, schema_version, received_at, limitations_json)
+                 VALUES ('artifact-1', 'run-1', 'bei', 'src', 'f.zip', 10, 'sha',
+                         'official_schema_sample', 'v1', '2026-12-19T00:00:00Z', '[]');",
             )
             .unwrap();
+        let update_err = store
+            .conn
+            .execute(
+                "UPDATE raw_artifacts SET file_name = 'changed' WHERE artifact_id = 'artifact-1'",
+                [],
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            update_err.contains("raw_artifacts is append-only"),
+            "unexpected update error: {update_err}"
+        );
+        let delete_err = store
+            .conn
+            .execute(
+                "DELETE FROM raw_artifacts WHERE artifact_id = 'artifact-1'",
+                [],
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            delete_err.contains("raw_artifacts is append-only"),
+            "unexpected delete error: {delete_err}"
+        );
+        let (name, count): (String, i64) = store
+            .conn
+            .query_row(
+                "SELECT file_name, (SELECT COUNT(*) FROM raw_artifacts) FROM raw_artifacts
+                 WHERE artifact_id = 'artifact-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(name, "f.zip");
+        assert_eq!(count, 1);
+    }
 
-        store.init_schema().unwrap();
+    #[test]
+    fn saksi_evidence_ledger_and_runs_are_immutable_at_database_layer() {
+        let mut store = store_with_signal();
+        store
+            .persist_saksi_run(
+                &report(),
+                &[result(
+                    SaksiCohort::PrimarySignalQuality,
+                    "2026-12-16T00:00:00Z",
+                )],
+            )
+            .unwrap();
+        for (sql, expected) in [
+            (
+                "UPDATE saksi_evidence_ledger SET net_pnl_idr = '1' WHERE signal_id = 'signal-1'",
+                "saksi_evidence_ledger is append-only",
+            ),
+            (
+                "DELETE FROM saksi_evidence_ledger WHERE signal_id = 'signal-1'",
+                "saksi_evidence_ledger is append-only",
+            ),
+            (
+                "UPDATE saksi_runs SET engine_version = 'changed' WHERE run_id = 'saksi-test'",
+                "saksi_runs is append-only",
+            ),
+            (
+                "DELETE FROM saksi_runs WHERE run_id = 'saksi-test'",
+                "saksi_runs is append-only",
+            ),
+        ] {
+            let err = store.conn.execute(sql, []).unwrap_err().to_string();
+            assert!(
+                err.contains(expected),
+                "sql `{sql}` must be rejected with `{expected}`, got: {err}"
+            );
+        }
         assert_eq!(
-            store.audit_saksi_ledger_integrity("legacy").unwrap(),
+            store.audit_saksi_ledger_integrity("saksi-test").unwrap(),
             (1, 0)
         );
-        let pk: Vec<String> = store
-            .table_columns("saksi_evidence_ledger")
-            .unwrap()
-            .into_iter()
-            .filter(|(_, pk)| *pk > 0)
-            .map(|(name, _)| name)
-            .collect();
-        assert_eq!(pk, vec!["run_id", "signal_id", "cohort"]);
     }
 
     #[test]
@@ -2528,12 +2537,12 @@ mod tests {
         let round: DerivedMetric = serde_json::from_str(&payload).unwrap();
         assert_eq!(round, derived.avg_daily_value_idr);
 
-        // Legacy market_profiles columns stay populated from derived values.
+        // Derived values stay populated in the universal market_profiles columns.
         let (avg_col, spread_col): (Option<String>, String) = store
             .conn
             .query_row(
                 "SELECT avg_daily_value_idr, estimated_spread_bps
-                 FROM market_profiles WHERE ticker = 'BBCA'",
+                 FROM market_profiles WHERE symbol = 'BBCA'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -2544,7 +2553,7 @@ mod tests {
         let profile_payload: String = store
             .conn
             .query_row(
-                "SELECT payload_json FROM market_profiles WHERE ticker = 'BBCA'",
+                "SELECT payload_json FROM market_profiles WHERE symbol = 'BBCA'",
                 [],
                 |r| r.get(0),
             )
