@@ -1,0 +1,3 @@
+# Normalisasi akhir baris. File yang ikut di-hash atau di-embed ke binary harus identik di semua OS.
+*.sql  text eol=lf
+*.toml text eol=lf

@@ -85,8 +85,12 @@ impl From<rusqlite::Error> for MigrationError {
     }
 }
 
+/// SHA-256 of the migration SQL with line endings normalised to LF, so a checkout with CRLF
+/// (Windows `core.autocrlf`) and one with LF produce the same checksum for the same migration.
+/// Without this, a database created by a Linux build would be refused by a Windows build.
 pub(crate) fn checksum(sql: &str) -> String {
-    hex::encode(Sha256::digest(sql.as_bytes()))
+    let lf = sql.replace("\r\n", "\n").replace('\r', "\n");
+    hex::encode(Sha256::digest(lf.as_bytes()))
 }
 
 pub(crate) const VERSION_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -217,6 +221,34 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         conn
+    }
+
+    #[test]
+    fn checksum_is_identical_for_lf_and_crlf_checkouts() {
+        let lf = MIGRATIONS[0].sql.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        assert_ne!(lf, crlf);
+        assert_eq!(checksum(&lf), checksum(&crlf));
+        assert_eq!(checksum(&lf), checksum(MIGRATIONS[0].sql));
+        // Content changes must still change the checksum.
+        assert_ne!(checksum(&lf), checksum(&format!("{lf}\n-- edit")));
+    }
+
+    #[test]
+    fn database_created_from_lf_migration_opens_with_crlf_binary() {
+        let lf = Migration {
+            version: 1,
+            name: "one",
+            sql: "CREATE TABLE t1 (id INTEGER PRIMARY KEY);\nINSERT INTO t1 (id) VALUES (1);\n",
+        };
+        let crlf = Migration {
+            version: 1,
+            name: "one",
+            sql: "CREATE TABLE t1 (id INTEGER PRIMARY KEY);\r\nINSERT INTO t1 (id) VALUES (1);\r\n",
+        };
+        let mut conn = open_memory();
+        assert_eq!(migrate(&mut conn, &[lf]).unwrap(), vec![1]);
+        assert_eq!(migrate(&mut conn, &[crlf]).unwrap(), Vec::<u32>::new());
     }
 
     #[test]
