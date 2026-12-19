@@ -52,8 +52,11 @@ pub const SYNTHETIC_TICKER_NON_FRESH: &str = "SYNF";
 pub const SYNTHETIC_TICKER_ZERO_TRADE: &str = "SYZT";
 pub const SYNTHETIC_TICKER_INVALID: &str = "SYBD";
 
+// Day-8 close raised from 36_500 to 37_400 (T0-13/G-11) so the structural
+// take-profit (prior 9-bar swing high) still clears min_net_rr for the TP/SL/
+// unfilled scenarios; pullback stays inside the [1.5%, 8.0%] setup band.
 const HISTORY_CLOSES: [i64; 10] = [
-    33_000, 33_200, 33_500, 34_000, 34_500, 35_000, 35_500, 36_500, 35_700, 35_000,
+    33_000, 33_200, 33_500, 34_000, 34_500, 35_000, 35_500, 37_400, 35_700, 35_000,
 ];
 const HISTORY_RANGE: i64 = 600;
 const ROW_VOLUME: i64 = 5_000_000;
