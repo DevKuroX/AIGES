@@ -5,9 +5,10 @@
 | Tanggal | 19 Desember 2026 |
 | Jenis | Dokumen pendukung — ide dan gagasan dari sesi diskusi. **Bukan source of truth, bukan perintah implementasi, bukan persetujuan coding.** Implementasi hanya atas perintah eksplisit owner |
 | Status | Draf awal — menunggu review dan keputusan owner per item |
+| Revisi | 20 Des 2026 — koreksi klaim yang tidak didukung sumber: angka spread per sesi yang tidak ada di probe Dukascopy (#4, #8) diubah menjadi hipotesis yang diukur; klaim "~7 varian" (#1) dan peluang rentetan kalah (#14) dikoreksi; rujukan yang belum terverifikasi ditandai atau dihapus (#3, #5, #11, #12); tumpang tindih dengan requirement yang sudah ada dicatat per ide |
 | Dibaca bersama | `docs/PRD.md` v0.14, `docs/ARCHITECTURE.md` v0.14, `docs/roadmap/ROADMAP.md` v1.11, `docs/research/REFERENCE-HARVEST-MATRIX.md` |
 
-Dokumen ini mencatat 15 ide fitur yang belum ada di PRD/ROADMAP atau masih berstatus Deferred di harvest matrix, beserta alasan konkrit mengapa setiap ide relevan dan kapan paling masuk akal dikerjakan. Setiap ide dinilai dari tiga sudut: **masalah nyata yang dipecahkan**, **bukti atau logika yang mendasari**, dan **risiko kalau tidak ada**.
+Dokumen ini mencatat 15 ide fitur. Sebagian belum ada di PRD/ROADMAP; sebagian lain sudah tercakup sebagian oleh requirement yang ada (dicatat per ide), beserta alasan konkrit mengapa setiap ide relevan dan kapan paling masuk akal dikerjakan. Setiap ide dinilai dari tiga sudut: **masalah nyata yang dipecahkan**, **bukti atau logika yang mendasari**, dan **risiko kalau tidak ada**.
 
 ---
 
@@ -17,15 +18,15 @@ Dokumen ini mencatat 15 ide fitur yang belum ada di PRD/ROADMAP atau masih berst
 Setiap kali parameter strategi diubah — threshold EWMAC, window ATR, ambang ABSTAIN — perubahan itu adalah satu trial baru. Kalau tidak dicatat sebelum run dijalankan, secara teknis terjadi multiple-testing diam-diam: owner melihat hasil, lalu memutuskan apakah trial itu "dihitung" atau tidak. Ini persis yang PRD `SP-03` coba cegah, tapi pencatatan manual rawan lupa dan rawan post-hoc selection.
 
 ### Dasar
-Minimum Backtest Length (MBL) dari López de Prado membuktikan: dengan data harian 2 tahun, hanya ~7 varian yang dapat diuji sebelum hasilnya tak terbedakan dari kebetulan. Kalau trial tidak tercatat sejak sebelum run, jumlah percobaan nyata lebih besar dari yang dilaporkan, dan koreksi multiple testing di P0-D menjadi tidak valid karena denominator-nya salah.
+Minimum Backtest Length (MinBTL, Bailey & López de Prado) menggambarkan hubungan antara panjang data dan jumlah varian yang diuji: makin banyak varian, makin panjang data yang dibutuhkan agar Sharpe terbaik tidak sekadar hasil kebetulan. Angka seperti "~7 varian untuk 2 tahun data harian" hanya ilustrasi dari rumus itu dengan asumsi tertentu, bukan batas yang terbukti (lihat dev note baseline Bab 10). Intinya: kalau trial tidak tercatat sejak sebelum run, jumlah percobaan nyata lebih besar dari yang dilaporkan, dan koreksi multiple testing (termasuk Deflated Sharpe) di P0-D memakai jumlah trial yang salah.
 
-Trial registry sudah ada di roadmap (`D-02`), tapi itu baru dikerjakan di P0-D. Masalahnya adalah trial pertama dimulai jauh sebelum P0-D — sejak spesifikasi strategi dikunci di P0-B. Kalau tidak ada mekanisme pencatatan otomatis sejak P0-B, trial registry di P0-D akan dimulai dengan data yang sudah tidak lengkap.
+Pra-registrasi baseline sudah ada (`B-11`, P0-B) dan trial registry sudah ada di roadmap (`D-02`), tapi registry baru dikerjakan di P0-D. Masalahnya adalah trial pertama dimulai jauh sebelum P0-D — sejak spesifikasi strategi dikunci di P0-B. Kalau tidak ada mekanisme pencatatan otomatis sejak P0-B, trial registry di P0-D akan dimulai dengan data yang sudah tidak lengkap.
 
 ### Solusi yang diusulkan
 Sebelum setiap run research atau backtest dimulai, engine secara otomatis:
 1. Mengambil hash dari seluruh konfigurasi strategi yang aktif (parameter, versi, model biaya, versi Market Profile).
 2. Mencatat entri baru di tabel `strategy_trials` di SQLite dengan: `trial_id`, `strategy_id`, `config_hash`, `timestamp`, `status = RUNNING`.
-3. Kalau hash yang sama sudah ada dan status-nya `COMPLETED`, run ditolak dengan pesan eksplisit: "Trial ini sudah dijalankan. Buat versi baru untuk parameter berbeda."
+3. Kalau hash yang sama sudah ada, run **tidak ditolak** (run ulang dibutuhkan untuk pemeriksaan reproduksibilitas), tetapi dicatat sebagai run ulang dari trial yang sama. Yang dihitung sebagai trial untuk koreksi multiple testing adalah konfigurasi unik, bukan jumlah run.
 4. Setelah run selesai, update status ke `COMPLETED` atau `FAILED` beserta ringkasan hasil.
 
 Ini bukan fitur besar — cukup 1 tabel SQLite dan hook di engine host sebelum job research dijalankan. Kompleksitasnya rendah, tapi nilainya sangat tinggi karena melindungi validitas Statistical PASS nanti.
@@ -44,7 +45,7 @@ Statistical PASS di P0-D bisa lolos padahal jumlah percobaan nyata lebih besar d
 Sekarang kualitas data direpresentasikan per record: setiap observasi punya `DataQuality` enum (`FRESH`, `STALE`, `GAP`, dll.). Ini benar secara kontrak, tapi tidak menjawab pertanyaan operasional yang lebih penting: **apakah provider ini sedang degradasi?** Satu tick `STALE` bisa kebetulan. Gap rate 15% dalam 6 jam terakhir adalah masalah serius yang butuh perhatian segera.
 
 ### Dasar
-Provider data di lingkungan retail tidak memiliki SLA yang kuat. Dukascopy, misalnya, bisa memiliki periode di mana tick feed-nya lebih lambat dari biasanya tanpa ada pemberitahuan. Kalau engine tidak punya aggregated view dari kualitas feed per provider, dua hal bisa terjadi:
+Provider data di lingkungan retail umumnya tidak memberi SLA yang kuat. Probe validasi Dukascopy kita sendiri mencatat 761 dari 2.688 jam yang diminta gagal diambil (HTTP 503, timeout, koneksi ditutup), dan 572 jam berhasil tetapi kosong (`research/p0-global/DUKASCOPY-VALIDATION.md`). Kalau engine tidak punya aggregated view dari kualitas feed per provider, dua hal bisa terjadi:
 1. Engine terus beroperasi dengan data yang diam-diam degradasi, menghasilkan sinyal yang premisnya tidak valid.
 2. Owner baru sadar ada masalah setelah melihat hasil SAKSI yang aneh, bukan saat masalah terjadi.
 
@@ -75,10 +76,12 @@ SAKSI sudah track hasil per regime, sesi, dan strategi (`FR-SAKSI-03`). Tapi out
 ### Dasar
 Keputusan promosi engine (`PR-01` s.d. `PR-06`) sangat bergantung pada kualitas per kombinasi regime × sesi. Kalau satu kombinasi dominan mengangkat expectancy tapi banyak kombinasi lain negatif, Statistical PASS bisa lolos tapi kualitasnya sangat fragil — engine bagus hanya di satu kondisi. Tanpa visual yang jelas, kondisi ini sulit dideteksi dari laporan tabulasi.
 
-Penelitian Lynch & Zumbach (2003) dan literatur regime filtering menunjukkan bahwa performance degradation biasanya tidak seragam — ia kolaps di kondisi tertentu dulu. Visualisasi 2D (heatmap) jauh lebih efektif untuk mendeteksi pola ini daripada angka rata-rata.
+Penurunan performa sering tidak seragam antar kondisi pasar, dan visualisasi 2D lebih cepat menunjukkan kombinasi yang menyimpang daripada angka rata-rata. (Klaim ini logika umum, belum didukung rujukan terverifikasi.)
+
+Peringatan: setiap sel heatmap adalah subsampel kecil. Membaca puluhan sel lalu memilih yang "hijau" adalah multiple testing; heatmap adalah alat diagnosis, bukan bukti edge per sel. Taksonomi regime juga belum didefinisikan di PRD.
 
 ### Solusi yang diusulkan
-Heatmap dengan sumbu X = sesi (Asia/London/NY/Overlap/Closed), sumbu Y = regime (Trending Up/Down/Ranging/High Vol/Low Vol), nilai = expectancy dalam R dengan color coding: hijau (> +0.5R), kuning (-0.2R sampai +0.5R), merah (< -0.2R), abu (sampel kurang dari minimum).
+Heatmap dengan sumbu X = sesi (Asia/London/NY/Overlap/Closed), sumbu Y = regime (Trending Up/Down/Ranging/High Vol/Low Vol), nilai = expectancy dalam R dengan color coding (ambang contoh, belum dikalibrasi): hijau (> +0.5R), kuning (-0.2R sampai +0.5R), merah (< -0.2R), abu (sampel kurang dari minimum). Setiap sel sebaiknya menampilkan jumlah sampel dan interval ketidakpastian.
 
 Ini bisa dirender sebagai SVG statis dari data SAKSI — tidak butuh charting library besar. Disimpan sebagai artifact laporan SAKSI, bukan hanya tampilan UI.
 
@@ -96,7 +99,7 @@ Owner memutuskan promosi berdasarkan expectancy rata-rata yang menyembunyikan ko
 Saat market reopen — gap weekend forex, open IDX jam 09:00, awal sesi London setelah sesi Asia — ada periode di mana spread lebih lebar dari normal, likuiditas tipis, dan harga masih "mencari level". Entry di periode ini biasanya punya slippage lebih tinggi dan fill quality lebih buruk. SAKSI bisa mencatat ini sebagai hasil buruk, tapi tidak ada mekanisme untuk secara proaktif menunda research selama periode warm-up.
 
 ### Dasar
-Data Dukascopy dari probe validasi (`research/p0-global/DUKASCOPY-VALIDATION.md`) sudah menunjukkan bahwa spread EURUSD di awal sesi bisa 2–3× lebih lebar dari median. Untuk model biaya yang mengasumsikan spread rata-rata, ini berarti actual cost di warm-up period secara konsisten lebih buruk dari yang dimodelkan. Ini langsung memengaruhi expectancy nyata vs expectancy simulasi.
+**Belum terukur.** Probe validasi Dukascopy (`research/p0-global/DUKASCOPY-VALIDATION.md`) hanya berisi ringkasan spread per periode (median/p90/p99/max), tanpa pembagian per sesi atau per jam, dan spread Dukascopy bukan spread broker eksekusi. Hipotesis yang perlu diukur di P0-A: apakah spread di menit-menit awal setelah reopen lebih lebar dari median, seberapa besar, dan berapa lama. Kalau terbukti, model biaya yang memakai spread rata-rata akan meremehkan biaya di periode itu.
 
 Lebih penting: `SAKSI-C05` sudah mensyaratkan bahwa sinyal yang kondisi eksekusinya tidak memenuhi syarat ditandai tidak dapat dieksekusi. Warm-up period adalah kondisi venue yang dapat diidentifikasi sebelum sinyal dibuat, bukan hanya saat validasi.
 
@@ -107,7 +110,7 @@ Tambahkan field `warm_up_minutes` di Market Profile per venue. Setelah `REOPENIN
 - Kalau sinyal masih aktif dari sesi sebelumnya, tidak ada sinyal baru yang terbit.
 - Setelah `WARM_UP` selesai, Research Engine dijadwalkan ulang.
 
-Durasi warm-up bisa dikalibrasi dari data historis spread: "berapa menit setelah open spread kembali ke median ± 20%?" Ini menjadi parameter berversi di Market Profile.
+Durasi warm-up (bila hipotesis terbukti) dikalibrasi dari data spread yang direkam: "berapa menit setelah open spread kembali ke median ± 20%?" Ini menjadi parameter berversi di Market Profile.
 
 ### Kapan
 Desain bersamaan P0-A (Market Clock). Implementasi konkret bersama P0-B (saat Research Engine dijadwalkan pertama kali).
@@ -125,7 +128,9 @@ Master rules punya drawdown limit tiga horizon (harian, mingguan, peak-to-trough
 ### Dasar
 Trader sering berhenti menggunakan sistem yang sebenarnya bagus karena mengalami drawdown yang terasa tidak ada ujungnya, padahal secara statistik masih dalam distribusi normal. Sebaliknya, drawdown yang "kecil" tapi terjadi lebih lama dari biasanya bisa menjadi tanda regime shift yang serius. Angka threshold absolut tidak bisa membedakan keduanya.
 
-Penelitian tentang "time underwater" (Harding, 2003; Carver, 2015) menunjukkan bahwa durasi drawdown dan recovery time lebih prediktif terhadap perubahan regime daripada magnitude drawdown itu sendiri.
+Durasi drawdown dan recovery time menambah informasi di luar kedalaman drawdown. (Klaim bahwa keduanya "lebih prediktif terhadap perubahan regime" belum didukung rujukan terverifikasi.)
+
+Tumpang tindih: drift monitor (`FR-SAKSI-15`) dan Strategy Health Monitor (Proposed Design, P1) sudah mencakup pemantauan kualitas berjalan terhadap baseline; ide ini paling tepat sebagai salah satu input metrik untuk keduanya, bukan modul terpisah.
 
 ### Solusi yang diusulkan
 Untuk setiap strategi yang sudah punya cukup sampel SAKSI, hitung dan simpan:
@@ -182,6 +187,8 @@ Contoh konkret: posisi EURUSD long dan GBPUSD long dibuka di waktu berbeda, kedu
 ### Dasar
 Korelasi antar-instrumen tidak statis. Penelitian tentang dynamic correlation (Engle, 2002; DCC-GARCH) menunjukkan bahwa korelasi antar-FX pair berubah signifikan terutama saat ada shock makro. Batas cluster yang dievaluasi hanya saat entry bisa melewatkan periode di mana exposure portfolio menjadi lebih terkonsentrasi dari yang direncanakan.
 
+Tumpang tindih: Tier 2 Portfolio Risk Control (PRD Bab 8.5) sudah mencakup korelasi dan exposure; yang baru di ide ini adalah pemantauan berkala posisi yang sudah terbuka.
+
 Ini bukan hanya masalah teoritis: kalau dua posisi yang dianggap terdiversifikasi ternyata berkorelasi 0.9 pada saat exit, actual risk jauh lebih besar dari planned risk.
 
 ### Solusi yang diusulkan
@@ -205,7 +212,7 @@ Portfolio yang terlihat terdiversifikasi saat entry bisa menjadi sangat terkonse
 Untuk limit order di forex, waktu spesifik submission dalam satu menit bisa mempengaruhi fill probability dan spread yang didapat. Spread paling ketat biasanya 10–15 menit setelah sesi utama buka penuh, bukan tepat saat open ketika likuiditas masih warming up. Tapi SAKSI sekarang memodelkan latency sebagai parameter tunggal — tidak ada diferensiasi berdasarkan kondisi spread saat submission.
 
 ### Dasar
-Data probe Dukascopy menunjukkan spread EURUSD di overlap London-NY (12:00–17:00 UTC) rata-rata lebih ketat 30–40% dibanding awal sesi London (07:00–08:00 UTC). Untuk strategi yang entry zone-nya bisa terpenuhi di berbagai waktu dalam hari yang sama, ada peluang untuk memilih submission timing yang lebih optimal.
+**Belum terukur.** Probe Dukascopy tidak memuat spread per sesi atau per jam, jadi perbedaan spread antar sesi belum diketahui besarnya. Hipotesis yang perlu diukur dari rekaman P0-A: apakah spread berbeda bermakna antar jam dalam sehari. Kalau ya, untuk strategi yang entry zone-nya bisa terpenuhi di berbagai waktu dalam hari yang sama, ada peluang memilih submission timing yang lebih baik.
 
 Ini bukan market timing dalam arti prediksi arah harga — ini adalah operational optimization: kalau SL dan TP sudah ditetapkan dari struktur, timing submission limit order bisa dioptimalkan berdasarkan historical spread pattern tanpa mengubah tesis trading.
 
@@ -287,7 +294,9 @@ Strategi yang underperform di-tune secara blind — owner mengubah parameter tan
 Bridge MT5 (`FR-BOT-18`, P2) adalah komponen yang sangat fragil: ia bergantung pada MT5 terminal yang berjalan, EA yang aktif di chart, Wine yang stabil (di Linux), dan koneksi socket lokal. Status "connected" dari socket perspektif engine tidak berarti EA berfungsi dengan benar — terminal MT5 bisa freeze, EA bisa teremove dari chart, atau Wine bisa mengalami issue tanpa memutus socket.
 
 ### Dasar
-MT5 terminal menggunakan named pipe atau TCP lokal untuk komunikasi dengan EA. Kalau terminal freeze atau EA non-aktif, socket mungkin masih "open" dari perspektif OS karena koneksi belum di-close secara eksplisit. Ini adalah kategori silent failure yang berbahaya di sistem trading: engine berpikir bridge aktif, tapi order tidak sampai ke broker.
+MT5 tidak menyediakan kanal bawaan antara engine luar dan EA; kanalnya adalah apa pun yang dibangun bridge (misalnya socket MQL5, file, atau DLL). Kalau terminal freeze atau EA non-aktif, koneksi itu mungkin masih terlihat "open" dari sisi OS karena belum di-close secara eksplisit.
+
+Tumpang tindih: `FR-BOT-18` sudah mensyaratkan heartbeat dan fail-closed untuk adapter MT5, dan `NFR-04` mensyaratkan heartbeat hilang menghentikan operasi terdampak. Ide ini merinci isi heartbeat dan dashboard-nya. Ini adalah kategori silent failure yang berbahaya di sistem trading: engine berpikir bridge aktif, tapi order tidak sampai ke broker.
 
 Ini sudah disinggung di ARCHITECTURE Bab 12.3: "Engine adalah pihak yang memutuskan; EA hanya menjalankan perintah." Tapi kalau EA diam-diam tidak berfungsi, engine terus "memutuskan" tapi keputusannya tidak dieksekusi.
 
@@ -322,7 +331,7 @@ Kalau dua strategi berbeda aktif pada instrumen yang sama secara bersamaan — s
 ### Dasar
 `FR-RESEARCH-21` mensyaratkan "satu keluarga, satu suara" untuk mencegah double-counting. Tapi ini hanya untuk forecast dalam satu sinyal. Kalau dua strategi dari keluarga berbeda keduanya aktif di instrumen yang sama dengan arah berlawanan, hasilnya adalah portfolio yang membayar spread dua kali untuk posisi yang saling cancel.
 
-Ini bukan theoretical concern — ini terjadi di real-world systematic trading ketika strategy library mulai berkembang. AQR dan Two Sigma memiliki explicit cross-strategy conflict resolution rules.
+Masalah ini makin relevan ketika strategy library berkembang. Alternatif yang umum di trading sistematis adalah netting di tingkat portfolio (menggabungkan forecast sebelum sizing, sejalan dengan `FR-RESEARCH-11`), sehingga konflik diselesaikan secara deterministik tanpa meminta konfirmasi owner setiap kali.
 
 ### Solusi yang diusulkan
 Sebelum Research Engine mengirim sinyal ke Risk Engine, ada check: apakah ada sinyal aktif dari strategi lain pada instrumen yang sama? Kalau ada:
@@ -383,7 +392,11 @@ Setelah loss streak N berturut-turut pada instrumen yang sama, ada dua interpret
 Master rules sekarang hanya punya kill switch berbasis drawdown absolut. Tidak ada mekanisme untuk mendeteksi loss streak yang tidak biasa pada instrumen spesifik dan merespons secara lebih granular dari "stop semua" vs "lanjut semua."
 
 ### Dasar
-Loss streak yang lebih panjang dari expected maximum berdasarkan win rate historis adalah sinyal kuat bahwa sesuatu berubah. Kalau win rate historis 45% dan terjadi 8 loss berturut-turut, probabilitasnya adalah 0.55^8 = 0.83% — sangat tidak biasa dan tidak seharusnya diabaikan.
+Hati-hati dengan perhitungannya. Dengan win rate 45%, peluang 8 trade **tertentu** semuanya kalah adalah 0,55^8 ≈ 0,84%. Tetapi peluang muncul **minimal satu** rentetan 8 kalah di suatu titik jauh lebih besar: sekitar 16% dalam 50 trade, 31% dalam 100 trade, 53% dalam 200 trade, dan 85% dalam 500 trade (asumsi trade independen). Jadi rentetan seperti itu sering terjadi secara wajar, dan ambang harus memperhitungkan jumlah trade yang sudah berjalan.
+
+Untuk trend following, rentetan kalah panjang memang bagian dari profilnya; cooldown berbasis streak berisiko memotong trade besar yang menjadi sumber expectancy. Cooldown adalah filter yang mengubah strategi, sehingga harus dipra-registrasi dan diuji seperti varian lain.
+
+Tumpang tindih: drift monitor (`FR-SAKSI-15`) dan Strategy Health Monitor sudah menjadi tempat mekanisme penurunan status per strategi.
 
 Ini berbeda dari Drawdown Fingerprint (ide #5) yang berbasis equity curve. Adaptive Cooldown berbasis streak pada instrumen spesifik — ini lebih targeted dan bisa bereaksi lebih cepat sebelum drawdown portfolio terasa.
 
@@ -456,7 +469,7 @@ Model biaya tetap menggunakan asumsi flat yang tidak mencerminkan kondisi aktual
 
 **Tiga yang paling mendesak sebelum P0-B dimulai:**
 1. **Ide #1** — Automatic Hypothesis Registry: mencegah multiple testing bias yang tidak terdeteksi sejak awal.
-2. **Ide #4** — Session Warm-up Period: kualitas data lebih bersih sejak hari pertama recording.
+2. **Ide #4** — Session Warm-up Period: ukur dulu perilaku spread setelah reopen sejak hari pertama recording; fitur hanya dibuat bila hipotesisnya terbukti.
 3. **Ide #2** — Live Data Quality Score: deteksi degradasi provider sebelum berdampak ke sinyal.
 
 Semua ide di dokumen ini adalah masukan untuk pertimbangan owner. Tidak ada yang menjadi requirement sampai owner memutuskannya secara eksplisit dan dituangkan ke PRD dengan ID `FR-*` atau `NFR-*`.
