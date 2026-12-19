@@ -1,0 +1,42 @@
+# AIGES universal cost & margin model configuration — IDX exploratory instance.
+#
+# STATUS: EXPLORATORY / TEST ASSUMPTION ONLY. OD-03 is still open. The IDX values
+# are copied verbatim from the legacy in-code constants and must not be used for
+# live trading.
+#
+# The model is universal (FR-RISK-09, SAKSI-C08): spread from bid/ask, commission
+# per lot and/or bps per side, swap/rollover profile, slippage per side, and margin
+# requirement (leverage). Components that do not apply to this IDX instance are
+# declared explicitly as "not_applicable" — never fabricated as zero.
+version = "idx-cost-exploratory-v0.2"
+status = "exploratory_assumption_od03_open"
+
+# Account/settlement currency of this instance (IDX cash equity: IDR).
+account_currency = "IDR"
+# Units per lot (IDX: 1 lot = 100 shares); used for per-lot components and swap.
+contract_size = "100"
+
+# Conservative one-way slippage assumption in basis points, applied per side.
+slippage_bps_per_side = "10"
+
+# Legacy IDX bps model has no separate bid/ask spread component: the fee bps
+# below are the explicit cost assumptions (not a fabricated zero spread).
+[spread]
+mode = "not_applicable"
+
+# Commission per side of each leg.
+[commission]
+# Buy brokerage + exchange/clearing fees in basis points.
+buy_bps = "15"
+# Sell brokerage + IDX sales tax (0.10%) + exchange fees in basis points.
+sell_bps = "25"
+# Per-lot commission is not part of the legacy IDX bps model.
+per_lot_per_side = "not_applicable"
+
+# Swap/rollover does not apply to cash IDX equity.
+[swap]
+mode = "not_applicable"
+
+# Margin requirement: margin = notional / leverage. IDX cash equity is 1x.
+[margin]
+leverage = "1"

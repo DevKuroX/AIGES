@@ -30,7 +30,7 @@ use chrono::Duration;
 use rust_decimal_macros::dec;
 
 const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
-const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_1.toml");
+const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_2.toml");
 const PROFILE_TOML: &str = include_str!("../../../config/market_profile.idx_equity_v0_1.toml");
 
 const INGESTION_RUN1: &str = "2026-12-15T10:00:00Z";

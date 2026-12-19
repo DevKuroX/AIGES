@@ -280,7 +280,7 @@ pub fn run_saksi_simulation(
             } else {
                 Decimal::ONE
             };
-            let allocation_cap_idr = equity_idr * rules.max_margin_utilization_pct;
+            let margin_cap_idr = equity_idr * rules.max_margin_utilization_pct;
             let conflicting_ticker = open_positions
                 .iter()
                 .any(|p| p.ticker == ticker_key)
@@ -297,7 +297,7 @@ pub fn run_saksi_simulation(
                 conflicting_ticker,
                 allocated_capital_used_idr: open_alloc,
                 allocated_capital_requested_idr: rec.risk.allocated_capital_idr,
-                allocation_cap_idr,
+                margin_cap_idr,
                 realized_pnl_today_idr: realized_today,
                 floating_pnl_idr: floating_pnl,
                 daily_loss_pct,
@@ -339,14 +339,14 @@ pub fn run_saksi_simulation(
                     Tier2SkipReason::DuplicateTicker,
                     format!("Tier-2 duplicate open exposure on {ticker_key}"),
                 ))
-            } else if open_alloc + rec.risk.allocated_capital_idr > allocation_cap_idr {
+            } else if open_alloc + rec.risk.allocated_capital_idr > margin_cap_idr {
                 Some((
-                    Tier2SkipReason::AllocationCap,
+                    Tier2SkipReason::MarginCap,
                     format!(
-                        "Tier-2 portfolio capital allocation exhausted (open={:.0} + req={:.0} > cap={:.0})",
+                        "Tier-2 portfolio margin limit exhausted (open={:.0} + req={:.0} > cap={:.0})",
                         open_alloc.round_dp(0),
                         rec.risk.allocated_capital_idr.round_dp(0),
-                        allocation_cap_idr.round_dp(0)
+                        margin_cap_idr.round_dp(0)
                     ),
                 ))
             } else {
@@ -416,7 +416,9 @@ pub fn run_saksi_simulation(
                 if let Some(fill_px) = constrained.fill_price {
                     open_positions.push(OpenPortfolioPos {
                         ticker: ticker_key.to_string(),
-                        allocated_capital_idr: fill_px * constrained.shares,
+                        // Margin used = notional / leverage (IDX leverage 1 => full notional).
+                        allocated_capital_idr: cost_model
+                            .margin_required(fill_px * constrained.shares),
                         shares: constrained.shares,
                         fill_price: fill_px,
                         direction: rec
@@ -1220,7 +1222,7 @@ mod tests {
     use rust_decimal::prelude::FromPrimitive;
 
     const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
-    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_1.toml");
+    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_2.toml");
 
     fn test_rules() -> RiskMasterRules {
         aiges_domain::load_master_rules_from_str(RULES_TOML).expect("repo rules config must load")
@@ -1347,7 +1349,7 @@ mod tests {
             cost_model_version: "cost-v1".to_string(),
             cost_model_sha256: "cost-sha-v1".to_string(),
             equity_idr: dec!(100_000_000),
-            capital_allocation_cap_idr: dec!(30_000_000),
+            account_margin_cap_idr: dec!(30_000_000),
             allocated_capital_idr: Decimal::from(lots) * dec!(100) * entry,
             margin_utilization_pct: (Decimal::from(lots) * dec!(100) * entry) / dec!(100_000_000),
             max_trade_risk_budget_idr: dec!(1_000_000),
@@ -1905,7 +1907,7 @@ mod tests {
         );
         assert!(audit.portfolio_snapshot.allocated_capital_used_idr > Decimal::ZERO);
         assert!(audit.portfolio_snapshot.allocated_capital_requested_idr > Decimal::ZERO);
-        assert!(audit.portfolio_snapshot.allocation_cap_idr > Decimal::ZERO);
+        assert!(audit.portfolio_snapshot.margin_cap_idr > Decimal::ZERO);
     }
 
     #[test]
@@ -1914,7 +1916,7 @@ mod tests {
         // by all open positions, not a per-position allocation cap. Before G-10 the Tier-2
         // cap was 100% of equity (100M), so two 30M requests were both filled; after G-10
         // the first 30M position consumes the whole account margin limit and the second
-        // 30M request is skipped with AllocationCap.
+        // 30M request is skipped with MarginCap.
         let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
         let r1 = mk_eval_record(
             "sig-a",
@@ -1983,7 +1985,7 @@ mod tests {
         assert_eq!(quality.filled_trades, 2);
         assert_eq!(out.report.primary_cohort.filled_trades, 1);
         assert_eq!(out.report.primary_cohort.skipped_portfolio_tier2, 1);
-        assert_eq!(out.report.primary_cohort.tier2_breakdown.allocation_cap, 1);
+        assert_eq!(out.report.primary_cohort.tier2_breakdown.margin_cap, 1);
         assert_eq!(out.report.primary_cohort.tier2_breakdown.total(), 1);
 
         let skipped = out
@@ -1994,10 +1996,10 @@ mod tests {
         assert_eq!(skipped.symbol.as_str(), "BBRI");
         assert_eq!(skipped.evaluation_sequence, 2);
         let audit = skipped.tier2_audit.as_ref().unwrap();
-        assert_eq!(audit.skip_reason, Some(Tier2SkipReason::AllocationCap));
+        assert_eq!(audit.skip_reason, Some(Tier2SkipReason::MarginCap));
         let snap = &audit.portfolio_snapshot;
         assert_eq!(snap.equity_idr, dec!(100_000_000));
-        assert_eq!(snap.allocation_cap_idr, dec!(30_000_000));
+        assert_eq!(snap.margin_cap_idr, dec!(30_000_000));
         assert_eq!(snap.allocated_capital_used_idr, dec!(30_000_000));
         assert_eq!(snap.allocated_capital_requested_idr, dec!(30_000_000));
 
