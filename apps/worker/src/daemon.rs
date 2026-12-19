@@ -1,18 +1,22 @@
-//! Engine daemon mode (ARCHITECTURE Bab 5.1, ADR-028, FR-PLAT-01, T0-16).
+//! Engine daemon mode (ARCHITECTURE Bab 5.1, ADR-028, FR-PLAT-01, T0-16, T0-18).
 //!
 //! The daemon:
-//! - guarantees one process per data directory with a lock file (`instance_lock`);
+//! - guarantees one process per data directory with an OS lock file (`instance_lock`);
 //! - opens the data-directory SQLite database (single writer, ADR-037);
 //! - reaps stale RUNNING jobs (heartbeat/deadline timeout -> TIMED_OUT);
 //! - claims QUEUED jobs in priority-FIFO order and executes them through the same job
 //!   runner as the CLI, running the synchronous core on `tokio::task::spawn_blocking`
 //!   (ADR-030: Tokio only in the I/O layer);
 //! - stops cleanly on Ctrl+C / SIGTERM (Unix) or when the `engine.stop` file appears in
-//!   the data directory, then removes the lock file.
+//!   the data directory, then releases the lock.
 //!
-//! Not included in T0-16: Engine API (HTTP/IPC), Tauri, resource-policy scheduler (OD-19),
-//! Windows Service lifecycle (T0-18). The scheduler is a simple priority-FIFO queue and
-//! does not use Market Clock availability or resource limits yet.
+//! The same loop runs in console mode (`daemon`) and under the Windows Service
+//! (`service-run`, T0-18); the service passes a log callback so lifecycle and job events
+//! reach `engine.log` in the data directory instead of a non-existent console.
+//!
+//! Not included: Engine API (HTTP/IPC), Tauri, resource-policy scheduler (OD-19). The
+//! scheduler is a simple priority-FIFO queue and does not use Market Clock availability or
+//! resource limits yet.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,11 +30,36 @@ use crate::clock::SystemClock;
 use crate::instance_lock::{InstanceLock, STOP_FILE_NAME};
 use crate::runner::{execute_job, finish_job_result};
 
+/// Callback receiving human-readable daemon events (console mode discards them; service
+/// mode appends them to `engine.log` with a UTC timestamp).
+pub type DaemonLog<'a> = &'a (dyn Fn(&str) + Send + Sync);
+
 /// Runs the daemon until a clean stop is requested. Returns an error when a second
 /// instance tries to run for the same data directory or when a fatal storage/runtime
 /// error occurs.
 pub fn run_daemon(data_dir: &Path, db_file: &str, poll_ms: u64) -> Result<(), String> {
+    run_daemon_with_log(data_dir, db_file, poll_ms, &|_| {})
+}
+
+/// Same as [`run_daemon`], forwarding daemon events to `log` (used by the Windows Service
+/// to write its log file; console mode uses the no-op wrapper above).
+pub fn run_daemon_with_log(
+    data_dir: &Path,
+    db_file: &str,
+    poll_ms: u64,
+    log: DaemonLog<'_>,
+) -> Result<(), String> {
+    log(&format!(
+        "engine daemon starting (data_dir='{}', db_file='{}', poll_ms={})",
+        data_dir.display(),
+        db_file,
+        poll_ms
+    ));
     let lock = InstanceLock::acquire(data_dir)?;
+    log(&format!(
+        "instance lock acquired: '{}'",
+        lock.path().display()
+    ));
     let db_path = data_dir.join(db_file);
     let store = SqliteMarketStore::open(&db_path).map_err(|e| e.to_string())?;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -38,8 +67,18 @@ pub fn run_daemon(data_dir: &Path, db_file: &str, poll_ms: u64) -> Result<(), St
         .enable_all()
         .build()
         .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
-    let result = runtime.block_on(daemon_loop(store, clock, data_dir.to_path_buf(), poll_ms));
+    let result = runtime.block_on(daemon_loop(
+        store,
+        clock,
+        data_dir.to_path_buf(),
+        poll_ms,
+        log,
+    ));
     drop(lock);
+    match &result {
+        Ok(()) => log("engine daemon stopped; instance lock released"),
+        Err(err) => log(&format!("engine daemon error: {err}")),
+    }
     result
 }
 
@@ -73,6 +112,7 @@ async fn daemon_loop(
     clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     poll_ms: u64,
+    log: DaemonLog<'_>,
 ) -> Result<(), String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     spawn_signal_listeners(stop_flag.clone());
@@ -82,6 +122,7 @@ async fn daemon_loop(
 
     loop {
         if stop_flag.load(Ordering::SeqCst) || stop_file.exists() {
+            log("clean stop requested; daemon loop exiting");
             break;
         }
         let mut store = store_slot
@@ -97,6 +138,13 @@ async fn daemon_loop(
         };
         match claimed {
             Some(job) => {
+                log(&format!(
+                    "job {} claimed (type={}, attempt={}/{})",
+                    job.job_id,
+                    job.job_type.as_str(),
+                    job.attempt_count,
+                    job.max_attempts
+                ));
                 let job_for_exec = job.clone();
                 let clock_for_exec = clock.clone();
                 let joined = tokio::task::spawn_blocking(move || {
@@ -111,6 +159,10 @@ async fn daemon_loop(
                     }
                 };
                 let finish = finish_job_result(&mut returned_store, &job, result, clock.as_ref());
+                match &finish {
+                    Ok(outcome) => log(&format!("job {} finished: {outcome:?}", job.job_id)),
+                    Err(e) => log(&format!("job {} result recording failed: {e}", job.job_id)),
+                }
                 if let Err(e) = finish {
                     return Err(format!("failed to record job result: {e}"));
                 }

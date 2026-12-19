@@ -10,6 +10,9 @@ pub mod clock;
 pub mod daemon;
 pub mod instance_lock;
 pub mod runner;
+pub mod service;
+#[cfg(windows)]
+pub mod service_windows;
 
 /// Adapter boundary for the worker's research/SAKSI data path (ARCHITECTURE Bab 7.7).
 ///

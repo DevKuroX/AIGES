@@ -159,6 +159,11 @@ impl SqliteMarketStore {
         }
         let mut conn =
             Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
+        // The engine daemon holds the single writer connection (ADR-037); short operator
+        // CLI calls (e.g. `submit-job` enqueuing a job) may briefly contend with its poll
+        // transactions. Wait up to 5s for the lock instead of failing immediately.
+        conn.busy_timeout(std::time::Duration::from_millis(5_000))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
         // Versionless legacy databases are refused before any schema or journal-mode
         // change. Never auto-adopt, overwrite, or delete them: they may hold immutable
         // SAKSI evidence and deleting a locked file can fail silently on Windows.
