@@ -215,10 +215,14 @@ pub struct ResearchOutput {
     pub market_context: MarketContextSnapshot,
 }
 
-/// Versioned IDX transaction cost model (never assumes zero cost).
+/// Versioned IDX transaction cost model loaded from TOML configuration (ADR-032).
+/// Never assumes zero cost; construction goes through `domain::config`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CostModel {
+    /// Config document version.
     pub version: String,
+    /// SHA-256 of the canonical config document content.
+    pub sha256: String,
     /// Buy brokerage + exchange/clearing fees in basis points (e.g., 15 bps = 0.15%).
     pub buy_fee_bps: Decimal,
     /// Sell brokerage + IDX sales tax (0.10%) + exchange fees in basis points (e.g., 25 bps = 0.25%).
@@ -228,15 +232,6 @@ pub struct CostModel {
 }
 
 impl CostModel {
-    pub fn idx_exploratory_default() -> Self {
-        Self {
-            version: "idx-cost-exploratory-v0.1".to_string(),
-            buy_fee_bps: dec!(15),
-            sell_fee_and_tax_bps: dec!(25),
-            slippage_bps_per_side: dec!(10),
-        }
-    }
-
     /// Round-trip cost of a **long** position (buy at entry, sell at exit).
     /// Use [`CostModel::roundtrip_cost_for`] when the direction is not fixed.
     pub fn roundtrip_cost_idr(
@@ -271,14 +266,18 @@ impl CostModel {
     }
 }
 
-/// Versioned exploratory master rules for P0 screening and portfolio control.
-/// Explicitly separates capital allocation, margin utilization, and maximum loss.
+/// Versioned exploratory master rules loaded from TOML configuration (ADR-032).
+/// Explicitly separates the account margin limit, the per-trade risk budget, and
+/// the portfolio daily loss limits. Construction goes through `domain::config`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RiskMasterRules {
+    /// Config document version.
     pub rules_version: String,
-    /// Maximum % of equity allocated to a single strategy/position (NOT max loss!).
-    pub capital_allocation_cap_pct: Decimal,
-    /// Maximum margin utilization % (1.0 = 100% cash, no leverage for P0 IDX).
+    /// SHA-256 of the canonical config document content.
+    pub rules_sha256: String,
+    /// Account margin limit: maximum margin used in total across open positions as
+    /// a fraction of equity (owner decision G-10: 30% is the account margin limit,
+    /// NOT a per-position allocation cap and NOT a maximum loss).
     pub max_margin_utilization_pct: Decimal,
     /// Maximum planned loss % of equity per trade (risk budget).
     pub max_trade_risk_pct: Decimal,
@@ -293,29 +292,16 @@ pub struct RiskMasterRules {
     pub max_concurrent_positions: usize,
 }
 
-impl RiskMasterRules {
-    pub fn idx_exploratory_p0() -> Self {
-        Self {
-            rules_version: "master-rules-exploratory-p0-v0.1".to_string(),
-            capital_allocation_cap_pct: dec!(0.30),
-            max_margin_utilization_pct: dec!(1.00),
-            max_trade_risk_pct: dec!(0.01), // 1% planned risk per trade (distinct from 30% capital allocation!)
-            gap_stress_multiplier: dec!(1.50),
-            min_net_rr: dec!(1.50),
-            soft_daily_loss_pct: dec!(0.03),
-            hard_daily_loss_pct: dec!(0.05),
-            max_concurrent_positions: 3,
-        }
-    }
-}
-
 /// Independent Risk Guard assessment (Tier 1 Screening + Tier 2 Portfolio checks).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RiskAssessment {
     pub risk_decision: RiskDecision,
     pub rules_version: String,
+    pub rules_sha256: String,
     pub cost_model_version: String,
+    pub cost_model_sha256: String,
     pub equity_idr: Decimal,
+    /// Account margin cap in IDR (`equity * max_margin_utilization_pct`).
     pub capital_allocation_cap_idr: Decimal,
     pub allocated_capital_idr: Decimal,
     pub margin_utilization_pct: Decimal,
@@ -383,7 +369,10 @@ mod tests {
 
     #[test]
     fn short_cost_charges_sell_rate_on_entry_and_buy_rate_on_exit() {
-        let cm = CostModel::idx_exploratory_default();
+        let cm = crate::config::load_cost_model_from_str(include_str!(
+            "../../../config/cost_model.idx_exploratory_v0_1.toml"
+        ))
+        .unwrap();
         // buy 15+10 bps, sell 25+10 bps
         let long = cm.roundtrip_cost_for(Direction::Long, dec!(10000), dec!(9000), dec!(100));
         let short = cm.roundtrip_cost_for(Direction::Short, dec!(10000), dec!(9000), dec!(100));

@@ -8,4 +8,7 @@ rust_decimal.workspace = true
 rust_decimal_macros.workspace = true
 chrono.workspace = true
 serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
+toml.workspace = true
 thiserror.workspace = true

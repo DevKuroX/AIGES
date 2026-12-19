@@ -462,7 +462,9 @@ pub fn run_saksi_simulation(
         simulator_version: SIMULATOR_VERSION.to_string(),
         engine_version,
         rules_version: rules.rules_version.clone(),
+        rules_sha256: rules.rules_sha256.clone(),
         cost_model_version: cost_model.version.clone(),
+        cost_model_sha256: cost_model.sha256.clone(),
         data_origin_class: origin_class,
         fill_policy: "limit_order_strictly_after_decision_date_worst_consistent_zone_price"
             .to_string(),
@@ -1217,6 +1219,17 @@ mod tests {
     use chrono::Duration;
     use rust_decimal::prelude::FromPrimitive;
 
+    const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
+    const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_1.toml");
+
+    fn test_rules() -> RiskMasterRules {
+        aiges_domain::load_master_rules_from_str(RULES_TOML).expect("repo rules config must load")
+    }
+
+    fn test_cost_model() -> CostModel {
+        aiges_domain::load_cost_model_from_str(COST_TOML).expect("repo cost config must load")
+    }
+
     fn d(value: f64) -> Decimal {
         Decimal::from_f64(value).expect("test literal fits Decimal")
     }
@@ -1330,7 +1343,9 @@ mod tests {
         let risk = RiskAssessment {
             risk_decision,
             rules_version: "rules-v1".to_string(),
+            rules_sha256: "rules-sha-v1".to_string(),
             cost_model_version: "cost-v1".to_string(),
+            cost_model_sha256: "cost-sha-v1".to_string(),
             equity_idr: dec!(100_000_000),
             capital_allocation_cap_idr: dec!(30_000_000),
             allocated_capital_idr: Decimal::from(lots) * dec!(100) * entry,
@@ -1417,8 +1432,8 @@ mod tests {
             &[rec],
             &map,
             &BTreeMap::new(),
-            &RiskMasterRules::idx_exploratory_p0(),
-            &CostModel::idx_exploratory_default(),
+            &test_rules(),
+            &test_cost_model(),
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
@@ -1482,8 +1497,8 @@ mod tests {
             &[rec],
             &map,
             &BTreeMap::new(),
-            &RiskMasterRules::idx_exploratory_p0(),
-            &CostModel::idx_exploratory_default(),
+            &test_rules(),
+            &test_cost_model(),
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
@@ -1536,8 +1551,8 @@ mod tests {
             &[rec],
             &map,
             &BTreeMap::new(),
-            &RiskMasterRules::idx_exploratory_p0(),
-            &CostModel::idx_exploratory_default(),
+            &test_rules(),
+            &test_cost_model(),
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
@@ -1714,12 +1729,12 @@ mod tests {
         );
 
         let recs = vec![r_primary, r_risk_rej, r_evt_lock, r_unfilled];
-        let base_cost = CostModel::idx_exploratory_default();
+        let base_cost = test_cost_model();
         let out1 = run_saksi_simulation(
             &recs,
             &map,
             &BTreeMap::new(),
-            &RiskMasterRules::idx_exploratory_p0(),
+            &test_rules(),
             &base_cost,
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
@@ -1730,7 +1745,7 @@ mod tests {
             &recs,
             &map,
             &BTreeMap::new(),
-            &RiskMasterRules::idx_exploratory_p0(),
+            &test_rules(),
             &base_cost,
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
@@ -1774,7 +1789,7 @@ mod tests {
             &recs,
             &map,
             &BTreeMap::new(),
-            &RiskMasterRules::idx_exploratory_p0(),
+            &test_rules(),
             &stress_cost,
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
@@ -1790,7 +1805,7 @@ mod tests {
     #[test]
     fn oracle_tier2_portfolio_cap_skips_excess_concurrent_positions() {
         let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
-        let mut rules = RiskMasterRules::idx_exploratory_p0();
+        let mut rules = test_rules();
         rules.max_concurrent_positions = 1; // Only 1 open position allowed at a time
 
         let r1 = mk_eval_record(
@@ -1849,7 +1864,7 @@ mod tests {
             &map,
             &BTreeMap::new(),
             &rules,
-            &CostModel::idx_exploratory_default(),
+            &test_cost_model(),
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
@@ -1891,6 +1906,123 @@ mod tests {
         assert!(audit.portfolio_snapshot.allocated_capital_used_idr > Decimal::ZERO);
         assert!(audit.portfolio_snapshot.allocated_capital_requested_idr > Decimal::ZERO);
         assert!(audit.portfolio_snapshot.allocation_cap_idr > Decimal::ZERO);
+    }
+
+    #[test]
+    fn g10_account_margin_limit_caps_total_open_exposure_across_positions() {
+        // Owner decision G-10: 30% of equity (100M -> 30M) is the ACCOUNT margin limit shared
+        // by all open positions, not a per-position allocation cap. Before G-10 the Tier-2
+        // cap was 100% of equity (100M), so two 30M requests were both filled; after G-10
+        // the first 30M position consumes the whole account margin limit and the second
+        // 30M request is skipped with AllocationCap.
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let r1 = mk_eval_record(
+            "sig-a",
+            "AALI",
+            d0,
+            10_000.0,
+            9_500.0,
+            11_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            30,
+        );
+        let r2 = mk_eval_record(
+            "sig-b",
+            "BBRI",
+            d0,
+            10_000.0,
+            9_500.0,
+            11_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            30,
+        );
+
+        let mut map = BTreeMap::new();
+        for t in ["AALI", "BBRI"] {
+            map.insert(
+                t.to_string(),
+                vec![
+                    mk_bar(t, d0, Some(10_100.0), 10_200.0, 10_050.0, 10_100.0, true),
+                    mk_bar(
+                        t,
+                        d0 + Duration::days(1),
+                        Some(10_050.0),
+                        10_100.0,
+                        9_950.0,
+                        10_050.0,
+                        true,
+                    ),
+                    mk_bar(
+                        t,
+                        d0 + Duration::days(2),
+                        Some(10_200.0),
+                        11_100.0,
+                        10_150.0,
+                        10_900.0,
+                        true,
+                    ),
+                ],
+            );
+        }
+
+        let out = run_saksi_simulation(
+            &[r1, r2],
+            &map,
+            &BTreeMap::new(),
+            &test_rules(),
+            &test_cost_model(),
+            dec!(100_000_000),
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
+        );
+
+        let quality = out.report.primary_signal_quality_cohort.as_ref().unwrap();
+        assert_eq!(quality.filled_trades, 2);
+        assert_eq!(out.report.primary_cohort.filled_trades, 1);
+        assert_eq!(out.report.primary_cohort.skipped_portfolio_tier2, 1);
+        assert_eq!(out.report.primary_cohort.tier2_breakdown.allocation_cap, 1);
+        assert_eq!(out.report.primary_cohort.tier2_breakdown.total(), 1);
+
+        let skipped = out
+            .results
+            .iter()
+            .find(|r| r.outcome == SaksiOutcome::SkippedPortfolioTier2Limit)
+            .expect("second 30M request must be skipped by the account margin limit");
+        assert_eq!(skipped.symbol.as_str(), "BBRI");
+        assert_eq!(skipped.evaluation_sequence, 2);
+        let audit = skipped.tier2_audit.as_ref().unwrap();
+        assert_eq!(audit.skip_reason, Some(Tier2SkipReason::AllocationCap));
+        let snap = &audit.portfolio_snapshot;
+        assert_eq!(snap.equity_idr, dec!(100_000_000));
+        assert_eq!(snap.allocation_cap_idr, dec!(30_000_000));
+        assert_eq!(snap.allocated_capital_used_idr, dec!(30_000_000));
+        assert_eq!(snap.allocated_capital_requested_idr, dec!(30_000_000));
+
+        // Config version + content hashes are recorded in the SAKSI run manifest (ADR-032).
+        assert_eq!(
+            out.report.manifest.rules_version,
+            test_rules().rules_version
+        );
+        assert_eq!(out.report.manifest.rules_sha256, test_rules().rules_sha256);
+        assert_eq!(
+            out.report.manifest.rules_sha256,
+            aiges_domain::config_sha256(RULES_TOML)
+        );
+        assert_eq!(
+            out.report.manifest.cost_model_version,
+            test_cost_model().version
+        );
+        assert_eq!(
+            out.report.manifest.cost_model_sha256,
+            test_cost_model().sha256
+        );
+        assert_eq!(
+            out.report.manifest.cost_model_sha256,
+            aiges_domain::config_sha256(COST_TOML)
+        );
     }
 
     // ---------------------------------------------------------------- T0-06 short oracle
@@ -1941,7 +2073,7 @@ mod tests {
             SaksiCohort::PrimarySignalQuality,
             snap,
             bars,
-            &CostModel::idx_exploratory_default(),
+            &test_cost_model(),
             dec!(10),
             dec!(1_000),
             10,
@@ -2024,7 +2156,7 @@ mod tests {
             10,
         );
         let short_rec = mirror_record(&long_rec);
-        let cm = CostModel::idx_exploratory_default();
+        let cm = test_cost_model();
         for (name, bars) in long_scenarios(d0) {
             let long = run_single(&long_rec, &bars);
             let mirrored: Vec<DailyBar> = bars.iter().map(mirror_bar).collect();
@@ -2155,7 +2287,7 @@ mod tests {
 
         // Costs: the short sells at entry and buys back at exit, so the sell-side rate
         // applies to the entry notional.
-        let cm = CostModel::idx_exploratory_default();
+        let cm = test_cost_model();
         let short_cost =
             cm.roundtrip_cost_for(Direction::Short, dec!(10_000), dec!(9_000), dec!(1_000));
         let long_cost =
@@ -2262,8 +2394,8 @@ mod tests {
                 &[rec],
                 &map,
                 &BTreeMap::new(),
-                &RiskMasterRules::idx_exploratory_p0(),
-                &CostModel::idx_exploratory_default(),
+                &test_rules(),
+                &test_cost_model(),
                 dec!(100_000_000),
                 DataOriginClass::OfficialSchemaSample,
                 2,
@@ -2332,8 +2464,8 @@ mod tests {
             &[rec],
             &map,
             &BTreeMap::new(),
-            &RiskMasterRules::idx_exploratory_p0(),
-            &CostModel::idx_exploratory_default(),
+            &test_rules(),
+            &test_cost_model(),
             dec!(100_000_000),
             DataOriginClass::OfficialSchemaSample,
             10,
@@ -2458,8 +2590,8 @@ mod tests {
                 &[rec_a, rec_b],
                 &map,
                 &BTreeMap::new(),
-                &RiskMasterRules::idx_exploratory_p0(),
-                &CostModel::idx_exploratory_default(),
+                &test_rules(),
+                &test_cost_model(),
                 dec!(100_000_000),
                 DataOriginClass::OfficialSchemaSample,
                 10,

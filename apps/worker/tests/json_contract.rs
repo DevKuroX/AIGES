@@ -94,7 +94,9 @@ fn worker_json_contract_keeps_decimal_money_as_strings_and_statistics_as_numbers
     let risk = RiskAssessment {
         risk_decision: RiskDecision::Allow,
         rules_version: "rules".to_string(),
+        rules_sha256: "rules-sha".to_string(),
         cost_model_version: "cost".to_string(),
+        cost_model_sha256: "cost-sha".to_string(),
         equity_idr: dec!(100_000_000),
         capital_allocation_cap_idr: dec!(30_000_000),
         allocated_capital_idr: dec!(27_200_000),

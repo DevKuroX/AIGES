@@ -1,0 +1,28 @@
+# AIGES master rules configuration — IDX exploratory P0.
+#
+# STATUS: EXPLORATORY / TEST ASSUMPTION ONLY. OD-03 (final master rules numbers)
+# is still open. Values are copied verbatim from the legacy in-code constants,
+# except the deliberate G-10 correction below, and must not be used for live trading.
+#
+# Owner decision G-10: the 30% figure is the ACCOUNT MARGIN LIMIT — the maximum
+# margin that may be used in total across open positions as a percentage of
+# account equity. It is NOT a per-position allocation cap and NOT a maximum loss.
+# The legacy per-position `capital_allocation_cap_pct = 0.30` field is removed;
+# `max_margin_utilization_pct` now carries 0.30 as the account margin limit.
+version = "master-rules-exploratory-p0-v0.1"
+status = "exploratory_assumption_od03_open"
+
+# Account margin limit (30% of equity, total across open positions).
+max_margin_utilization_pct = "0.30"
+# Maximum planned loss per trade as a percentage of equity (risk budget).
+max_trade_risk_pct = "0.01"
+# Multiplier applied to the stop distance for gap/slippage stressed risk estimation.
+gap_stress_multiplier = "1.50"
+# Minimum net reward-to-risk ratio after all fees and slippage.
+min_net_rr = "1.50"
+# Portfolio soft daily loss limit (blocks new entries).
+soft_daily_loss_pct = "0.03"
+# Portfolio hard daily loss limit (locks the trading day).
+hard_daily_loss_pct = "0.05"
+# Maximum number of concurrently open positions.
+max_concurrent_positions = 3
