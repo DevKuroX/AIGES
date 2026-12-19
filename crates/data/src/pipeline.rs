@@ -12,7 +12,6 @@ use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use crate::adapter::MarketDataAdapter;
 use crate::bei_dbf::parse_so_dbf;
 use crate::bei_e0x3_xml::parse_e0x3_xml;
 use crate::bei_eod_txt::{
@@ -54,11 +53,13 @@ pub fn ingest_bei_directory(
     received_at: chrono::DateTime<chrono::Utc>,
 ) -> DomainResult<IngestionBatch> {
     let adapter = crate::adapter::BeiMarketDataAdapter::new();
-    adapter.fetch_historical(&crate::adapter::HistoricalRequest::local_directory(
-        dir,
-        origin_class,
-        received_at,
-    ))
+    let request =
+        crate::adapter::HistoricalRequest::local_directory(dir, origin_class, received_at);
+    crate::adapter::fetch_historical_checked(
+        &adapter,
+        &request,
+        &crate::adapter::CapabilityRequirement::bar(),
+    )
 }
 
 /// Actual BEI ingestion implementation used by [`BeiMarketDataAdapter`].

@@ -1041,4 +1041,71 @@ mod tests {
                 .contains("insufficient active OHLC history (9 < 10"));
         }
     }
+
+    #[test]
+    fn stale_or_gap_bar_does_not_change_profile_avg_value_or_atr() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let decision_date = base + Duration::days(9);
+        let ticker = Symbol::new("BBCA").unwrap();
+
+        // Reference history: 9 fresh bars with day 3 absent.
+        let clean: Vec<DailyBar> = (0..10)
+            .filter(|i| *i != 3)
+            .map(|i| {
+                mk_bar(
+                    base + Duration::days(i),
+                    dec!(34_000),
+                    dec!(34_300),
+                    dec!(33_700),
+                    dec!(200_000_000_000),
+                )
+            })
+            .collect();
+        let clean_profile =
+            derive_market_profile(lid(), ticker.clone(), None, &clean, decision_date, false);
+        assert_eq!(
+            clean_profile.avg_daily_value_idr,
+            Some(dec!(200_000_000_000))
+        );
+        let clean_atr = clean_profile.atr_pct.expect("fresh bars must yield ATR");
+        assert!(clean_atr < dec!(0.02));
+
+        for quality in [DataQuality::Stale, DataQuality::Gap] {
+            // Same history plus one poisoned non-FRESH bar at day 3 carrying an
+            // extreme range and transaction value. The derivation filter must drop
+            // it entirely so the profile is byte-for-byte the clean history.
+            let mut poisoned = clean.clone();
+            let mut bad = mk_bar(
+                base + Duration::days(3),
+                dec!(500_000),
+                dec!(999_000),
+                dec!(1),
+                dec!(999_000_000_000),
+            );
+            bad.data_quality = quality;
+            poisoned.push(bad);
+            poisoned.sort_by_key(|b| b.trade_date);
+
+            let profile =
+                derive_market_profile(lid(), ticker.clone(), None, &poisoned, decision_date, false);
+            assert_eq!(
+                profile.avg_daily_value_idr,
+                clean_profile.avg_daily_value_idr,
+                "{} bar value must not change derived avg_daily_value_idr",
+                quality.as_str()
+            );
+            assert_eq!(
+                profile.atr_pct,
+                clean_profile.atr_pct,
+                "{} bar range must not change derived ATR",
+                quality.as_str()
+            );
+            assert_eq!(
+                profile.effective_from,
+                clean_profile.effective_from,
+                "{} bar must not enter the derived profile history",
+                quality.as_str()
+            );
+        }
+    }
 }

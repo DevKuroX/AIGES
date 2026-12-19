@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aiges_data::ingest_bei_directory;
+use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
 use aiges_domain::{
     CostModel, DailyBar, DataOriginClass, Decimal, EvaluatedResearchRecord, MarketProfile,
     RiskMasterRules,
@@ -15,6 +15,7 @@ use aiges_research::{
 use aiges_risk_event::{combine_decisions, evaluate_event_gate, evaluate_risk, PortfolioState};
 use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
 use aiges_storage::{SqliteMarketStore, StorageReadbackSummary};
+use aiges_worker::fetch_for_research_saksi;
 use chrono::{NaiveDate, Utc};
 use clap::{Parser, Subcommand};
 use rust_decimal_macros::dec;
@@ -118,8 +119,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             report_out,
         } => {
             let received_at = Utc::now();
-            let batch =
-                ingest_bei_directory(&dir, DataOriginClass::OfficialSchemaSample, received_at)?;
+            let batch = fetch_for_research_saksi(
+                &BeiMarketDataAdapter::new(),
+                &HistoricalRequest::local_directory(
+                    &dir,
+                    DataOriginClass::OfficialSchemaSample,
+                    received_at,
+                ),
+            )?;
 
             let mut store = SqliteMarketStore::open(&db)?;
             store.persist_ingestion(
@@ -158,15 +165,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         Commands::VerifyReproducibility { dir } => {
-            let b1 = ingest_bei_directory(
-                &dir,
-                DataOriginClass::OfficialSchemaSample,
-                aiges_domain::utc_from_text("2026-12-15T10:00:00Z")?,
+            let b1 = fetch_for_research_saksi(
+                &BeiMarketDataAdapter::new(),
+                &HistoricalRequest::local_directory(
+                    &dir,
+                    DataOriginClass::OfficialSchemaSample,
+                    aiges_domain::utc_from_text("2026-12-15T10:00:00Z")?,
+                ),
             )?;
-            let b2 = ingest_bei_directory(
-                &dir,
-                DataOriginClass::OfficialSchemaSample,
-                aiges_domain::utc_from_text("2026-12-15T11:30:45Z")?,
+            let b2 = fetch_for_research_saksi(
+                &BeiMarketDataAdapter::new(),
+                &HistoricalRequest::local_directory(
+                    &dir,
+                    DataOriginClass::OfficialSchemaSample,
+                    aiges_domain::utc_from_text("2026-12-15T11:30:45Z")?,
+                ),
             )?;
 
             if b1.provenance.canonical_digest_sha256 != b2.provenance.canonical_digest_sha256 {

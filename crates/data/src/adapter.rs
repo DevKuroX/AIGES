@@ -218,6 +218,18 @@ pub trait MarketDataAdapter {
     fn fetch_historical(&self, request: &HistoricalRequest) -> DomainResult<IngestionBatch>;
 }
 
+/// Consumer-side gate (ARCHITECTURE Bab 7.7): validates the adapter's declared
+/// capabilities against `requirement` **before** any data is fetched or consumed.
+/// Fails closed with an error when the adapter cannot back the consumer's claim.
+pub fn fetch_historical_checked(
+    adapter: &dyn MarketDataAdapter,
+    request: &HistoricalRequest,
+    requirement: &CapabilityRequirement,
+) -> DomainResult<IngestionBatch> {
+    adapter.capability().check_requirement(requirement)?;
+    adapter.fetch_historical(request)
+}
+
 /// First production adapter: BEI/IDX official sample files (EoD TXT/ZIP, SO DBF,
 /// E0X3 XML, ITCH Basic JSON). Parsing itself stays in the existing BEI modules;
 /// this type is the provider boundary and capability declaration.

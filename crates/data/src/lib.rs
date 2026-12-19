@@ -8,8 +8,8 @@ pub mod pipeline;
 pub mod validator;
 
 pub use adapter::{
-    AdapterObservationKind, BarFieldCapability, BeiMarketDataAdapter, CapabilityDeclaration,
-    CapabilityRequirement, CapabilitySupport, HistoricalRequest, MarketDataAdapter, BEI_ADAPTER_ID,
-    BEI_PROVIDER, BEI_VENUE,
+    fetch_historical_checked, AdapterObservationKind, BarFieldCapability, BeiMarketDataAdapter,
+    CapabilityDeclaration, CapabilityRequirement, CapabilitySupport, HistoricalRequest,
+    MarketDataAdapter, BEI_ADAPTER_ID, BEI_PROVIDER, BEI_VENUE,
 };
 pub use pipeline::{ingest_bei_directory, IngestionBatch, PIPELINE_VERSION};
