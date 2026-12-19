@@ -1,0 +1,1108 @@
+//! Job runner: executes job contracts (ARCHITECTURE Bab 5.2-5.4, ADR-024, ADR-030).
+//!
+//! The runner is synchronous and takes an injectable [`Clock`]; it never reads the system
+//! clock itself. The worker CLI and the daemon both execute jobs through this module:
+//! - CLI one-shot subcommands submit a job, claim it, run it, and record a report;
+//! - the daemon claims queued jobs in priority-FIFO order and runs the same function.
+//!
+//! Checkpoints inside long loops provide cooperative cancellation, timeout detection,
+//! and heartbeats. Research/Risk/SAKSI core logic stays synchronous; the daemon calls
+//! this module from `tokio::task::spawn_blocking`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
+use aiges_domain::{
+    decimal_from_canonical_text, Clock, DailyBar, DataOriginClass, Decimal, ErrorClass,
+    EvaluatedResearchRecord, JobContract, JobType, MarketProfile, MarketProfileDerivation, NewJob,
+    ReportContract, REPORT_SCHEMA_VERSION,
+};
+use aiges_research::{
+    build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
+    BASELINE_PATTERN_ID, ENGINE_VERSION,
+};
+use aiges_risk_event::{
+    combine_decisions, evaluate_event_gate, evaluate_market_clock, evaluate_risk, PortfolioState,
+};
+use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
+use aiges_storage::{FinishOutcome, SqliteMarketStore};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::fetch_for_research_saksi;
+
+pub const DEFAULT_JOB_TIMEOUT_SECONDS: u32 = 3600;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IngestBeiParams {
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifyReproducibilityParams {
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunResearchBaselineParams {
+    pub date: String,
+    pub equity_idr: String,
+    pub rules_config: String,
+    pub cost_model_config: String,
+    pub market_profile_config: String,
+    pub event_gate_config: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunSaksiShadowParams {
+    pub start_date: String,
+    pub end_date: String,
+    pub equity_idr: String,
+    pub horizon_bars: u32,
+    pub rules_config: String,
+    pub cost_model_config: String,
+    pub market_profile_config: String,
+    pub event_gate_config: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobInterrupt {
+    Cancelled,
+    TimedOut,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobExecutionError {
+    Interrupted(JobInterrupt),
+    Failed { class: ErrorClass, message: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct JobRunOutput {
+    pub output_json: String,
+    pub report: ReportContract,
+    pub result_ref: String,
+}
+
+#[derive(Debug, Clone)]
+enum ExecError {
+    Interrupted(JobInterrupt),
+    Failed(String),
+}
+
+impl From<aiges_domain::DomainError> for ExecError {
+    fn from(e: aiges_domain::DomainError) -> Self {
+        ExecError::Failed(e.to_string())
+    }
+}
+
+impl From<serde_json::Error> for ExecError {
+    fn from(e: serde_json::Error) -> Self {
+        ExecError::Failed(e.to_string())
+    }
+}
+
+impl From<std::io::Error> for ExecError {
+    fn from(e: std::io::Error) -> Self {
+        ExecError::Failed(e.to_string())
+    }
+}
+
+impl From<chrono::ParseError> for ExecError {
+    fn from(e: chrono::ParseError) -> Self {
+        ExecError::Failed(e.to_string())
+    }
+}
+
+impl From<String> for ExecError {
+    fn from(e: String) -> Self {
+        ExecError::Failed(e)
+    }
+}
+
+fn classify_failure(message: String) -> JobExecutionError {
+    let lower = message.to_lowercase();
+    let class = if lower.contains("database is locked") || lower.contains("sqlite_busy") {
+        ErrorClass::Transient
+    } else {
+        ErrorClass::Permanent
+    };
+    JobExecutionError::Failed { class, message }
+}
+
+#[derive(Debug, Serialize)]
+struct FullExecutionOutput {
+    integrity_report: aiges_domain::IntegrityReport,
+    sqlite_readback: aiges_storage::StorageReadbackSummary,
+    spot_checks: SpotChecks,
+}
+
+#[derive(Debug, Serialize)]
+struct SpotChecks {
+    bbca_isin_lookup: Vec<(String, String, String)>,
+    bbca_sample_bars: Vec<aiges_storage::StoredBarSample>,
+    cowl_sample_bars: Vec<aiges_storage::StoredBarSample>,
+}
+
+/// Runs a claimed job. The caller must have already transitioned the job to RUNNING.
+pub fn execute_job(
+    job: &JobContract,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+) -> Result<JobRunOutput, JobExecutionError> {
+    match execute_job_inner(job, store, clock) {
+        Ok(output) => Ok(output),
+        Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
+        Err(ExecError::Failed(message)) => Err(classify_failure(message)),
+    }
+}
+
+fn execute_job_inner(
+    job: &JobContract,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+) -> Result<JobRunOutput, ExecError> {
+    let payload: aiges_domain::JobPayload = serde_json::from_str(&job.payload_json)?;
+    if payload.job_type != job.job_type {
+        return Err(ExecError::Failed(format!(
+            "job payload type '{}' does not match job_type '{}'",
+            payload.job_type.as_str(),
+            job.job_type.as_str()
+        )));
+    }
+    let mut rt = JobRuntime {
+        job,
+        store,
+        clock,
+        last_heartbeat_written: job.last_heartbeat_at.unwrap_or_else(|| clock.now()),
+    };
+    rt.checkpoint()?;
+    match job.job_type {
+        JobType::IngestBei => {
+            let params: IngestBeiParams = serde_json::from_value(payload.parameters)?;
+            run_ingest_bei(&mut rt, params)
+        }
+        JobType::VerifyReproducibility => {
+            let params: VerifyReproducibilityParams = serde_json::from_value(payload.parameters)?;
+            run_verify_reproducibility(&mut rt, params)
+        }
+        JobType::RunResearchBaseline => {
+            let params: RunResearchBaselineParams = serde_json::from_value(payload.parameters)?;
+            run_research_baseline(&mut rt, params)
+        }
+        JobType::RunSaksiShadow => {
+            let params: RunSaksiShadowParams = serde_json::from_value(payload.parameters)?;
+            run_saksi_shadow(&mut rt, params)
+        }
+    }
+}
+
+struct JobRuntime<'a> {
+    job: &'a JobContract,
+    store: &'a mut SqliteMarketStore,
+    clock: &'a dyn Clock,
+    last_heartbeat_written: DateTime<Utc>,
+}
+
+impl JobRuntime<'_> {
+    /// Cooperative checkpoint: observes cancellation, enforces deadline/timeout, and
+    /// refreshes the heartbeat at most once per second.
+    fn checkpoint(&mut self) -> Result<(), ExecError> {
+        let cancelled = self
+            .store
+            .is_cancel_requested(&self.job.job_id)
+            .map_err(|e| ExecError::Failed(e.to_string()))?;
+        if cancelled {
+            return Err(ExecError::Interrupted(JobInterrupt::Cancelled));
+        }
+        let now = self.clock.now();
+        if let Some(deadline) = self.job.deadline {
+            if now > deadline {
+                return Err(ExecError::Interrupted(JobInterrupt::TimedOut));
+            }
+        }
+        let timeout = Duration::seconds(i64::from(self.job.timeout_seconds));
+        if now - self.last_heartbeat_written > timeout {
+            return Err(ExecError::Interrupted(JobInterrupt::TimedOut));
+        }
+        if now - self.last_heartbeat_written >= Duration::seconds(1) {
+            let updated = self
+                .store
+                .heartbeat_job(&self.job.job_id, now)
+                .map_err(|e| ExecError::Failed(e.to_string()))?;
+            if updated {
+                self.last_heartbeat_written = now;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn report_id_for(job: &JobContract) -> String {
+    format!(
+        "report-{}-a{}",
+        job.job_id.as_str(),
+        job.attempt_count.max(1)
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_report(
+    job: &JobContract,
+    clock: &dyn Clock,
+    decision_time: DateTime<Utc>,
+    findings: Vec<String>,
+    supporting_evidence: Vec<String>,
+    opposing_evidence: Vec<String>,
+    limitations: Vec<String>,
+    source_refs: Vec<String>,
+) -> Result<ReportContract, ExecError> {
+    let report = ReportContract {
+        report_id: report_id_for(job),
+        job_id: job.job_id.clone(),
+        producer: format!("aiges-worker:{}:{}", job.scope.team, job.scope.role),
+        schema_version: REPORT_SCHEMA_VERSION.to_string(),
+        scope: job.scope.clone(),
+        generated_at: clock.now(),
+        decision_time,
+        findings,
+        supporting_evidence,
+        opposing_evidence,
+        limitations,
+        source_refs,
+        reason: format!("{}: {}", job.job_type.as_str(), job.scope.priority_reason),
+        payload_hash_sha256: String::new(),
+        supersedes: None,
+    }
+    .with_computed_payload_hash()?;
+    Ok(report)
+}
+
+fn output_for(report: ReportContract, output_json: String) -> JobRunOutput {
+    let result_ref = report.report_id.clone();
+    JobRunOutput {
+        output_json,
+        report,
+        result_ref,
+    }
+}
+
+fn run_ingest_bei(
+    rt: &mut JobRuntime<'_>,
+    params: IngestBeiParams,
+) -> Result<JobRunOutput, ExecError> {
+    let received_at = rt.clock.now();
+    let dir = PathBuf::from(&params.dir);
+    let batch = fetch_for_research_saksi(
+        &BeiMarketDataAdapter::new(),
+        &HistoricalRequest::local_directory(
+            &dir,
+            DataOriginClass::OfficialSchemaSample,
+            received_at,
+        ),
+    )?;
+    rt.checkpoint()?;
+    rt.store.persist_ingestion(
+        &batch.provenance,
+        &batch.artifacts,
+        &batch.instruments,
+        &batch.daily_bars,
+        &batch.index_bars,
+        &batch.corporate_actions,
+        &batch.trading_states,
+        &batch.quarantine,
+    )?;
+    let readback = rt.store.readback_summary()?;
+    let spot_checks = SpotChecks {
+        bbca_isin_lookup: rt.store.query_tickers_by_isin("ID1000109507")?,
+        bbca_sample_bars: rt.store.query_daily_bars_by_ticker("BBCA", 3)?,
+        cowl_sample_bars: rt.store.query_daily_bars_by_ticker("COWL", 3)?,
+    };
+    let payload = FullExecutionOutput {
+        integrity_report: batch.report.clone(),
+        sqlite_readback: readback.clone(),
+        spot_checks,
+    };
+    let output_json = serde_json::to_string_pretty(&payload)?;
+
+    let findings = vec![
+        format!(
+            "pipeline_canonical_digest_sha256={}",
+            batch.report.canonical_digest_sha256
+        ),
+        format!(
+            "sqlite_canonical_digest_sha256={}",
+            readback.db_canonical_digest_sha256
+        ),
+        format!("raw_artifacts={}", readback.raw_artifacts),
+        format!("instruments_total={}", readback.instruments_total),
+        format!("daily_bars_total={}", readback.daily_bars_total),
+        format!("index_bars_total={}", readback.index_bars_total),
+        format!(
+            "trading_state_events_total={}",
+            readback.trading_state_events_total
+        ),
+        format!("quarantine_total={}", readback.quarantine_total),
+    ];
+    let mut supporting_evidence = vec![
+        format!(
+            "pipeline_digest:sha256:{}",
+            batch.report.canonical_digest_sha256
+        ),
+        format!(
+            "sqlite_digest:sha256:{}",
+            readback.db_canonical_digest_sha256
+        ),
+    ];
+    for artifact in &batch.artifacts {
+        supporting_evidence.push(format!(
+            "artifact:{}:sha256:{}",
+            artifact.file_name, artifact.sha256_hex
+        ));
+    }
+    let mut source_refs: Vec<String> = batch
+        .artifacts
+        .iter()
+        .map(|a| format!("artifact:{}:sha256:{}", a.file_name, a.sha256_hex))
+        .collect();
+    if source_refs.is_empty() {
+        source_refs.push(format!("dir:{}", params.dir));
+    }
+    let limitations = batch.report.explicit_limitations.clone();
+    let opposing_evidence = vec![
+        "official schema sample used as exploratory technical proof only; not statistical evidence"
+            .to_string(),
+    ];
+    let report = build_report(
+        rt.job,
+        rt.clock,
+        received_at,
+        findings,
+        supporting_evidence,
+        opposing_evidence,
+        limitations,
+        source_refs,
+    )?;
+    Ok(output_for(report, output_json))
+}
+
+fn run_verify_reproducibility(
+    rt: &mut JobRuntime<'_>,
+    params: VerifyReproducibilityParams,
+) -> Result<JobRunOutput, ExecError> {
+    let decision_time = rt.clock.now();
+    let dir = PathBuf::from(&params.dir);
+    let b1 = fetch_for_research_saksi(
+        &BeiMarketDataAdapter::new(),
+        &HistoricalRequest::local_directory(
+            &dir,
+            DataOriginClass::OfficialSchemaSample,
+            aiges_domain::utc_from_text("2026-12-15T10:00:00Z")?,
+        ),
+    )?;
+    rt.checkpoint()?;
+    let b2 = fetch_for_research_saksi(
+        &BeiMarketDataAdapter::new(),
+        &HistoricalRequest::local_directory(
+            &dir,
+            DataOriginClass::OfficialSchemaSample,
+            aiges_domain::utc_from_text("2026-12-15T11:30:45Z")?,
+        ),
+    )?;
+    rt.checkpoint()?;
+
+    if b1.provenance.canonical_digest_sha256 != b2.provenance.canonical_digest_sha256 {
+        return Err(ExecError::Failed(format!(
+            "pipeline canonical digest mismatch: {} != {}",
+            b1.provenance.canonical_digest_sha256, b2.provenance.canonical_digest_sha256
+        )));
+    }
+
+    let mut s1 = SqliteMarketStore::open_in_memory()?;
+    s1.persist_ingestion(
+        &b1.provenance,
+        &b1.artifacts,
+        &b1.instruments,
+        &b1.daily_bars,
+        &b1.index_bars,
+        &b1.corporate_actions,
+        &b1.trading_states,
+        &b1.quarantine,
+    )?;
+    let mut s2 = SqliteMarketStore::open_in_memory()?;
+    s2.persist_ingestion(
+        &b2.provenance,
+        &b2.artifacts,
+        &b2.instruments,
+        &b2.daily_bars,
+        &b2.index_bars,
+        &b2.corporate_actions,
+        &b2.trading_states,
+        &b2.quarantine,
+    )?;
+
+    let r1 = s1.readback_summary()?;
+    let r2 = s2.readback_summary()?;
+    if r1 != r2 {
+        return Err(ExecError::Failed(
+            "SQLite readback summary mismatch across runs".to_string(),
+        ));
+    }
+    let output_json = serde_json::to_string_pretty(&serde_json::json!({
+        "reproducible": true,
+        "pipeline_canonical_digest_sha256": b1.provenance.canonical_digest_sha256,
+        "sqlite_canonical_digest_sha256": r1.db_canonical_digest_sha256,
+        "artifacts_ingested": r1.raw_artifacts,
+        "instruments_total": r1.instruments_total,
+        "daily_bars_total": r1.daily_bars_total,
+        "index_bars_total": r1.index_bars_total,
+        "corporate_actions_total": r1.corporate_actions_total,
+        "trading_state_events_total": r1.trading_state_events_total,
+        "quarantine_total": r1.quarantine_total,
+    }))?;
+
+    let findings = vec![
+        "reproducible=true".to_string(),
+        format!(
+            "pipeline_canonical_digest_sha256={}",
+            b1.provenance.canonical_digest_sha256
+        ),
+        format!(
+            "sqlite_canonical_digest_sha256={}",
+            r1.db_canonical_digest_sha256
+        ),
+        format!("raw_artifacts={}", r1.raw_artifacts),
+        format!("daily_bars_total={}", r1.daily_bars_total),
+    ];
+    let supporting_evidence = vec![
+        format!(
+            "pipeline_digest:sha256:{}",
+            b1.provenance.canonical_digest_sha256
+        ),
+        format!("sqlite_digest:sha256:{}", r1.db_canonical_digest_sha256),
+    ];
+    let opposing_evidence = vec![
+        "two in-memory SQLite databases at distinct timestamps only; live BEI sample directory required"
+            .to_string(),
+    ];
+    let limitations = vec![
+        "reproducibility verified on the supplied sample directory; no provider data is committed"
+            .to_string(),
+    ];
+    let source_refs = vec![format!("dir:{}", params.dir)];
+    let report = build_report(
+        rt.job,
+        rt.clock,
+        decision_time,
+        findings,
+        supporting_evidence,
+        opposing_evidence,
+        limitations,
+        source_refs,
+    )?;
+    Ok(output_for(report, output_json))
+}
+
+fn parse_equity(raw: &str) -> Result<Decimal, ExecError> {
+    decimal_from_canonical_text(raw)
+        .map_err(|e| ExecError::Failed(format!("invalid equity_idr '{raw}': {e}")))
+}
+
+fn run_research_baseline(
+    rt: &mut JobRuntime<'_>,
+    params: RunResearchBaselineParams,
+) -> Result<JobRunOutput, ExecError> {
+    let decision_date = NaiveDate::parse_from_str(&params.date, "%Y-%m-%d")?;
+    let equity_idr = parse_equity(&params.equity_idr)?;
+    let decision_time = rt.clock.now();
+    let bars = rt
+        .store
+        .load_daily_bars_by_source("idx_equity_eod_professional")?;
+    let ihsg_bars = rt.store.load_index_bars_by_name("Composite Index")?;
+    let corporate_actions = rt.store.load_corporate_actions()?;
+    let calendars = rt.store.load_venue_calendars()?;
+    let listing_venues = rt.store.load_listing_venues()?;
+
+    let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
+    let rules = aiges_domain::load_master_rules(PathBuf::from(&params.rules_config).as_path())?;
+    let cost_model =
+        aiges_domain::load_cost_model(PathBuf::from(&params.cost_model_config).as_path())?;
+    let profile_spec = aiges_domain::load_market_profile_spec(
+        PathBuf::from(&params.market_profile_config).as_path(),
+    )?;
+    let event_config =
+        aiges_domain::load_event_gate_config(PathBuf::from(&params.event_gate_config).as_path())?;
+    let portfolio = PortfolioState::empty(equity_idr);
+
+    let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+    for b in bars {
+        by_listing
+            .entry(b.listing_id.as_str().to_string())
+            .or_default()
+            .push(b);
+    }
+
+    let mut derivations: Vec<MarketProfileDerivation> = Vec::new();
+    let mut records: Vec<EvaluatedResearchRecord> = Vec::new();
+
+    for (_t, t_bars) in by_listing {
+        rt.checkpoint()?;
+        let Some(last_bar) = t_bars.last() else {
+            continue;
+        };
+        let ticker = last_bar.symbol.clone();
+        let isin = t_bars.iter().find_map(|b| b.isin.clone());
+        let board = last_bar.segment.clone();
+        let derivation = derive_market_profile(
+            &profile_spec,
+            last_bar.listing_id.clone(),
+            ticker.clone(),
+            isin.clone(),
+            &t_bars,
+            decision_date,
+            false,
+            decision_time,
+        );
+        let profile = &derivation.profile;
+        let derived = &derivation.derived;
+        let research = evaluate_strategy(
+            BASELINE_PATTERN_ID,
+            &ResearchContext {
+                ticker: &ticker,
+                isin: isin.as_ref(),
+                board: &board,
+                bars_all: &t_bars,
+                decision_date,
+                profile,
+                derived,
+                market_context: &context,
+            },
+        )?;
+        let decision_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
+        let risk = evaluate_risk(&research, profile, &rules, &cost_model, &portfolio);
+        let clock = evaluate_market_clock(
+            &last_bar.listing_id,
+            listing_venues.get(&last_bar.listing_id),
+            decision_date,
+            decision_time,
+            &calendars,
+        );
+        let event = evaluate_event_gate(
+            decision_date,
+            decision_bar,
+            profile,
+            &corporate_actions,
+            &clock,
+            &event_config,
+        );
+        let combined = combine_decisions(research, risk, event);
+        derivations.push(derivation);
+        records.push(combined);
+    }
+
+    rt.store
+        .persist_research_evaluation(&derivations, &records)?;
+    let persisted_count = rt.store.count_evaluated_research_records()?;
+
+    let mut by_research: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_risk: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_event: BTreeMap<String, usize> = BTreeMap::new();
+    let mut primary_eligible = 0usize;
+    let mut counterfactual_eligible = 0usize;
+    for rec in &records {
+        *by_research
+            .entry(rec.research.research_decision.as_str().to_string())
+            .or_insert(0) += 1;
+        *by_risk
+            .entry(rec.risk.risk_decision.as_str().to_string())
+            .or_insert(0) += 1;
+        *by_event
+            .entry(rec.event.event_decision.as_str().to_string())
+            .or_insert(0) += 1;
+        if rec.eligible_for_saksi_primary {
+            primary_eligible += 1;
+        }
+        if rec.counterfactual_eligible {
+            counterfactual_eligible += 1;
+        }
+    }
+
+    let sample_candidates: Vec<_> = records
+        .iter()
+        .filter(|r| r.research.research_decision == aiges_domain::ResearchDecision::SignalCandidate)
+        .take(5)
+        .map(|r| {
+            serde_json::json!({
+                "signal_id": r.research.signal_id,
+                "listing_id": r.research.listing_id.as_str(),
+                "symbol": r.research.symbol.as_str(),
+                "isin": r.research.isin.as_ref().map(|i| i.as_str()),
+                "research_decision": r.research.research_decision,
+                "risk_decision": r.risk.risk_decision,
+                "event_decision": r.event.event_decision,
+                "eligible_for_saksi_primary": r.eligible_for_saksi_primary,
+                "counterfactual_eligible": r.counterfactual_eligible,
+                "entry_mode": r.research.candidate.as_ref().map(|c| c.entry_mode),
+                "entry_price": r.research.candidate.as_ref().map(|c| c.entry_price),
+                "stop_loss": r.research.candidate.as_ref().map(|c| c.stop_loss),
+                "take_profit_gross": r.research.candidate.as_ref().map(|c| c.take_profit_gross),
+                "lots": r.risk.lot_size_calculated,
+                "allocated_capital_idr": r.risk.allocated_capital_idr,
+                "planned_risk_idr": r.risk.planned_risk_idr,
+                "stressed_risk_idr": r.risk.stressed_risk_idr,
+                "net_tp_idr": r.risk.net_tp_idr,
+                "net_rr": r.risk.net_rr,
+                "risk_reasons": r.risk.reasons,
+                "event_reasons": r.event.reasons,
+            })
+        })
+        .collect();
+
+    let output_json = serde_json::to_string_pretty(&serde_json::json!({
+        "engine_version": ENGINE_VERSION,
+        "pattern_id": BASELINE_PATTERN_ID,
+        "decision_date": decision_date.to_string(),
+        "equity_idr": equity_idr,
+        "rules_version": rules.rules_version,
+        "rules_sha256": rules.rules_sha256,
+        "cost_model_version": cost_model.version,
+        "cost_model_sha256": cost_model.sha256,
+        "event_gate_config_version": event_config.version,
+        "event_gate_config_sha256": event_config.sha256,
+        "market_context": context,
+        "instruments_evaluated": records.len(),
+        "persisted_in_sqlite": persisted_count,
+        "counts_by_research_decision": by_research,
+        "counts_by_risk_decision": by_risk,
+        "counts_by_event_decision": by_event,
+        "eligible_for_saksi_primary": primary_eligible,
+        "counterfactual_eligible": counterfactual_eligible,
+        "sample_candidates": sample_candidates,
+        "evidence_caveat": "EXPLORATORY TECHNICAL PROOF ONLY on 26-day BEI schema sample (NOT Statistical PASS; macro calendar deferred_no_provider; news metadata optional_not_loaded)."
+    }))?;
+
+    let findings = vec![
+        format!("decision_date={decision_date}"),
+        format!("instruments_evaluated={}", records.len()),
+        format!("persisted_in_sqlite={persisted_count}"),
+        format!(
+            "counts_by_research_decision={}",
+            serde_json::to_string(&by_research)?
+        ),
+        format!(
+            "counts_by_risk_decision={}",
+            serde_json::to_string(&by_risk)?
+        ),
+        format!(
+            "counts_by_event_decision={}",
+            serde_json::to_string(&by_event)?
+        ),
+        format!("eligible_for_saksi_primary={primary_eligible}"),
+        format!("counterfactual_eligible={counterfactual_eligible}"),
+    ];
+    let supporting_evidence = vec![
+        format!("rules:sha256:{}", rules.rules_sha256),
+        format!("cost_model:sha256:{}", cost_model.sha256),
+        format!("event_gate_config:sha256:{}", event_config.sha256),
+        format!("market_profile_spec:sha256:{}", profile_spec.sha256),
+    ];
+    let opposing_evidence = vec![
+        "exploratory technical proof only on a 26-day BEI schema sample; NOT Statistical PASS"
+            .to_string(),
+        "macro calendar remains deferred_no_provider; news metadata is optional_not_loaded"
+            .to_string(),
+    ];
+    let limitations = vec![
+        "EXPLORATORY TECHNICAL PROOF ONLY on 26-day BEI schema sample (NOT Statistical PASS; macro calendar deferred_no_provider; news metadata optional_not_loaded)."
+            .to_string(),
+    ];
+    let source_refs = vec![
+        format!("config:{}", params.rules_config),
+        format!("config:{}", params.cost_model_config),
+        format!("config:{}", params.market_profile_config),
+        format!("config:{}", params.event_gate_config),
+    ];
+    let report = build_report(
+        rt.job,
+        rt.clock,
+        decision_time,
+        findings,
+        supporting_evidence,
+        opposing_evidence,
+        limitations,
+        source_refs,
+    )?;
+    Ok(output_for(report, output_json))
+}
+
+fn run_saksi_shadow(
+    rt: &mut JobRuntime<'_>,
+    params: RunSaksiShadowParams,
+) -> Result<JobRunOutput, ExecError> {
+    let start = NaiveDate::parse_from_str(&params.start_date, "%Y-%m-%d")?;
+    let end = NaiveDate::parse_from_str(&params.end_date, "%Y-%m-%d")?;
+    let equity_idr = parse_equity(&params.equity_idr)?;
+    let horizon_bars = if params.horizon_bars == 0 {
+        DEFAULT_HORIZON_BARS
+    } else {
+        params.horizon_bars
+    };
+    let bars = rt
+        .store
+        .load_daily_bars_by_source("idx_equity_eod_professional")?;
+    let ihsg_bars = rt.store.load_index_bars_by_name("Composite Index")?;
+    let corporate_actions = rt.store.load_corporate_actions()?;
+    let calendars = rt.store.load_venue_calendars()?;
+    let listing_venues = rt.store.load_listing_venues()?;
+
+    let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+    let mut all_dates: std::collections::BTreeSet<NaiveDate> = std::collections::BTreeSet::new();
+    for b in &bars {
+        if b.trade_date >= start && b.trade_date <= end {
+            all_dates.insert(b.trade_date);
+        }
+        by_listing
+            .entry(b.listing_id.as_str().to_string())
+            .or_default()
+            .push(b.clone());
+    }
+
+    let rules = aiges_domain::load_master_rules(PathBuf::from(&params.rules_config).as_path())?;
+    let cost_model =
+        aiges_domain::load_cost_model(PathBuf::from(&params.cost_model_config).as_path())?;
+    let profile_spec = aiges_domain::load_market_profile_spec(
+        PathBuf::from(&params.market_profile_config).as_path(),
+    )?;
+    let event_config =
+        aiges_domain::load_event_gate_config(PathBuf::from(&params.event_gate_config).as_path())?;
+    let screening_portfolio = PortfolioState::empty(equity_idr);
+
+    let mut all_derivations: Vec<MarketProfileDerivation> = Vec::new();
+    let mut latest_profiles_map: BTreeMap<String, MarketProfile> = BTreeMap::new();
+    let mut all_records: Vec<EvaluatedResearchRecord> = Vec::new();
+
+    let decision_time = rt.clock.now();
+    for decision_date in all_dates {
+        rt.checkpoint()?;
+        let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
+        for (t_key, t_bars) in &by_listing {
+            let Some(d_bar) = t_bars.iter().find(|b| b.trade_date == decision_date) else {
+                continue;
+            };
+            let ticker = d_bar.symbol.clone();
+            let isin = t_bars.iter().find_map(|b| b.isin.clone());
+            let derivation = derive_market_profile(
+                &profile_spec,
+                d_bar.listing_id.clone(),
+                ticker.clone(),
+                isin.clone(),
+                t_bars,
+                decision_date,
+                false,
+                decision_time,
+            );
+            let profile = &derivation.profile;
+            let derived = &derivation.derived;
+            let research = evaluate_strategy(
+                BASELINE_PATTERN_ID,
+                &ResearchContext {
+                    ticker: &ticker,
+                    isin: isin.as_ref(),
+                    board: &d_bar.segment,
+                    bars_all: t_bars,
+                    decision_date,
+                    profile,
+                    derived,
+                    market_context: &context,
+                },
+            )?;
+            let risk = evaluate_risk(
+                &research,
+                profile,
+                &rules,
+                &cost_model,
+                &screening_portfolio,
+            );
+            let event = evaluate_event_gate(
+                decision_date,
+                Some(d_bar),
+                profile,
+                &corporate_actions,
+                &evaluate_market_clock(
+                    &d_bar.listing_id,
+                    listing_venues.get(&d_bar.listing_id),
+                    decision_date,
+                    decision_time,
+                    &calendars,
+                ),
+                &event_config,
+            );
+            let combined = combine_decisions(research, risk, event);
+            latest_profiles_map.insert(t_key.clone(), profile.clone());
+            all_derivations.push(derivation);
+            all_records.push(combined);
+        }
+    }
+
+    rt.checkpoint()?;
+    rt.store
+        .persist_research_evaluation(&all_derivations, &all_records)?;
+
+    let received_at = rt.clock.now();
+    let sim = run_saksi_simulation(
+        &all_records,
+        &by_listing,
+        &latest_profiles_map,
+        &rules,
+        &cost_model,
+        equity_idr,
+        DataOriginClass::OfficialSchemaSample,
+        horizon_bars,
+        received_at,
+    );
+    rt.checkpoint()?;
+
+    let replay = run_saksi_simulation(
+        &all_records,
+        &by_listing,
+        &latest_profiles_map,
+        &rules,
+        &cost_model,
+        equity_idr,
+        DataOriginClass::OfficialSchemaSample,
+        horizon_bars,
+        aiges_domain::utc_from_text("2099-01-01T00:00:00Z")?,
+    );
+    let golden_replay_exact_match =
+        sim.report.golden_replay_digest_sha256 == replay.report.golden_replay_digest_sha256;
+
+    let persist_outcome = rt.store.persist_saksi_run(&sim.report, &sim.results)?;
+    let (ledger_rows, orphan_rows) = rt
+        .store
+        .audit_saksi_ledger_integrity(&sim.report.manifest.run_id)?;
+
+    let sample_results: Vec<_> = sim
+        .results
+        .iter()
+        .filter(|r| r.outcome.is_filled_trade())
+        .take(5)
+        .collect();
+
+    let output_json = serde_json::to_string_pretty(&serde_json::json!({
+        "event_gate_config_version": event_config.version,
+        "event_gate_config_sha256": event_config.sha256,
+        "tier2_breakdown": sim.report.primary_portfolio_constrained_cohort.as_ref().map(|c| c.tier2_breakdown),
+        "saksi_report": sim.report,
+        "golden_replay_exact_match": golden_replay_exact_match,
+        "evidence_ledger_persist_outcome": persist_outcome,
+        "evidence_ledger_rows_persisted": ledger_rows,
+        "evidence_ledger_orphan_rows": orphan_rows,
+        "sample_filled_trades": sample_results,
+    }))?;
+
+    let findings = vec![
+        format!("golden_replay_exact_match={golden_replay_exact_match}"),
+        format!(
+            "golden_replay_digest_sha256={}",
+            sim.report.golden_replay_digest_sha256
+        ),
+        format!("manifest_run_id={}", sim.report.manifest.run_id),
+        format!("evidence_ledger_rows_persisted={ledger_rows}"),
+        format!("evidence_ledger_orphan_rows={orphan_rows}"),
+        format!("saksi_results={}", sim.results.len()),
+    ];
+    let supporting_evidence = vec![
+        format!(
+            "golden_replay_digest:sha256:{}",
+            sim.report.golden_replay_digest_sha256
+        ),
+        format!("rules:sha256:{}", rules.rules_sha256),
+        format!("cost_model:sha256:{}", cost_model.sha256),
+        format!("event_gate_config:sha256:{}", event_config.sha256),
+    ];
+    let opposing_evidence = vec![
+        "exploratory SAKSI shadow simulation on a 26-day BEI schema sample; not statistical evidence"
+            .to_string(),
+    ];
+    let limitations = vec![
+        "EXPLORATORY TECHNICAL PROOF ONLY on 26-day BEI schema sample; golden replay verifies determinism, not strategy edge."
+            .to_string(),
+    ];
+    let source_refs = vec![
+        format!("config:{}", params.rules_config),
+        format!("config:{}", params.cost_model_config),
+        format!("config:{}", params.market_profile_config),
+        format!("config:{}", params.event_gate_config),
+    ];
+    let report = build_report(
+        rt.job,
+        rt.clock,
+        decision_time,
+        findings,
+        supporting_evidence,
+        opposing_evidence,
+        limitations,
+        source_refs,
+    )?;
+    Ok(output_for(report, output_json))
+}
+
+/// Records the result of a job execution in storage. Used by both the CLI and the daemon.
+pub fn finish_job_result(
+    store: &mut SqliteMarketStore,
+    job: &JobContract,
+    result: Result<JobRunOutput, JobExecutionError>,
+    clock: &dyn Clock,
+) -> Result<FinishOutcome, String> {
+    let now = clock.now();
+    let outcome = match result {
+        Ok(output) => store.finish_attempt(
+            &job.job_id,
+            aiges_domain::AttemptOutcome::Succeeded,
+            None,
+            None,
+            Some(output.result_ref),
+            Some(&output.report),
+            now,
+        ),
+        Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => store.finish_attempt(
+            &job.job_id,
+            aiges_domain::AttemptOutcome::Cancelled,
+            None,
+            Some("cancelled cooperatively".to_string()),
+            None,
+            None,
+            now,
+        ),
+        Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => store.finish_attempt(
+            &job.job_id,
+            aiges_domain::AttemptOutcome::TimedOut,
+            None,
+            Some("job timed out at checkpoint".to_string()),
+            None,
+            None,
+            now,
+        ),
+        Err(JobExecutionError::Failed { class, message }) => match class {
+            ErrorClass::Transient => store.finish_attempt(
+                &job.job_id,
+                aiges_domain::AttemptOutcome::FailedTransient,
+                Some(ErrorClass::Transient),
+                Some(message),
+                None,
+                None,
+                now,
+            ),
+            ErrorClass::Permanent => store.finish_attempt(
+                &job.job_id,
+                aiges_domain::AttemptOutcome::FailedPermanent,
+                Some(ErrorClass::Permanent),
+                Some(message),
+                None,
+                None,
+                now,
+            ),
+        },
+    };
+    outcome.map_err(|e| e.to_string())
+}
+
+static NEXT_CLI_JOB: AtomicU64 = AtomicU64::new(0);
+
+fn cli_idempotency_key(job_type: JobType, clock: &dyn Clock) -> String {
+    let seq = NEXT_CLI_JOB.fetch_add(1, Ordering::SeqCst);
+    format!(
+        "cli-{}-{}-{}-{}",
+        job_type.as_str(),
+        clock.now().timestamp_micros(),
+        std::process::id(),
+        seq
+    )
+}
+
+fn cli_scope(job_type: JobType) -> aiges_domain::JobScope {
+    let role = match job_type {
+        JobType::IngestBei => "ingest-bei",
+        JobType::VerifyReproducibility => "verify-reproducibility",
+        JobType::RunResearchBaseline => "research-baseline",
+        JobType::RunSaksiShadow => "saksi-shadow",
+    };
+    aiges_domain::JobScope {
+        market: "idx_equity".to_string(),
+        instruments: vec![],
+        team: "research".to_string(),
+        role: role.to_string(),
+        priority: 0,
+        priority_reason: "one-shot CLI invocation requested by owner".to_string(),
+        requester: "cli:owner".to_string(),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CliJobOutcome {
+    pub output_json: String,
+    pub job: JobContract,
+    pub report: ReportContract,
+}
+
+/// Runs one one-shot CLI job through the same job runner used by the daemon.
+pub fn run_cli_job(
+    job_type: JobType,
+    payload: serde_json::Value,
+    input_refs: Vec<String>,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+) -> Result<CliJobOutcome, String> {
+    let new_job = NewJob {
+        job_type,
+        scope: cli_scope(job_type),
+        input_refs,
+        idempotency_key: cli_idempotency_key(job_type, clock),
+        payload,
+        scheduled_at: None,
+        deadline: None,
+        timeout_seconds: DEFAULT_JOB_TIMEOUT_SECONDS,
+        max_attempts: 1,
+    };
+    let submitted = store
+        .submit_job(&new_job, clock.now())
+        .map_err(|e| e.to_string())?;
+    let job_id = submitted.job.job_id.clone();
+    let Some(claimed) = store
+        .claim_job(&job_id, clock.now())
+        .map_err(|e| e.to_string())?
+    else {
+        return Err(format!("job '{job_id}' could not be claimed"));
+    };
+    let result = execute_job(&claimed, store, clock);
+    let finish = finish_job_result(store, &claimed, result.clone(), clock)?;
+    if finish != FinishOutcome::Recorded {
+        return Err(format!(
+            "job '{job_id}' result was ignored because the job was already terminal"
+        ));
+    }
+    let job = store
+        .get_job(&job_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("job '{job_id}' disappeared after execution"))?;
+    match result {
+        Ok(output) => Ok(CliJobOutcome {
+            output_json: output.output_json,
+            report: output.report,
+            job,
+        }),
+        Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => {
+            Err("job cancelled cooperatively".to_string())
+        }
+        Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => {
+            Err("job timed out at checkpoint".to_string())
+        }
+        Err(JobExecutionError::Failed { message, .. }) => Err(message),
+    }
+}
