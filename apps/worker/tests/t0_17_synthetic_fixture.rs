@@ -21,7 +21,10 @@ use aiges_domain::{
     EvaluatedResearchRecord, MarketProfileDerivation, MarketProfileSpec, ObservationKind,
     QuarantineReason, ResearchDecision, RiskDecision, SaksiCohort, SaksiOutcome,
 };
-use aiges_research::{build_market_context, derive_market_profile, evaluate_pullback_baseline};
+use aiges_research::{
+    build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
+    BASELINE_PATTERN_ID,
+};
 use aiges_risk_event::{combine_decisions, evaluate_event_gate, evaluate_risk, PortfolioState};
 use aiges_saksi_stats::{run_saksi_simulation, SaksiRunOutput};
 use aiges_storage::{SaksiPersistOutcome, SqliteMarketStore, StorageReadbackSummary};
@@ -124,15 +127,18 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
             false,
             recorded_at,
         );
-        let research = evaluate_pullback_baseline(
-            &decision_bar.symbol,
-            isin,
-            decision_bar.segment.clone(),
-            bars,
-            decision_date,
-            &derivation.profile,
-            &derivation.derived,
-            &ctx,
+        let research = evaluate_strategy(
+            BASELINE_PATTERN_ID,
+            &ResearchContext {
+                ticker: &decision_bar.symbol,
+                isin: isin.as_ref(),
+                board: &decision_bar.segment,
+                bars_all: bars,
+                decision_date,
+                profile: &derivation.profile,
+                derived: &derivation.derived,
+                market_context: &ctx,
+            },
         )
         .unwrap();
         let risk = evaluate_risk(&research, &derivation.profile, &rules, &cost, &portfolio);

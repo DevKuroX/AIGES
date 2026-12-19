@@ -9,8 +9,8 @@ use aiges_domain::{
     MarketProfileDerivation,
 };
 use aiges_research::{
-    build_market_context, derive_market_profile, evaluate_pullback_baseline, BASELINE_PATTERN_ID,
-    ENGINE_VERSION,
+    build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
+    BASELINE_PATTERN_ID, ENGINE_VERSION,
 };
 use aiges_risk_event::{combine_decisions, evaluate_event_gate, evaluate_risk, PortfolioState};
 use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
@@ -307,15 +307,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 );
                 let profile = &derivation.profile;
                 let derived = &derivation.derived;
-                let research = evaluate_pullback_baseline(
-                    &ticker,
-                    isin,
-                    board,
-                    &t_bars,
-                    decision_date,
-                    profile,
-                    derived,
-                    &context,
+                let research = evaluate_strategy(
+                    BASELINE_PATTERN_ID,
+                    &ResearchContext {
+                        ticker: &ticker,
+                        isin: isin.as_ref(),
+                        board: &board,
+                        bars_all: &t_bars,
+                        decision_date,
+                        profile,
+                        derived,
+                        market_context: &context,
+                    },
                 )?;
                 let decision_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
                 let risk = evaluate_risk(&research, profile, &rules, &cost_model, &portfolio);
@@ -470,15 +473,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     );
                     let profile = &derivation.profile;
                     let derived = &derivation.derived;
-                    let research = evaluate_pullback_baseline(
-                        &ticker,
-                        isin,
-                        d_bar.segment.clone(),
-                        t_bars,
-                        decision_date,
-                        profile,
-                        derived,
-                        &context,
+                    let research = evaluate_strategy(
+                        BASELINE_PATTERN_ID,
+                        &ResearchContext {
+                            ticker: &ticker,
+                            isin: isin.as_ref(),
+                            board: &d_bar.segment,
+                            bars_all: t_bars,
+                            decision_date,
+                            profile,
+                            derived,
+                            market_context: &context,
+                        },
                     )?;
                     let risk = evaluate_risk(
                         &research,

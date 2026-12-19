@@ -400,15 +400,18 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         );
         let profile = &derivation.profile;
         let derived = &derivation.derived;
-        let research = aiges_research::evaluate_pullback_baseline(
-            &last.symbol,
-            isin,
-            last.segment.clone(),
-            &t_bars,
-            decision_date,
-            profile,
-            derived,
-            &ctx,
+        let research = aiges_research::evaluate_strategy(
+            aiges_research::BASELINE_PATTERN_ID,
+            &aiges_research::ResearchContext {
+                ticker: &last.symbol,
+                isin: isin.as_ref(),
+                board: &last.segment,
+                bars_all: &t_bars,
+                decision_date,
+                profile,
+                derived,
+                market_context: &ctx,
+            },
         )
         .unwrap();
         let d_bar = t_bars.iter().find(|b| b.trade_date == decision_date);

@@ -10,9 +10,16 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal_macros::dec;
 use sha2::{Digest, Sha256};
 
+pub mod strategy;
+
+pub use strategy::{
+    evaluate_strategy, find_strategy, registry, require_strategy, DataRequirement, ExitKind,
+    IdxPullbackLimitV1, ResearchContext, SignalFamily, Strategy, StrategySpec,
+};
+
 pub const ENGINE_VERSION: &str = "aiges-research-v0.1.0";
-pub const BASELINE_PATTERN_ID: &str = "IDX_PULLBACK_LIMIT_V1";
-pub const BASELINE_PATTERN_VERSION: &str = "1.0.0";
+pub const BASELINE_PATTERN_ID: &str = strategy::IDX_PULLBACK_LIMIT_V1_ID;
+pub const BASELINE_PATTERN_VERSION: &str = strategy::IDX_PULLBACK_LIMIT_V1_VERSION;
 
 const MIN_LOOKBACK_BARS: usize = 10;
 const MIN_AVG_DAILY_VALUE_IDR: Decimal = dec!(5_000_000_000); // 5B IDR/day liquid filter
@@ -222,21 +229,28 @@ pub fn derive_market_profile(
     MarketProfileDerivation { profile, derived }
 }
 
-/// Evaluates the 5-layer Research Engine for `IDX_PULLBACK_LIMIT_V1` strictly on `decision_date` close.
+/// Evaluates the 5-layer Research Engine for the registered `IDX_PULLBACK_LIMIT_V1`
+/// strategy strictly on `decision_date` close. Callers reach this through the
+/// compile-time [`strategy`] registry, not directly.
 /// - Anti-lookahead: ignores any bar with `trade_date > decision_date`.
 /// - Emits `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, or `ABSTAIN_INSUFFICIENT_DATA`.
 /// - Never mixes Risk/Event rejection into `ResearchDecision` and never fabricates synthetic candidate params.
-#[allow(clippy::too_many_arguments)]
-pub fn evaluate_pullback_baseline(
-    ticker: &Symbol,
-    isin: Option<Isin>,
-    board: VenueSegment,
-    bars_all: &[DailyBar],
-    decision_date: NaiveDate,
-    profile: &MarketProfile,
-    derived: &DerivedMarketMetrics,
-    context: &MarketContextSnapshot,
-) -> DomainResult<ResearchOutput> {
+///
+/// G-11 structural take-profit definition (deliberate behaviour change, `FR-RISK-15`):
+/// TP = the highest high of the **prior** bars in the 10-bar active structure window
+/// (the 9 active bars strictly before `decision_date`, i.e., the most recent
+/// established swing high before today), rounded down to the instrument tick. It
+/// must be strictly above `entry_price`; if there is no valid structural TP the
+/// setup returns `ABSTAIN_NO_SETUP` (never a silent fallback to a fixed R multiple).
+pub(crate) fn evaluate_idx_pullback(ctx: &ResearchContext<'_>) -> DomainResult<ResearchOutput> {
+    let ticker = ctx.ticker;
+    let isin = ctx.isin.cloned();
+    let board = ctx.board.clone();
+    let bars_all = ctx.bars_all;
+    let decision_date = ctx.decision_date;
+    let profile = ctx.profile;
+    let derived = ctx.derived;
+    let context = ctx.market_context;
     let signal_id = deterministic_signal_id(&profile.listing_id, decision_date);
 
     // Anti-lookahead: trade date <= decision date, and point-in-time at `decision_time`
@@ -583,8 +597,62 @@ pub fn evaluate_pullback_baseline(
         ));
     }
 
-    let risk_distance = entry_price - stop_loss;
-    let take_profit_gross = profile.round_up_to_tick(entry_price + dec!(2.0) * risk_distance)?;
+    // G-11 structural take-profit: prior swing high in the 10-bar structure window.
+    // The decision bar itself is excluded so today's unconfirmed high cannot be the
+    // target. If no prior swing high above entry exists, abstain (no fixed-R fallback).
+    let prior_structure = &window[..window.len().saturating_sub(1)];
+    let structural_swing_high = prior_structure
+        .iter()
+        .filter_map(|b| b.high)
+        .fold(Decimal::MIN, Decimal::max);
+    if structural_swing_high <= entry_price || structural_swing_high <= Decimal::ZERO {
+        return Ok(abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainNoSetup,
+            &format!(
+                "no valid structural take-profit: prior 9-bar swing high ({}) is not above entry {}",
+                structural_swing_high.round_dp(0),
+                entry_price.round_dp(0)
+            ),
+            supporting,
+            opposing,
+        ));
+    }
+    let take_profit_gross = profile.round_down_to_tick(structural_swing_high)?;
+    if take_profit_gross <= entry_price {
+        return Ok(abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainNoSetup,
+            &format!(
+                "no valid structural take-profit: tick-rounded prior swing high ({}) is not above entry {}",
+                take_profit_gross.round_dp(0),
+                entry_price.round_dp(0)
+            ),
+            supporting,
+            opposing,
+        ));
+    }
+    supporting.push(EvidenceItem {
+        layer: "market_structure".to_string(),
+        summary: "structural take-profit from prior 9-bar swing high (G-11)".to_string(),
+        observed_value: format!(
+            "prior_swing_high={}, tp_gross={}",
+            structural_swing_high.round_dp(0),
+            take_profit_gross.round_dp(0)
+        ),
+    });
     let expiry_bars = 5u32;
     let valid_until = decision_date + Duration::days(7);
 
@@ -754,6 +822,32 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn eval_registered(
+        ticker: &Symbol,
+        isin: Option<&Isin>,
+        board: &VenueSegment,
+        bars: &[DailyBar],
+        decision_date: NaiveDate,
+        profile: &MarketProfile,
+        derived: &DerivedMarketMetrics,
+        market_context: &MarketContextSnapshot,
+    ) -> DomainResult<ResearchOutput> {
+        evaluate_strategy(
+            BASELINE_PATTERN_ID,
+            &ResearchContext {
+                ticker,
+                isin,
+                board,
+                bars_all: bars,
+                decision_date,
+                profile,
+                derived,
+                market_context,
+            },
+        )
+    }
+
     #[test]
     fn emits_candidate_on_valid_pullback_and_ignores_future_bars() {
         let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
@@ -811,10 +905,10 @@ mod tests {
             context_note: "test".to_string(),
         };
 
-        let out = evaluate_pullback_baseline(
+        let out = eval_registered(
             &ticker,
-            profile.isin.clone(),
-            mb(),
+            profile.isin.as_ref(),
+            &mb(),
             &bars,
             decision_date,
             &profile,
@@ -863,8 +957,7 @@ mod tests {
             context_note: "test".to_string(),
         };
         let out =
-            evaluate_pullback_baseline(&ticker, None, mb(), &bars, d, &profile, &derived, &ctx)
-                .unwrap();
+            eval_registered(&ticker, None, &mb(), &bars, d, &profile, &derived, &ctx).unwrap();
         assert_eq!(
             out.research_decision,
             ResearchDecision::AbstainInsufficientData
@@ -911,10 +1004,10 @@ mod tests {
             top_movers_derived: vec![],
             context_note: "test".to_string(),
         };
-        let out = evaluate_pullback_baseline(
+        let out = eval_registered(
             &Symbol::new("BBCA").unwrap(),
             None,
-            mb(),
+            &mb(),
             &bars,
             decision_date,
             &profile,
@@ -976,10 +1069,10 @@ mod tests {
             top_movers_derived: vec![],
             context_note: "test".to_string(),
         };
-        let out = evaluate_pullback_baseline(
+        let out = eval_registered(
             &Symbol::new("BBCA").unwrap(),
             None,
-            mb(),
+            &mb(),
             &bars,
             decision_date,
             &profile,
@@ -1052,10 +1145,10 @@ mod tests {
                 "{} decision bar must not enter derived Top Mover context",
                 quality.as_str()
             );
-            let out = evaluate_pullback_baseline(
+            let out = eval_registered(
                 &ticker,
                 None,
-                mb(),
+                &mb(),
                 &bars,
                 decision_date,
                 &profile,
@@ -1129,10 +1222,10 @@ mod tests {
                 quality.as_str()
             );
 
-            let out = evaluate_pullback_baseline(
+            let out = eval_registered(
                 &ticker,
                 None,
-                mb(),
+                &mb(),
                 &bars,
                 decision_date,
                 &profile,
@@ -1350,5 +1443,213 @@ mod tests {
             fallback.derived.estimated_spread_bps.formula_version,
             ESTIMATED_SPREAD_BPS_FORMULA_VERSION
         );
+    }
+
+    #[test]
+    fn registry_exposes_pullback_strategy_spec_and_rejects_unknown_ids() {
+        assert_eq!(registry().len(), 1);
+        let strategy = require_strategy(BASELINE_PATTERN_ID).unwrap();
+        let spec = strategy.spec();
+        assert_eq!(spec.id, "IDX_PULLBACK_LIMIT_V1");
+        assert_eq!(spec.version, "1.1.0");
+        assert_eq!(spec.exit_kind, ExitKind::TpSl);
+        assert_eq!(spec.exit_kind.as_str(), "tp_sl");
+        assert_eq!(spec.signal_family, SignalFamily::PricePullback);
+        assert_eq!(spec.signal_family.as_str(), "price_pullback");
+        assert_eq!(spec.data_requirement, DataRequirement::Bar);
+        assert_eq!(spec.data_requirement.as_str(), "bar");
+        assert!(find_strategy("IDX_PULLBACK_LIMIT_V1").is_some());
+        assert!(find_strategy("DOES_NOT_EXIST").is_none());
+        let err = match require_strategy("DOES_NOT_EXIST") {
+            Ok(_) => panic!("unknown strategy id must fail closed"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("unknown strategy id"));
+
+        // Evaluation through the registry records the registry spec's id/version.
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let closes = [
+            dec!(33_000),
+            dec!(33_200),
+            dec!(33_500),
+            dec!(34_000),
+            dec!(34_500),
+            dec!(35_000),
+            dec!(35_500),
+            dec!(36_000),
+            dec!(35_600),
+            dec!(35_000),
+        ];
+        let bars: Vec<DailyBar> = closes
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                mk_bar(
+                    base + Duration::days(i as i64),
+                    c,
+                    c + dec!(300),
+                    c - dec!(300),
+                    dec!(200_000_000_000),
+                )
+            })
+            .collect();
+        let decision_date = base + Duration::days(9);
+        let ticker = Symbol::new("BBCA").unwrap();
+        let derivation = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            &bars,
+            decision_date,
+            false,
+            test_recorded_at(),
+        );
+        let out = eval_registered(
+            &ticker,
+            None,
+            &mb(),
+            &bars,
+            decision_date,
+            &derivation.profile,
+            &derivation.derived,
+            &sample_ctx(decision_date),
+        )
+        .unwrap();
+        assert_eq!(out.pattern_id, spec.id);
+        assert_eq!(out.pattern_version, spec.version);
+    }
+
+    #[test]
+    fn g11_take_profit_is_prior_swing_high_not_fixed_2r() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let closes = [
+            dec!(33_000),
+            dec!(33_200),
+            dec!(33_500),
+            dec!(34_000),
+            dec!(34_500),
+            dec!(35_000),
+            dec!(35_500),
+            dec!(36_000),
+            dec!(35_600),
+            dec!(35_000),
+        ];
+        let bars: Vec<DailyBar> = closes
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                mk_bar(
+                    base + Duration::days(i as i64),
+                    c,
+                    c + dec!(300),
+                    c - dec!(300),
+                    dec!(200_000_000_000),
+                )
+            })
+            .collect();
+        let decision_date = base + Duration::days(9);
+        let ticker = Symbol::new("BBCA").unwrap();
+        let derivation = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            &bars,
+            decision_date,
+            false,
+            test_recorded_at(),
+        );
+        let out = eval_registered(
+            &ticker,
+            None,
+            &mb(),
+            &bars,
+            decision_date,
+            &derivation.profile,
+            &derivation.derived,
+            &sample_ctx(decision_date),
+        )
+        .unwrap();
+        assert_eq!(out.research_decision, ResearchDecision::SignalCandidate);
+        let cand = out.candidate.expect("candidate must be populated");
+        // Entry = 35,000 (pullback 3.58% >= 3.5% => immediate at close).
+        // SL = min(5-bar swing low 34,700, entry - 1.2*ATR 34,280) tick-rounded
+        // down to 25 => 34,275.
+        assert_eq!(cand.entry_price, dec!(35_000));
+        assert_eq!(cand.stop_loss, dec!(34_275));
+        // Prior 9-bar swing high = 36,000 + 300 = 36,300 (tick 25).
+        // Old fixed-2R target would be 35,000 + 2*(725) = 36,450.
+        assert_eq!(cand.take_profit_gross, dec!(36_300));
+        let fixed_2r = cand.entry_price + dec!(2) * (cand.entry_price - cand.stop_loss);
+        assert_eq!(fixed_2r, dec!(36_450));
+        assert_ne!(cand.take_profit_gross, fixed_2r);
+        assert!(
+            out.supporting_evidence
+                .iter()
+                .any(|e| e.layer == "market_structure"
+                    && e.summary.contains("structural take-profit"))
+        );
+    }
+
+    #[test]
+    fn g11_missing_structural_tp_abstains_no_setup_without_2r_fallback() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let mut bars: Vec<DailyBar> = (0..9)
+            .map(|i| {
+                mk_bar(
+                    base + Duration::days(i),
+                    dec!(33_800),
+                    dec!(33_900),
+                    dec!(33_700),
+                    dec!(200_000_000_000),
+                )
+            })
+            .collect();
+        let decision_date = base + Duration::days(9);
+        // Today's high sets the 10-bar swing high (pullback 1.71% is a valid setup),
+        // but every prior bar high (33,900) is below the 34,220 entry => no valid
+        // structural TP, so the strategy must abstain instead of falling back to 2R.
+        bars.push(mk_bar(
+            decision_date,
+            dec!(34_400),
+            dec!(35_000),
+            dec!(34_300),
+            dec!(200_000_000_000),
+        ));
+        let ticker = Symbol::new("BBCA").unwrap();
+        let derivation = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            &bars,
+            decision_date,
+            false,
+            test_recorded_at(),
+        );
+        let out = eval_registered(
+            &ticker,
+            None,
+            &mb(),
+            &bars,
+            decision_date,
+            &derivation.profile,
+            &derivation.derived,
+            &sample_ctx(decision_date),
+        )
+        .unwrap();
+        assert_eq!(
+            out.research_decision,
+            ResearchDecision::AbstainNoSetup,
+            "{:?}",
+            out.abstain_reason
+        );
+        assert!(out.candidate.is_none());
+        assert!(out
+            .abstain_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("no valid structural take-profit"));
     }
 }
