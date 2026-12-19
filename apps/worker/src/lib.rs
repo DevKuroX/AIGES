@@ -1,10 +1,15 @@
-//! Worker pipeline helpers shared by the CLI and integration tests.
+//! Worker pipeline helpers, job runner, and engine daemon shared by the CLI and tests.
 
 use aiges_data::{
     fetch_historical_checked, CapabilityRequirement, HistoricalRequest, IngestionBatch,
     MarketDataAdapter,
 };
 use aiges_domain::DomainResult;
+
+pub mod clock;
+pub mod daemon;
+pub mod instance_lock;
+pub mod runner;
 
 /// Adapter boundary for the worker's research/SAKSI data path (ARCHITECTURE Bab 7.7).
 ///

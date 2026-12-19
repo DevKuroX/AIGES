@@ -19,10 +19,20 @@ pub enum DomainError {
     },
 
     #[error("parse error in {source_name}: {message}")]
-    ParseError { source_name: String, message: String },
+    ParseError {
+        source_name: String,
+        message: String,
+    },
 
     #[error("validation failure: {0}")]
     ValidationError(String),
+
+    #[error("idempotency conflict for key '{idempotency_key}': existing payload hash {existing_payload_hash} != incoming {incoming_payload_hash}")]
+    IdempotencyConflict {
+        idempotency_key: String,
+        existing_payload_hash: String,
+        incoming_payload_hash: String,
+    },
 
     #[error("storage error: {0}")]
     StorageError(String),

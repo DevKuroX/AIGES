@@ -3,6 +3,7 @@ pub mod config;
 pub mod decision;
 pub mod error;
 pub mod identity;
+pub mod job;
 pub mod market;
 pub mod numeric;
 pub mod observation;
@@ -36,6 +37,12 @@ pub use identity::{
     CanonicalInstrument, CanonicalInstrumentId, ContractType, CurrencyCode, EquityReference,
     ExternalId, InstrumentRegistration, Isin, Listing, ListingId, MarketClass, Provider,
     ProviderId, Symbol, Venue, VenueId, VenueKind, VenueSegment,
+};
+pub use job::{
+    canonical_json_string, job_id_for_idempotency_key, AttemptOutcome, Clock, ErrorClass,
+    FixedClock, JobAttempt, JobContract, JobId, JobPayload, JobScope, JobStatus, JobType, NewJob,
+    ReportContract, JOB_CONTRACT_VERSION, MAX_JOB_ATTEMPTS, MAX_JOB_TIMEOUT_SECONDS,
+    REPORT_SCHEMA_VERSION,
 };
 pub use market::{
     CorporateActionEvent, CorporateActionType, DailyBar, IndexBar, PriceAdjustmentBasis,
