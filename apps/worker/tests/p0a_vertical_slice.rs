@@ -368,6 +368,10 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         "../../../config/cost_model.idx_exploratory_v0_1.toml"
     ))
     .expect("repo cost config must load");
+    let profile_spec = aiges_domain::load_market_profile_spec_from_str(include_str!(
+        "../../../config/market_profile.idx_equity_v0_1.toml"
+    ))
+    .expect("repo market profile config must load");
     let port = aiges_risk_event::PortfolioState::empty(dec!(100_000_000));
 
     let mut by_listing: std::collections::BTreeMap<String, Vec<DailyBar>> =
@@ -379,32 +383,37 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
             .push(b);
     }
 
-    let mut profiles = Vec::new();
+    let mut derivations = Vec::new();
     let mut evaluated = Vec::new();
     for (_t, t_bars) in by_listing {
         let last = t_bars.last().unwrap();
         let isin = t_bars.iter().find_map(|b| b.isin.clone());
-        let profile = aiges_research::derive_market_profile(
+        let derivation = aiges_research::derive_market_profile(
+            &profile_spec,
             last.listing_id.clone(),
             last.symbol.clone(),
             isin.clone(),
             &t_bars,
             decision_date,
             false,
+            aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
         );
+        let profile = &derivation.profile;
+        let derived = &derivation.derived;
         let research = aiges_research::evaluate_pullback_baseline(
             &last.symbol,
             isin,
             last.segment.clone(),
             &t_bars,
             decision_date,
-            &profile,
+            profile,
+            derived,
             &ctx,
         )
         .unwrap();
         let d_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
-        let risk = aiges_risk_event::evaluate_risk(&research, &profile, &rules, &cost, &port);
-        let event = aiges_risk_event::evaluate_event_gate(decision_date, d_bar, &profile, &cas);
+        let risk = aiges_risk_event::evaluate_risk(&research, profile, &rules, &cost, &port);
+        let event = aiges_risk_event::evaluate_event_gate(decision_date, d_bar, profile, &cas);
         let rec = aiges_risk_event::combine_decisions(research, risk, event);
 
         // Enforce strict invariant: ABSTAIN never carries synthetic candidate parameters
@@ -418,11 +427,11 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         }
         assert_eq!(rec.event.macro_calendar_status, "deferred_no_provider");
 
-        profiles.push(profile);
+        derivations.push(derivation);
         evaluated.push(rec);
     }
 
-    s1.persist_research_evaluation(&profiles, &evaluated)
+    s1.persist_research_evaluation(&derivations, &evaluated)
         .unwrap();
     assert_eq!(
         s1.count_evaluated_research_records().unwrap(),
@@ -444,8 +453,8 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     }
     let mut saksi_profiles_map: std::collections::BTreeMap<String, aiges_domain::MarketProfile> =
         std::collections::BTreeMap::new();
-    for p in &profiles {
-        saksi_profiles_map.insert(p.symbol.as_str().to_string(), p.clone());
+    for d in &derivations {
+        saksi_profiles_map.insert(d.profile.symbol.as_str().to_string(), d.profile.clone());
     }
 
     let sim1 = aiges_saksi_stats::run_saksi_simulation(

@@ -5,9 +5,9 @@ use aiges_domain::{
     decimal_from_canonical_text, decimal_legacy_debug_text, decimal_to_canonical_text,
     Availability, CanonicalInstrumentId, CorporateActionEvent, CorporateActionType, DailyBar,
     DataQuality, Decimal, DomainError, DomainResult, EvaluatedResearchRecord, IndexBar,
-    InstrumentRegistration, Isin, ListingId, MarketProfile, PriceAdjustmentBasis, ProvenanceRecord,
-    QuarantineRecord, RawArtifact, SaksiReport, SaksiTradeResult, Symbol, TimestampSet,
-    TradingStateEvent, VenueSegment,
+    InstrumentRegistration, Isin, ListingId, MarketProfileDerivation, PriceAdjustmentBasis,
+    ProvenanceRecord, QuarantineRecord, RawArtifact, SaksiReport, SaksiTradeResult, Symbol,
+    TimestampSet, TradingStateEvent, VenueSegment,
 };
 use aiges_domain::{utc_from_text, utc_to_text};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -1292,7 +1292,7 @@ impl SqliteMarketStore {
 
     pub fn persist_research_evaluation(
         &mut self,
-        profiles: &[MarketProfile],
+        derivations: &[MarketProfileDerivation],
         records: &[EvaluatedResearchRecord],
     ) -> DomainResult<()> {
         let tx = self
@@ -1310,7 +1310,33 @@ impl SqliteMarketStore {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            for p in profiles {
+            let mut derived_stmt = tx
+                .prepare(
+                    "INSERT OR REPLACE INTO derived_market_metrics
+                     (profile_version, ticker, effective_from, metric, value, window_start,
+                      window_end, bars_considered, recorded_at, formula_version, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            for derivation in derivations {
+                let p = &derivation.profile;
+                let m = &derivation.derived;
+                // Fail closed: a derived value without recorded_at / window / formula
+                // version is never persisted.
+                m.validate().map_err(|e| {
+                    DomainError::StorageError(format!("invalid derived metrics: {e}"))
+                })?;
+                if m.listing_id != p.listing_id || m.profile_version != p.profile_version {
+                    return Err(DomainError::StorageError(format!(
+                        "derived metrics for {} do not match profile {}",
+                        m.symbol, p.symbol
+                    )));
+                }
+                let spread_value = m.estimated_spread_bps.value.ok_or_else(|| {
+                    DomainError::StorageError(
+                        "estimated_spread_bps derived value is missing".to_string(),
+                    )
+                })?;
                 let json = serde_json::to_string(p)
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
                 stmt.execute(params![
@@ -1321,9 +1347,9 @@ impl SqliteMarketStore {
                     p.effective_to.map(|d| d.to_string()),
                     dec_text(p.lot_size),
                     p.session_timezone,
-                    opt_dec_text(p.avg_daily_value_idr),
-                    opt_dec_text(p.atr_pct),
-                    dec_text(p.estimated_spread_bps),
+                    opt_dec_text(m.avg_daily_value_idr.value),
+                    opt_dec_text(m.atr_pct.value),
+                    dec_text(spread_value),
                     if p.has_unverified_corporate_action {
                         1
                     } else {
@@ -1332,6 +1358,30 @@ impl SqliteMarketStore {
                     json
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+                for (metric_name, metric) in [
+                    ("avg_daily_value_idr", &m.avg_daily_value_idr),
+                    ("atr_pct", &m.atr_pct),
+                    ("estimated_spread_bps", &m.estimated_spread_bps),
+                ] {
+                    let metric_json = serde_json::to_string(metric)
+                        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                    derived_stmt
+                        .execute(params![
+                            p.profile_version,
+                            p.symbol.as_str(),
+                            p.effective_from.to_string(),
+                            metric_name,
+                            opt_dec_text(metric.value),
+                            metric.window.start_date.to_string(),
+                            metric.window.end_date.to_string(),
+                            metric.window.bars_considered as i64,
+                            utc_to_text(&metric.recorded_at),
+                            metric.formula_version,
+                            metric_json
+                        ])
+                        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                }
             }
         }
 
@@ -2372,5 +2422,150 @@ mod tests {
             sidecar.push(suffix);
             let _ = std::fs::remove_file(std::path::PathBuf::from(sidecar));
         }
+    }
+    #[test]
+    fn derived_market_metrics_persist_with_window_recorded_at_and_formula_version() {
+        use aiges_domain::{
+            load_market_profile_spec_from_str, DataWindow, DerivedMarketMetrics, DerivedMetric,
+            MarketProfile, MarketProfileDerivation, ATR_PCT_FORMULA_VERSION,
+            AVG_DAILY_VALUE_IDR_FORMULA_VERSION, ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
+        };
+        let spec = load_market_profile_spec_from_str(include_str!(
+            "../../../config/market_profile.idx_equity_v0_1.toml"
+        ))
+        .unwrap();
+        let recorded = ts("2026-12-18T00:00:00Z");
+        let profile = MarketProfile::from_spec(
+            &spec,
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            None,
+            recorded,
+            false,
+        );
+        let window = DataWindow {
+            start_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+            end_date: NaiveDate::from_ymd_opt(2021, 1, 15).unwrap(),
+            bars_considered: 10,
+        };
+        let derived = DerivedMarketMetrics {
+            listing_id: profile.listing_id.clone(),
+            symbol: profile.symbol.clone(),
+            profile_version: profile.profile_version.clone(),
+            avg_daily_value_idr: DerivedMetric {
+                value: Some(dec!(200_000_000_000)),
+                window: window.clone(),
+                recorded_at: recorded,
+                formula_version: AVG_DAILY_VALUE_IDR_FORMULA_VERSION.to_string(),
+            },
+            atr_pct: DerivedMetric {
+                value: Some(dec!(0.0176)),
+                window: window.clone(),
+                recorded_at: recorded,
+                formula_version: ATR_PCT_FORMULA_VERSION.to_string(),
+            },
+            estimated_spread_bps: DerivedMetric {
+                value: Some(dec!(10)),
+                window,
+                recorded_at: recorded,
+                formula_version: ESTIMATED_SPREAD_BPS_FORMULA_VERSION.to_string(),
+            },
+        };
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        store
+            .persist_research_evaluation(
+                &[MarketProfileDerivation {
+                    profile: profile.clone(),
+                    derived: derived.clone(),
+                }],
+                &[],
+            )
+            .unwrap();
+
+        let count: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM derived_market_metrics", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 3);
+        let (value, ws, we, bars, rec, formula, payload): (
+            Option<String>,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            String,
+        ) = store
+            .conn
+            .query_row(
+                "SELECT value, window_start, window_end, bars_considered, recorded_at,
+                        formula_version, payload_json
+                 FROM derived_market_metrics WHERE metric = 'avg_daily_value_idr'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(value.as_deref(), Some("200000000000"));
+        assert_eq!(ws, "2021-01-04");
+        assert_eq!(we, "2021-01-15");
+        assert_eq!(bars, 10);
+        assert_eq!(rec, "2026-12-18T00:00:00.000000Z");
+        assert_eq!(formula, AVG_DAILY_VALUE_IDR_FORMULA_VERSION);
+        let round: DerivedMetric = serde_json::from_str(&payload).unwrap();
+        assert_eq!(round, derived.avg_daily_value_idr);
+
+        // Legacy market_profiles columns stay populated from derived values.
+        let (avg_col, spread_col): (Option<String>, String) = store
+            .conn
+            .query_row(
+                "SELECT avg_daily_value_idr, estimated_spread_bps
+                 FROM market_profiles WHERE ticker = 'BBCA'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(avg_col.as_deref(), Some("200000000000"));
+        assert_eq!(spread_col, "10");
+        // Profile payload carries the specification only, never observed fields.
+        let profile_payload: String = store
+            .conn
+            .query_row(
+                "SELECT payload_json FROM market_profiles WHERE ticker = 'BBCA'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!profile_payload.contains("avg_daily_value_idr"));
+        assert!(!profile_payload.contains("atr_pct"));
+        assert!(!profile_payload.contains("estimated_spread_bps"));
+        assert!(profile_payload.contains("profile_sha256"));
+        assert!(profile_payload.contains("tick_tiers"));
+
+        // Invalid derived metadata (empty formula version) is rejected before persisting.
+        let mut bad = derived;
+        bad.atr_pct.formula_version = String::new();
+        assert!(store
+            .persist_research_evaluation(
+                &[MarketProfileDerivation {
+                    profile,
+                    derived: bad,
+                }],
+                &[],
+            )
+            .is_err());
     }
 }
