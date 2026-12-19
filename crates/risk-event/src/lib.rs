@@ -353,6 +353,13 @@ pub fn evaluate_event_gate(
                 bar.availability_label()
             ));
         }
+        if bar.has_data_quality_block() {
+            decision = EventDecision::Lockout;
+            reasons.push(format!(
+                "decision_date bar data_quality is {} (not FRESH; fail-closed)",
+                bar.data_quality.as_str()
+            ));
+        }
 
         // Unscheduled shock detection from measurable price move (>= 15% single-day move or >= 18% range)
         if let Some(prev) = bar.prev_close.filter(|&p| p > Decimal::ZERO) {
@@ -739,5 +746,98 @@ mod tests {
             "{:?}",
             risk.reasons
         );
+    }
+
+    #[test]
+    fn event_gate_locks_out_stale_or_gap_decision_bar() {
+        use aiges_domain::{
+            Availability, DailyBar, DataQuality, PriceAdjustmentBasis, TimestampSet,
+            AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
+        };
+        let decision_date = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let profile = MarketProfile::idx_equity_default(
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            None,
+            None,
+            dec!(10),
+            false,
+        );
+        let bar_with_quality = |quality: DataQuality| DailyBar {
+            listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
+            isin: None,
+            segment: aiges_domain::VenueSegment::new("MB").unwrap(),
+            trade_date: decision_date,
+            prev_close: Some(dec!(34_000)),
+            open: None,
+            high: Some(dec!(34_300)),
+            low: Some(dec!(33_700)),
+            close: dec!(34_000),
+            change: Some(Decimal::ZERO),
+            volume: Some(1_000),
+            value: Some(dec!(34_000_000)),
+            frequency: Some(10),
+            offer: Some(dec!(34_025)),
+            offer_volume: Some(100),
+            bid: Some(dec!(34_000)),
+            bid_volume: Some(100),
+            remarks: None,
+            adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+            availability: None,
+            availability_note: None,
+            data_quality: quality,
+            source_product: "test".to_string(),
+            source_file: "test.txt".to_string(),
+            timestamps: TimestampSet::received(
+                aiges_domain::utc_from_text("2026-12-15T10:00:00Z").unwrap(),
+            ),
+        };
+
+        let fresh = evaluate_event_gate(
+            decision_date,
+            Some(&bar_with_quality(DataQuality::Fresh)),
+            &profile,
+            &[],
+        );
+        assert_eq!(
+            fresh.event_decision,
+            EventDecision::Clear,
+            "{:?}",
+            fresh.reasons
+        );
+
+        for quality in [DataQuality::Stale, DataQuality::Gap] {
+            let locked = evaluate_event_gate(
+                decision_date,
+                Some(&bar_with_quality(quality)),
+                &profile,
+                &[],
+            );
+            assert_eq!(
+                locked.event_decision,
+                EventDecision::Lockout,
+                "{} must lock out: {:?}",
+                quality.as_str(),
+                locked.reasons
+            );
+            assert!(locked
+                .reasons
+                .iter()
+                .any(|r| r.contains("data_quality") && r.contains(quality.as_str())));
+        }
+
+        // Data-quality lockout remains independent from availability semantics.
+        let mut suspended = bar_with_quality(DataQuality::Fresh);
+        suspended.availability = Some(Availability::HaltSuspended);
+        let suspended_out = evaluate_event_gate(decision_date, Some(&suspended), &profile, &[]);
+        assert_eq!(suspended_out.event_decision, EventDecision::Lockout);
+        assert!(suspended_out
+            .reasons
+            .iter()
+            .any(|r| r.contains("HALT_SUSPENDED")));
+        let _ = AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE;
     }
 }

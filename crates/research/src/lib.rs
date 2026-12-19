@@ -52,6 +52,7 @@ pub fn build_market_context(
         .filter(|b| {
             b.trade_date == decision_date
                 && !b.has_known_availability_block()
+                && !b.has_data_quality_block()
                 && b.value.unwrap_or(Decimal::ZERO) >= MIN_AVG_DAILY_VALUE_IDR
         })
         .filter_map(|b| {
@@ -105,7 +106,11 @@ pub fn derive_market_profile(
 ) -> MarketProfile {
     let mut hist: Vec<&DailyBar> = bars
         .iter()
-        .filter(|b| b.trade_date <= decision_date && !b.has_known_availability_block())
+        .filter(|b| {
+            b.trade_date <= decision_date
+                && !b.has_known_availability_block()
+                && !b.has_data_quality_block()
+        })
         .collect();
     hist.sort_by_key(|b| b.trade_date);
 
@@ -284,12 +289,37 @@ pub fn evaluate_pullback_baseline(
         ));
     }
 
+    if today.has_data_quality_block() {
+        opposing.push(EvidenceItem {
+            layer: "data_quality".to_string(),
+            summary: "decision_date bar is not FRESH; research fails closed".to_string(),
+            observed_value: today.data_quality.as_str().to_string(),
+        });
+        return Ok(abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            &format!(
+                "decision_date bar data_quality is {} (not FRESH)",
+                today.data_quality.as_str()
+            ),
+            supporting,
+            opposing,
+        ));
+    }
+
     // Require >= 10 active bars with High/Low for structure + ATR calculation
     let active_hl: Vec<&DailyBar> = hist
         .iter()
         .copied()
         .filter(|b| {
             !b.has_known_availability_block()
+                && !b.has_data_quality_block()
                 && b.high.unwrap_or(Decimal::ZERO) > Decimal::ZERO
                 && b.low.unwrap_or(Decimal::ZERO) > Decimal::ZERO
         })
@@ -877,5 +907,138 @@ mod tests {
         );
         assert_eq!(out.listing_id, lid());
         assert!(out.candidate.is_none());
+    }
+
+    fn sample_ctx(decision_date: NaiveDate) -> MarketContextSnapshot {
+        MarketContextSnapshot {
+            trade_date: decision_date,
+            decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
+            ihsg_close: Some(dec!(6150)),
+            ihsg_sma: Some(dec!(6050)),
+            ihsg_regime: MarketRegimeState::Uptrend,
+            top_movers_derived: vec![],
+            context_note: "test".to_string(),
+        }
+    }
+
+    #[test]
+    fn stale_and_gap_decision_bar_abstain_fail_closed() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let decision_date = base + Duration::days(9);
+        let ticker = Symbol::new("BBCA").unwrap();
+        for quality in [DataQuality::Stale, DataQuality::Gap] {
+            let mut bars: Vec<DailyBar> = (0..10)
+                .map(|i| {
+                    mk_bar(
+                        base + Duration::days(i),
+                        dec!(34_000),
+                        dec!(34_300),
+                        dec!(33_700),
+                        dec!(200_000_000_000),
+                    )
+                })
+                .collect();
+            bars[9].data_quality = quality;
+            let profile =
+                derive_market_profile(lid(), ticker.clone(), None, &bars, decision_date, false);
+            let ctx = build_market_context(
+                decision_date,
+                aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
+                &[],
+                &bars,
+            );
+            assert!(
+                ctx.top_movers_derived.is_empty(),
+                "{} decision bar must not enter derived Top Mover context",
+                quality.as_str()
+            );
+            let out = evaluate_pullback_baseline(
+                &ticker,
+                None,
+                mb(),
+                &bars,
+                decision_date,
+                &profile,
+                &sample_ctx(decision_date),
+            )
+            .unwrap();
+            assert_eq!(
+                out.research_decision,
+                ResearchDecision::AbstainInsufficientData,
+                "{} decision bar must abstain",
+                quality.as_str()
+            );
+            assert!(out.candidate.is_none());
+            assert_eq!(
+                out.abstain_reason.as_deref(),
+                Some(
+                    format!(
+                        "decision_date bar data_quality is {} (not FRESH)",
+                        quality.as_str()
+                    )
+                    .as_str()
+                )
+            );
+            assert!(out
+                .opposing_evidence
+                .iter()
+                .any(|e| e.layer == "data_quality" && e.observed_value == quality.as_str()));
+        }
+    }
+
+    #[test]
+    fn stale_or_gap_history_bars_do_not_count_or_enter_profile() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let decision_date = base + Duration::days(9);
+        let ticker = Symbol::new("BBCA").unwrap();
+        for quality in [DataQuality::Stale, DataQuality::Gap] {
+            let mut bars: Vec<DailyBar> = (0..10)
+                .map(|i| {
+                    mk_bar(
+                        base + Duration::days(i),
+                        dec!(34_000),
+                        dec!(34_300),
+                        dec!(33_700),
+                        dec!(200_000_000_000),
+                    )
+                })
+                .collect();
+            // Poison one historical bar with an extreme price/value; it must be ignored.
+            bars[3].data_quality = quality;
+            bars[3].high = Some(dec!(999_000));
+            bars[3].low = Some(dec!(1));
+            bars[3].close = dec!(500_000);
+            bars[3].value = Some(dec!(999_000_000_000));
+
+            let profile =
+                derive_market_profile(lid(), ticker.clone(), None, &bars, decision_date, false);
+            assert!(
+                profile.avg_daily_value_idr.unwrap() < dec!(300_000_000_000),
+                "{} bar value must not enter derived profile",
+                quality.as_str()
+            );
+
+            let out = evaluate_pullback_baseline(
+                &ticker,
+                None,
+                mb(),
+                &bars,
+                decision_date,
+                &profile,
+                &sample_ctx(decision_date),
+            )
+            .unwrap();
+            assert_eq!(
+                out.research_decision,
+                ResearchDecision::AbstainInsufficientData,
+                "only 9 fresh history bars remain for {}",
+                quality.as_str()
+            );
+            assert!(out
+                .abstain_reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("insufficient active OHLC history (9 < 10"));
+        }
     }
 }
