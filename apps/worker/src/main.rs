@@ -276,7 +276,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     decision_date,
                     &profile,
                     &context,
-                );
+                )?;
                 let decision_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
                 let risk = evaluate_risk(&research, &profile, &rules, &cost_model, &portfolio);
                 let event =
@@ -428,7 +428,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         decision_date,
                         &profile,
                         &context,
-                    );
+                    )?;
                     let risk = evaluate_risk(
                         &research,
                         &profile,

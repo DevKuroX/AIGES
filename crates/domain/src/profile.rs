@@ -3,6 +3,7 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 
+use crate::error::DomainResult;
 use crate::identity::{Isin, ListingId, MarketClass, Symbol};
 use crate::numeric::{round_down_to_increment, round_up_to_increment};
 
@@ -126,11 +127,11 @@ impl MarketProfile {
         dec!(1)
     }
 
-    pub fn round_down_to_tick(&self, price: Decimal) -> Decimal {
+    pub fn round_down_to_tick(&self, price: Decimal) -> DomainResult<Decimal> {
         round_down_to_increment(price, self.tick_size_for(price))
     }
 
-    pub fn round_up_to_tick(&self, price: Decimal) -> Decimal {
+    pub fn round_up_to_tick(&self, price: Decimal) -> DomainResult<Decimal> {
         round_up_to_increment(price, self.tick_size_for(price))
     }
 }
@@ -156,8 +157,8 @@ mod tests {
         assert_eq!(p.tick_size_for(dec!(1500)), dec!(5));
         assert_eq!(p.tick_size_for(dec!(3500)), dec!(10));
         assert_eq!(p.tick_size_for(dec!(34500)), dec!(25));
-        assert_eq!(p.round_down_to_tick(dec!(34518)), dec!(34500));
-        assert_eq!(p.round_up_to_tick(dec!(34501)), dec!(34525));
+        assert_eq!(p.round_down_to_tick(dec!(34518)).unwrap(), dec!(34500));
+        assert_eq!(p.round_up_to_tick(dec!(34501)).unwrap(), dec!(34525));
         assert!(!p.is_effective_on(NaiveDate::from_ymd_opt(2020, 12, 31).unwrap()));
         assert!(p.is_effective_on(NaiveDate::from_ymd_opt(2021, 1, 4).unwrap()));
     }

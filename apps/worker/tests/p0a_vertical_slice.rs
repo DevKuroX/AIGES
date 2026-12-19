@@ -385,7 +385,8 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
             decision_date,
             &profile,
             &ctx,
-        );
+        )
+        .unwrap();
         let d_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
         let risk = aiges_risk_event::evaluate_risk(&research, &profile, &rules, &cost, &port);
         let event = aiges_risk_event::evaluate_event_gate(decision_date, d_bar, &profile, &cas);

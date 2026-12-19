@@ -11,21 +11,26 @@ use crate::error::{DomainError, DomainResult};
 /// Deterministic floor rounding to a positive increment (tick size or lot size).
 ///
 /// The result is `floor(value / increment) * increment`. A non-positive increment
-/// leaves the value unchanged rather than inventing a tick/lot.
-pub fn round_down_to_increment(value: Decimal, increment: Decimal) -> Decimal {
+/// is a broken tick/lot configuration and is rejected instead of silently leaving
+/// the value unrounded.
+pub fn round_down_to_increment(value: Decimal, increment: Decimal) -> DomainResult<Decimal> {
     if increment <= Decimal::ZERO {
-        return value;
+        return Err(DomainError::ValidationError(format!(
+            "rounding increment must be positive, got {increment}"
+        )));
     }
-    (value / increment).floor() * increment
+    Ok((value / increment).floor() * increment)
 }
 
 /// Deterministic ceiling rounding to a positive increment. Used for take-profit
 /// prices, which existing research behaviour rounds up to the next valid tick.
-pub fn round_up_to_increment(value: Decimal, increment: Decimal) -> Decimal {
+pub fn round_up_to_increment(value: Decimal, increment: Decimal) -> DomainResult<Decimal> {
     if increment <= Decimal::ZERO {
-        return value;
+        return Err(DomainError::ValidationError(format!(
+            "rounding increment must be positive, got {increment}"
+        )));
     }
-    (value / increment).ceil() * increment
+    Ok((value / increment).ceil() * increment)
 }
 
 /// Canonical text form for storage and digests: normalized decimal without
@@ -70,17 +75,32 @@ mod tests {
 
     #[test]
     fn rounding_down_to_tick_and_lot_is_deterministic() {
-        assert_eq!(round_down_to_increment(dec!(34518), dec!(25)), dec!(34500));
-        assert_eq!(round_down_to_increment(dec!(150.9), dec!(1)), dec!(150));
         assert_eq!(
-            round_down_to_increment(dec!(100.999), dec!(0.01)),
+            round_down_to_increment(dec!(34518), dec!(25)).unwrap(),
+            dec!(34500)
+        );
+        assert_eq!(
+            round_down_to_increment(dec!(150.9), dec!(1)).unwrap(),
+            dec!(150)
+        );
+        assert_eq!(
+            round_down_to_increment(dec!(100.999), dec!(0.01)).unwrap(),
             dec!(100.99)
         );
-        assert_eq!(round_down_to_increment(dec!(7.9), dec!(1)), dec!(7));
-        assert_eq!(round_down_to_increment(dec!(7), dec!(1)), dec!(7));
-        // Non-positive increments do not invent a rounding step.
-        assert_eq!(round_down_to_increment(dec!(34518), dec!(0)), dec!(34518));
-        assert_eq!(round_up_to_increment(dec!(34501), dec!(25)), dec!(34525));
+        assert_eq!(
+            round_down_to_increment(dec!(7.9), dec!(1)).unwrap(),
+            dec!(7)
+        );
+        assert_eq!(round_down_to_increment(dec!(7), dec!(1)).unwrap(), dec!(7));
+        assert_eq!(
+            round_up_to_increment(dec!(34501), dec!(25)).unwrap(),
+            dec!(34525)
+        );
+        // Non-positive increments are broken configuration, never a silent no-op.
+        assert!(round_down_to_increment(dec!(34518), dec!(0)).is_err());
+        assert!(round_down_to_increment(dec!(34518), dec!(-25)).is_err());
+        assert!(round_up_to_increment(dec!(34501), dec!(0)).is_err());
+        assert!(round_up_to_increment(dec!(34501), dec!(-25)).is_err());
     }
 
     #[test]

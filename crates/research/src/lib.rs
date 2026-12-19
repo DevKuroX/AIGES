@@ -1,5 +1,5 @@
 use aiges_domain::{
-    DailyBar, Decimal, Direction, EntryMode, EvidenceItem, IndexBar, Isin, ListingId,
+    DailyBar, Decimal, Direction, DomainResult, EntryMode, EvidenceItem, IndexBar, Isin, ListingId,
     MarketContextSnapshot, MarketProfile, MarketRegimeState, PointInTime, ResearchCandidate,
     ResearchDecision, ResearchOutput, Symbol, TopMoverSnapshotItem, VenueSegment,
 };
@@ -179,7 +179,7 @@ pub fn evaluate_pullback_baseline(
     decision_date: NaiveDate,
     profile: &MarketProfile,
     context: &MarketContextSnapshot,
-) -> ResearchOutput {
+) -> DomainResult<ResearchOutput> {
     let signal_id = deterministic_signal_id(&profile.listing_id, decision_date);
 
     // Anti-lookahead: trade date <= decision date, and point-in-time at `decision_time`
@@ -214,7 +214,7 @@ pub fn evaluate_pullback_baseline(
 
     // Fail-closed: every bar must belong to the listing the profile describes.
     if bars_all.iter().any(|b| b.listing_id != profile.listing_id) {
-        return abstain_output(
+        return Ok(abstain_output(
             signal_id,
             ticker.clone(),
             isin,
@@ -226,12 +226,12 @@ pub fn evaluate_pullback_baseline(
             "bars belong to a different listing than the MarketProfile",
             supporting,
             opposing,
-        );
+        ));
     }
 
     // Check MarketProfile effective date validity
     if !profile.is_effective_on(decision_date) {
-        return abstain_output(
+        return Ok(abstain_output(
             signal_id,
             ticker.clone(),
             isin,
@@ -243,12 +243,12 @@ pub fn evaluate_pullback_baseline(
             "MarketProfile is not effective on decision_date",
             supporting,
             opposing,
-        );
+        ));
     }
 
     // Require candle-close bar exactly on `decision_date`
     let Some(&today) = hist.last().filter(|b| b.trade_date == decision_date) else {
-        return abstain_output(
+        return Ok(abstain_output(
             signal_id,
             ticker.clone(),
             isin,
@@ -260,7 +260,7 @@ pub fn evaluate_pullback_baseline(
             "no candle-close bar on decision_date",
             supporting,
             opposing,
-        );
+        ));
     };
 
     if today.has_known_availability_block() {
@@ -269,7 +269,7 @@ pub fn evaluate_pullback_baseline(
             summary: "zero-trade or unverified suspension bar on decision_date".to_string(),
             observed_value: today.availability_label().to_string(),
         });
-        return abstain_output(
+        return Ok(abstain_output(
             signal_id,
             ticker.clone(),
             isin,
@@ -281,7 +281,7 @@ pub fn evaluate_pullback_baseline(
             "instrument inactive or unverified suspension on decision_date",
             supporting,
             opposing,
-        );
+        ));
     }
 
     // Require >= 10 active bars with High/Low for structure + ATR calculation
@@ -296,7 +296,7 @@ pub fn evaluate_pullback_baseline(
         .collect();
 
     if active_hl.len() < MIN_LOOKBACK_BARS {
-        return abstain_output(
+        return Ok(abstain_output(
             signal_id,
             ticker.clone(),
             isin,
@@ -312,7 +312,7 @@ pub fn evaluate_pullback_baseline(
             ),
             supporting,
             opposing,
-        );
+        ));
     }
 
     let window = &active_hl[active_hl.len() - MIN_LOOKBACK_BARS..];
@@ -447,7 +447,7 @@ pub fn evaluate_pullback_baseline(
         && atr_abs > Decimal::ZERO;
 
     if !setup_valid {
-        return abstain_output(
+        return Ok(abstain_output(
             signal_id,
             ticker.clone(),
             isin,
@@ -466,7 +466,7 @@ pub fn evaluate_pullback_baseline(
             ),
             supporting,
             opposing,
-        );
+        ));
     }
 
     // Decide immediate-at-close vs wait-limit-level within P0 limit-order contract
@@ -476,17 +476,17 @@ pub fn evaluate_pullback_baseline(
         (EntryMode::WaitLimitLevel, today.close * dec!(0.995))
     };
 
-    let entry_price = profile.round_down_to_tick(raw_entry);
+    let entry_price = profile.round_down_to_tick(raw_entry)?;
     let tick = profile.tick_size_for(entry_price);
-    let entry_zone_low = profile.round_down_to_tick((entry_price - tick).max(tick));
+    let entry_zone_low = profile.round_down_to_tick((entry_price - tick).max(tick))?;
     let entry_zone_high = entry_price;
 
     // Structural stop loss: lower of 5-bar swing low and entry - 1.2 * ATR, tick-rounded down
     let raw_sl = swing_low_5.min(entry_price - dec!(1.2) * atr_abs);
-    let stop_loss = profile.round_down_to_tick(raw_sl);
+    let stop_loss = profile.round_down_to_tick(raw_sl)?;
 
     if stop_loss <= Decimal::ZERO || stop_loss >= entry_price {
-        return abstain_output(
+        return Ok(abstain_output(
             signal_id,
             ticker.clone(),
             isin,
@@ -498,11 +498,11 @@ pub fn evaluate_pullback_baseline(
             "invalid structural stop distance (SL >= entry)",
             supporting,
             opposing,
-        );
+        ));
     }
 
     let risk_distance = entry_price - stop_loss;
-    let take_profit_gross = profile.round_up_to_tick(entry_price + dec!(2.0) * risk_distance);
+    let take_profit_gross = profile.round_up_to_tick(entry_price + dec!(2.0) * risk_distance)?;
     let expiry_bars = 5u32;
     let valid_until = decision_date + Duration::days(7);
 
@@ -521,7 +521,7 @@ pub fn evaluate_pullback_baseline(
         ),
     });
 
-    ResearchOutput {
+    Ok(ResearchOutput {
         signal_id,
         decision_time: context.decision_time,
         listing_id: profile.listing_id.clone(),
@@ -553,7 +553,7 @@ pub fn evaluate_pullback_baseline(
         supporting_evidence: supporting,
         opposing_evidence: opposing,
         market_context: context.clone(),
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -722,7 +722,8 @@ mod tests {
             decision_date,
             &profile,
             &ctx,
-        );
+        )
+        .unwrap();
         assert_eq!(out.research_decision, ResearchDecision::SignalCandidate);
         let cand = out.candidate.expect("candidate must be populated");
         assert!(cand.stop_loss < cand.entry_price);
@@ -752,7 +753,8 @@ mod tests {
             top_movers_derived: vec![],
             context_note: "test".to_string(),
         };
-        let out = evaluate_pullback_baseline(&ticker, None, mb(), &bars, d, &profile, &ctx);
+        let out =
+            evaluate_pullback_baseline(&ticker, None, mb(), &bars, d, &profile, &ctx).unwrap();
         assert_eq!(
             out.research_decision,
             ResearchDecision::AbstainInsufficientData
@@ -803,7 +805,8 @@ mod tests {
             decision_date,
             &profile,
             &ctx,
-        );
+        )
+        .unwrap();
         assert_eq!(out.decision_time, decision_time);
         assert_eq!(
             out.research_decision,
@@ -862,7 +865,8 @@ mod tests {
             decision_date,
             &profile,
             &ctx,
-        );
+        )
+        .unwrap();
         assert_eq!(
             out.research_decision,
             ResearchDecision::AbstainInsufficientData

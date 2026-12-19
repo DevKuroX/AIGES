@@ -168,6 +168,27 @@ pub fn evaluate_risk(
     let risk_per_lot = (sl_dist + est_cost_per_share_at_sl) * lot_size;
     let capital_per_lot = cand.entry_price * lot_size;
 
+    // rust_decimal panics on division by zero; fail closed on degenerate
+    // sizing inputs instead of crashing the worker.
+    if cand.entry_price <= Decimal::ZERO
+        || capital_per_lot <= Decimal::ZERO
+        || risk_per_lot <= Decimal::ZERO
+    {
+        reasons.push(format!(
+            "invalid sizing inputs: entry price {} and risk per lot {} must be positive",
+            cand.entry_price, risk_per_lot
+        ));
+        return empty_risk_assessment(
+            RiskDecision::Reject,
+            rules,
+            cost_model,
+            equity,
+            capital_allocation_cap_idr,
+            max_trade_risk_budget_idr,
+            reasons,
+        );
+    }
+
     let remaining_equity_for_alloc = (equity * rules.max_margin_utilization_pct
         - portfolio.open_allocated_capital_idr)
         .max(Decimal::ZERO);
@@ -649,5 +670,74 @@ mod tests {
         );
         assert_eq!(wrong.risk_decision, RiskDecision::Reject);
         assert!(wrong.reasons.iter().any(|r| r.contains("SHORT")));
+    }
+
+    #[test]
+    fn allocation_cap_lots_round_down_not_up_or_nearest() {
+        let rules = RiskMasterRules::idx_exploratory_p0();
+        let cost = CostModel::idx_exploratory_default();
+        let profile = MarketProfile::idx_equity_default(
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            Some(dec!(200_000_000_000)),
+            Some(dec!(0.02)),
+            dec!(10),
+            false,
+        );
+        let port = PortfolioState::empty(dec!(100_000_000));
+
+        // Allocation cap 30M / (34,000 * 100) = 8.8235... lots -> floor 8.
+        // Risk budget 1M / ((900 + 200.85) * 100) = 9.08... lots -> floor 9.
+        // Allocation binds; ceil/nearest would wrongly pick 9 lots.
+        let research = sample_candidate_output(dec!(34_000), dec!(33_100), dec!(36_500));
+        let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
+
+        assert_eq!(
+            risk.risk_decision,
+            RiskDecision::Reduce,
+            "{:?}",
+            risk.reasons
+        );
+        assert_eq!(risk.lot_size_calculated, dec!(8));
+        assert_eq!(risk.shares_calculated, dec!(800));
+        assert_eq!(risk.allocated_capital_idr, dec!(27_200_000));
+        assert!(
+            risk.reasons.iter().any(|r| r
+                .contains("reduced from 9 lots (risk budget) to 8 lots (capital allocation cap)")),
+            "{:?}",
+            risk.reasons
+        );
+    }
+
+    #[test]
+    fn zero_entry_price_is_rejected_instead_of_dividing_by_zero() {
+        let rules = RiskMasterRules::idx_exploratory_p0();
+        let cost = CostModel::idx_exploratory_default();
+        let profile = MarketProfile::idx_equity_default(
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            None,
+            None,
+            dec!(10),
+            false,
+        );
+        let port = PortfolioState::empty(dec!(100_000_000));
+
+        let research = sample_candidate_output(dec!(0), dec!(-100), dec!(1_000));
+        let risk = evaluate_risk(&research, &profile, &rules, &cost, &port);
+
+        assert_eq!(risk.risk_decision, RiskDecision::Reject);
+        assert_eq!(risk.lot_size_calculated, Decimal::ZERO);
+        assert!(
+            risk.reasons
+                .iter()
+                .any(|r| r.contains("invalid sizing inputs")),
+            "{:?}",
+            risk.reasons
+        );
     }
 }

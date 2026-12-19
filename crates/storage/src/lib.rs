@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aiges_domain::{
     decimal_from_canonical_text, decimal_legacy_debug_text, decimal_to_canonical_text,
@@ -141,23 +141,15 @@ impl SqliteMarketStore {
             }
         }
         let conn = Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
-        let legacy_decimal_schema = Self::has_legacy_decimal_schema(&conn)?;
-        if legacy_decimal_schema {
+        if Self::has_legacy_decimal_schema(&conn)? {
             // T0-08 changed price/money columns from REAL to canonical decimal TEXT.
-            // Unversioned local databases are recreated instead of silently losing
-            // precision; versioned migrations remain T0-15.
-            drop(conn);
-            let _ = std::fs::remove_file(path);
-            for suffix in ["-wal", "-shm"] {
-                let mut sidecar = path.as_os_str().to_os_string();
-                sidecar.push(suffix);
-                let _ = std::fs::remove_file(PathBuf::from(sidecar));
-            }
-            let conn =
-                Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
-            let store = Self { conn };
-            store.init_schema()?;
-            return Ok(store);
+            // Never delete the database implicitly: it may hold immutable SAKSI
+            // evidence and deleting a locked file can fail silently on Windows.
+            // Versioned migrations remain T0-15.
+            return Err(DomainError::StorageError(format!(
+                "legacy REAL decimal schema detected in database '{}': price/money columns must be canonical decimal TEXT; delete this local database manually or wait for versioned migration (T0-15)",
+                path.display()
+            )));
         }
         let store = Self { conn };
         store.init_schema()?;
@@ -165,19 +157,88 @@ impl SqliteMarketStore {
     }
 
     fn has_legacy_decimal_schema(conn: &Connection) -> DomainResult<bool> {
-        let mut stmt = conn
-            .prepare("PRAGMA table_info(daily_bars)")
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?))
-            })
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        for row in rows {
-            let (name, declared_type) =
-                row.map_err(|e| DomainError::StorageError(e.to_string()))?;
-            if name == "close" {
-                return Ok(!declared_type.eq_ignore_ascii_case("TEXT"));
+        // Columns that T0-08 stores as canonical decimal TEXT. Statistics
+        // (r_multiple_net, mfe_r, mae_r) intentionally remain REAL.
+        const DECIMAL_TEXT_COLUMNS: &[(&str, &[&str])] = &[
+            (
+                "daily_bars",
+                &[
+                    "prev_close",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "change",
+                    "value",
+                    "offer",
+                    "bid",
+                ],
+            ),
+            (
+                "index_bars",
+                &[
+                    "prev_close",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "change",
+                    "value",
+                    "market_cap",
+                ],
+            ),
+            (
+                "market_profiles",
+                &[
+                    "lot_size",
+                    "avg_daily_value_idr",
+                    "atr_pct",
+                    "estimated_spread_bps",
+                ],
+            ),
+            (
+                "evaluated_research_records",
+                &[
+                    "planned_risk_idr",
+                    "stressed_risk_idr",
+                    "allocated_capital_idr",
+                    "net_tp_idr",
+                    "net_rr",
+                ],
+            ),
+            (
+                "saksi_evidence_ledger",
+                &[
+                    "fill_price",
+                    "exit_price",
+                    "stale_mark_price",
+                    "lots",
+                    "shares",
+                    "gross_pnl_idr",
+                    "total_cost_idr",
+                    "net_pnl_idr",
+                    "planned_risk_idr",
+                    "actual_simulated_risk_idr",
+                ],
+            ),
+        ];
+        for (table, decimal_columns) in DECIMAL_TEXT_COLUMNS {
+            let mut stmt = conn
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                })
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            for row in rows {
+                let (name, declared_type) =
+                    row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+                if decimal_columns.contains(&name.as_str())
+                    && !declared_type.eq_ignore_ascii_case("TEXT")
+                {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
@@ -2240,7 +2301,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_legacy_real_schema_database_recreates_it_as_text_schema() {
+    fn opening_legacy_real_schema_database_is_rejected_without_deleting_it() {
         let unique = format!(
             "aiges-legacy-schema-{}-{}.sqlite",
             std::process::id(),
@@ -2268,37 +2329,46 @@ mod tests {
             .unwrap();
         }
 
-        let store = SqliteMarketStore::open(&path).unwrap();
-        let columns = store.table_columns("daily_bars").unwrap();
-        let close_type = columns
-            .iter()
-            .find(|(name, _)| name == "close")
-            .map(|_| {
-                store
-                    .conn
-                    .query_row(
-                        "SELECT type FROM pragma_table_info('daily_bars') WHERE name = 'close'",
-                        [],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .unwrap()
+        let err = match SqliteMarketStore::open(&path) {
+            Ok(_) => {
+                panic!("legacy REAL database must be rejected, not recreated or silently reused")
+            }
+            Err(err) => err,
+        };
+        let message = err.to_string();
+        assert!(
+            message.contains("legacy REAL decimal schema"),
+            "unexpected error: {message}"
+        );
+        assert!(
+            message.contains("T0-15") && message.contains("manually"),
+            "error must point to manual deletion or T0-15 migration: {message}"
+        );
+
+        // The original database and its row must still be intact.
+        assert!(path.exists(), "open() must not delete the database file");
+        let conn = Connection::open(&path).unwrap();
+        let close_type: String = conn
+            .query_row(
+                "SELECT type FROM pragma_table_info('daily_bars') WHERE name = 'close'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(close_type, "REAL");
+        let (rows, close): (i64, f64) = conn
+            .query_row("SELECT COUNT(*), MIN(close) FROM daily_bars", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
             })
             .unwrap();
-        assert_eq!(close_type, "TEXT");
-        let rows: i64 = store
-            .conn
-            .query_row("SELECT COUNT(*) FROM daily_bars", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            rows, 0,
-            "legacy REAL database must be recreated, not reused"
-        );
-        drop(store);
+        assert_eq!(rows, 1, "legacy rows must be preserved");
+        assert!((close - 34200.123456789_f64).abs() < 1e-6);
+        drop(conn);
         let _ = std::fs::remove_file(&path);
         for suffix in ["-wal", "-shm"] {
             let mut sidecar = path.as_os_str().to_os_string();
             sidecar.push(suffix);
-            let _ = std::fs::remove_file(PathBuf::from(sidecar));
+            let _ = std::fs::remove_file(std::path::PathBuf::from(sidecar));
         }
     }
 }
