@@ -14,7 +14,7 @@ use aiges_domain::{
 };
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::fetch_for_research_saksi;
-use aiges_worker::instance_lock::{InstanceLock, LOCK_FILE_NAME, STOP_FILE_NAME};
+use aiges_worker::instance_lock::{is_held, InstanceLock, LOCK_FILE_NAME, STOP_FILE_NAME};
 use aiges_worker::runner::{
     execute_job, finish_job_result, JobExecutionError, JobInterrupt, RunResearchBaselineParams,
 };
@@ -248,10 +248,7 @@ fn daemon_processes_queue_stops_cleanly_and_refuses_second_instance() {
         assert_eq!(reports.len(), 1);
         assert!(reports[0].payload_hash_sha256.len() == 64);
     }
-    assert!(
-        dir.path().join(LOCK_FILE_NAME).exists(),
-        "lock file must exist while daemon runs"
-    );
+    assert!(is_held(dir.path()), "lock must be held while daemon runs");
 
     // Second instance for the same data directory must refuse to run.
     let second = Command::new(bin)
@@ -291,15 +288,49 @@ fn daemon_processes_queue_stops_cleanly_and_refuses_second_instance() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success(), "daemon must exit cleanly on stop request");
-    assert!(
-        !dir.path().join(LOCK_FILE_NAME).exists(),
-        "lock file must be removed on clean stop"
-    );
+    assert!(!is_held(dir.path()), "lock must be released on clean stop");
     assert!(
         !dir.path().join(STOP_FILE_NAME).exists(),
         "stop file must be consumed on clean stop"
     );
     // Lock can be acquired again after clean stop.
     let lock = InstanceLock::acquire(dir.path()).unwrap();
+    drop(lock);
+}
+
+#[test]
+fn crashed_daemon_leaves_no_blocking_lock_and_engine_restarts_without_cleanup() {
+    // PoC-02 / T0-18: after a crash (killed process, no clean shutdown) the engine must
+    // restart unattended. The OS lock dies with the process; the leftover file is inert.
+    let dir = tempfile::tempdir().unwrap();
+    let bin = env!("CARGO_BIN_EXE_aiges-worker");
+    let mut daemon = Command::new(bin)
+        .args(["daemon", "--data-dir"])
+        .arg(dir.path())
+        .args(["--poll-ms", "50"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("daemon must spawn");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !is_held(dir.path()) {
+        if Instant::now() > deadline {
+            let _ = daemon.kill();
+            panic!("daemon did not take the instance lock within 30s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Hard kill: SIGKILL on Unix, TerminateProcess on Windows. No Drop runs.
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    assert!(
+        dir.path().join(LOCK_FILE_NAME).exists(),
+        "crash leaves the lock file behind"
+    );
+    assert!(
+        !is_held(dir.path()),
+        "OS must release the lock of a dead process"
+    );
+    let lock = InstanceLock::acquire(dir.path()).expect("restart after crash must not be blocked");
     drop(lock);
 }

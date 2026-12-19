@@ -6,7 +6,6 @@ use aiges_domain::{decimal_to_canonical_text, Clock, Decimal, JobType};
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::clock::SystemClock;
-use aiges_worker::instance_lock::LOCK_FILE_NAME;
 use aiges_worker::runner::{
     self, IngestBeiParams, RunResearchBaselineParams, RunSaksiShadowParams,
     VerifyReproducibilityParams,
@@ -283,7 +282,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Commands::StopDaemon { data_dir } => {
             let stop_file = aiges_worker::daemon::request_stop(&data_dir)
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
-            let lock_present = data_dir.join(LOCK_FILE_NAME).exists();
+            let lock_present = aiges_worker::instance_lock::is_held(&data_dir);
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({

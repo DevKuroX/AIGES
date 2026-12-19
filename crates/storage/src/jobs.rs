@@ -1025,6 +1025,32 @@ mod tests {
     }
 
     #[test]
+    fn attempt_outcome_and_error_class_must_agree() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let job = new_job("class-mismatch", json!({}), 3);
+        let submitted = store.submit_job(&job, ts(0)).unwrap();
+        let job_id = submitted.job.job_id.clone();
+        store.claim_next_job(ts(1)).unwrap().unwrap();
+        for (outcome, class) in [
+            (AttemptOutcome::FailedTransient, Some(ErrorClass::Permanent)),
+            (AttemptOutcome::FailedTransient, None),
+            (AttemptOutcome::FailedPermanent, Some(ErrorClass::Transient)),
+            (AttemptOutcome::FailedPermanent, None),
+        ] {
+            assert!(
+                store
+                    .finish_attempt(&job_id, outcome, class, Some("x".into()), None, None, ts(2))
+                    .is_err(),
+                "{outcome:?} with {class:?} must be rejected"
+            );
+        }
+        // Rejected calls must not have changed the job.
+        let still = store.get_job(&job_id).unwrap().unwrap();
+        assert_eq!(still.status, JobStatus::Running);
+        assert_eq!(still.attempt_count, 1);
+    }
+
+    #[test]
     fn transient_failure_retries_bounded_as_new_attempt_on_same_job_id() {
         let mut store = SqliteMarketStore::open_in_memory().unwrap();
         let job = new_job("retry", json!({"x": 1}), 2);
