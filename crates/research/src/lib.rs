@@ -1,7 +1,10 @@
 use aiges_domain::{
-    DailyBar, Decimal, Direction, DomainResult, EntryMode, EvidenceItem, IndexBar, Isin, ListingId,
-    MarketContextSnapshot, MarketProfile, MarketRegimeState, PointInTime, ResearchCandidate,
+    DailyBar, DataWindow, Decimal, DerivedMarketMetrics, DerivedMetric, Direction, DomainResult,
+    EntryMode, EvidenceItem, IndexBar, Isin, ListingId, MarketContextSnapshot, MarketProfile,
+    MarketProfileDerivation, MarketProfileSpec, MarketRegimeState, PointInTime, ResearchCandidate,
     ResearchDecision, ResearchOutput, Symbol, TopMoverSnapshotItem, VenueSegment,
+    ATR_PCT_FORMULA_VERSION, AVG_DAILY_VALUE_IDR_FORMULA_VERSION,
+    ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
 };
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal_macros::dec;
@@ -95,15 +98,25 @@ pub fn build_market_context(
     }
 }
 
-/// Derives an effective-dated `MarketProfile` strictly from historical bars `<= decision_date`.
+/// Derives an effective-dated Market Profile **specification** (from versioned
+/// config) plus observed/derived metrics strictly from historical bars `<= decision_date`.
+///
+/// Observed values (`avg_daily_value_idr`, `atr_pct`, `estimated_spread_bps`) are
+/// derived series carrying their data window, UTC `recorded_at`, and formula version;
+/// they are never stored inside the profile specification (G-15, ARCHITECTURE Bab 7.4).
+/// The arithmetic is unchanged from the legacy derivation so research/risk/SAKSI
+/// results stay identical.
+#[allow(clippy::too_many_arguments)]
 pub fn derive_market_profile(
+    spec: &MarketProfileSpec,
     listing_id: ListingId,
     ticker: Symbol,
     isin: Option<Isin>,
     bars: &[DailyBar],
     decision_date: NaiveDate,
     has_unverified_corporate_action: bool,
-) -> MarketProfile {
+    recorded_at: DateTime<Utc>,
+) -> MarketProfileDerivation {
     let mut hist: Vec<&DailyBar> = bars
         .iter()
         .filter(|b| {
@@ -119,6 +132,19 @@ pub fn derive_market_profile(
         &hist[hist.len() - MIN_LOOKBACK_BARS..]
     } else {
         &hist[..]
+    };
+
+    let data_window = match (window.first(), window.last()) {
+        (Some(first), Some(last)) => DataWindow {
+            start_date: first.trade_date,
+            end_date: last.trade_date,
+            bars_considered: window.len(),
+        },
+        _ => DataWindow {
+            start_date: decision_date,
+            end_date: decision_date,
+            bars_considered: 0,
+        },
     };
 
     let vals: Vec<Decimal> = window.iter().filter_map(|b| b.value).collect();
@@ -160,22 +186,47 @@ pub fn derive_market_profile(
         spreads.iter().sum::<Decimal>() / Decimal::from(spreads.len() as u32)
     };
 
-    MarketProfile::idx_equity_default(
+    let profile = MarketProfile::from_spec(
+        spec,
         listing_id,
-        ticker,
+        ticker.clone(),
         isin,
         effective_from,
-        avg_daily_value_idr,
-        atr_pct,
-        estimated_spread_bps,
+        None,
+        recorded_at,
         has_unverified_corporate_action,
-    )
+    );
+    let derived = DerivedMarketMetrics {
+        listing_id: profile.listing_id.clone(),
+        symbol: ticker,
+        profile_version: profile.profile_version.clone(),
+        avg_daily_value_idr: DerivedMetric {
+            value: avg_daily_value_idr,
+            window: data_window.clone(),
+            recorded_at,
+            formula_version: AVG_DAILY_VALUE_IDR_FORMULA_VERSION.to_string(),
+        },
+        atr_pct: DerivedMetric {
+            value: atr_pct,
+            window: data_window.clone(),
+            recorded_at,
+            formula_version: ATR_PCT_FORMULA_VERSION.to_string(),
+        },
+        estimated_spread_bps: DerivedMetric {
+            value: Some(estimated_spread_bps),
+            window: data_window,
+            recorded_at,
+            formula_version: ESTIMATED_SPREAD_BPS_FORMULA_VERSION.to_string(),
+        },
+    };
+    MarketProfileDerivation { profile, derived }
 }
 
 /// Evaluates the 5-layer Research Engine for `IDX_PULLBACK_LIMIT_V1` strictly on `decision_date` close.
 /// - Anti-lookahead: ignores any bar with `trade_date > decision_date`.
 /// - Emits `SIGNAL_CANDIDATE`, `ABSTAIN_NO_SETUP`, or `ABSTAIN_INSUFFICIENT_DATA`.
 /// - Never mixes Risk/Event rejection into `ResearchDecision` and never fabricates synthetic candidate params.
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_pullback_baseline(
     ticker: &Symbol,
     isin: Option<Isin>,
@@ -183,6 +234,7 @@ pub fn evaluate_pullback_baseline(
     bars_all: &[DailyBar],
     decision_date: NaiveDate,
     profile: &MarketProfile,
+    derived: &DerivedMarketMetrics,
     context: &MarketContextSnapshot,
 ) -> DomainResult<ResearchOutput> {
     let signal_id = deterministic_signal_id(&profile.listing_id, decision_date);
@@ -427,7 +479,7 @@ pub fn evaluate_pullback_baseline(
         .map(|b| b.high.unwrap_or(b.close) - b.low.unwrap_or(b.close))
         .sum::<Decimal>()
         / Decimal::from(window.len() as u32);
-    let avg_val = profile.avg_daily_value_idr.unwrap_or(Decimal::ZERO);
+    let avg_val = derived.avg_daily_value_idr.value.unwrap_or(Decimal::ZERO);
 
     if avg_val >= MIN_AVG_DAILY_VALUE_IDR {
         supporting.push(EvidenceItem {
@@ -652,6 +704,17 @@ mod tests {
         VenueSegment::new("MB").unwrap()
     }
 
+    const PROFILE_TOML: &str = include_str!("../../../config/market_profile.idx_equity_v0_1.toml");
+
+    fn test_spec() -> MarketProfileSpec {
+        aiges_domain::load_market_profile_spec_from_str(PROFILE_TOML)
+            .expect("repo market profile config must load")
+    }
+
+    fn test_recorded_at() -> DateTime<Utc> {
+        aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap()
+    }
+
     fn mk_bar(
         date: NaiveDate,
         close: Decimal,
@@ -726,14 +789,18 @@ mod tests {
         ));
 
         let ticker = Symbol::new("BBCA").unwrap();
-        let profile = derive_market_profile(
+        let derivation = derive_market_profile(
+            &test_spec(),
             lid(),
             ticker.clone(),
             Some(Isin::new("ID1000109507").unwrap()),
             &bars,
             decision_date,
             false,
+            test_recorded_at(),
         );
+        let profile = derivation.profile;
+        let derived = derivation.derived;
         let ctx = MarketContextSnapshot {
             trade_date: decision_date,
             decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
@@ -751,6 +818,7 @@ mod tests {
             &bars,
             decision_date,
             &profile,
+            &derived,
             &ctx,
         )
         .unwrap();
@@ -773,7 +841,18 @@ mod tests {
             dec!(200_000_000_000),
         )];
         let ticker = Symbol::new("BBCA").unwrap();
-        let profile = derive_market_profile(lid(), ticker.clone(), None, &bars, d, false);
+        let derivation = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            &bars,
+            d,
+            false,
+            test_recorded_at(),
+        );
+        let profile = derivation.profile;
+        let derived = derivation.derived;
         let ctx = MarketContextSnapshot {
             trade_date: d,
             decision_time: aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
@@ -784,7 +863,8 @@ mod tests {
             context_note: "test".to_string(),
         };
         let out =
-            evaluate_pullback_baseline(&ticker, None, mb(), &bars, d, &profile, &ctx).unwrap();
+            evaluate_pullback_baseline(&ticker, None, mb(), &bars, d, &profile, &derived, &ctx)
+                .unwrap();
         assert_eq!(
             out.research_decision,
             ResearchDecision::AbstainInsufficientData
@@ -810,14 +890,18 @@ mod tests {
         // The decision-day bar only becomes available after the decision instant.
         bars[9].timestamps.available_at =
             Some(aiges_domain::utc_from_text("2021-01-13T10:00:01Z").unwrap());
-        let profile = derive_market_profile(
+        let derivation = derive_market_profile(
+            &test_spec(),
             lid(),
             Symbol::new("BBCA").unwrap(),
             None,
             &bars,
             decision_date,
             false,
+            test_recorded_at(),
         );
+        let profile = derivation.profile;
+        let derived = derivation.derived;
         let ctx = MarketContextSnapshot {
             trade_date: decision_date,
             decision_time,
@@ -834,6 +918,7 @@ mod tests {
             &bars,
             decision_date,
             &profile,
+            &derived,
             &ctx,
         )
         .unwrap();
@@ -869,14 +954,18 @@ mod tests {
             })
             .collect();
         let decision_date = base + Duration::days(9);
-        let profile = derive_market_profile(
+        let derivation = derive_market_profile(
+            &test_spec(),
             lid(),
             Symbol::new("BBCA").unwrap(),
             None,
             &bars,
             decision_date,
             false,
+            test_recorded_at(),
         );
+        let profile = derivation.profile;
+        let derived = derivation.derived;
         bars[3].listing_id = ListingId::new("bei:IDX:BBCA:NG").unwrap();
         let ctx = MarketContextSnapshot {
             trade_date: decision_date,
@@ -894,6 +983,7 @@ mod tests {
             &bars,
             decision_date,
             &profile,
+            &derived,
             &ctx,
         )
         .unwrap();
@@ -939,8 +1029,18 @@ mod tests {
                 })
                 .collect();
             bars[9].data_quality = quality;
-            let profile =
-                derive_market_profile(lid(), ticker.clone(), None, &bars, decision_date, false);
+            let derivation = derive_market_profile(
+                &test_spec(),
+                lid(),
+                ticker.clone(),
+                None,
+                &bars,
+                decision_date,
+                false,
+                test_recorded_at(),
+            );
+            let profile = derivation.profile;
+            let derived = derivation.derived;
             let ctx = build_market_context(
                 decision_date,
                 aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
@@ -959,6 +1059,7 @@ mod tests {
                 &bars,
                 decision_date,
                 &profile,
+                &derived,
                 &sample_ctx(decision_date),
             )
             .unwrap();
@@ -1010,10 +1111,20 @@ mod tests {
             bars[3].close = dec!(500_000);
             bars[3].value = Some(dec!(999_000_000_000));
 
-            let profile =
-                derive_market_profile(lid(), ticker.clone(), None, &bars, decision_date, false);
+            let derivation = derive_market_profile(
+                &test_spec(),
+                lid(),
+                ticker.clone(),
+                None,
+                &bars,
+                decision_date,
+                false,
+                test_recorded_at(),
+            );
+            let profile = derivation.profile;
+            let derived = derivation.derived;
             assert!(
-                profile.avg_daily_value_idr.unwrap() < dec!(300_000_000_000),
+                derived.avg_daily_value_idr.value.unwrap() < dec!(300_000_000_000),
                 "{} bar value must not enter derived profile",
                 quality.as_str()
             );
@@ -1025,6 +1136,7 @@ mod tests {
                 &bars,
                 decision_date,
                 &profile,
+                &derived,
                 &sample_ctx(decision_date),
             )
             .unwrap();
@@ -1061,13 +1173,26 @@ mod tests {
                 )
             })
             .collect();
-        let clean_profile =
-            derive_market_profile(lid(), ticker.clone(), None, &clean, decision_date, false);
+        let clean_derivation = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            &clean,
+            decision_date,
+            false,
+            test_recorded_at(),
+        );
+        let clean_profile = clean_derivation.profile;
+        let clean_derived = clean_derivation.derived;
         assert_eq!(
-            clean_profile.avg_daily_value_idr,
+            clean_derived.avg_daily_value_idr.value,
             Some(dec!(200_000_000_000))
         );
-        let clean_atr = clean_profile.atr_pct.expect("fresh bars must yield ATR");
+        let clean_atr = clean_derived
+            .atr_pct
+            .value
+            .expect("fresh bars must yield ATR");
         assert!(clean_atr < dec!(0.02));
 
         for quality in [DataQuality::Stale, DataQuality::Gap] {
@@ -1086,17 +1211,27 @@ mod tests {
             poisoned.push(bad);
             poisoned.sort_by_key(|b| b.trade_date);
 
-            let profile =
-                derive_market_profile(lid(), ticker.clone(), None, &poisoned, decision_date, false);
+            let derivation = derive_market_profile(
+                &test_spec(),
+                lid(),
+                ticker.clone(),
+                None,
+                &poisoned,
+                decision_date,
+                false,
+                test_recorded_at(),
+            );
+            let profile = derivation.profile;
+            let derived = derivation.derived;
             assert_eq!(
-                profile.avg_daily_value_idr,
-                clean_profile.avg_daily_value_idr,
+                derived.avg_daily_value_idr.value,
+                clean_derived.avg_daily_value_idr.value,
                 "{} bar value must not change derived avg_daily_value_idr",
                 quality.as_str()
             );
             assert_eq!(
-                profile.atr_pct,
-                clean_profile.atr_pct,
+                derived.atr_pct.value,
+                clean_derived.atr_pct.value,
                 "{} bar range must not change derived ATR",
                 quality.as_str()
             );
@@ -1107,5 +1242,113 @@ mod tests {
                 quality.as_str()
             );
         }
+    }
+    #[test]
+    fn derived_metrics_carry_window_recorded_at_formula_version_and_legacy_values() {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let ticker = Symbol::new("BBCA").unwrap();
+        // 12 bars: the derivation window is the last 10 fresh bars (days 2..=11).
+        let bars: Vec<DailyBar> = (0..12)
+            .map(|i| {
+                let val = dec!(100_000_000_000) + Decimal::from(i as u64) * dec!(10_000_000_000);
+                mk_bar(
+                    base + Duration::days(i),
+                    dec!(34_000),
+                    dec!(34_300),
+                    dec!(33_700),
+                    val,
+                )
+            })
+            .collect();
+        let decision_date = base + Duration::days(11);
+        let recorded_at = test_recorded_at();
+        let d = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            &bars,
+            decision_date,
+            false,
+            recorded_at,
+        );
+        let p = &d.profile;
+        let m = &d.derived;
+        m.validate().unwrap();
+
+        // Spec comes from versioned config (tick tiers + hash), not code constants.
+        assert_eq!(p.profile_version, "idx-profile-v0.1");
+        assert_eq!(p.profile_sha256, aiges_domain::config_sha256(PROFILE_TOML));
+        assert_eq!(p.lot_size, dec!(100));
+        assert_eq!(p.currency, "IDR");
+        assert_eq!(p.tick_size_for(dec!(34_500)), dec!(25));
+        assert_eq!(p.source, aiges_domain::MARKET_PROFILE_IDX_EQUITY_SOURCE);
+
+        // Derived values equal the legacy formulas exactly on the same window.
+        let expected_avg = (120_000_000_000u64..=210_000_000_000u64)
+            .step_by(10_000_000_000)
+            .map(Decimal::from)
+            .sum::<Decimal>()
+            / dec!(10);
+        assert_eq!(expected_avg, dec!(165_000_000_000));
+        assert_eq!(m.avg_daily_value_idr.value, Some(expected_avg));
+        assert_eq!(
+            m.atr_pct.value,
+            Some(dec!(600) / dec!(34_000)),
+            "ATR pct formula must stay identical"
+        );
+        assert_eq!(
+            m.estimated_spread_bps.value,
+            Some(dec!(25) / ((dec!(34_025) + dec!(34_000)) / dec!(2)) * dec!(10_000)),
+            "spread formula must stay identical"
+        );
+
+        // Every derived value carries data window, UTC recorded_at, and formula version.
+        let window = DataWindow {
+            start_date: base + Duration::days(2),
+            end_date: base + Duration::days(11),
+            bars_considered: 10,
+        };
+        for (metric, formula) in [
+            (&m.avg_daily_value_idr, AVG_DAILY_VALUE_IDR_FORMULA_VERSION),
+            (&m.atr_pct, ATR_PCT_FORMULA_VERSION),
+            (
+                &m.estimated_spread_bps,
+                ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
+            ),
+        ] {
+            assert_eq!(metric.window, window);
+            assert_eq!(metric.recorded_at, recorded_at);
+            assert_eq!(metric.formula_version, formula);
+        }
+        assert_eq!(m.listing_id, lid());
+        assert_eq!(m.profile_version, p.profile_version);
+
+        // No quotes -> conservative 25 bps fallback, still carrying window + metadata.
+        let mut no_quotes = bars.clone();
+        for b in &mut no_quotes {
+            b.bid = None;
+            b.offer = None;
+        }
+        let fallback = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker,
+            None,
+            &no_quotes,
+            decision_date,
+            false,
+            recorded_at,
+        );
+        assert_eq!(fallback.derived.estimated_spread_bps.value, Some(dec!(25)));
+        assert_eq!(fallback.derived.estimated_spread_bps.window, window);
+        assert_eq!(
+            fallback.derived.estimated_spread_bps.recorded_at,
+            recorded_at
+        );
+        assert_eq!(
+            fallback.derived.estimated_spread_bps.formula_version,
+            ESTIMATED_SPREAD_BPS_FORMULA_VERSION
+        );
     }
 }

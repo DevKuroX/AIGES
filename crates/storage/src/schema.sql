@@ -208,6 +208,24 @@ CREATE TABLE IF NOT EXISTS market_profiles (
     PRIMARY KEY (profile_version, ticker, effective_from)
 );
 
+-- Derived/observed market metrics (liquidity, volatility, spread) computed from bars.
+-- Observed values are derived series with data window, UTC recorded_at, and formula
+-- version; they are NOT Market Profile specification fields (ARCHITECTURE Bab 7.4, G-15).
+CREATE TABLE IF NOT EXISTS derived_market_metrics (
+    profile_version      TEXT NOT NULL,
+    ticker               TEXT NOT NULL,
+    effective_from       TEXT NOT NULL,
+    metric               TEXT NOT NULL,
+    value                TEXT,
+    window_start         TEXT NOT NULL,
+    window_end           TEXT NOT NULL,
+    bars_considered      INTEGER NOT NULL,
+    recorded_at          TEXT NOT NULL,
+    formula_version      TEXT NOT NULL,
+    payload_json         TEXT NOT NULL,
+    PRIMARY KEY (profile_version, ticker, effective_from, metric)
+);
+
 -- Separated Research, Risk, and Event decisions persisted for SAKSI primary & counterfactual evaluation.
 CREATE TABLE IF NOT EXISTS evaluated_research_records (
     signal_id                   TEXT PRIMARY KEY,

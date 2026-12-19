@@ -1,0 +1,41 @@
+# AIGES Market Profile specification — IDX equity.
+#
+# SPEC ONLY (ARCHITECTURE Bab 7.4, ADR-026, G-15): tick tiers, lot size,
+# currency, and session timezone. Observed values (avg_daily_value, atr_pct,
+# estimated_spread_bps) are derived series with data window, recorded_at (UTC),
+# and formula version; they are NOT profile fields.
+#
+# STATUS: exploratory P0 IDX equity specification copied from the legacy
+# in-code constants (tick tiers verified from BEI ITCH Type L/M). Not a final
+# multi-venue specification.
+version = "idx-profile-v0.1"
+status = "exploratory_p0_idx_equity_spec"
+market_class = "equity"
+currency = "IDR"
+lot_size = "100"
+session_timezone = "Asia/Jakarta"
+
+# Official IDX price tick-size tiers (verified empirically from BEI ITCH Type L/M).
+[[tick_tiers]]
+min_price_inclusive = "0"
+max_price_exclusive = "200"
+tick_size = "1"
+
+[[tick_tiers]]
+min_price_inclusive = "200"
+max_price_exclusive = "500"
+tick_size = "2"
+
+[[tick_tiers]]
+min_price_inclusive = "500"
+max_price_exclusive = "2000"
+tick_size = "5"
+
+[[tick_tiers]]
+min_price_inclusive = "2000"
+max_price_exclusive = "5000"
+tick_size = "10"
+
+[[tick_tiers]]
+min_price_inclusive = "5000"
+tick_size = "25"

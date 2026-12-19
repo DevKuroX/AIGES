@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
-use aiges_domain::{DailyBar, DataOriginClass, Decimal, EvaluatedResearchRecord, MarketProfile};
+use aiges_domain::{
+    DailyBar, DataOriginClass, Decimal, EvaluatedResearchRecord, MarketProfile,
+    MarketProfileDerivation,
+};
 use aiges_research::{
     build_market_context, derive_market_profile, evaluate_pullback_baseline, BASELINE_PATTERN_ID,
     ENGINE_VERSION,
@@ -67,6 +70,9 @@ enum Commands {
         /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_1.toml")]
         cost_model_config: PathBuf,
+        /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
+        market_profile_config: PathBuf,
     },
     /// Runs P0-C end-to-end Research -> Tier-1 Risk/Event -> SAKSI Shadow Simulation + Tier-2 Portfolio
     /// -> Append-Only Evidence Ledger + Golden Replay verification on SQLite BEI data.
@@ -92,6 +98,9 @@ enum Commands {
         /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_1.toml")]
         cost_model_config: PathBuf,
+        /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
+        #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
+        market_profile_config: PathBuf,
     },
 }
 
@@ -251,6 +260,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             equity_idr,
             rules_config,
             cost_model_config,
+            market_profile_config,
         } => {
             let decision_date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")?;
             // The instant this run makes its decision. Replays that need a simulated
@@ -264,6 +274,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
             let rules = aiges_domain::load_master_rules(&rules_config)?;
             let cost_model = aiges_domain::load_cost_model(&cost_model_config)?;
+            let profile_spec = aiges_domain::load_market_profile_spec(&market_profile_config)?;
             let portfolio = PortfolioState::empty(equity_idr);
 
             let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
@@ -274,7 +285,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     .push(b);
             }
 
-            let mut profiles: Vec<MarketProfile> = Vec::new();
+            let mut derivations: Vec<MarketProfileDerivation> = Vec::new();
             let mut records: Vec<EvaluatedResearchRecord> = Vec::new();
 
             for (_t, t_bars) in by_listing {
@@ -284,33 +295,38 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 let ticker = last_bar.symbol.clone();
                 let isin = t_bars.iter().find_map(|b| b.isin.clone());
                 let board = last_bar.segment.clone();
-                let profile = derive_market_profile(
+                let derivation = derive_market_profile(
+                    &profile_spec,
                     last_bar.listing_id.clone(),
                     ticker.clone(),
                     isin.clone(),
                     &t_bars,
                     decision_date,
                     false,
+                    decision_time,
                 );
+                let profile = &derivation.profile;
+                let derived = &derivation.derived;
                 let research = evaluate_pullback_baseline(
                     &ticker,
                     isin,
                     board,
                     &t_bars,
                     decision_date,
-                    &profile,
+                    profile,
+                    derived,
                     &context,
                 )?;
                 let decision_bar = t_bars.iter().find(|b| b.trade_date == decision_date);
-                let risk = evaluate_risk(&research, &profile, &rules, &cost_model, &portfolio);
+                let risk = evaluate_risk(&research, profile, &rules, &cost_model, &portfolio);
                 let event =
-                    evaluate_event_gate(decision_date, decision_bar, &profile, &corporate_actions);
+                    evaluate_event_gate(decision_date, decision_bar, profile, &corporate_actions);
                 let combined = combine_decisions(research, risk, event);
-                profiles.push(profile);
+                derivations.push(derivation);
                 records.push(combined);
             }
 
-            store.persist_research_evaluation(&profiles, &records)?;
+            store.persist_research_evaluation(&derivations, &records)?;
             let persisted_count = store.count_evaluated_research_records()?;
 
             let mut by_research: BTreeMap<String, usize> = BTreeMap::new();
@@ -402,6 +418,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             horizon_bars,
             rules_config,
             cost_model_config,
+            market_profile_config,
         } => {
             let start = NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")?;
             let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")?;
@@ -425,9 +442,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
             let rules = aiges_domain::load_master_rules(&rules_config)?;
             let cost_model = aiges_domain::load_cost_model(&cost_model_config)?;
+            let profile_spec = aiges_domain::load_market_profile_spec(&market_profile_config)?;
             let screening_portfolio = PortfolioState::empty(equity_idr);
 
-            let mut all_profiles_vec: Vec<MarketProfile> = Vec::new();
+            let mut all_derivations: Vec<MarketProfileDerivation> = Vec::new();
             let mut latest_profiles_map: BTreeMap<String, MarketProfile> = BTreeMap::new();
             let mut all_records: Vec<EvaluatedResearchRecord> = Vec::new();
 
@@ -440,26 +458,31 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     };
                     let ticker = d_bar.symbol.clone();
                     let isin = t_bars.iter().find_map(|b| b.isin.clone());
-                    let profile = derive_market_profile(
+                    let derivation = derive_market_profile(
+                        &profile_spec,
                         d_bar.listing_id.clone(),
                         ticker.clone(),
                         isin.clone(),
                         t_bars,
                         decision_date,
                         false,
+                        decision_time,
                     );
+                    let profile = &derivation.profile;
+                    let derived = &derivation.derived;
                     let research = evaluate_pullback_baseline(
                         &ticker,
                         isin,
                         d_bar.segment.clone(),
                         t_bars,
                         decision_date,
-                        &profile,
+                        profile,
+                        derived,
                         &context,
                     )?;
                     let risk = evaluate_risk(
                         &research,
-                        &profile,
+                        profile,
                         &rules,
                         &cost_model,
                         &screening_portfolio,
@@ -467,18 +490,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     let event = evaluate_event_gate(
                         decision_date,
                         Some(d_bar),
-                        &profile,
+                        profile,
                         &corporate_actions,
                     );
                     let combined = combine_decisions(research, risk, event);
                     latest_profiles_map.insert(t_key.clone(), profile.clone());
-                    all_profiles_vec.push(profile);
+                    all_derivations.push(derivation);
                     all_records.push(combined);
                 }
             }
 
             // Persist all evaluated research records first (enforces FK integrity for Evidence Ledger)
-            store.persist_research_evaluation(&all_profiles_vec, &all_records)?;
+            store.persist_research_evaluation(&all_derivations, &all_records)?;
 
             let received_at = Utc::now();
             let sim = run_saksi_simulation(

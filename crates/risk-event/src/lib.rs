@@ -516,6 +516,23 @@ mod tests {
         aiges_domain::load_cost_model_from_str(COST_TOML).expect("repo cost config must load")
     }
 
+    fn test_profile() -> MarketProfile {
+        let spec = aiges_domain::load_market_profile_spec_from_str(include_str!(
+            "../../../config/market_profile.idx_equity_v0_1.toml"
+        ))
+        .expect("repo market profile config must load");
+        MarketProfile::from_spec(
+            &spec,
+            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+            Symbol::new("BBCA").unwrap(),
+            None,
+            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            None,
+            aiges_domain::utc_from_text("2026-12-18T00:00:00Z").unwrap(),
+            false,
+        )
+    }
+
     fn sample_candidate_output(entry: Decimal, sl: Decimal, tp: Decimal) -> ResearchOutput {
         let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
         ResearchOutput {
@@ -562,16 +579,7 @@ mod tests {
     fn separates_allocation_cap_from_risk_budget_and_preserves_rejected_candidate() {
         let rules = test_rules();
         let cost = test_cost_model();
-        let profile = MarketProfile::idx_equity_default(
-            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            Symbol::new("BBCA").unwrap(),
-            None,
-            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            Some(dec!(200_000_000_000)),
-            Some(dec!(0.02)),
-            dec!(10),
-            false,
-        );
+        let profile = test_profile();
 
         // Equity 100M IDR -> 30% allocation cap = 30M IDR, 1% risk budget = 1M IDR (distinct!)
         let port = PortfolioState::empty(dec!(100_000_000));
@@ -618,16 +626,7 @@ mod tests {
     fn tier2_hard_daily_loss_halts_entries() {
         let rules = test_rules();
         let cost = test_cost_model();
-        let profile = MarketProfile::idx_equity_default(
-            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            Symbol::new("BBCA").unwrap(),
-            None,
-            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            None,
-            None,
-            dec!(10),
-            false,
-        );
+        let profile = test_profile();
         let mut port = PortfolioState::empty(dec!(100_000_000));
         port.realized_daily_pnl_idr = dec!(-3_500_000);
         port.floating_daily_pnl_idr = dec!(-2_000_000); // -5.5% >= 5% hard stop
@@ -640,16 +639,7 @@ mod tests {
     fn short_candidate_geometry_and_risk_mirror_long() {
         let rules = test_rules();
         let cost = test_cost_model();
-        let profile = MarketProfile::idx_equity_default(
-            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            Symbol::new("BBCA").unwrap(),
-            None,
-            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            Some(dec!(200_000_000_000)),
-            Some(dec!(0.02)),
-            dec!(10),
-            false,
-        );
+        let profile = test_profile();
         let port = PortfolioState::empty(dec!(100_000_000));
         let as_short = |entry: Decimal, sl: Decimal, tp: Decimal| {
             let mut r = sample_candidate_output(entry, sl, tp);
@@ -701,16 +691,7 @@ mod tests {
     fn allocation_cap_lots_round_down_not_up_or_nearest() {
         let rules = test_rules();
         let cost = test_cost_model();
-        let profile = MarketProfile::idx_equity_default(
-            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            Symbol::new("BBCA").unwrap(),
-            None,
-            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            Some(dec!(200_000_000_000)),
-            Some(dec!(0.02)),
-            dec!(10),
-            false,
-        );
+        let profile = test_profile();
         let port = PortfolioState::empty(dec!(100_000_000));
 
         // Allocation cap 30M / (34,000 * 100) = 8.8235... lots -> floor 8.
@@ -750,16 +731,7 @@ mod tests {
         //     -> 200 shares, allocated 6,800,000, total margin utilization 26.8%.
         let rules = test_rules();
         let cost = test_cost_model();
-        let profile = MarketProfile::idx_equity_default(
-            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            Symbol::new("BBCA").unwrap(),
-            None,
-            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            Some(dec!(200_000_000_000)),
-            Some(dec!(0.02)),
-            dec!(10),
-            false,
-        );
+        let profile = test_profile();
         let mut port = PortfolioState::empty(dec!(100_000_000));
         port.open_allocated_capital_idr = dec!(20_000_000);
         port.open_tickers = vec!["AALI".to_string()];
@@ -818,16 +790,7 @@ mod tests {
     fn zero_entry_price_is_rejected_instead_of_dividing_by_zero() {
         let rules = test_rules();
         let cost = test_cost_model();
-        let profile = MarketProfile::idx_equity_default(
-            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            Symbol::new("BBCA").unwrap(),
-            None,
-            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            None,
-            None,
-            dec!(10),
-            false,
-        );
+        let profile = test_profile();
         let port = PortfolioState::empty(dec!(100_000_000));
 
         let research = sample_candidate_output(dec!(0), dec!(-100), dec!(1_000));
@@ -851,16 +814,7 @@ mod tests {
             AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
         };
         let decision_date = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
-        let profile = MarketProfile::idx_equity_default(
-            ListingId::new("bei:IDX:BBCA:MB").unwrap(),
-            Symbol::new("BBCA").unwrap(),
-            None,
-            NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
-            None,
-            None,
-            dec!(10),
-            false,
-        );
+        let profile = test_profile();
         let bar_with_quality = |quality: DataQuality| DailyBar {
             listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
             symbol: Symbol::new("BBCA").unwrap(),

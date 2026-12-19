@@ -13,8 +13,10 @@ pub mod saksi;
 
 pub use config::{
     canonical_config_text, config_sha256, load_cost_model, load_cost_model_from_str,
-    load_master_rules, load_master_rules_from_str, CONFIG_STATUS_EXPLORATORY_OD03,
-    COST_MODEL_IDX_EXPLORATORY_VERSION, MASTER_RULES_EXPLORATORY_P0_VERSION,
+    load_market_profile_spec, load_market_profile_spec_from_str, load_master_rules,
+    load_master_rules_from_str, CONFIG_STATUS_EXPLORATORY_OD03, COST_MODEL_IDX_EXPLORATORY_VERSION,
+    MARKET_PROFILE_IDX_EQUITY_SOURCE, MARKET_PROFILE_IDX_EQUITY_STATUS,
+    MARKET_PROFILE_IDX_EQUITY_VERSION, MASTER_RULES_EXPLORATORY_P0_VERSION,
 };
 pub use decision::{
     CostModel, Direction, EntryMode, EvaluatedResearchRecord, EventAssessment, EventDecision,
@@ -40,7 +42,11 @@ pub use observation::{
     InstrumentEventType, Observation, ObservationKind, ObservationValue, PriceSemantic,
     QuoteObservation, TradeObservation, VolumeKind,
 };
-pub use profile::{MarketProfile, TickSizeTier};
+pub use profile::{
+    DataWindow, DerivedMarketMetrics, DerivedMetric, MarketProfile, MarketProfileDerivation,
+    MarketProfileSpec, TickSizeTier, ATR_PCT_FORMULA_VERSION, AVG_DAILY_VALUE_IDR_FORMULA_VERSION,
+    ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
+};
 pub use provenance::{
     utc_from_text, utc_to_text, DataOriginClass, IntegrityReport, PointInTime, ProvenanceRecord,
     RawArtifact, TimestampSet,

@@ -12,3 +12,6 @@ sha2.workspace = true
 hex.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

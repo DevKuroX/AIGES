@@ -16,11 +16,18 @@ use sha2::{Digest, Sha256};
 
 use crate::decision::{CostModel, RiskMasterRules};
 use crate::error::{DomainError, DomainResult};
+use crate::identity::MarketClass;
+use crate::profile::{MarketProfileSpec, TickSizeTier};
 
 pub const MASTER_RULES_EXPLORATORY_P0_VERSION: &str = "master-rules-exploratory-p0-v0.1";
 pub const COST_MODEL_IDX_EXPLORATORY_VERSION: &str = "idx-cost-exploratory-v0.1";
 /// Exploratory/test label required on every config document while OD-03 is open.
 pub const CONFIG_STATUS_EXPLORATORY_OD03: &str = "exploratory_assumption_od03_open";
+/// Market Profile specification (G-15, ARCHITECTURE Bab 7.4). The version string
+/// is kept identical to the legacy `profile_version` so Research outputs do not change.
+pub const MARKET_PROFILE_IDX_EQUITY_VERSION: &str = "idx-profile-v0.1";
+pub const MARKET_PROFILE_IDX_EQUITY_STATUS: &str = "exploratory_p0_idx_equity_spec";
+pub const MARKET_PROFILE_IDX_EQUITY_SOURCE: &str = "config/market_profile.idx_equity_v0_1.toml";
 
 /// Canonical text of a config document: LF line endings, no trailing whitespace,
 /// exactly one trailing newline. Hashing this form keeps the SHA-256 identical
@@ -237,6 +244,176 @@ pub fn load_cost_model(path: &Path) -> DomainResult<CostModel> {
     load_cost_model_from_str(&read_config_file(path)?)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMarketProfileSpec {
+    version: Option<String>,
+    status: Option<String>,
+    market_class: Option<String>,
+    currency: Option<String>,
+    lot_size: Option<String>,
+    session_timezone: Option<String>,
+    daily_price_limit_pct: Option<String>,
+    tick_tiers: Option<Vec<RawTickSizeTier>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTickSizeTier {
+    min_price_inclusive: Option<String>,
+    max_price_exclusive: Option<String>,
+    tick_size: Option<String>,
+}
+
+/// Parses and validates a Market Profile specification TOML document fail-closed.
+/// Tick tiers, lot size, currency, session timezone, and price limit live in data,
+/// never in code; missing/invalid fields are errors.
+pub fn load_market_profile_spec_from_str(content: &str) -> DomainResult<MarketProfileSpec> {
+    let raw: RawMarketProfileSpec = toml::from_str(content).map_err(|err| {
+        DomainError::ValidationError(format!("invalid market profile TOML: {err}"))
+    })?;
+
+    let version = required(raw.version, "version")?;
+    if version != MARKET_PROFILE_IDX_EQUITY_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown market profile config version '{version}' (known: {MARKET_PROFILE_IDX_EQUITY_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != MARKET_PROFILE_IDX_EQUITY_STATUS {
+        return Err(DomainError::ValidationError(format!(
+            "market profile config status must be '{MARKET_PROFILE_IDX_EQUITY_STATUS}', got '{status}'"
+        )));
+    }
+    let market_class_raw = required(raw.market_class, "market_class")?;
+    let market_class = match market_class_raw.as_str() {
+        "equity" => MarketClass::Equity,
+        other => {
+            return Err(DomainError::ValidationError(format!(
+                "unsupported market profile market_class '{other}' (supported: equity)"
+            )))
+        }
+    };
+    let currency = required(raw.currency, "currency")?;
+    if currency.trim().is_empty() {
+        return Err(DomainError::ValidationError(
+            "config field 'currency' must not be empty".to_string(),
+        ));
+    }
+    let lot_size = parse_decimal("lot_size", &required(raw.lot_size, "lot_size")?)?;
+    if lot_size <= Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'lot_size' must be > 0, got {lot_size}"
+        )));
+    }
+    let session_timezone = required(raw.session_timezone, "session_timezone")?;
+    if session_timezone.trim().is_empty() {
+        return Err(DomainError::ValidationError(
+            "config field 'session_timezone' must not be empty".to_string(),
+        ));
+    }
+    let daily_price_limit_pct = match raw.daily_price_limit_pct {
+        None => None,
+        Some(raw_pct) => {
+            let pct = parse_decimal("daily_price_limit_pct", &raw_pct)?;
+            require_fraction("daily_price_limit_pct", pct)?;
+            Some(pct)
+        }
+    };
+
+    let raw_tiers = required(raw.tick_tiers, "tick_tiers")?;
+    if raw_tiers.is_empty() {
+        return Err(DomainError::ValidationError(
+            "config field 'tick_tiers' must contain at least one tier".to_string(),
+        ));
+    }
+    let mut tick_tiers = Vec::with_capacity(raw_tiers.len());
+    let total = raw_tiers.len();
+    for (idx, raw_tier) in raw_tiers.into_iter().enumerate() {
+        let field = |name: &str| format!("tick_tiers[{idx}].{name}");
+        let min_price_inclusive = parse_decimal(
+            &field("min_price_inclusive"),
+            &required(raw_tier.min_price_inclusive, &field("min_price_inclusive"))?,
+        )?;
+        let tick_size = parse_decimal(
+            &field("tick_size"),
+            &required(raw_tier.tick_size, &field("tick_size"))?,
+        )?;
+        let max_price_exclusive = match raw_tier.max_price_exclusive {
+            None => None,
+            Some(raw_max) => Some(parse_decimal(&field("max_price_exclusive"), &raw_max)?),
+        };
+        if min_price_inclusive < Decimal::ZERO {
+            return Err(DomainError::ValidationError(format!(
+                "{} must be >= 0, got {min_price_inclusive}",
+                field("min_price_inclusive")
+            )));
+        }
+        if tick_size <= Decimal::ZERO {
+            return Err(DomainError::ValidationError(format!(
+                "{} must be > 0, got {tick_size}",
+                field("tick_size")
+            )));
+        }
+        if let Some(max) = max_price_exclusive {
+            if max <= min_price_inclusive {
+                return Err(DomainError::ValidationError(format!(
+                    "{} ({max}) must be > {} ({min_price_inclusive})",
+                    field("max_price_exclusive"),
+                    field("min_price_inclusive")
+                )));
+            }
+        }
+        let is_last = idx + 1 == total;
+        if is_last && max_price_exclusive.is_some() {
+            return Err(DomainError::ValidationError(
+                "the last tick tier must be open-ended (max_price_exclusive absent)".to_string(),
+            ));
+        }
+        if !is_last && max_price_exclusive.is_none() {
+            return Err(DomainError::ValidationError(format!(
+                "{} is missing but only the last tick tier may omit max_price_exclusive",
+                field("max_price_exclusive")
+            )));
+        }
+        tick_tiers.push(TickSizeTier {
+            min_price_inclusive,
+            max_price_exclusive,
+            tick_size,
+        });
+    }
+    if tick_tiers[0].min_price_inclusive != Decimal::ZERO {
+        return Err(DomainError::ValidationError(
+            "the first tick tier must start at min_price_inclusive = 0".to_string(),
+        ));
+    }
+    for pair in tick_tiers.windows(2) {
+        if pair[0].max_price_exclusive != Some(pair[1].min_price_inclusive) {
+            return Err(DomainError::ValidationError(format!(
+                "tick tiers must be contiguous and ascending: tier ending {:?} does not meet next tier starting {}",
+                pair[0].max_price_exclusive, pair[1].min_price_inclusive
+            )));
+        }
+    }
+
+    Ok(MarketProfileSpec {
+        version,
+        sha256: config_sha256(content),
+        market_class,
+        currency,
+        lot_size,
+        session_timezone,
+        daily_price_limit_pct,
+        tick_tiers,
+        source: MARKET_PROFILE_IDX_EQUITY_SOURCE.to_string(),
+    })
+}
+
+/// Loads a Market Profile specification TOML file fail-closed.
+pub fn load_market_profile_spec(path: &Path) -> DomainResult<MarketProfileSpec> {
+    load_market_profile_spec_from_str(&read_config_file(path)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,6 +604,100 @@ mod tests {
         assert!(err
             .to_string()
             .contains("unknown cost model config version"));
+    }
+
+    const PROFILE_TOML: &str = include_str!("../../../config/market_profile.idx_equity_v0_1.toml");
+
+    #[test]
+    fn repo_market_profile_config_loads_with_tick_tiers_and_canonical_hash() {
+        let spec = load_market_profile_spec_from_str(PROFILE_TOML).unwrap();
+        assert_eq!(spec.version, MARKET_PROFILE_IDX_EQUITY_VERSION);
+        assert_eq!(spec.market_class, MarketClass::Equity);
+        assert_eq!(spec.currency, "IDR");
+        assert_eq!(spec.lot_size, dec!(100));
+        assert_eq!(spec.session_timezone, "Asia/Jakarta");
+        assert_eq!(spec.daily_price_limit_pct, None);
+        assert_eq!(spec.source, MARKET_PROFILE_IDX_EQUITY_SOURCE);
+        assert_eq!(spec.sha256, config_sha256(PROFILE_TOML));
+        assert_eq!(spec.sha256.len(), 64);
+        assert_eq!(spec.tick_tiers.len(), 5);
+        let expected = [
+            (dec!(0), Some(dec!(200)), dec!(1)),
+            (dec!(200), Some(dec!(500)), dec!(2)),
+            (dec!(500), Some(dec!(2000)), dec!(5)),
+            (dec!(2000), Some(dec!(5000)), dec!(10)),
+            (dec!(5000), None, dec!(25)),
+        ];
+        for (tier, (min, max, tick)) in spec.tick_tiers.iter().zip(expected) {
+            assert_eq!(tier.min_price_inclusive, min);
+            assert_eq!(tier.max_price_exclusive, max);
+            assert_eq!(tier.tick_size, tick);
+        }
+    }
+
+    #[test]
+    fn market_profile_missing_or_invalid_fields_are_rejected_fail_closed() {
+        for prefix in [
+            "version",
+            "status",
+            "market_class",
+            "currency",
+            "lot_size",
+            "session_timezone",
+            "[[tick_tiers]]",
+        ] {
+            let mutated = if prefix == "[[tick_tiers]]" {
+                PROFILE_TOML
+                    .split("[[tick_tiers]]")
+                    .next()
+                    .unwrap()
+                    .to_string()
+            } else {
+                without_line(PROFILE_TOML, prefix)
+            };
+            assert!(
+                load_market_profile_spec_from_str(&mutated).is_err(),
+                "missing market profile field must be rejected: {prefix}"
+            );
+        }
+        // Missing tier sub-field (line-ending agnostic: checkout may use LF or CRLF).
+        let missing_tick = without_line(PROFILE_TOML, "tick_size = \"1\"");
+        assert_ne!(missing_tick, PROFILE_TOML);
+        assert!(load_market_profile_spec_from_str(&missing_tick).is_err());
+        // Wrong type: numeric instead of decimal string.
+        let wrong_type = PROFILE_TOML.replace("lot_size = \"100\"", "lot_size = 100");
+        assert!(load_market_profile_spec_from_str(&wrong_type).is_err());
+        // Unknown version / status / field / market class.
+        let unknown_version =
+            PROFILE_TOML.replace(MARKET_PROFILE_IDX_EQUITY_VERSION, "idx-profile-v9.9");
+        assert!(load_market_profile_spec_from_str(&unknown_version).is_err());
+        let wrong_status = PROFILE_TOML.replace(MARKET_PROFILE_IDX_EQUITY_STATUS, "final");
+        assert!(load_market_profile_spec_from_str(&wrong_status).is_err());
+        let unknown_field = format!("{PROFILE_TOML}\nunknown = \"x\"\n");
+        assert!(load_market_profile_spec_from_str(&unknown_field).is_err());
+        let unknown_class =
+            PROFILE_TOML.replace("market_class = \"equity\"", "market_class = \"crypto\"");
+        assert!(load_market_profile_spec_from_str(&unknown_class).is_err());
+        // Out-of-range and malformed tick tiers.
+        let zero_lot = PROFILE_TOML.replace("lot_size = \"100\"", "lot_size = \"0\"");
+        assert!(load_market_profile_spec_from_str(&zero_lot).is_err());
+        let zero_tick = PROFILE_TOML.replace("tick_size = \"25\"", "tick_size = \"0\"");
+        assert!(load_market_profile_spec_from_str(&zero_tick).is_err());
+        let gap_tier = PROFILE_TOML.replace(
+            "max_price_exclusive = \"500\"",
+            "max_price_exclusive = \"600\"",
+        );
+        assert!(load_market_profile_spec_from_str(&gap_tier).is_err());
+        let closed_last = format!("{PROFILE_TOML}\nmax_price_exclusive = \"10000\"\n");
+        assert!(load_market_profile_spec_from_str(&closed_last).is_err());
+        let zero_start = PROFILE_TOML.replace(
+            "min_price_inclusive = \"0\"",
+            "min_price_inclusive = \"10\"",
+        );
+        assert!(load_market_profile_spec_from_str(&zero_start).is_err());
+        assert!(
+            load_market_profile_spec(Path::new("definitely-missing-market-profile.toml")).is_err()
+        );
     }
 
     #[test]
