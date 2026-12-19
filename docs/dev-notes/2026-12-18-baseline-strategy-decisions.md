@@ -237,3 +237,22 @@ Kode legacy hanya memuat strategi pullback IDX long-only tanpa strategy trait. S
 - Pengganti pemeriksaan net RR untuk strategi tanpa TP (BS-05).
 - Provider data forex (`OD-05`, `OD-18`).
 - Ambang statistik (`OD-08`).
+
+## 10. Revisi metodologi validasi (Proposed, 19 Des 2026)
+
+**Status: Proposed — belum disetujui.** Dicatat atas persetujuan owner untuk dibawa ke batch revisi PRD berikutnya (`SP-03`, PRD Bab 12.4). Tidak mengubah `OD-01`, tidak mengunci EWMAC 16/64, tidak mengubah kriteria PASS yang sudah ditetapkan, tidak mengubah suite SAKSI v1, dan tidak mengubah PRD sekarang.
+
+| Area | Revisi yang diusulkan |
+|---|---|
+| `SP-03` — pembanding acak | Entry acak dicocokkan dengan strategi dalam distribusi waktu, arah, eksposur, risiko, dan biaya, bukan hanya frekuensi dan exit |
+| `SP-03` — pembanding pasif | Definisi ulang pembanding pasif untuk forex. Buy-and-hold ber-vol-target tidak jelas maknanya untuk pair forex karena arah "hold" arbitrer. Opsi yang dievaluasi: posisi carry dan tidak trading (*no-trade*) |
+| Bab 12.4 — periode data | Pra-registrasi wajib mencantumkan tanggal awal, cutoff in-sample, dan periode holdout secara eksak (mis. in-sample berakhir 31 Desember 2021, holdout mulai 1 Januari 2022) |
+| Bab 12.4 — tata kelola holdout | Holdout yang hasilnya telah dilihat dinyatakan hangus dan dicatat di trial registry. Pengujian berikutnya memerlukan periode baru yang belum terekspos |
+| Bab 12.4 — ketidakpastian statistik | Ketidakpastian dihitung dari deret return dengan memperhitungkan ketergantungannya (mis. block bootstrap), bukan dari jumlah trade. Metode dan panjang blok ditetapkan berdasarkan karakteristik data dan diuji sensitivitasnya; hasil PASS tidak boleh bergantung pada satu pilihan panjang blok |
+
+Catatan pendukung:
+
+- Angka 785 di Bab 4 berasal dari N = (z₁₋α/₂ + z₁₋β)² × (σ/δ)² untuk edge mean return 0,10σ (α 5% dua sisi, power 80%): (1,96 + 0,84)² ÷ 0,10² = 784, dibulatkan 785. Tetap estimasi kasar, bukan syarat PASS.
+- Angka sekitar 7 varian (Minimum Backtest Length, dev note research engine) adalah ilustrasi dengan asumsi tertentu, bukan batas jumlah percobaan. Jumlah percobaan dikendalikan lewat trial registry dan koreksi multiple testing (DSR), bukan batas angka tetap.
+- Pengetahuan peneliti tentang periode yang diuji tetap menjadi risiko walaupun ada pra-registrasi. Pemisahan antara hipotesis, pengujian mekanisme oleh SAKSI, evaluasi statistik, dan keputusan promosi tetap dijaga; pengetahuan tentang hasil historis tidak boleh masuk diam-diam menjadi filter atau perubahan parameter.
+
