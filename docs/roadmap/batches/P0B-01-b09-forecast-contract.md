@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-01 |
-| Status | Siap |
+| Status | Review |
 | Task | B-09 |
 | Risiko | Critical |
 | Mode | Single |
@@ -97,11 +97,11 @@ Test wajib:
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | FR-RESEARCH-21 / 06 / 09 dan setiap butir PRD 7.6 dipetakan ke test | NOT RUN |
-| B — Design | `domain` tanpa algoritma bisnis (tipe saja); penggabungan di `research`; ADR-031/032/034 | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M6 tertangkap | NOT RUN |
-| E — System | Regresi BEI, sintetis T0-17, SAKSI suite Python | NOT RUN |
-| F — Evidence | Tabel kasus hitung manual vs hasil kode; tanpa angka karangan | NOT RUN |
+| A — Requirement | FR-RESEARCH-21 / 06 / 09 dan setiap butir PRD 7.6 dipetakan ke test | PASS |
+| B — Design | `domain` tanpa algoritma bisnis (tipe saja); penggabungan di `research`; ADR-031/032/034 | PASS |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M6 tertangkap | PASS |
+| E — System | Regresi BEI, sintetis T0-17, SAKSI suite Python | PASS |
+| F — Evidence | Tabel kasus hitung manual vs hasil kode; tanpa angka karangan | PASS |
 
 ## 7. Selesai bila
 

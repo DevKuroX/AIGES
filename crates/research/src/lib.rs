@@ -10,8 +10,10 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal_macros::dec;
 use sha2::{Digest, Sha256};
 
+pub mod forecast;
 pub mod strategy;
 
+pub use forecast::{combine_forecasts_and_gates, validate_source_declarations};
 pub use strategy::{
     evaluate_strategy, find_strategy, registry, require_strategy, DataRequirement, ExitKind,
     IdxPullbackLimitV1, ResearchContext, SignalFamily, Strategy, StrategySpec,
