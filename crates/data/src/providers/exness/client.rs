@@ -1,11 +1,12 @@
-//! Read-only blocking HTTP client for Exness Trader API (A-06, ADR-030).
+//! Read-only blocking HTTP client for Exness Trader API (A-06, F-45, F-46, ADR-030).
 //!
 //! Strictly GET-only: discovery, account (with fail-closed demo guard), limits,
 //! instruments, conditions, candles. No POST/PUT/PATCH/DELETE methods exist.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use reqwest::blocking::Client as BlockingHttpClient;
 use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT as HDR_USER_AGENT};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,9 @@ use thiserror::Error;
 use crate::providers::exness::credentials::ExnessCredentials;
 use crate::providers::exness::rate_limiter::{BlockingRateLimiter, DEFAULT_HEADROOM};
 use crate::providers::exness::signing::{build_get_signed_headers, USER_AGENT};
+
+const MAX_ATTEMPTS: u32 = 5;
+const MAX_AUTH_1001_RETRIES: u32 = 1;
 
 #[derive(Debug, Error)]
 pub enum ExnessClientError {
@@ -39,6 +43,33 @@ pub enum ExnessClientError {
     InvalidAccessPoint,
     #[error("invalid HTTP header value for request signing")]
     InvalidHeader,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetryStats {
+    pub body_read_retries: u64,
+    pub http_5xx_retries: u64,
+    pub auth_1001_retries: u64,
+    pub transport_retries: u64,
+}
+
+#[derive(Default)]
+struct AtomicRetryStats {
+    body_read_retries: AtomicU64,
+    http_5xx_retries: AtomicU64,
+    auth_1001_retries: AtomicU64,
+    transport_retries: AtomicU64,
+}
+
+impl AtomicRetryStats {
+    fn snapshot(&self) -> RetryStats {
+        RetryStats {
+            body_read_retries: self.body_read_retries.load(Ordering::Relaxed),
+            http_5xx_retries: self.http_5xx_retries.load(Ordering::Relaxed),
+            auth_1001_retries: self.auth_1001_retries.load(Ordering::Relaxed),
+            transport_retries: self.transport_retries.load(Ordering::Relaxed),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -73,6 +104,10 @@ pub trait ExnessCandleSource {
         from_iso_z: &str,
         count: u32,
     ) -> Result<ExnessCandlePage, ExnessClientError>;
+
+    fn retry_stats(&self) -> RetryStats {
+        RetryStats::default()
+    }
 }
 
 /// Fail-closed demo account guard (pure function covered by unit tests and mutations).
@@ -122,11 +157,36 @@ pub fn account_summary_from_json(
     })
 }
 
+/// Returns true ONLY for Exness HTTP 401 `code=1001` (timestamp window / signature expiry, F-46).
+fn is_auth_1001_timestamp_error(raw_bytes: &[u8]) -> bool {
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(raw_bytes) else {
+        return false;
+    };
+    val.get("code").and_then(|c| c.as_i64()) == Some(1001)
+}
+
+/// Computes local-minus-server clock skew in milliseconds from HTTP `Date` header (RFC 2822),
+/// without ever auto-correcting the local clock (F-46, owner decision 2.2).
+fn format_clock_skew_from_headers(headers: &HeaderMap, local_now: DateTime<Utc>) -> Option<String> {
+    let date_hdr = headers.get("date").and_then(|v| v.to_str().ok())?;
+    let server_dt = DateTime::parse_from_rfc2822(date_hdr)
+        .ok()?
+        .with_timezone(&Utc);
+    let skew_ms = local_now.timestamp_millis() - server_dt.timestamp_millis();
+    Some(format!(
+        "clock_skew_ms={skew_ms} (local_utc={}, server_date='{date_hdr}')",
+        local_now.to_rfc3339()
+    ))
+}
+
 pub struct ExnessBlockingClient {
     creds: ExnessCredentials,
     http: BlockingHttpClient,
     limiter: BlockingRateLimiter,
     access_point: Option<String>,
+    retries: AtomicRetryStats,
+    #[cfg(test)]
+    fast_backoff_for_tests: bool,
 }
 
 impl ExnessBlockingClient {
@@ -140,6 +200,9 @@ impl ExnessBlockingClient {
             http,
             limiter: BlockingRateLimiter::new(DEFAULT_HEADROOM),
             access_point: None,
+            retries: AtomicRetryStats::default(),
+            #[cfg(test)]
+            fast_backoff_for_tests: false,
         })
     }
 
@@ -155,8 +218,27 @@ impl ExnessBlockingClient {
         self.limiter.stats()
     }
 
+    pub fn retry_stats(&self) -> RetryStats {
+        self.retries.snapshot()
+    }
+
+    fn backoff_duration(&self, attempt: u32) -> Duration {
+        #[cfg(test)]
+        if self.fast_backoff_for_tests {
+            return Duration::from_millis(5);
+        }
+        BlockingRateLimiter::backoff_with_jitter(attempt)
+    }
+
     /// Strictly read-only signed GET returning both raw response bytes (for `RawArtifact`)
     /// and parsed JSON.
+    ///
+    /// - Body-read transport errors (`resp.bytes()`) are retried with the same backoff/limit
+    ///   as send errors, and `limiter.record_success()` is called ONLY after the full body is
+    ///   read cleanly (F-45).
+    /// - HTTP 401 is retried at most once ONLY for `code=1001` with a freshly regenerated
+    ///   signature; all other 401 codes fail immediately without retry (F-46, F-33).
+    /// - HTTP 429 strike counter behavior is unchanged.
     fn signed_get_raw(
         &self,
         base_url: &str,
@@ -164,9 +246,9 @@ impl ExnessBlockingClient {
         operation_id: &str,
     ) -> Result<(Vec<u8>, serde_json::Value), ExnessClientError> {
         let url = format!("{base_url}{path_and_query}");
-        let max_attempts = 5u32;
+        let mut auth_1001_retried = 0u32;
 
-        for attempt in 0..max_attempts {
+        for attempt in 0..MAX_ATTEMPTS {
             self.limiter.acquire_blocking(operation_id);
             let ts_ms = Utc::now().timestamp_millis();
             let signed = build_get_signed_headers(
@@ -212,20 +294,67 @@ impl ExnessBlockingClient {
             match self.http.get(&url).headers(headers).send() {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
+                    let resp_headers = resp.headers().clone();
+
                     if status == 429 {
                         let (cnt, abort) = self.limiter.record_429_and_should_abort();
-                        if abort || attempt + 1 >= max_attempts {
+                        if abort || attempt + 1 >= MAX_ATTEMPTS {
                             return Err(ExnessClientError::RepeatedRateLimit(cnt));
                         }
-                        std::thread::sleep(BlockingRateLimiter::backoff_with_jitter(attempt + 1));
+                        std::thread::sleep(self.backoff_duration(attempt + 1));
                         continue;
                     }
-                    if matches!(status, 500 | 502 | 503 | 504) && attempt + 1 < max_attempts {
-                        std::thread::sleep(BlockingRateLimiter::backoff_with_jitter(attempt));
+                    if matches!(status, 500 | 502 | 503 | 504) && attempt + 1 < MAX_ATTEMPTS {
+                        self.retries
+                            .http_5xx_retries
+                            .fetch_add(1, Ordering::Relaxed);
+                        std::thread::sleep(self.backoff_duration(attempt));
                         continue;
                     }
-                    self.limiter.record_success();
-                    let raw_bytes = resp.bytes()?.to_vec();
+
+                    // F-45: read full response body BEFORE calling limiter.record_success(),
+                    // and retry transient body-read errors with the same backoff & attempt limit.
+                    let raw_bytes = match resp.bytes() {
+                        Ok(bytes) => bytes.to_vec(),
+                        Err(err) => {
+                            if attempt + 1 >= MAX_ATTEMPTS {
+                                return Err(ExnessClientError::Http(err));
+                            }
+                            self.retries
+                                .body_read_retries
+                                .fetch_add(1, Ordering::Relaxed);
+                            std::thread::sleep(self.backoff_duration(attempt));
+                            continue;
+                        }
+                    };
+
+                    // F-46: retry HTTP 401 ONLY for code=1001, at most once, with regenerated signature.
+                    if status == 401 {
+                        if is_auth_1001_timestamp_error(&raw_bytes)
+                            && auth_1001_retried < MAX_AUTH_1001_RETRIES
+                            && attempt + 1 < MAX_ATTEMPTS
+                        {
+                            auth_1001_retried += 1;
+                            self.retries
+                                .auth_1001_retries
+                                .fetch_add(1, Ordering::Relaxed);
+                            std::thread::sleep(Duration::from_millis(10));
+                            continue;
+                        }
+                        let truncated: String = String::from_utf8_lossy(&raw_bytes)
+                            .chars()
+                            .take(300)
+                            .collect();
+                        let skew_note = format_clock_skew_from_headers(&resp_headers, Utc::now())
+                            .map(|s| format!(" [{s}]"))
+                            .unwrap_or_default();
+                        return Err(ExnessClientError::Api {
+                            status,
+                            endpoint: operation_id.to_string(),
+                            message: format!("{truncated}{skew_note}"),
+                        });
+                    }
+
                     if status != 200 {
                         let truncated: String = String::from_utf8_lossy(&raw_bytes)
                             .chars()
@@ -237,6 +366,8 @@ impl ExnessBlockingClient {
                             message: truncated,
                         });
                     }
+
+                    self.limiter.record_success();
                     let val: serde_json::Value =
                         serde_json::from_slice(&raw_bytes).map_err(|e| ExnessClientError::Api {
                             status,
@@ -246,14 +377,17 @@ impl ExnessBlockingClient {
                     return Ok((raw_bytes, val));
                 }
                 Err(err) => {
-                    if attempt + 1 >= max_attempts {
+                    if attempt + 1 >= MAX_ATTEMPTS {
                         return Err(ExnessClientError::Http(err));
                     }
-                    std::thread::sleep(BlockingRateLimiter::backoff_with_jitter(attempt));
+                    self.retries
+                        .transport_retries
+                        .fetch_add(1, Ordering::Relaxed);
+                    std::thread::sleep(self.backoff_duration(attempt));
                 }
             }
         }
-        Err(ExnessClientError::RepeatedRateLimit(max_attempts))
+        Err(ExnessClientError::RepeatedRateLimit(MAX_ATTEMPTS))
     }
 
     pub fn discover_access_point(&mut self) -> Result<String, ExnessClientError> {
@@ -358,12 +492,83 @@ impl ExnessCandleSource for ExnessBlockingClient {
             rate_limit_429_count: r429_after.saturating_sub(r429_before),
         })
     }
+
+    fn retry_stats(&self) -> RetryStats {
+        ExnessBlockingClient::retry_stats(self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::SigningKey;
     use serde_json::json;
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    fn test_client() -> ExnessBlockingClient {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let pk = sk.verifying_key();
+        let mut combined = [0u8; 64];
+        combined[..32].copy_from_slice(&sk.to_bytes());
+        combined[32..].copy_from_slice(pk.as_bytes());
+        let mut map = HashMap::new();
+        map.insert("EXN_APIKEY".to_string(), "exnsk-test-local".to_string());
+        map.insert("EXN_PUB_KEY".to_string(), hex::encode(combined));
+        map.insert("EXN_DEMO_ACCOUNT_ID".to_string(), "31000000001".to_string());
+        map.insert(
+            "EXN_DISCOVERY_BASE_URL".to_string(),
+            "https://example.invalid".to_string(),
+        );
+        let creds = ExnessCredentials::from_map(&map).unwrap();
+        let mut c = ExnessBlockingClient::new(creds).unwrap();
+        c.fast_backoff_for_tests = true;
+        c
+    }
+
+    /// Spawns a local `TcpListener` serving a scripted sequence of raw HTTP responses and
+    /// capturing the raw request text received on each connection.
+    fn spawn_scripted_server(
+        responses: Vec<Vec<u8>>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let cap_clone = Arc::clone(&captured);
+        let handle = thread::spawn(move || {
+            for resp_bytes in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                cap_clone
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).to_string());
+                let _ = stream.write_all(&resp_bytes);
+                let _ = stream.flush();
+                drop(stream);
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), captured, handle)
+    }
+
+    fn extract_header(raw_req: &str, name: &str) -> Option<String> {
+        let lower = name.to_ascii_lowercase();
+        for line in raw_req.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().to_ascii_lowercase() == lower {
+                    return Some(v.trim().to_string());
+                }
+            }
+        }
+        None
+    }
 
     #[test]
     fn demo_guard_rejects_real_and_missing_flag_fail_closed() {
@@ -394,5 +599,189 @@ mod tests {
         assert!(summary.is_demo);
         assert_eq!(summary.account_id_masked, "***8261");
         assert_eq!(summary.currency.as_deref(), Some("IDR"));
+    }
+
+    /// (a) Truncated body (Content-Length > actual bytes) retries and succeeds on attempt 2.
+    #[test]
+    fn f45_a_truncated_body_retries_and_succeeds_on_second_attempt() {
+        let truncated =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n{\"partial\":"
+                .to_vec();
+        let ok_body = r#"{"ok":true}"#;
+        let ok_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            ok_body.len(),
+            ok_body
+        )
+        .into_bytes();
+
+        let (base, captured, handle) = spawn_scripted_server(vec![truncated, ok_resp]);
+        let client = test_client();
+        let (_, val) = client.signed_get_raw(&base, "/v1/test", "getTest").unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(val["ok"], true);
+        assert_eq!(captured.lock().unwrap().len(), 2);
+        assert_eq!(client.retry_stats().body_read_retries, 1);
+    }
+
+    /// (a2) Verifies `record_success()` is NOT called before full body read:
+    /// pre-seed 3 consecutive 429 strikes -> truncated body (must NOT reset streak!) ->
+    /// 429 (strike 4) -> 429 (strike 5 -> abort RepeatedRateLimit(5)).
+    #[test]
+    fn f45_truncated_body_does_not_reset_429_strike_counter() {
+        let r429 =
+            b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                .to_vec();
+        let truncated =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n{\"cut\":"
+                .to_vec();
+
+        let (base, captured, handle) = spawn_scripted_server(vec![truncated, r429.clone(), r429]);
+        let client = test_client();
+        for _ in 0..3 {
+            let (_, abort) = client.limiter.record_429_and_should_abort();
+            assert!(!abort);
+        }
+        let err = client
+            .signed_get_raw(&base, "/v1/test", "getTest")
+            .unwrap_err();
+        handle.join().unwrap();
+
+        assert!(
+            matches!(err, ExnessClientError::RepeatedRateLimit(5)),
+            "expected RepeatedRateLimit(5) without strike reset on truncated body, got {err:?}"
+        );
+        assert_eq!(captured.lock().unwrap().len(), 3);
+    }
+
+    /// (b) Truncated body on every attempt exhausts MAX_ATTEMPTS and returns Http error.
+    #[test]
+    fn f45_b_truncated_body_exhausts_all_attempts_and_errors() {
+        let truncated =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n{\"cut\":"
+                .to_vec();
+        let responses = vec![truncated; MAX_ATTEMPTS as usize];
+        let (base, captured, handle) = spawn_scripted_server(responses);
+        let client = test_client();
+        let err = client
+            .signed_get_raw(&base, "/v1/test", "getTest")
+            .unwrap_err();
+        handle.join().unwrap();
+
+        assert!(matches!(err, ExnessClientError::Http(_)));
+        assert_eq!(captured.lock().unwrap().len(), MAX_ATTEMPTS as usize);
+        assert_eq!(
+            client.retry_stats().body_read_retries,
+            u64::from(MAX_ATTEMPTS - 1)
+        );
+    }
+
+    /// (c) HTTP 401 code=1001 retries once with a newly regenerated signature and succeeds.
+    #[test]
+    fn f46_c_http_401_code_1001_retries_once_with_new_signature() {
+        let err_body = r#"{"code":1001,"error_message":"AUTH_INVALID_SIGNATURE","description":"timestamp outside allowed window"}"#;
+        let r401 = format!(
+            "HTTP/1.1 401 Unauthorized\r\nDate: Sun, 20 Dec 2026 10:40:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_body.len(),
+            err_body
+        )
+        .into_bytes();
+        let ok_body = r#"{"ok":true}"#;
+        let r200 = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            ok_body.len(),
+            ok_body
+        )
+        .into_bytes();
+
+        let (base, captured, handle) = spawn_scripted_server(vec![r401, r200]);
+        let client = test_client();
+        let (_, val) = client.signed_get_raw(&base, "/v1/test", "getTest").unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(val["ok"], true);
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        let sig1 = extract_header(&reqs[0], "EXN-SIGN").expect("sig1");
+        let sig2 = extract_header(&reqs[1], "EXN-SIGN").expect("sig2");
+        assert_ne!(
+            sig1, sig2,
+            "401 code=1001 retry must regenerate signature with fresh timestamp"
+        );
+        assert_eq!(client.retry_stats().auth_1001_retries, 1);
+    }
+
+    /// (c2) A second consecutive 401 code=1001 is NOT retried again (max 1 retry, F-46).
+    #[test]
+    fn f46_c2_second_401_code_1001_fails_after_single_retry() {
+        let err_body = r#"{"code":1001,"error_message":"AUTH_INVALID_SIGNATURE","description":"timestamp outside allowed window"}"#;
+        let r401 = format!(
+            "HTTP/1.1 401 Unauthorized\r\nDate: Sun, 20 Dec 2026 10:40:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_body.len(),
+            err_body
+        )
+        .into_bytes();
+        let ok_body = r#"{"ok":true}"#;
+        let r200 = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            ok_body.len(),
+            ok_body
+        )
+        .into_bytes();
+
+        let (base, captured, _handle) = spawn_scripted_server(vec![r401.clone(), r401, r200]);
+        let client = test_client();
+        let err = client
+            .signed_get_raw(&base, "/v1/test", "getTest")
+            .unwrap_err();
+
+        assert!(matches!(err, ExnessClientError::Api { status: 401, .. }));
+        assert_eq!(captured.lock().unwrap().len(), 2);
+        assert_eq!(client.retry_stats().auth_1001_retries, 1);
+    }
+
+    /// (d) HTTP 401 with any code other than 1001 fails immediately without retry and logs clock skew.
+    #[test]
+    fn f46_d_http_401_other_code_fails_without_retry_and_logs_skew() {
+        let err_body = r#"{"code":1000,"error_message":"AUTH_INVALID_API_KEY"}"#;
+        let r401 = format!(
+            "HTTP/1.1 401 Unauthorized\r\nDate: Sun, 20 Dec 2026 10:40:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_body.len(),
+            err_body
+        )
+        .into_bytes();
+
+        let (base, captured, _handle) = spawn_scripted_server(vec![r401]);
+        let client = test_client();
+        let err = client
+            .signed_get_raw(&base, "/v1/test", "getTest")
+            .unwrap_err();
+
+        let msg = err.to_string();
+        assert!(matches!(err, ExnessClientError::Api { status: 401, .. }));
+        assert!(
+            msg.contains("clock_skew_ms="),
+            "401 error must report clock skew from Date header: {msg}"
+        );
+        assert_eq!(captured.lock().unwrap().len(), 1);
+        assert_eq!(client.retry_stats().auth_1001_retries, 0);
+    }
+
+    /// (e) Consecutive HTTP 429 responses still abort at strike counter threshold (5).
+    #[test]
+    fn f45_e_consecutive_429_aborts_at_strike_counter() {
+        let r429 =
+            b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                .to_vec();
+        let (base, captured, handle) = spawn_scripted_server(vec![r429; 5]);
+        let client = test_client();
+        let err = client
+            .signed_get_raw(&base, "/v1/test", "getTest")
+            .unwrap_err();
+        handle.join().unwrap();
+
+        assert!(matches!(err, ExnessClientError::RepeatedRateLimit(5)));
+        assert_eq!(captured.lock().unwrap().len(), 5);
     }
 }

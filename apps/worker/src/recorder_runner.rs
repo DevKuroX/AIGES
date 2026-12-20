@@ -221,6 +221,27 @@ pub fn apply_ws_tick_outcome(
     }
 }
 
+/// Pure daily UTC rollover trigger for F-42 (owner decision 2.5):
+/// returns true when `now_utc.date_naive() > *last_refresh_day`, updating `*last_refresh_day`
+/// and invoking `on_refresh` without requiring a WebSocket reconnect.
+pub fn check_daily_calendar_refresh_tick<F>(
+    last_refresh_day: &mut NaiveDate,
+    now_utc: DateTime<Utc>,
+    on_refresh: F,
+) -> bool
+where
+    F: FnOnce(DateTime<Utc>),
+{
+    let today_utc = now_utc.date_naive();
+    if today_utc > *last_refresh_day {
+        on_refresh(now_utc);
+        *last_refresh_day = today_utc;
+        true
+    } else {
+        false
+    }
+}
+
 fn load_optional_holiday_config(
     explicit: Option<&PathBuf>,
 ) -> Result<Option<VenueHolidayConfig>, String> {
@@ -510,44 +531,6 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
             && !stop_flag.load(Ordering::SeqCst)
             && !stop_file.exists()
         {
-            // Daily calendar refresh once per UTC day (F-34 owner decision 2.1).
-            let today_utc = Utc::now().date_naive();
-            if today_utc != last_calendar_refresh_day {
-                let refresh_at = Utc::now();
-                for entry in &registered_entries {
-                    if let Ok(cond) = client.get_instrument_condition(&entry.instrument) {
-                        if let Some(ts_val) = cond.get("trade_sessions") {
-                            // Startup already proved the overlay exists for forex majors.
-                            let hol_overlay = holiday_overlay_for(
-                                &entry.instrument,
-                                entry.asset_class,
-                                holiday_cfg.as_ref(),
-                            )
-                            .unwrap_or(None);
-                            match parse_exness_trade_sessions_to_calendar(
-                                &entry.instrument,
-                                ts_val,
-                                refresh_at,
-                                14,
-                                hol_overlay,
-                            ) {
-                                Ok(cal) => match store.persist_venue_calendar(&cal) {
-                                    Ok(()) => provider_calendars_persisted += 1,
-                                    Err(e) => provider_calendar_errors
-                                        .push((entry.instrument.clone(), e.to_string())),
-                                },
-                                Err(e) => provider_calendar_errors
-                                    .push((entry.instrument.clone(), e)),
-                            }
-                        }
-                    }
-                }
-                if let Ok(reloaded) = store.load_venue_calendars() {
-                    calendars = reloaded;
-                }
-                last_calendar_refresh_day = today_utc;
-            }
-
             let conn_res =
                 connect_and_subscribe_ticks(&access_point, &ws_creds, &sub_instruments).await;
             let mut stream = match conn_res {
@@ -702,6 +685,41 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
                     flush_all(&mut store, &mut pending_batches, &mut frames_flushed_total)?;
                     last_flush = Instant::now();
                 }
+
+                // F-42 (owner decision 2.5): daily calendar refresh driven by UTC day rollover
+                // timer inside the active loop, independent of WS reconnects.
+                check_daily_calendar_refresh_tick(&mut last_calendar_refresh_day, Utc::now(), |refresh_at| {
+                    for entry in &registered_entries {
+                        if let Ok(cond) = client.get_instrument_condition(&entry.instrument) {
+                            if let Some(ts_val) = cond.get("trade_sessions") {
+                                let hol_overlay = holiday_overlay_for(
+                                    &entry.instrument,
+                                    entry.asset_class,
+                                    holiday_cfg.as_ref(),
+                                )
+                                .unwrap_or(None);
+                                match parse_exness_trade_sessions_to_calendar(
+                                    &entry.instrument,
+                                    ts_val,
+                                    refresh_at,
+                                    14,
+                                    hol_overlay,
+                                ) {
+                                    Ok(cal) => match store.persist_venue_calendar(&cal) {
+                                        Ok(()) => provider_calendars_persisted += 1,
+                                        Err(e) => provider_calendar_errors
+                                            .push((entry.instrument.clone(), e.to_string())),
+                                    },
+                                    Err(e) => provider_calendar_errors
+                                        .push((entry.instrument.clone(), e)),
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(reloaded) = store.load_venue_calendars() {
+                        calendars = reloaded;
+                    }
+                });
             }
         }
         Ok::<(), String>(())
@@ -877,5 +895,41 @@ mod tests {
         assert_eq!(rows[0].reason, "crossed_quote");
         assert_eq!(rows[0].raw_bid.as_deref(), Some("1.08530"));
         assert_eq!(rows[0].raw_ask.as_deref(), Some("1.08520"));
+    }
+
+    #[test]
+    fn daily_calendar_refresh_triggers_on_utc_day_rollover_without_reconnect() {
+        let mut last_day = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        let mut refreshes = 0u32;
+
+        // Same UTC day (23:59:59Z) -> no refresh
+        let t1 = aiges_domain::utc_from_text("2026-12-20T23:59:59Z").unwrap();
+        assert!(!check_daily_calendar_refresh_tick(
+            &mut last_day,
+            t1,
+            |_| {
+                refreshes += 1;
+            }
+        ));
+        assert_eq!(refreshes, 0);
+
+        // Next UTC day (00:00:01Z) on continuous connection -> refreshes once
+        let t2 = aiges_domain::utc_from_text("2026-12-21T00:00:01Z").unwrap();
+        assert!(check_daily_calendar_refresh_tick(&mut last_day, t2, |_| {
+            refreshes += 1;
+        }));
+        assert_eq!(refreshes, 1);
+        assert_eq!(last_day, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap());
+
+        // Later same new UTC day -> no duplicate refresh
+        let t3 = aiges_domain::utc_from_text("2026-12-21T12:00:00Z").unwrap();
+        assert!(!check_daily_calendar_refresh_tick(
+            &mut last_day,
+            t3,
+            |_| {
+                refreshes += 1;
+            }
+        ));
+        assert_eq!(refreshes, 1);
     }
 }

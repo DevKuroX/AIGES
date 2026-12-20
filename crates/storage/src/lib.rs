@@ -1393,6 +1393,32 @@ impl SqliteMarketStore {
         Ok(calendars)
     }
 
+    /// Loads all distinct registered venue IDs across `venues`, `venue_calendars`, and `listings`
+    /// in deterministic sorted order (`A-10` per-venue Market Clock inventory).
+    pub fn load_registered_venue_ids(&self) -> DomainResult<Vec<VenueId>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT venue_id FROM (
+                    SELECT venue_id FROM venues
+                    UNION
+                    SELECT venue_id FROM venue_calendars
+                    UNION
+                    SELECT venue_id FROM listings
+                ) ORDER BY venue_id ASC",
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let mut venues = Vec::new();
+        for row in rows {
+            let raw = row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            venues.push(VenueId::new(&raw)?);
+        }
+        Ok(venues)
+    }
+
     /// Maps each persisted listing to its registered venue (for Market Clock lookups).
     pub fn load_listing_venues(&self) -> DomainResult<BTreeMap<ListingId, VenueId>> {
         let mut stmt = self

@@ -1336,6 +1336,7 @@ fn run_backfill_with_source_inner(
         "storage_summary": summary,
     }))?;
 
+    let retry_stats = source.retry_stats();
     let findings = vec![
         format!("provider=exness instrument={symbol} timeframe={timeframe}"),
         format!("paired_h1_bars_total={}", summary.paired_timestamps_total),
@@ -1358,7 +1359,13 @@ fn run_backfill_with_source_inner(
             summary.spread_close_pips.p99,
             summary.spread_close_pips.max
         ),
-        format!("requests_made={requests_made} rate_limit_429_count={rate_limit_429_count}"),
+        format!(
+            "requests_made={requests_made} rate_limit_429_count={rate_limit_429_count} body_read_retries={} http_5xx_retries={} auth_1001_retries={} transport_retries={}",
+            retry_stats.body_read_retries,
+            retry_stats.http_5xx_retries,
+            retry_stats.auth_1001_retries,
+            retry_stats.transport_retries
+        ),
         format!(
             "canonical_digest_sha256={}",
             summary.canonical_digest_sha256

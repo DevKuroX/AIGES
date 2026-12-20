@@ -8,7 +8,7 @@
 //! When no calendar covers a venue/date, Market Clock returns `None` availability with status
 //! `deferred_no_provider`; it never defaults to `OPEN` (`FR-EVENT-08`).
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{ListingId, VenueId};
@@ -106,13 +106,14 @@ impl VenueHolidayConfig {
 ///
 /// `availability` is `None` whenever the venue calendar is missing for the venue/date
 /// (or was not yet recorded at `decision_time`); it is never defaulted to `OPEN`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketClockAssessment {
     pub availability: Option<Availability>,
     pub calendar_status: String,
     pub calendar_id: Option<String>,
     pub calendar_version: Option<String>,
     pub calendar_source: Option<String>,
+    pub calendar_source_status: Option<String>,
     pub reason: Option<String>,
 }
 
@@ -123,6 +124,7 @@ fn deferred_no_provider(reason: String) -> MarketClockAssessment {
         calendar_id: None,
         calendar_version: None,
         calendar_source: None,
+        calendar_source_status: None,
         reason: Some(reason),
     }
 }
@@ -156,6 +158,16 @@ fn parse_hms_or_hm(raw: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(s, "%H:%M:%S")
         .or_else(|_| NaiveTime::parse_from_str(s, "%H:%M"))
         .ok()
+}
+
+/// Evaluates whether UTC time `t` falls inside `[open, close + 1s)` (F-42, owner decision 2.4).
+/// `close` formatted as `HH:MM:SS` remains OPEN through the entire final second (`.000..=.999`),
+/// eliminating CLOSED flickers at day rollover (`23:59:59.500` -> `00:00:00.000`).
+pub fn time_in_session_window(t: NaiveTime, open: NaiveTime, close: NaiveTime) -> bool {
+    let t_ns = u64::from(t.num_seconds_from_midnight()) * 1_000_000_000 + u64::from(t.nanosecond());
+    let open_ns = u64::from(open.num_seconds_from_midnight()) * 1_000_000_000;
+    let close_exclusive_ns = (u64::from(close.num_seconds_from_midnight()) + 1) * 1_000_000_000;
+    t_ns >= open_ns && t_ns < close_exclusive_ns
 }
 
 /// Pure Market Clock (day-level): computes `Availability` for one listing from venue calendar data.
@@ -227,6 +239,7 @@ pub fn evaluate_market_clock(
         calendar_id: Some(cal.calendar_id.clone()),
         calendar_version: Some(cal.calendar_version.clone()),
         calendar_source: Some(cal.source.clone()),
+        calendar_source_status: Some(cal.source_status.clone()),
         reason,
     }
 }
@@ -282,6 +295,7 @@ pub fn evaluate_market_clock_at(
             calendar_id: Some(cal.calendar_id.clone()),
             calendar_version: Some(cal.calendar_version.clone()),
             calendar_source: Some(cal.source.clone()),
+            calendar_source_status: Some(cal.source_status.clone()),
             reason: Some(reason),
         };
     }
@@ -310,13 +324,14 @@ pub fn evaluate_market_clock_at(
                 s.open_time_local, s.close_time_local, cal.calendar_id
             ));
         };
-        if t >= open && t <= close {
+        if time_in_session_window(t, open, close) {
             return MarketClockAssessment {
                 availability: Some(Availability::Open),
                 calendar_status: "open_session".to_string(),
                 calendar_id: Some(cal.calendar_id.clone()),
                 calendar_version: Some(cal.calendar_version.clone()),
                 calendar_source: Some(cal.source.clone()),
+                calendar_source_status: Some(cal.source_status.clone()),
                 reason: None,
             };
         }
@@ -328,9 +343,224 @@ pub fn evaluate_market_clock_at(
         calendar_id: Some(cal.calendar_id.clone()),
         calendar_version: Some(cal.calendar_version.clone()),
         calendar_source: Some(cal.source.clone()),
+        calendar_source_status: Some(cal.source_status.clone()),
         reason: Some(format!(
             "{at_utc} outside provider trade_sessions (calendar={} version={} source={})",
             cal.calendar_id, cal.calendar_version, cal.source
         )),
+    }
+}
+
+/// Per-venue Market Clock inventory entry for A-10 (`FR-EVENT-01/07/08`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VenueMarketClockEntry {
+    pub venue_id: String,
+    pub evaluated_at_utc: String,
+    pub evaluation_mode: String,
+    pub assessment: MarketClockAssessment,
+}
+
+/// Evaluates Market Clock for every registered venue at `at_utc` (`A-10`).
+///
+/// - If the selected calendar day carries intraday UTC `sessions`, uses intraday
+///   `evaluate_market_clock_at` (e.g. Exness per-instrument `trade_sessions`).
+/// - Otherwise uses day-level `evaluate_market_clock` (e.g. IDX legacy day calendar).
+/// - Venues without any applicable calendar always report `deferred_no_provider` (`availability = None`).
+pub fn evaluate_all_registered_venues(
+    venues: &[VenueId],
+    at_utc: DateTime<Utc>,
+    calendars: &[VenueCalendar],
+) -> Vec<VenueMarketClockEntry> {
+    let date = at_utc.date_naive();
+    let ts_text = at_utc.to_rfc3339();
+    venues
+        .iter()
+        .map(|venue_id| {
+            let has_intraday_sessions = select_latest_calendar(venue_id, date, at_utc, calendars)
+                .and_then(|c| c.day_on(date))
+                .map(|d| !d.sessions.is_empty())
+                .unwrap_or(false);
+            let (mode, assessment) = if has_intraday_sessions {
+                (
+                    "intraday_utc_sessions",
+                    evaluate_market_clock_at(venue_id, at_utc, calendars),
+                )
+            } else {
+                let synthetic_listing =
+                    ListingId::new(&format!("venue-probe:{venue_id}")).expect("valid listing");
+                (
+                    "day_level_calendar",
+                    evaluate_market_clock(
+                        &synthetic_listing,
+                        Some(venue_id),
+                        date,
+                        at_utc,
+                        calendars,
+                    ),
+                )
+            };
+            VenueMarketClockEntry {
+                venue_id: venue_id.as_str().to_string(),
+                evaluated_at_utc: ts_text.clone(),
+                evaluation_mode: mode.to_string(),
+                assessment,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provenance::utc_from_text;
+
+    fn sample_fx_calendar(recorded_at: &str) -> VenueCalendar {
+        let sun = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        let mon = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let fri = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let fri_normal = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        VenueCalendar {
+            calendar_id: "cal-exness-eurusd-v1".to_string(),
+            venue_id: VenueId::new("EXNESS:EURUSD").unwrap(),
+            calendar_version: "v1".to_string(),
+            source: "exness_trade_sessions".to_string(),
+            source_status: "provider_reported".to_string(),
+            valid_from: fri_normal,
+            valid_to: fri,
+            recorded_at: utc_from_text(recorded_at).unwrap(),
+            days: vec![
+                VenueCalendarDay {
+                    calendar_date: fri_normal,
+                    availability: Availability::Open,
+                    note: Some("provider_trade_sessions_utc".to_string()),
+                    sessions: vec![VenueCalendarSession {
+                        sequence: 1,
+                        open_time_local: "00:00:00".to_string(),
+                        close_time_local: "21:58:59".to_string(),
+                        timezone: "UTC".to_string(),
+                    }],
+                },
+                VenueCalendarDay {
+                    calendar_date: sun,
+                    availability: Availability::Open,
+                    note: Some("provider_trade_sessions_utc".to_string()),
+                    sessions: vec![VenueCalendarSession {
+                        sequence: 1,
+                        open_time_local: "22:05:00".to_string(),
+                        close_time_local: "23:59:59".to_string(),
+                        timezone: "UTC".to_string(),
+                    }],
+                },
+                VenueCalendarDay {
+                    calendar_date: mon,
+                    availability: Availability::Open,
+                    note: Some("provider_trade_sessions_utc".to_string()),
+                    sessions: vec![VenueCalendarSession {
+                        sequence: 1,
+                        open_time_local: "00:00:00".to_string(),
+                        close_time_local: "23:59:59".to_string(),
+                        timezone: "UTC".to_string(),
+                    }],
+                },
+                VenueCalendarDay {
+                    calendar_date: fri,
+                    availability: Availability::Closed,
+                    note: Some(HOLIDAY_OWNER_CONFIG_REASON.to_string()),
+                    sessions: vec![],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn f42_session_boundaries_are_exclusive_at_next_second_without_midnight_flicker() {
+        let cal = sample_fx_calendar("2026-12-18T00:00:00Z");
+        let venue = VenueId::new("EXNESS:EURUSD").unwrap();
+        let cals = vec![cal];
+
+        // Sun 23:59:59.500 -> OPEN (seamless into Mon 00:00:00.000 OPEN)
+        let sun_last_half_sec = utc_from_text("2026-12-20T23:59:59.500Z").unwrap();
+        assert_eq!(
+            evaluate_market_clock_at(&venue, sun_last_half_sec, &cals).availability,
+            Some(Availability::Open)
+        );
+        let mon_midnight = utc_from_text("2026-12-21T00:00:00.000Z").unwrap();
+        assert_eq!(
+            evaluate_market_clock_at(&venue, mon_midnight, &cals).availability,
+            Some(Availability::Open)
+        );
+
+        // Sun 22:04:59.500 -> CLOSED (before 22:05:00 open)
+        let sun_before_open = utc_from_text("2026-12-20T22:04:59.500Z").unwrap();
+        assert_eq!(
+            evaluate_market_clock_at(&venue, sun_before_open, &cals).availability,
+            Some(Availability::Closed)
+        );
+
+        // Fri 21:58:59.500 -> OPEN (within 21:58:59 exclusive +1s bound)
+        let fri_last_sec = utc_from_text("2026-12-18T21:58:59.500Z").unwrap();
+        assert_eq!(
+            evaluate_market_clock_at(&venue, fri_last_sec, &cals).availability,
+            Some(Availability::Open)
+        );
+
+        // Fri 21:59:00.000 -> CLOSED (exact exclusive boundary)
+        let fri_closed = utc_from_text("2026-12-18T21:59:00.000Z").unwrap();
+        assert_eq!(
+            evaluate_market_clock_at(&venue, fri_closed, &cals).availability,
+            Some(Availability::Closed)
+        );
+
+        // Holiday from config -> CLOSED with holiday_owner_config_unverified
+        let xmas = utc_from_text("2026-12-25T12:00:00Z").unwrap();
+        let xmas_eval = evaluate_market_clock_at(&venue, xmas, &cals);
+        assert_eq!(xmas_eval.availability, Some(Availability::Closed));
+        assert!(xmas_eval
+            .reason
+            .as_deref()
+            .unwrap_or("")
+            .contains(HOLIDAY_OWNER_CONFIG_REASON));
+    }
+
+    #[test]
+    fn a10_venue_without_calendar_is_deferred_and_newer_calendar_activates_at_recorded_at() {
+        let fx_venue = VenueId::new("EXNESS:EURUSD").unwrap();
+        let uncalibrated = VenueId::new("CRYPTO:BINANCE").unwrap();
+
+        let cal_v1 = sample_fx_calendar("2026-12-18T00:00:00Z");
+        let mut cal_v2 = sample_fx_calendar("2026-12-21T10:00:00Z");
+        cal_v2.calendar_id = "cal-exness-eurusd-v2".to_string();
+        cal_v2.calendar_version = "v2".to_string();
+        // v2 closes Monday (e.g. emergency maintenance) starting at recorded_at 10:00Z
+        for d in &mut cal_v2.days {
+            if d.calendar_date == NaiveDate::from_ymd_opt(2026, 12, 21).unwrap() {
+                d.availability = Availability::Closed;
+                d.sessions.clear();
+            }
+        }
+        let cals = vec![cal_v1, cal_v2];
+
+        // At 09:59Z (before v2 recorded_at) -> v1 still active (OPEN)
+        let before_v2 = utc_from_text("2026-12-21T09:59:00Z").unwrap();
+        let res_before = evaluate_market_clock_at(&fx_venue, before_v2, &cals);
+        assert_eq!(res_before.availability, Some(Availability::Open));
+        assert_eq!(res_before.calendar_version.as_deref(), Some("v1"));
+
+        // At 10:00Z (at v2 recorded_at) -> v2 takes effect (CLOSED)
+        let at_v2 = utc_from_text("2026-12-21T10:00:00Z").unwrap();
+        let res_at = evaluate_market_clock_at(&fx_venue, at_v2, &cals);
+        assert_eq!(res_at.availability, Some(Availability::Closed));
+        assert_eq!(res_at.calendar_version.as_deref(), Some("v2"));
+
+        // Inventory across registered venues: uncalibrated venue MUST be deferred_no_provider (never OPEN)
+        let inv = evaluate_all_registered_venues(&[fx_venue, uncalibrated], before_v2, &cals);
+        assert_eq!(inv.len(), 2);
+        assert_eq!(inv[0].assessment.availability, Some(Availability::Open));
+        assert_eq!(
+            inv[0].assessment.calendar_source_status.as_deref(),
+            Some("provider_reported")
+        );
+        assert_eq!(inv[1].assessment.availability, None);
+        assert_eq!(inv[1].assessment.calendar_status, DEFERRED_NO_PROVIDER);
     }
 }
