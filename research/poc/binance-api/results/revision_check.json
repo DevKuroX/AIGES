@@ -1,0 +1,27 @@
+{
+  "snapshot1_utc": "2026-12-20T15:39:17.604471600+00:00",
+  "snapshot2_utc": "2026-12-20T16:39:55.867597700+00:00",
+  "elapsed_seconds": 3638,
+  "elapsed_ge_1h": true,
+  "all_identical": true,
+  "items": [
+    {
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "bar_count_1": 72,
+      "bar_count_2": 72,
+      "digest_1": "1157f6bff2b50a32f1e4c22518e0b813f25828300ff3095808ab1ad214625c2d",
+      "digest_2": "1157f6bff2b50a32f1e4c22518e0b813f25828300ff3095808ab1ad214625c2d",
+      "identical": true
+    },
+    {
+      "symbol": "ETHUSDT",
+      "interval": "1h",
+      "bar_count_1": 72,
+      "bar_count_2": 72,
+      "digest_1": "8c763df7ce85645d2698bde969ccc27eb12007b84e3730be8bb88029094b26f2",
+      "digest_2": "8c763df7ce85645d2698bde969ccc27eb12007b84e3730be8bb88029094b26f2",
+      "identical": true
+    }
+  ]
+}

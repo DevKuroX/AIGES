@@ -16,7 +16,7 @@ Terakhir disinkronkan: 20 Des 2026, main `df64e6f` (PR #59).
 | Fase | Selesai | Sebagian | Belum mulai | Menunggu keputusan | Tidak diperlukan |
 |---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 4 | 3 | 6 | 0 | 0 |
+| P0-A — Data Foundation | 4 | 4 | 5 | 0 | 0 |
 | P0-B — Research Baseline | 2 | 1 | 7 | 1 | 0 |
 | P0-C — SAKSI | 0 | 1 | 8 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 4 | 1 | 0 |
@@ -42,7 +42,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01** atau **P0A-02 �
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
 | [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Siap | A-06, PoC-10 |
-| [P0A-02](batches/P0A-02-a02-binance-poc.md) | A-02 PoC Binance read-only | A-02 | High | Siap | Tahap 0 |
+| [P0A-02](batches/P0A-02-a02-binance-poc.md) | A-02 PoC Binance read-only | A-02 | High | Review | Tahap 0 |
 | [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto (Binance) | A-07 | High | Draft | A-02 (hasil P0A-02), T0-12; keputusan: Konfirmasi owner atas hasil PoC P0A-02 (provider dan ToS) |
 | [P0A-04](batches/P0A-04-a03-idx-data-validation.md) | A-03 validasi provider saham BEI/TICMI | A-03 | High | Draft | Tahap 0 (Selesai); keputusan: OD-05 saham: konfirmasi tertulis lisensi non-display, kedalaman histori, saham delisted (owner menghubungi TICMI/BEI) |
 | [P0A-05](batches/P0A-05-a08-idx-adapter.md) | A-08 adapter saham di kontrak universal | A-08 | High | Draft | A-03, T0-12 |
@@ -220,7 +220,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
 | A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) terhadap… | — | Selesai | — | PoC-05 README | — |
-| A-02 | Validasi venue/provider crypto | Low · Paralel · C | Belum mulai | P0A-02 | — | Bisa mulai: batch P0A-02 (PoC Binance read-only, keputusan owner 20 Des) |
+| A-02 | Validasi venue/provider crypto | Low · Paralel · C | Sebagian | P0A-02 | `docs/reports/P0A-02.md`; `research/poc/binance-api/README.md` | Butir teknis 1–7 & 9 PASS (histori 2017-08-17 UTC, 4/4 REST vs arsip identik, WS bookTicker 31m, revisi 3638s identik); butir 8 (ToS penyimpanan lokal Binance) INCONCLUSIVE — menunggu konfirmasi tertulis owner |
 | A-03 | Validasi provider saham, termasuk lisensi BEI/TICMI | Low · Paralel · C | Belum mulai | P0A-04 | — | Belum bisa mulai: owner perlu konfirmasi tertulis lisensi non-display TICMI/BEI, kedalaman histori, saham delisted (OD-05) |
 | A-04 | PoC-05 kapabilitas data dan eksekusi Exness Trader API | — | Sebagian | — | PoC-05 README | Aksi owner, bukan batch coding: ToS Exness Trader API belum dikonfirmasi (F-14); uji revisi data (#6) belum terukur |
 | A-05 | Pilih instrumen contoh dan adapter jalur mendalam (arah owner: forex… | — | Selesai | — | PRD 15.4 | — |

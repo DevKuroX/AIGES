@@ -1,0 +1,50 @@
+{
+  "recorded_utc": "2026-12-20T15:33:00Z",
+  "tailscale_dns_server": "100.100.100.100",
+  "isp_gateway_dns_server": "10.10.1.1",
+  "dns_with_tailscale": {
+    "api.binance.com": ["18.64.21.130"],
+    "stream.binance.com": [
+      "52.194.121.38",
+      "18.181.3.221",
+      "43.206.38.39",
+      "18.182.152.144",
+      "52.196.135.202",
+      "13.192.51.240",
+      "18.179.123.119",
+      "35.75.214.177"
+    ],
+    "data.binance.vision": [
+      "13.35.1.67",
+      "13.35.1.38",
+      "13.35.1.92",
+      "13.35.1.52"
+    ]
+  },
+  "dns_without_tailscale_direct_isp_query": {
+    "api.binance.com": ["18.64.21.130"],
+    "stream.binance.com": [
+      "18.178.92.156",
+      "54.199.4.81",
+      "35.79.192.205",
+      "54.250.254.75",
+      "13.159.171.242",
+      "16.76.113.187",
+      "54.249.62.144",
+      "52.192.90.164"
+    ],
+    "data.binance.vision": [
+      "18.67.181.15",
+      "18.67.181.52",
+      "18.67.181.68",
+      "18.67.181.112"
+    ]
+  },
+  "https_checks_with_tailscale_dns": {
+    "rest_ping_status": 200,
+    "archive_checksum_status": 200,
+    "ws_bookticker_connected": true,
+    "ws_planned_reconnect_succeeded": true
+  },
+  "isp_dns_sinkhole_detected": false
+}

@@ -1,0 +1,213 @@
+{
+  "recorded_utc": "2026-12-20T15:39:17.604471600+00:00",
+  "rest_base": "https://api.binance.com",
+  "archive_base": "https://data.binance.vision",
+  "observed_used_weight_header": "20",
+  "rate_limits": [
+    {
+      "interval": "MINUTE",
+      "intervalNum": 1,
+      "limit": 6000,
+      "rateLimitType": "REQUEST_WEIGHT"
+    },
+    {
+      "interval": "SECOND",
+      "intervalNum": 10,
+      "limit": 100,
+      "rateLimitType": "ORDERS"
+    },
+    {
+      "interval": "DAY",
+      "intervalNum": 1,
+      "limit": 200000,
+      "rateLimitType": "ORDERS"
+    },
+    {
+      "interval": "MINUTE",
+      "intervalNum": 5,
+      "limit": 300000,
+      "rateLimitType": "RAW_REQUESTS"
+    }
+  ],
+  "limiter_raw_weight_per_min": 6000,
+  "limiter_headroom_pct": 75,
+  "limiter_effective_weight_per_min": 4500,
+  "symbols": [
+    {
+      "symbol": "BTCUSDT",
+      "status": "TRADING",
+      "base_asset": "BTC",
+      "quote_asset": "USDT",
+      "tick_size": "0.01000000",
+      "step_size": "0.00001000",
+      "min_qty": "0.00001000",
+      "min_notional": "5.00000000"
+    },
+    {
+      "symbol": "ETHUSDT",
+      "status": "TRADING",
+      "base_asset": "ETH",
+      "quote_asset": "USDT",
+      "tick_size": "0.01000000",
+      "step_size": "0.00010000",
+      "min_qty": "0.00010000",
+      "min_notional": "5.00000000"
+    }
+  ],
+  "earliest_depth": [
+    {
+      "symbol": "BTCUSDT",
+      "interval": "1d",
+      "rest_earliest_open_utc": "2017-08-17T00:00:00+00:00",
+      "rest_earliest_open_ms": 1502928000000,
+      "archive_earliest_month_probed": "2017-08",
+      "archive_earliest_month_status": 200
+    },
+    {
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "rest_earliest_open_utc": "2017-08-17T04:00:00+00:00",
+      "rest_earliest_open_ms": 1502942400000,
+      "archive_earliest_month_probed": "2017-08",
+      "archive_earliest_month_status": 200
+    },
+    {
+      "symbol": "ETHUSDT",
+      "interval": "1d",
+      "rest_earliest_open_utc": "2017-08-17T00:00:00+00:00",
+      "rest_earliest_open_ms": 1502928000000,
+      "archive_earliest_month_probed": "2017-08",
+      "archive_earliest_month_status": 200
+    },
+    {
+      "symbol": "ETHUSDT",
+      "interval": "1h",
+      "rest_earliest_open_utc": "2017-08-17T04:00:00+00:00",
+      "rest_earliest_open_ms": 1502942400000,
+      "archive_earliest_month_probed": "2017-08",
+      "archive_earliest_month_status": 200
+    }
+  ],
+  "archive_comparisons": [
+    {
+      "symbol": "BTCUSDT",
+      "interval": "1d",
+      "month": "2024-11",
+      "checksum_url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-11.zip.CHECKSUM",
+      "checksum_expected": "b197219d9e8b5e933226e1cd24fe2b7bfc3a2e8a3e74e6f7dc08a48f314da8c3",
+      "checksum_actual": "b197219d9e8b5e933226e1cd24fe2b7bfc3a2e8a3e74e6f7dc08a48f314da8c3",
+      "checksum_match": true,
+      "archive_bar_count": 30,
+      "rest_bar_count": 30,
+      "exact_ohlc_match": true,
+      "archive_digest_sha256": "398f99e64ed40c6926b1baea75e3a9274ee3335f866251528bb5400c592f54e4",
+      "rest_digest_sha256": "398f99e64ed40c6926b1baea75e3a9274ee3335f866251528bb5400c592f54e4",
+      "archive_quality": {
+        "total_bars": 30,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      },
+      "rest_quality": {
+        "total_bars": 30,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      }
+    },
+    {
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "month": "2024-11",
+      "checksum_url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2024-11.zip.CHECKSUM",
+      "checksum_expected": "7a51fe8811c754ff43a2be0ba10e53a6d4218521e27ac765fbc9a1ca0fc15bac",
+      "checksum_actual": "7a51fe8811c754ff43a2be0ba10e53a6d4218521e27ac765fbc9a1ca0fc15bac",
+      "checksum_match": true,
+      "archive_bar_count": 720,
+      "rest_bar_count": 720,
+      "exact_ohlc_match": true,
+      "archive_digest_sha256": "aaaf20c8edcd29b5d2234b4da2c797ad5fd0d7044b5737fb442bf8b584dcc1ff",
+      "rest_digest_sha256": "aaaf20c8edcd29b5d2234b4da2c797ad5fd0d7044b5737fb442bf8b584dcc1ff",
+      "archive_quality": {
+        "total_bars": 720,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      },
+      "rest_quality": {
+        "total_bars": 720,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      }
+    },
+    {
+      "symbol": "ETHUSDT",
+      "interval": "1d",
+      "month": "2024-11",
+      "checksum_url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/1d/ETHUSDT-1d-2024-11.zip.CHECKSUM",
+      "checksum_expected": "fe8b32f1ab7a3a72316b404ffc9d7002cb75801364f12dc52eddfedbb3e3af43",
+      "checksum_actual": "fe8b32f1ab7a3a72316b404ffc9d7002cb75801364f12dc52eddfedbb3e3af43",
+      "checksum_match": true,
+      "archive_bar_count": 30,
+      "rest_bar_count": 30,
+      "exact_ohlc_match": true,
+      "archive_digest_sha256": "fcc2b49c8608d9a86962077d14007ca9c4af42842a75aa5eb925a21bf51bc21c",
+      "rest_digest_sha256": "fcc2b49c8608d9a86962077d14007ca9c4af42842a75aa5eb925a21bf51bc21c",
+      "archive_quality": {
+        "total_bars": 30,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      },
+      "rest_quality": {
+        "total_bars": 30,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      }
+    },
+    {
+      "symbol": "ETHUSDT",
+      "interval": "1h",
+      "month": "2024-11",
+      "checksum_url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/1h/ETHUSDT-1h-2024-11.zip.CHECKSUM",
+      "checksum_expected": "29cd30419b86d5dff5467a7a81d43e492aaaeb3669db216ab8badaad5fe610ec",
+      "checksum_actual": "29cd30419b86d5dff5467a7a81d43e492aaaeb3669db216ab8badaad5fe610ec",
+      "checksum_match": true,
+      "archive_bar_count": 720,
+      "rest_bar_count": 720,
+      "exact_ohlc_match": true,
+      "archive_digest_sha256": "058f0bea163cd092cbb0307bb7cc21e37b21895a2b1d91621cf6a3b12edde791",
+      "rest_digest_sha256": "058f0bea163cd092cbb0307bb7cc21e37b21895a2b1d91621cf6a3b12edde791",
+      "archive_quality": {
+        "total_bars": 720,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      },
+      "rest_quality": {
+        "total_bars": 720,
+        "duplicate_timestamps": 0,
+        "non_monotonic_timestamps": 0,
+        "missing_bars": 0,
+        "invalid_ohlc": 0,
+        "non_positive_prices": 0
+      }
+    }
+  ]
+}
