@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aiges_domain::{decimal_to_canonical_text, Clock, Decimal, JobType};
+use aiges_domain::{decimal_to_canonical_text, Clock, Decimal, JobId, JobScope, JobType, NewJob};
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::clock::SystemClock;
@@ -119,6 +119,70 @@ enum Commands {
         #[arg(long)]
         data_dir: PathBuf,
     },
+    /// Enqueues a job into an engine database for the daemon/service to process
+    /// (operator entry point until the Engine API exists).
+    SubmitJob {
+        /// SQLite database file used by the engine daemon/service
+        #[arg(long)]
+        db: PathBuf,
+        /// Job type: ingest_bei | verify_reproducibility | run_research_baseline | run_saksi_shadow
+        #[arg(long)]
+        job_type: String,
+        /// Job parameters as JSON matching the job type's params contract
+        #[arg(long)]
+        params_json: String,
+        /// Input reference (repeatable)
+        #[arg(long = "input-ref")]
+        input_refs: Vec<String>,
+        /// Idempotency key: same key + same payload returns the existing job
+        #[arg(long)]
+        idempotency_key: String,
+        /// Queue priority (higher is claimed first)
+        #[arg(long, default_value_t = 0)]
+        priority: u32,
+        /// Reason for the priority (recorded on the job contract)
+        #[arg(long, default_value = "operator submitted job")]
+        priority_reason: String,
+        /// Requester identity (recorded on the job contract)
+        #[arg(long, default_value = "cli:operator")]
+        requester: String,
+        /// Job timeout in seconds
+        #[arg(long, default_value_t = runner::DEFAULT_JOB_TIMEOUT_SECONDS)]
+        timeout_seconds: u32,
+        /// Maximum attempts for transient failures (bounded 1..=5)
+        #[arg(long, default_value_t = 1)]
+        max_attempts: u32,
+    },
+    /// Shows a job and its recorded reports from an engine database.
+    JobStatus {
+        /// SQLite database file used by the engine daemon/service
+        #[arg(long)]
+        db: PathBuf,
+        /// Job identifier returned by submit-job
+        #[arg(long)]
+        job_id: String,
+    },
+    /// Runs the engine under the Windows Service Control Manager (Windows only).
+    ServiceRun {
+        /// Engine data directory fixed at install time (default C:\\ProgramData\\AIGES\\engine)
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// SQLite database file name inside the data directory
+        #[arg(long, default_value = aiges_worker::service::DEFAULT_DB_FILE)]
+        db_file: String,
+        /// Queue poll interval in milliseconds when idle
+        #[arg(long, default_value_t = aiges_worker::service::DEFAULT_POLL_MS)]
+        poll_ms: u64,
+    },
+    /// Installs the engine as an auto-start Windows Service running as LocalService
+    /// (Windows only; requires an elevated/Administrator shell).
+    ServiceInstall {
+        /// Engine data directory (default C:\\ProgramData\\AIGES\\engine)
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Stops and removes the engine Windows Service (Windows only; requires Administrator).
+    ServiceUninstall,
 }
 
 fn main() -> ExitCode {
@@ -293,5 +357,190 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             );
             Ok(())
         }
+        Commands::SubmitJob {
+            db,
+            job_type,
+            params_json,
+            input_refs,
+            idempotency_key,
+            priority,
+            priority_reason,
+            requester,
+            timeout_seconds,
+            max_attempts,
+        } => run_submit_job(
+            db,
+            job_type,
+            params_json,
+            input_refs,
+            idempotency_key,
+            priority,
+            priority_reason,
+            requester,
+            timeout_seconds,
+            max_attempts,
+        ),
+        Commands::JobStatus { db, job_id } => run_job_status(db, job_id),
+        Commands::ServiceRun {
+            data_dir,
+            db_file,
+            poll_ms,
+        } => run_service_run(data_dir, db_file, poll_ms),
+        Commands::ServiceInstall { data_dir } => run_service_install(data_dir),
+        Commands::ServiceUninstall => run_service_uninstall(),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_submit_job(
+    db: PathBuf,
+    job_type: String,
+    params_json: String,
+    input_refs: Vec<String>,
+    idempotency_key: String,
+    priority: u32,
+    priority_reason: String,
+    requester: String,
+    timeout_seconds: u32,
+    max_attempts: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let job_type = JobType::parse(&job_type)?;
+    let raw_payload: serde_json::Value = serde_json::from_str(&params_json)?;
+    // Fail closed on a payload that does not match the job type's contract, and normalize
+    // it so the recorded payload hash matches what the runner will deserialize.
+    let payload = match job_type {
+        JobType::IngestBei => {
+            serde_json::to_value(serde_json::from_value::<IngestBeiParams>(raw_payload)?)?
+        }
+        JobType::VerifyReproducibility => serde_json::to_value(serde_json::from_value::<
+            VerifyReproducibilityParams,
+        >(raw_payload)?)?,
+        JobType::RunResearchBaseline => serde_json::to_value(serde_json::from_value::<
+            RunResearchBaselineParams,
+        >(raw_payload)?)?,
+        JobType::RunSaksiShadow => {
+            serde_json::to_value(serde_json::from_value::<RunSaksiShadowParams>(raw_payload)?)?
+        }
+    };
+    let new_job = NewJob {
+        job_type,
+        scope: JobScope {
+            market: "idx_equity".to_string(),
+            instruments: vec![],
+            team: "research".to_string(),
+            role: "operator-submitted".to_string(),
+            priority,
+            priority_reason,
+            requester,
+        },
+        input_refs,
+        idempotency_key,
+        payload,
+        scheduled_at: None,
+        deadline: None,
+        timeout_seconds,
+        max_attempts,
+    };
+    let clock = SystemClock;
+    let mut store = SqliteMarketStore::open(&db)?;
+    let submitted = store.submit_job(&new_job, clock.now())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "job_id": submitted.job.job_id,
+            "created": submitted.created,
+            "status": submitted.job.status,
+            "job_type": submitted.job.job_type,
+            "payload_hash_sha256": submitted.job.payload_hash_sha256,
+        }))?
+    );
+    Ok(())
+}
+
+fn run_job_status(db: PathBuf, job_id: String) -> Result<(), Box<dyn std::error::Error>> {
+    let job_id = JobId::new(&job_id)?;
+    let store = SqliteMarketStore::open(&db)?;
+    let job = store
+        .get_job(&job_id)?
+        .ok_or_else(|| format!("job '{job_id}' not found in '{}'", db.display()))?;
+    let reports = store.load_reports_for_job(&job_id)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "job": job,
+            "report_count": reports.len(),
+            "reports": reports,
+        }))?
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn run_service_run(
+    data_dir: Option<PathBuf>,
+    db_file: String,
+    poll_ms: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let config = aiges_worker::service::ServiceRunConfig {
+        data_dir: aiges_worker::service::resolve_data_dir(data_dir),
+        db_file,
+        poll_ms,
+    };
+    aiges_worker::service_windows::run_service_dispatcher(config)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })
+}
+
+#[cfg(not(windows))]
+fn run_service_run(
+    _data_dir: Option<PathBuf>,
+    _db_file: String,
+    _poll_ms: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("service-run is only available on Windows (Windows Service Control Manager)".into())
+}
+
+#[cfg(windows)]
+fn run_service_install(data_dir: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    let data_dir = aiges_worker::service::resolve_data_dir(data_dir);
+    let outcome = aiges_worker::service_windows::install_service(&data_dir)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "service_name": outcome.service_name,
+            "installed": true,
+            "data_dir": outcome.data_dir.display().to_string(),
+            "installed_executable": outcome.installed_executable.display().to_string(),
+            "account": outcome.account,
+            "start_type": outcome.start_type,
+            "recovery_actions": outcome.recovery_actions,
+        }))?
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_service_install(_data_dir: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    Err("service-install is only available on Windows".into())
+}
+
+#[cfg(windows)]
+fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
+    let outcome = aiges_worker::service_windows::uninstall_service()
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "service_name": outcome.service_name,
+            "uninstalled": outcome.uninstalled,
+            "stopped_first": outcome.stopped_first,
+            "note": outcome.note,
+        }))?
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
+    Err("service-uninstall is only available on Windows".into())
 }
