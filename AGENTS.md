@@ -40,6 +40,7 @@ Jangan menganggap ringkasan percakapan sebagai sumber kebenaran. Verifikasi ke d
 | [`docs/roadmap/STATUS.md`](docs/roadmap/STATUS.md) | Tracker: status, batch, bukti, dan alasan setiap task |
 | [`docs/roadmap/batches/`](docs/roadmap/batches/README.md) | Unit kerja (1 batch = 1 PR) dan aturan pembagiannya |
 | [`docs/reports/`](docs/reports/README.md) | Laporan setiap batch (ter-commit) |
+| [`docs/roadmap/AUDIT.md`](docs/roadmap/AUDIT.md) | Protokol audit setiap PR batch (siapa, checklist, mutasi, UI, kapan merge) |
 | [`docs/roadmap/milestones/`](docs/roadmap/milestones/) | Per fase: tujuan, MVP, task, boleh/tidak boleh, deliverable, PoC, validasi, gerbang |
 | [`docs/design.md`](docs/design.md) | Kontrak visual UI dan panduan pengguna per halaman (semua platform) |
 | [`docs/RULES.md`](docs/RULES.md) | Aturan kerja dan governance |

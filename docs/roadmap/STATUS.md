@@ -13,22 +13,24 @@ Terakhir disinkronkan: 20 Des 2026, main `df64e6f` (PR #59).
 
 ## Ringkasan
 
-| Fase | Selesai | Sebagian | Belum mulai | Menunggu keputusan | Tidak diperlukan |
-|---|---|---|---|---|---|
-| Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 4 | 4 | 5 | 0 | 0 |
-| P0-B — Research Baseline | 2 | 1 | 7 | 1 | 0 |
-| P0-C — SAKSI | 0 | 1 | 8 | 0 | 0 |
-| P0-D — Statistical Evaluation | 0 | 0 | 4 | 1 | 0 |
-| P1 — Expansion | 0 | 0 | 5 | 0 | 0 |
-| P2 — Execution | 0 | 0 | 5 | 0 | 0 |
-| PoC wajib | 4 | 2 | 4 | 0 | 1 |
+Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Kalau dua PR paralel bentrok di sini, isi dengan angka hasil hitung, bukan salah satu sisi.
+
+| Fase | Selesai | Sebagian | Berjalan | Belum mulai | Menunggu keputusan | Terhalang | Tidak diperlukan |
+|---|---|---|---|---|---|---|---|
+| Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
+| P0-A — Data Foundation | 4 | 4 | 0 | 5 | 0 | 0 | 0 |
+| P0-B — Research Baseline | 2 | 1 | 0 | 7 | 1 | 0 | 0 |
+| P0-C — SAKSI | 0 | 1 | 0 | 8 | 0 | 0 | 0 |
+| P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
+| P1 — Expansion | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
+| P2 — Execution | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
+| PoC wajib | 4 | 2 | 0 | 4 | 0 | 0 | 1 |
 
 ## Rencana batch (0 → live)
 
 Detail dan aturan di [`batches/README.md`](batches/README.md). **Siap** = boleh dikerjakan sekarang. **Draft** = sudah dipetakan, tapi isinya dilengkapi auditor saat dependensinya hampir selesai. Paralel hanya untuk pasangan yang saling dideklarasikan di header batch (dicek CI).
 
-Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01** atau **P0A-02 ‖ P0B-02**. P0B-01 dan P0B-02 tidak boleh bersamaan.
+Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01**, **P0A-02 ‖ P0B-02**, **P0A-01 ‖ P0B-02**. P0B-01 dan P0B-02 tidak boleh bersamaan.
 
 
 **Tahap 0**
