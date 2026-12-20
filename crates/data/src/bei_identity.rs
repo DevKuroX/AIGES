@@ -86,20 +86,34 @@ pub fn index_listing_id(index_name: &str) -> DomainResult<ListingId> {
         .trim()
         .to_uppercase()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if key.is_empty() {
-        return Err(DomainError::InvalidIdentifier { kind: "index_name", value: index_name.to_string() });
+        return Err(DomainError::InvalidIdentifier {
+            kind: "index_name",
+            value: index_name.to_string(),
+        });
     }
     ListingId::new(&format!("{BEI_PROVIDER_ID}:{IDX_VENUE_ID}:INDEX:{key}"))
 }
 
-pub fn equity_instrument(symbol: &Symbol, isin: Option<&Isin>) -> DomainResult<CanonicalInstrument> {
+pub fn equity_instrument(
+    symbol: &Symbol,
+    isin: Option<&Isin>,
+) -> DomainResult<CanonicalInstrument> {
     Ok(CanonicalInstrument {
         canonical_instrument_id: equity_canonical_id(symbol)?,
         market_class: MarketClass::Equity,
         underlying: None,
-        external_ids: isin.map(|i| vec![ExternalId::Isin(i.clone())]).unwrap_or_default(),
+        external_ids: isin
+            .map(|i| vec![ExternalId::Isin(i.clone())])
+            .unwrap_or_default(),
     })
 }
 
@@ -108,7 +122,11 @@ pub fn equity_listing(symbol: &Symbol, segment: &VenueSegment) -> DomainResult<L
 }
 
 /// Same as [`equity_listing`] with the currency the source states (e.g. ITCH `currency`).
-pub fn equity_listing_in(symbol: &Symbol, segment: &VenueSegment, currency: &str) -> DomainResult<Listing> {
+pub fn equity_listing_in(
+    symbol: &Symbol,
+    segment: &VenueSegment,
+    currency: &str,
+) -> DomainResult<Listing> {
     let idr = CurrencyCode::new(currency)?;
     Ok(Listing {
         listing_id: equity_listing_id(symbol, segment)?,
@@ -172,13 +190,19 @@ mod tests {
     fn isin_becomes_external_id_of_the_instrument() {
         let s = bei_symbol("BBCA").unwrap();
         let isin = Isin::new("ID1000109507").unwrap();
-        assert_eq!(equity_instrument(&s, Some(&isin)).unwrap().isin(), Some(&isin));
+        assert_eq!(
+            equity_instrument(&s, Some(&isin)).unwrap().isin(),
+            Some(&isin)
+        );
         assert!(equity_instrument(&s, None).unwrap().external_ids.is_empty());
     }
 
     #[test]
     fn index_listing_id_sanitizes_names() {
-        assert_eq!(index_listing_id("Composite Index").unwrap().as_str(), "bei:IDX:INDEX:COMPOSITE_INDEX");
+        assert_eq!(
+            index_listing_id("Composite Index").unwrap().as_str(),
+            "bei:IDX:INDEX:COMPOSITE_INDEX"
+        );
         assert!(index_listing_id("  ").is_err());
     }
 }

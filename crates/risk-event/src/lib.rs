@@ -278,7 +278,21 @@ pub fn evaluate_risk(
 
     let lot_size = profile.lot_size.max(Decimal::ONE);
     let est_cost_per_share_at_sl =
-        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, Decimal::ONE);
+        match cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, Decimal::ONE) {
+            Ok(c) => c,
+            Err(e) => {
+                reasons.push(format!("cost model error (fail-closed): {e}"));
+                return empty_risk_assessment(
+                    RiskDecision::Reject,
+                    rules,
+                    cost_model,
+                    equity,
+                    account_margin_cap_idr,
+                    max_trade_risk_budget_idr,
+                    reasons,
+                );
+            }
+        };
     let risk_per_lot = (sl_dist + est_cost_per_share_at_sl) * lot_size;
     // Margin per lot = notional / leverage (IDX leverage 1 => full notional).
     let capital_per_lot = cost_model.margin_required(cand.entry_price * lot_size);
@@ -362,9 +376,42 @@ pub fn evaluate_risk(
         Decimal::ZERO
     };
 
-    let cost_at_tp =
-        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.take_profit_gross, shares);
-    let cost_at_sl = cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares);
+    let cost_at_tp = match cost_model.roundtrip_cost_for(
+        dir,
+        cand.entry_price,
+        cand.take_profit_gross,
+        shares,
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            reasons.push(format!("cost model error at TP (fail-closed): {e}"));
+            return empty_risk_assessment(
+                RiskDecision::Reject,
+                rules,
+                cost_model,
+                equity,
+                account_margin_cap_idr,
+                max_trade_risk_budget_idr,
+                reasons,
+            );
+        }
+    };
+    let cost_at_sl =
+        match cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares) {
+            Ok(c) => c,
+            Err(e) => {
+                reasons.push(format!("cost model error at SL (fail-closed): {e}"));
+                return empty_risk_assessment(
+                    RiskDecision::Reject,
+                    rules,
+                    cost_model,
+                    equity,
+                    account_margin_cap_idr,
+                    max_trade_risk_budget_idr,
+                    reasons,
+                );
+            }
+        };
     let net_tp_idr =
         dir.pnl_per_unit(cand.entry_price, cand.take_profit_gross) * shares - cost_at_tp;
     let planned_risk_idr = sl_dist * shares + cost_at_sl;
@@ -882,10 +929,14 @@ mod tests {
         assert!(short.net_tp_idr > Decimal::ZERO);
         let shares = short.shares_calculated;
         let expected_net_tp = dec!(2_500) * shares
-            - cost.roundtrip_cost_for(Direction::Short, dec!(34_000), dec!(31_500), shares);
+            - cost
+                .roundtrip_cost_for(Direction::Short, dec!(34_000), dec!(31_500), shares)
+                .unwrap();
         assert_eq!(short.net_tp_idr, expected_net_tp);
         let expected_planned = dec!(1_000) * shares
-            + cost.roundtrip_cost_for(Direction::Short, dec!(34_000), dec!(35_000), shares);
+            + cost
+                .roundtrip_cost_for(Direction::Short, dec!(34_000), dec!(35_000), shares)
+                .unwrap();
         assert_eq!(short.planned_risk_idr, expected_planned);
 
         // Long-shaped levels on a short candidate are invalid geometry.
@@ -1388,5 +1439,26 @@ mod tests {
             .reasons
             .iter()
             .any(|r| r.contains("range") && r.contains("10")));
+    }
+
+    #[test]
+    fn evaluate_risk_rejects_bid_ask_cost_model_without_quotes_without_panic() {
+        let mut cost = test_cost_model();
+        cost.spread = aiges_domain::SpreadCostModel::BidAsk;
+        let rules = test_rules();
+        let profile = test_profile();
+        let port = PortfolioState::empty(dec!(100_000_000));
+        let research = sample_candidate_output(dec!(34_000), dec!(33_100), dec!(36_500));
+
+        let assessment = evaluate_risk(&research, &profile, &rules, &cost, &port);
+        assert_eq!(assessment.risk_decision, RiskDecision::Reject);
+        assert!(
+            assessment
+                .reasons
+                .iter()
+                .any(|r| r.contains("bid_ask") || r.contains("cost model error")),
+            "expected fail-closed cost model rejection reason, got {:?}",
+            assessment.reasons
+        );
     }
 }

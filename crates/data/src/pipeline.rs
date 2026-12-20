@@ -8,7 +8,6 @@ use aiges_domain::{
     InstrumentRegistration, IntegrityReport, Observation, ProvenanceRecord, QuarantineRecord,
     RawArtifact, TradingStateEvent,
 };
-use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
@@ -655,8 +654,20 @@ fn process_itch_zip(
         if !name.to_lowercase().ends_with(".txt") {
             continue;
         }
-        let session_date = parse_bei_filename_date(&name)
-            .unwrap_or_else(|| NaiveDate::from_ymd_opt(2021, 3, 6).unwrap());
+        let Some(session_date) = parse_bei_filename_date(&name) else {
+            quarantine_out.push(QuarantineRecord {
+                source_product: source_product.to_string(),
+                source_file: name.clone(),
+                record_locator: format!("zip_entry:{i}"),
+                symbol: None,
+                severity: aiges_domain::QuarantineSeverity::Rejected,
+                data_quality: aiges_domain::DataQuality::Quarantined,
+                reason: aiges_domain::QuarantineReason::InvalidTimestamp,
+                detail: "missing or invalid YYYYMMDD session date in BEI ITCH filename".to_string(),
+                raw_excerpt: name,
+            });
+            continue;
+        };
 
         let mut parsed = if is_lzma {
             // BEI's `itch-basic-message.zip` uses ZIP method 14 (LZMA1) with a 192 MB dictionary.
@@ -922,4 +933,51 @@ pub(crate) fn compute_canonical_digest(
         );
     }
     hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn itch_zip_entry_without_valid_date_is_quarantined_without_fallback() {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            writer
+                .start_file("itch_without_date.txt", SimpleFileOptions::default())
+                .unwrap();
+            writer
+                .write_all(b"{\"msg_type\":\"H\",\"orderbook_id\":1}\n")
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let zip_bytes = cursor.into_inner();
+        let mut inst_out = Vec::new();
+        let mut states_out = Vec::new();
+        let mut quarantine_out = Vec::new();
+        process_itch_zip(
+            &zip_bytes,
+            "idx_itch_basic",
+            &mut inst_out,
+            &mut states_out,
+            &mut quarantine_out,
+        )
+        .unwrap();
+
+        assert!(inst_out.is_empty());
+        assert!(states_out.is_empty());
+        assert_eq!(quarantine_out.len(), 1);
+        assert_eq!(quarantine_out[0].source_file, "itch_without_date.txt");
+        assert_eq!(
+            quarantine_out[0].reason,
+            aiges_domain::QuarantineReason::InvalidTimestamp
+        );
+        assert_eq!(
+            quarantine_out[0].severity,
+            aiges_domain::QuarantineSeverity::Rejected
+        );
+    }
 }

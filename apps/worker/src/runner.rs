@@ -17,7 +17,7 @@ use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
 use aiges_domain::{
     decimal_from_canonical_text, Clock, DailyBar, DataOriginClass, Decimal, ErrorClass,
     EvaluatedResearchRecord, JobContract, JobType, MarketProfile, MarketProfileDerivation, NewJob,
-    ReportContract, REPORT_SCHEMA_VERSION,
+    ReportContract, VenueCalendar, VenueId, REPORT_SCHEMA_VERSION,
 };
 use aiges_research::{
     build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
@@ -28,7 +28,7 @@ use aiges_risk_event::{
 };
 use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
 use aiges_storage::{FinishOutcome, SqliteMarketStore};
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::fetch_for_research_saksi;
@@ -51,6 +51,8 @@ pub struct VerifyReproducibilityParams {
 #[serde(deny_unknown_fields)]
 pub struct RunResearchBaselineParams {
     pub date: String,
+    #[serde(default)]
+    pub decision_time: Option<String>,
     pub equity_idr: String,
     pub rules_config: String,
     pub cost_model_config: String,
@@ -63,6 +65,8 @@ pub struct RunResearchBaselineParams {
 pub struct RunSaksiShadowParams {
     pub start_date: String,
     pub end_date: String,
+    #[serde(default)]
+    pub decision_time: Option<String>,
     pub equity_idr: String,
     pub horizon_bars: u32,
     pub rules_config: String,
@@ -396,7 +400,7 @@ fn run_verify_reproducibility(
     rt: &mut JobRuntime<'_>,
     params: VerifyReproducibilityParams,
 ) -> Result<JobRunOutput, ExecError> {
-    let decision_time = rt.clock.now();
+    let decision_time = aiges_domain::utc_from_text("2026-12-15T10:00:00Z")?;
     let dir = PathBuf::from(&params.dir);
     let b1 = fetch_for_research_saksi(
         &BeiMarketDataAdapter::new(),
@@ -514,13 +518,108 @@ fn parse_equity(raw: &str) -> Result<Decimal, ExecError> {
         .map_err(|e| ExecError::Failed(format!("invalid equity_idr '{raw}': {e}")))
 }
 
+fn parse_timezone_offset(tz: &str) -> Result<FixedOffset, String> {
+    match tz.trim() {
+        "UTC" | "Etc/UTC" | "Z" => FixedOffset::east_opt(0)
+            .ok_or_else(|| "internal error constructing UTC offset".to_string()),
+        "Asia/Jakarta" | "WIB" => FixedOffset::east_opt(7 * 3600)
+            .ok_or_else(|| "internal error constructing Asia/Jakarta offset".to_string()),
+        "Asia/Makassar" | "WITA" => FixedOffset::east_opt(8 * 3600)
+            .ok_or_else(|| "internal error constructing Asia/Makassar offset".to_string()),
+        "Asia/Jayapura" | "WIT" => FixedOffset::east_opt(9 * 3600)
+            .ok_or_else(|| "internal error constructing Asia/Jayapura offset".to_string()),
+        other => {
+            // Support fixed offsets like "+07:00" or "-05:00"
+            let bytes = other.as_bytes();
+            if bytes.len() == 6 && (bytes[0] == b'+' || bytes[0] == b'-') && bytes[3] == b':' {
+                let sign = if bytes[0] == b'+' { 1i32 } else { -1i32 };
+                let hours: i32 = other[1..3]
+                    .parse()
+                    .map_err(|_| format!("unsupported venue calendar timezone '{other}'"))?;
+                let mins: i32 = other[4..6]
+                    .parse()
+                    .map_err(|_| format!("unsupported venue calendar timezone '{other}'"))?;
+                if hours <= 23 && mins <= 59 {
+                    let total_secs = sign * (hours * 3600 + mins * 60);
+                    return FixedOffset::east_opt(total_secs)
+                        .ok_or_else(|| format!("invalid timezone offset '{other}'"));
+                }
+            }
+            Err(format!(
+                "unsupported venue calendar timezone '{other}'; pass explicit --decision-time in UTC RFC 3339"
+            ))
+        }
+    }
+}
+
+/// Resolves the historical `decision_time` (UTC) without ever reading the system wall clock (F-02).
+///
+/// 1. If `explicit` is provided, parses it strictly as UTC RFC 3339.
+/// 2. Otherwise, derives the session close of `decision_date` from the matching venue calendar's
+///    last recorded session for that date.
+/// 3. Fails closed with a clear message if no explicit value is provided and no session close can
+///    be derived from the venue calendar.
+pub fn resolve_historical_decision_time(
+    explicit: Option<&str>,
+    decision_date: NaiveDate,
+    calendars: &[VenueCalendar],
+    venue_id: Option<&VenueId>,
+) -> Result<DateTime<Utc>, String> {
+    if let Some(raw) = explicit {
+        return aiges_domain::utc_from_text(raw).map_err(|e| {
+            format!("invalid explicit --decision-time '{raw}' (expected UTC RFC 3339): {e}")
+        });
+    }
+
+    let matching_sessions = calendars
+        .iter()
+        .filter(|cal| venue_id.map(|v| &cal.venue_id == v).unwrap_or(true))
+        .filter(|cal| cal.covers_date(decision_date))
+        .filter_map(|cal| cal.day_on(decision_date))
+        .find(|day| !day.sessions.is_empty());
+
+    let Some(day) = matching_sessions else {
+        return Err(format!(
+            "cannot derive historical decision_time for {decision_date}: no venue calendar session close found (fail-closed; pass explicit --decision-time in UTC RFC 3339 or populate venue_calendar_sessions)"
+        ));
+    };
+
+    let last_session = day
+        .sessions
+        .iter()
+        .max_by_key(|s| s.sequence)
+        .ok_or_else(|| {
+            format!("cannot derive historical decision_time for {decision_date}: empty sessions")
+        })?;
+
+    let close_time = NaiveTime::parse_from_str(&last_session.close_time_local, "%H:%M:%S")
+        .or_else(|_| NaiveTime::parse_from_str(&last_session.close_time_local, "%H:%M"))
+        .map_err(|e| {
+            format!(
+                "invalid close_time_local '{}' in venue calendar for {decision_date}: {e}",
+                last_session.close_time_local
+            )
+        })?;
+    let offset = parse_timezone_offset(&last_session.timezone)?;
+    let local_naive = NaiveDateTime::new(decision_date, close_time);
+    let local_dt = offset
+        .from_local_datetime(&local_naive)
+        .single()
+        .ok_or_else(|| {
+            format!(
+                "ambiguous local session close '{local_naive}' in timezone '{}' for {decision_date}",
+                last_session.timezone
+            )
+        })?;
+    Ok(local_dt.with_timezone(&Utc))
+}
+
 fn run_research_baseline(
     rt: &mut JobRuntime<'_>,
     params: RunResearchBaselineParams,
 ) -> Result<JobRunOutput, ExecError> {
     let decision_date = NaiveDate::parse_from_str(&params.date, "%Y-%m-%d")?;
     let equity_idr = parse_equity(&params.equity_idr)?;
-    let decision_time = rt.clock.now();
     let bars = rt
         .store
         .load_daily_bars_by_source("idx_equity_eod_professional")?;
@@ -528,6 +627,14 @@ fn run_research_baseline(
     let corporate_actions = rt.store.load_corporate_actions()?;
     let calendars = rt.store.load_venue_calendars()?;
     let listing_venues = rt.store.load_listing_venues()?;
+    let primary_venue = listing_venues.values().next();
+    let decision_time = resolve_historical_decision_time(
+        params.decision_time.as_deref(),
+        decision_date,
+        &calendars,
+        primary_venue,
+    )
+    .map_err(ExecError::Failed)?;
 
     let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
     let rules = aiges_domain::load_master_rules(PathBuf::from(&params.rules_config).as_path())?;
@@ -787,9 +894,24 @@ fn run_saksi_shadow(
     let mut latest_profiles_map: BTreeMap<String, MarketProfile> = BTreeMap::new();
     let mut all_records: Vec<EvaluatedResearchRecord> = Vec::new();
 
-    let decision_time = rt.clock.now();
+    let primary_venue = listing_venues.values().next();
+    let mut last_decision_time = resolve_historical_decision_time(
+        params.decision_time.as_deref(),
+        end,
+        &calendars,
+        primary_venue,
+    )
+    .map_err(ExecError::Failed)?;
     for decision_date in all_dates {
         rt.checkpoint()?;
+        let decision_time = resolve_historical_decision_time(
+            params.decision_time.as_deref(),
+            decision_date,
+            &calendars,
+            primary_venue,
+        )
+        .map_err(ExecError::Failed)?;
+        last_decision_time = decision_time;
         let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
         for (t_key, t_bars) in &by_listing {
             let Some(d_bar) = t_bars.iter().find(|b| b.trade_date == decision_date) else {
@@ -854,7 +976,7 @@ fn run_saksi_shadow(
     rt.store
         .persist_research_evaluation(&all_derivations, &all_records)?;
 
-    let received_at = rt.clock.now();
+    let received_at = last_decision_time;
     let sim = run_saksi_simulation(
         &all_records,
         &by_listing,
@@ -865,7 +987,7 @@ fn run_saksi_shadow(
         DataOriginClass::OfficialSchemaSample,
         horizon_bars,
         received_at,
-    );
+    )?;
     rt.checkpoint()?;
 
     let replay = run_saksi_simulation(
@@ -878,7 +1000,7 @@ fn run_saksi_shadow(
         DataOriginClass::OfficialSchemaSample,
         horizon_bars,
         aiges_domain::utc_from_text("2099-01-01T00:00:00Z")?,
-    );
+    )?;
     let golden_replay_exact_match =
         sim.report.golden_replay_digest_sha256 == replay.report.golden_replay_digest_sha256;
 
@@ -943,7 +1065,7 @@ fn run_saksi_shadow(
     let report = build_report(
         rt.job,
         rt.clock,
-        decision_time,
+        last_decision_time,
         findings,
         supporting_evidence,
         opposing_evidence,
@@ -961,55 +1083,86 @@ pub fn finish_job_result(
     clock: &dyn Clock,
 ) -> Result<FinishOutcome, String> {
     let now = clock.now();
-    let outcome = match result {
-        Ok(output) => store.finish_attempt(
-            &job.job_id,
-            aiges_domain::AttemptOutcome::Succeeded,
-            None,
-            None,
-            Some(output.result_ref),
-            Some(&output.report),
-            now,
-        ),
-        Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => store.finish_attempt(
-            &job.job_id,
-            aiges_domain::AttemptOutcome::Cancelled,
-            None,
-            Some("cancelled cooperatively".to_string()),
-            None,
-            None,
-            now,
-        ),
-        Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => store.finish_attempt(
-            &job.job_id,
-            aiges_domain::AttemptOutcome::TimedOut,
-            None,
-            Some("job timed out at checkpoint".to_string()),
-            None,
-            None,
-            now,
-        ),
-        Err(JobExecutionError::Failed { class, message }) => match class {
-            ErrorClass::Transient => store.finish_attempt(
+    let outcome =
+        match result {
+            Ok(output) => store.finish_attempt(
                 &job.job_id,
-                aiges_domain::AttemptOutcome::FailedTransient,
-                Some(ErrorClass::Transient),
-                Some(message),
+                aiges_domain::AttemptOutcome::Succeeded,
+                None,
+                None,
+                Some(output.result_ref),
+                Some(&output.report),
+                now,
+            ),
+            Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => store.finish_attempt(
+                &job.job_id,
+                aiges_domain::AttemptOutcome::Cancelled,
+                None,
+                Some("cancelled cooperatively".to_string()),
                 None,
                 None,
                 now,
             ),
-            ErrorClass::Permanent => store.finish_attempt(
+            Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => store.finish_attempt(
                 &job.job_id,
-                aiges_domain::AttemptOutcome::FailedPermanent,
-                Some(ErrorClass::Permanent),
-                Some(message),
+                aiges_domain::AttemptOutcome::TimedOut,
+                None,
+                Some("job timed out at checkpoint".to_string()),
                 None,
                 None,
                 now,
             ),
-        },
-    };
+            Err(JobExecutionError::Failed { class, message }) => {
+                match class {
+                    ErrorClass::Transient => store.finish_attempt(
+                        &job.job_id,
+                        aiges_domain::AttemptOutcome::FailedTransient,
+                        Some(ErrorClass::Transient),
+                        Some(message),
+                        None,
+                        None,
+                        now,
+                    ),
+                    ErrorClass::Permanent => store.finish_attempt(
+                        &job.job_id,
+                        aiges_domain::AttemptOutcome::FailedPermanent,
+                        Some(ErrorClass::Permanent),
+                        Some(message),
+                        None,
+                        None,
+                        now,
+                    ),
+                    ErrorClass::Panic => {
+                        let panic_report = build_report(
+                    job,
+                    clock,
+                    now,
+                    vec![
+                        "outcome=FAILED_PERMANENT".to_string(),
+                        "error_class=PANIC".to_string(),
+                        format!("panic_message={message}"),
+                    ],
+                    vec![format!("job_id={}", job.job_id)],
+                    vec!["job panicked inside isolated worker boundary; daemon remained alive"
+                        .to_string()],
+                    vec!["attempt aborted by panic; no partial results committed as success"
+                        .to_string()],
+                    vec![format!("job:{}", job.job_id)],
+                )
+                .map_err(|e| format!("failed to build panic report: {e:?}"))?;
+                        store.finish_attempt(
+                            &job.job_id,
+                            aiges_domain::AttemptOutcome::FailedPermanent,
+                            Some(ErrorClass::Panic),
+                            Some(message),
+                            Some(panic_report.report_id.clone()),
+                            Some(&panic_report),
+                            now,
+                        )
+                    }
+                }
+            }
+        };
     outcome.map_err(|e| e.to_string())
 }
 
@@ -1104,5 +1257,72 @@ pub fn run_cli_job(
             Err("job timed out at checkpoint".to_string())
         }
         Err(JobExecutionError::Failed { message, .. }) => Err(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiges_domain::{utc_from_text, Availability, VenueCalendarDay, VenueCalendarSession};
+
+    fn sample_calendar_with_sessions() -> VenueCalendar {
+        VenueCalendar {
+            calendar_id: "cal-idx-sessions".to_string(),
+            venue_id: VenueId::new("XIDX").unwrap(),
+            calendar_version: "test-v1".to_string(),
+            source: "test".to_string(),
+            source_status: "verified_test".to_string(),
+            valid_from: NaiveDate::from_ymd_opt(2021, 1, 1).unwrap(),
+            valid_to: NaiveDate::from_ymd_opt(2021, 12, 31).unwrap(),
+            recorded_at: utc_from_text("2021-01-01T00:00:00Z").unwrap(),
+            days: vec![VenueCalendarDay {
+                calendar_date: NaiveDate::from_ymd_opt(2021, 2, 5).unwrap(),
+                availability: Availability::Open,
+                note: None,
+                sessions: vec![
+                    VenueCalendarSession {
+                        sequence: 1,
+                        open_time_local: "09:00".to_string(),
+                        close_time_local: "11:30".to_string(),
+                        timezone: "Asia/Jakarta".to_string(),
+                    },
+                    VenueCalendarSession {
+                        sequence: 2,
+                        open_time_local: "13:30".to_string(),
+                        close_time_local: "15:00".to_string(),
+                        timezone: "Asia/Jakarta".to_string(),
+                    },
+                ],
+            }],
+        }
+    }
+
+    #[test]
+    fn historical_decision_time_accepts_explicit_utc_rfc3339() {
+        let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let resolved =
+            resolve_historical_decision_time(Some("2021-02-05T09:00:00Z"), d, &[], None).unwrap();
+        assert_eq!(resolved, utc_from_text("2021-02-05T09:00:00Z").unwrap());
+    }
+
+    #[test]
+    fn historical_decision_time_derives_from_last_venue_session_close() {
+        let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let cal = sample_calendar_with_sessions();
+        let venue = VenueId::new("XIDX").unwrap();
+        let resolved = resolve_historical_decision_time(None, d, &[cal], Some(&venue)).unwrap();
+        // 15:00 Asia/Jakarta (+07:00) == 08:00 UTC
+        assert_eq!(resolved, utc_from_text("2021-02-05T08:00:00Z").unwrap());
+    }
+
+    #[test]
+    fn historical_decision_time_fails_closed_when_calendar_has_no_sessions() {
+        let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let mut cal = sample_calendar_with_sessions();
+        cal.days[0].sessions.clear();
+        let err = resolve_historical_decision_time(None, d, &[cal], None)
+            .expect_err("must fail closed when no session close can be derived");
+        assert!(err.contains("fail-closed"));
+        assert!(err.contains("--decision-time"));
     }
 }

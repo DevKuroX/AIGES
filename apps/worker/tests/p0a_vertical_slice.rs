@@ -492,7 +492,8 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         DataOriginClass::OfficialSchemaSample,
         10,
         aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-    );
+    )
+    .unwrap();
     let sim2 = aiges_saksi_stats::run_saksi_simulation(
         &evaluated,
         &saksi_bars_map,
@@ -503,7 +504,8 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         DataOriginClass::OfficialSchemaSample,
         10,
         aiges_domain::utc_from_text("2026-12-16T08:00:00Z").unwrap(),
-    );
+    )
+    .unwrap();
     assert_eq!(
         sim1.report.golden_replay_digest_sha256, sim2.report.golden_replay_digest_sha256,
         "SAKSI golden replay digest must be 100% deterministic across timestamps"

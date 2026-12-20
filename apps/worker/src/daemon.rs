@@ -18,17 +18,18 @@
 //! scheduler is a simple priority-FIFO queue and does not use Market Clock availability or
 //! resource limits yet.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aiges_domain::Clock;
+use aiges_domain::{Clock, ErrorClass, JobContract};
 use aiges_storage::SqliteMarketStore;
 
 use crate::clock::SystemClock;
 use crate::instance_lock::{InstanceLock, STOP_FILE_NAME};
-use crate::runner::{execute_job, finish_job_result};
+use crate::runner::{execute_job, finish_job_result, JobExecutionError, JobRunOutput};
 
 /// Callback receiving human-readable daemon events (console mode discards them; service
 /// mode appends them to `engine.log` with a UTC timestamp).
@@ -107,12 +108,51 @@ fn spawn_signal_listeners(stop_flag: Arc<AtomicBool>) {
     }
 }
 
+fn extract_panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        format!("job execution panicked: {s}")
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        format!("job execution panicked: {s}")
+    } else {
+        "job execution panicked with non-string payload".to_string()
+    }
+}
+
 async fn daemon_loop(
     store: SqliteMarketStore,
     clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     poll_ms: u64,
     log: DaemonLog<'_>,
+) -> Result<(), String> {
+    daemon_loop_with_executor(
+        store,
+        clock,
+        data_dir,
+        poll_ms,
+        log,
+        Arc::new(|job, store, clock| execute_job(job, store, clock)),
+    )
+    .await
+}
+
+type JobExecutor = Arc<
+    dyn Fn(
+            &JobContract,
+            &mut SqliteMarketStore,
+            &dyn Clock,
+        ) -> Result<JobRunOutput, JobExecutionError>
+        + Send
+        + Sync,
+>;
+
+async fn daemon_loop_with_executor(
+    store: SqliteMarketStore,
+    clock: Arc<dyn Clock>,
+    data_dir: PathBuf,
+    poll_ms: u64,
+    log: DaemonLog<'_>,
+    executor: JobExecutor,
 ) -> Result<(), String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     spawn_signal_listeners(stop_flag.clone());
@@ -147,8 +187,17 @@ async fn daemon_loop(
                 ));
                 let job_for_exec = job.clone();
                 let clock_for_exec = clock.clone();
+                let executor_for_exec = executor.clone();
                 let joined = tokio::task::spawn_blocking(move || {
-                    let result = execute_job(&job_for_exec, &mut store, clock_for_exec.as_ref());
+                    let result = match catch_unwind(AssertUnwindSafe(|| {
+                        executor_for_exec(&job_for_exec, &mut store, clock_for_exec.as_ref())
+                    })) {
+                        Ok(res) => res,
+                        Err(panic_payload) => Err(JobExecutionError::Failed {
+                            class: ErrorClass::Panic,
+                            message: extract_panic_message(panic_payload),
+                        }),
+                    };
                     (store, result)
                 })
                 .await;
@@ -190,4 +239,128 @@ pub fn request_stop(data_dir: &Path) -> Result<PathBuf, String> {
     std::fs::write(&stop_file, b"stop\n")
         .map_err(|e| format!("failed to write stop file '{}': {e}", stop_file.display()))?;
     Ok(stop_file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiges_domain::{
+        utc_from_text, FixedClock, JobScope, JobStatus, JobType, NewJob, ReportContract,
+        REPORT_SCHEMA_VERSION,
+    };
+
+    #[test]
+    fn daemon_isolates_job_panic_and_continues_to_next_job() {
+        let dir = std::env::temp_dir().join(format!(
+            "aiges-daemon-panic-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("aiges.sqlite");
+        let now = utc_from_text("2026-12-20T04:00:00Z").unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(now));
+
+        let mut store = SqliteMarketStore::open(&db_path).unwrap();
+        let mk_job = |key: &str, prio: u32| NewJob {
+            job_type: JobType::VerifyReproducibility,
+            scope: JobScope {
+                market: "test".to_string(),
+                instruments: vec![],
+                team: "test".to_string(),
+                role: "panic-isolation".to_string(),
+                priority: prio,
+                priority_reason: "test".to_string(),
+                requester: "test".to_string(),
+            },
+            input_refs: vec![],
+            idempotency_key: key.to_string(),
+            payload: serde_json::json!({ "dir": key }),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 2,
+        };
+        let panic_job = store.submit_job(&mk_job("panic-job", 10), now).unwrap().job;
+        let ok_job = store.submit_job(&mk_job("ok-job", 1), now).unwrap().job;
+
+        let dir_for_stop = dir.clone();
+        let executor: JobExecutor = Arc::new(move |job, _store, clock| {
+            if job.idempotency_key == "panic-job" {
+                panic!("simulated worker panic F-01");
+            }
+            let report = ReportContract {
+                report_id: format!("report-{}-a1", job.job_id.as_str()),
+                job_id: job.job_id.clone(),
+                producer: "test".to_string(),
+                schema_version: REPORT_SCHEMA_VERSION.to_string(),
+                scope: job.scope.clone(),
+                generated_at: clock.now(),
+                decision_time: clock.now(),
+                findings: vec!["ok=true".to_string()],
+                supporting_evidence: vec!["test".to_string()],
+                opposing_evidence: vec![],
+                limitations: vec![],
+                source_refs: vec!["test".to_string()],
+                reason: "ok".to_string(),
+                payload_hash_sha256: String::new(),
+                supersedes: None,
+            }
+            .with_computed_payload_hash()
+            .unwrap();
+            let _ = request_stop(&dir_for_stop);
+            Ok(JobRunOutput {
+                output_json: "{\"ok\":true}".to_string(),
+                result_ref: report.report_id.clone(),
+                report,
+            })
+        });
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let res = runtime.block_on(daemon_loop_with_executor(
+            store,
+            clock,
+            dir.clone(),
+            10,
+            &|_| {},
+            executor,
+        ));
+        assert!(
+            res.is_ok(),
+            "daemon must stay alive and exit cleanly: {res:?}"
+        );
+
+        let verify_store = SqliteMarketStore::open(&db_path).unwrap();
+        let j1 = verify_store.get_job(&panic_job.job_id).unwrap().unwrap();
+        assert_eq!(j1.status, JobStatus::Failed);
+        assert_eq!(j1.error_class, Some(ErrorClass::Panic));
+        assert!(j1
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("simulated worker panic F-01"));
+        let r1 = verify_store
+            .load_reports_for_job(&panic_job.job_id)
+            .unwrap();
+        assert_eq!(r1.len(), 1, "panic message must be recorded in report");
+        assert!(r1[0]
+            .findings
+            .iter()
+            .any(|f| f.contains("simulated worker panic F-01")));
+
+        let j2 = verify_store.get_job(&ok_job.job_id).unwrap().unwrap();
+        assert_eq!(j2.status, JobStatus::Succeeded);
+        assert_eq!(
+            verify_store
+                .load_reports_for_job(&ok_job.job_id)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

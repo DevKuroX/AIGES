@@ -53,6 +53,9 @@ enum Commands {
         /// Close decision date (YYYY-MM-DD, e.g. 2021-02-05)
         #[arg(long)]
         date: String,
+        /// Explicit historical decision timestamp in UTC RFC 3339 (derived from venue calendar session close if omitted; fail-closed if unavailable)
+        #[arg(long)]
+        decision_time: Option<String>,
         /// Hypothetical portfolio equity in IDR (exploratory screening parameter)
         #[arg(long, default_value_t = dec!(100_000_000))]
         equity_idr: Decimal,
@@ -81,6 +84,9 @@ enum Commands {
         /// Last signal evaluation date (YYYY-MM-DD, e.g. 2021-02-05)
         #[arg(long)]
         end_date: String,
+        /// Explicit historical decision timestamp in UTC RFC 3339 (derived from venue calendar session close if omitted; fail-closed if unavailable)
+        #[arg(long)]
+        decision_time: Option<String>,
         /// Hypothetical portfolio equity in IDR
         #[arg(long, default_value_t = dec!(100_000_000))]
         equity_idr: Decimal,
@@ -128,9 +134,12 @@ enum Commands {
         /// Job type: ingest_bei | verify_reproducibility | run_research_baseline | run_saksi_shadow
         #[arg(long)]
         job_type: String,
-        /// Job parameters as JSON matching the job type's params contract
-        #[arg(long)]
-        params_json: String,
+        /// Job parameters as JSON matching the job type's params contract (mutually exclusive with --params-file)
+        #[arg(long, conflicts_with = "params_file")]
+        params_json: Option<String>,
+        /// Path to a UTF-8 JSON file containing job parameters (mutually exclusive with --params-json)
+        #[arg(long, conflicts_with = "params_json")]
+        params_file: Option<PathBuf>,
         /// Input reference (repeatable)
         #[arg(long = "input-ref")]
         input_refs: Vec<String>,
@@ -268,6 +277,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Commands::RunResearchBaseline {
             db,
             date,
+            decision_time,
             equity_idr,
             rules_config,
             cost_model_config,
@@ -276,6 +286,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let params = RunResearchBaselineParams {
                 date,
+                decision_time,
                 equity_idr: decimal_to_canonical_text(&equity_idr),
                 rules_config: path_string(&rules_config)?,
                 cost_model_config: path_string(&cost_model_config)?,
@@ -303,6 +314,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             db,
             start_date,
             end_date,
+            decision_time,
             equity_idr,
             horizon_bars,
             rules_config,
@@ -313,6 +325,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let params = RunSaksiShadowParams {
                 start_date,
                 end_date,
+                decision_time,
                 equity_idr: decimal_to_canonical_text(&equity_idr),
                 horizon_bars,
                 rules_config: path_string(&rules_config)?,
@@ -361,6 +374,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             db,
             job_type,
             params_json,
+            params_file,
             input_refs,
             idempotency_key,
             priority,
@@ -372,6 +386,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             db,
             job_type,
             params_json,
+            params_file,
             input_refs,
             idempotency_key,
             priority,
@@ -395,7 +410,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 fn run_submit_job(
     db: PathBuf,
     job_type: String,
-    params_json: String,
+    params_json: Option<String>,
+    params_file: Option<PathBuf>,
     input_refs: Vec<String>,
     idempotency_key: String,
     priority: u32,
@@ -405,7 +421,28 @@ fn run_submit_job(
     max_attempts: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let job_type = JobType::parse(&job_type)?;
-    let raw_payload: serde_json::Value = serde_json::from_str(&params_json)?;
+    let raw_json_text = match (params_json, params_file) {
+        (Some(json), None) => json,
+        (None, Some(path)) => {
+            let content = fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read --params-file '{}': {e}", path.display()))?;
+            // PowerShell 5.1 `Set-Content -Encoding utf8` prepends a UTF-8 BOM (`\u{feff}`).
+            content
+                .strip_prefix('\u{feff}')
+                .unwrap_or(&content)
+                .to_string()
+        }
+        (None, None) => {
+            return Err(
+                "either --params-json or --params-file must be provided (mutually exclusive)"
+                    .into(),
+            )
+        }
+        (Some(_), Some(_)) => {
+            return Err("--params-json and --params-file are mutually exclusive".into())
+        }
+    };
+    let raw_payload: serde_json::Value = serde_json::from_str(&raw_json_text)?;
     // Fail closed on a payload that does not match the job type's contract, and normalize
     // it so the recorded payload hash matches what the runner will deserialize.
     let payload = match job_type {
