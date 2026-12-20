@@ -2,8 +2,8 @@
 
 **Status:** ACTIVE  
 **Berlaku untuk:** manusia dan coding agent yang bekerja pada AIGES  
-**Source of truth produk:** [`PRD.md`](PRD.md) v0.14 (kandidat baseline v2; v0.13 APPROVED di baseline v1)  
-**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.14 (kandidat baseline v2)
+**Source of truth produk:** [`PRD.md`](PRD.md) v0.15 (baseline v2 terkunci 20 Des 2026; v0.13 di baseline v1)  
+**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.15 (baseline v2)
 
 Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITECTURE dan tidak memberi izin implementasi.
 
@@ -215,7 +215,7 @@ Ditetapkan atas perintah owner, 18 Desember 2026. Baseline ini adalah titik awal
 4. Tidak ada fitur baru yang ditambahkan di atas bentuk kode lama. Kode diubah hanya lewat task Tahap 0 dan hanya setelah perintah coding eksplisit owner.
 5. Komentar kode yang merujuk versi atau penomoran PRD lama (mis. "PRD v0.5", "Bab 7.3.1") tidak berlaku. Padanannya ada di PRD Lampiran A.
 
-### 9.4 Kandidat baseline dokumen v2
+### 9.4 Baseline dokumen v2 (terkunci 20 Des 2026)
 
 Atas perintah penyelarasan owner (18 Desember 2026), keputusan seri diskusi 18 Desember 2026 (research engine, simulator, bot management, risk, baseline strategi, semantik dan suite SAKSI) diterapkan ke dokumen utama. Peta perubahannya ada di PRD Lampiran C.
 
@@ -227,4 +227,4 @@ Atas perintah penyelarasan owner (18 Desember 2026), keputusan seri diskusi 18 D
 | `roadmap/milestones/` | Versi pada commit penyelarasan |
 | [`design.md`](design.md) | 0.3 |
 
-Baseline v2 berlaku setelah owner mereview dan menyatakannya terkunci; tag git `docs-baseline-v2` dipasang owner. Sampai saat itu baseline v1 tetap rujukan kunci, dan isi kandidat v2 dipakai sebagai arah kerja yang sudah diputuskan owner. Aturan 9.2 berlaku sama untuk baseline v2.
+Baseline v2 dikunci owner 20 Desember 2026 (PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12); tag git `docs-baseline-v1` dan `docs-baseline-v2` dipasang dan di-push ke origin. Baseline v1 tetap rujukan historis. Aturan 9.2 berlaku sama untuk baseline v2.

@@ -5,10 +5,10 @@
 | Atribut | Nilai |
 |---|---|
 | Dokumen | System Architecture |
-| Versi | 0.14 |
-| Status | **Kandidat baseline dokumen v2** — v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14 dan terkunci setelah review owner ([`RULES.md`](RULES.md) Bab 9). ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035, ADR-036, dan ADR lama yang ditandai) adalah gerbang fase dan menunggu keputusan owner |
+| Versi | 0.15 |
+| Status | **Baseline dokumen v2** — v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035, ADR-036, dan ADR lama yang ditandai) adalah gerbang fase dan menunggu keputusan owner |
 | Tanggal | 18 Desember 2026 |
-| Mengikuti | [`PRD.md`](PRD.md) v0.14 |
+| Mengikuti | [`PRD.md`](PRD.md) v0.15 |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
 
 ### Porsi dokumen
@@ -277,11 +277,11 @@ Nilai yang tidak tersedia memakai tipe eksplisit (`Missing { reason }` / `NotApp
 ### 7.3 Availability dan kualitas data
 
 ```text
-Availability = OPEN | CLOSED | HOLIDAY | HALT_SUSPENDED | MAINTENANCE | REOPENING
+Availability = OPEN | CLOSED | HOLIDAY | HALT_SUSPENDED | MAINTENANCE | REOPENING | WARM_UP
 DataQuality  = FRESH | DELAYED | STALE | GAP | INVALID | QUARANTINED | PROVIDER_UNAVAILABLE
 ```
 
-Dua enum terpisah, disimpan di kolom terpisah, dan dihitung oleh modul berbeda (Market Clock untuk availability, validator `data` untuk kualitas).
+Dua enum terpisah, disimpan di kolom terpisah, dan dihitung oleh modul berbeda (Market Clock untuk availability, validator `data` untuk kualitas). `WARM_UP` (`FR-EVENT-09`) adalah state pasca-`REOPENING` berdurasi berversi per venue selama Research Engine tidak menerbitkan sinyal baru; durasinya ditetapkan dari pengukuran spread, bukan asumsi. Di atas `DataQuality` per record, skor kesehatan agregat per provider (`HEALTHY`/`DEGRADED`/`CRITICAL`, `FR-DATA-12`) dihitung sebagai derived series dari gap/staleness/drift dan dapat membuat Event Gate lebih konservatif.
 
 ### 7.4 Market Profile
 
@@ -337,7 +337,7 @@ Harga, ukuran posisi, dan uang memakai tipe desimal (`rust_decimal`), bukan `f64
 | Kelompok | Isi |
 |---|---|
 | Registry | Instrumen kanonis, listing, venue, provider, Market Profile berversi |
-| Data | Raw, normalized, derived, karantina, koreksi, gap |
+| Data | Raw, normalized, derived, karantina, koreksi, gap, skor kesehatan provider (`FR-DATA-12`), profil spread intraday (`FR-DATA-14`) |
 | Kalender | Kalender venue, event ekonomi/emiten, availability |
 | Keputusan | Discovery snapshot, Research Report, ResearchOutput, assessment Event/Risk, Trade Proposal |
 | Evidence | Evidence Ledger, hasil SAKSI, manifest simulasi, trial registry |
@@ -478,6 +478,10 @@ Setiap adapter wajib lulus contract test terhadap akun uji sebelum dipakai; hasi
 ### 12.3 MT4/MT5 bridge (`FR-BOT-18`)
 
 EA di terminal MT4/MT5 bertindak sebagai bridge ke engine lewat socket lokal terautentikasi (loopback). Engine adalah pihak yang memutuskan; EA hanya menjalankan perintah yang sudah membawa token Risk. Di Linux terminal berjalan lewat Wine. Bridge tidak pernah mendengarkan di antarmuka publik.
+
+**Penyediaan hybrid tanpa bundling (`FR-BOT-27`, PoC dulu).** AIGES tidak mem-bundel `terminal64.exe`: bila MT5 tidak terpasang, engine/aplikasi mengunduh installer resmi dan memasang mode portable di luar Program Files. Kredensial broker di credential store OS; token kanal (mis. MCP terminal MT5) diambil dari UI/pengaturan MT5, tidak pernah dibaca dari memori proses. Kanal apa pun (socket EA, MCP, atau DLL) tetap tunduk aturan yang sama: tools yang memasang/mengubah/menutup order wajib lewat Event Gate, Risk Engine, dan token otorisasi; tools data/chart boleh dipakai UI. Aktivasi menunggu PoC (idempotensi order, stabilitas antar-versi MT5, koeksistensi dengan engine sebagai service, lisensi).
+
+**Kesehatan bridge (`FR-BOT-25`).** EA mengirim heartbeat berkala (timestamp, simbol/timeframe, status AutoTrading, latency, koneksi broker). Heartbeat hilang → `HEARTBEAT_LOST` fail-closed (`NFR-04`): order baru diblokir, alert operator, event di ledger. Rapor kualitas eksekusi diperluas (`FR-BOT-26`) menyimpan distribusi slippage/latency/fill/requote per bucket sebagai masukan revisi model biaya (`FR-RISK-09`).
 
 ### 12.4 State machine order (P2)
 
@@ -632,6 +636,24 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 **ADR-038 — Evaluator referensi SAKSI (ACCEPTED 18 Des 2026, keputusan O-8).** Expected result suite sintetis dihitung oleh evaluator Python terpisah (standard library, Decimal/integer, tanpa mengimpor kode SAKSI) yang punya test sendiri dan uji mutasi. Expected result tidak diedit manual; perubahan aturan atau fixture menjalankan ulang evaluator. Keterbatasan: evaluator dan SAKSI dapat ditulis agent yang sama, sehingga salah tafsir kontrak yang sama dapat masuk ke keduanya; mitigasinya evaluator ditulis lebih dulu dari teks kontrak dan expected result deterministik ditinjau owner. Alternatif menulis expected result dengan tangan ditolak karena angka turunan mudah salah dan tidak dapat dihitung ulang.
 
 ---
+
+## 16a. Penyelarasan v0.15 — rumah teknis FR baru
+
+16 requirement baru dari penyelarasan 20 Des 2026 memakai modul yang sudah ada; ARCHITECTURE merujuk ID PRD dan tidak menyalin requirement.
+
+| Requirement | Modul / mekanisme |
+|---|---|
+| `FR-RESEARCH-23` registri hipotesis | Trial registry (kelompok Evidence, Bab 8.2); hook sebelum job research di job runner (Bab 5.2) |
+| `FR-DATA-12` skor kesehatan provider | Derived series di kelompok Data; dibaca Event Gate (Bab 10.1) |
+| `FR-DATA-13` failover provider | Capability declaration (Bab 7.7) + kontrak adapter (Bab 12.1); tanda `source_fallback` di observasi |
+| `FR-DATA-14` profil spread intraday | Derived series (Bab 8.2); masukan kalibrasi latency SAKSI (Bab 11.1) |
+| `FR-EVENT-09` warm-up | State `WARM_UP` di Market Clock (Bab 7.3, 10.4) |
+| `FR-SAKSI-23/24/25` heatmap, drawdown fingerprint, atribusi | Laporan di atas data SAKSI (Bab 11.3); drawdown fingerprint memberi input drift monitor `FR-SAKSI-15` |
+| `FR-RISK-22/24` alert korelasi, konflik lintas strategi | Scheduler periodik + Risk Engine (Bab 10.1, 10.2); netting opsional `FR-RESEARCH-11` |
+| `FR-RISK-23` partial scaling pra-rencana | `StrategySpec` (Bab 12/ADR-034) dinilai utuh di SAKSI (Bab 11.1) |
+| `FR-RISK-25` adaptive cooldown | State per instrumen×strategi di Risk/health; ambang dari distribusi streak, dipra-registrasi |
+| `FR-BOT-25/26/27` bridge health, rapor eksekusi, MT5 hybrid | Bab 12.3 |
+| `FR-UX-07` replay mode | Antarmuka di atas Evidence Ledger (Bab 8.3) dan replay `FR-DATA-08` (Bab 11.2) |
 
 ## 17. Keputusan Teknis Terbuka
 
