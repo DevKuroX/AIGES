@@ -5,8 +5,8 @@
 | Atribut | Nilai |
 |---|---|
 | Dokumen | System Architecture |
-| Versi | 0.16 |
-| Status | **Baseline dokumen v2 + keputusan owner 20 Des 2026 (`ADR-035` desktop Windows ACCEPTED, `TO-06` interim).** v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). v0.16 mencatat penerimaan parsial `ADR-035` (desktop Windows) dan lokasi interim `TO-06`. ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 headless/`TO-02`, ADR-036) adalah gerbang fase dan menunggu keputusan owner |
+| Versi | 0.17 |
+| Status | **Baseline dokumen v2 + keputusan owner 20 Des 2026 (`ADR-035` desktop Windows ACCEPTED, `TO-06` interim) + keputusan owner K-1..K-6 (batas kepercayaan kredensial MT5, profil koneksi, Android client, MCP allowlist).** v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). v0.16 mencatat penerimaan parsial `ADR-035` (desktop Windows) dan lokasi interim `TO-06`. ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 headless/`TO-02`, ADR-036) adalah gerbang fase dan menunggu keputusan owner |
 | Tanggal | 20 Desember 2026 |
 | Mengikuti | [`PRD.md`](PRD.md) v0.16 |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
@@ -84,7 +84,7 @@ Dokumen ini **tidak** berisi requirement, scope, fase, atau kriteria penerimaan.
 | Server lisensi | VPS AIGES | Autentikasi pengguna, validasi lisensi, cap waktu bertanda tangan (P2) | `FR-PLAT-04`, `FR-SAKSI-16` |
 | Provider/broker | Pihak luar | Data pasar, eksekusi order | `FR-BOT-17`, `FR-BOT-22` |
 
-**Batas kepercayaan.** Kredensial broker hanya ada di engine, di credential store OS (ADR-035). UI tidak pernah menerima kredensial broker. Server lisensi tidak pernah menerima kredensial broker maupun data trading.
+**Batas kepercayaan.** Kredensial yang dibutuhkan engine berulang kali (mis. key penandatanganan Exness) hanya ada di engine, di credential store OS (ADR-035). Kredensial login terminal MT5 tidak disimpan AIGES: diteruskan satu arah lewat Engine API ke bridge untuk login, lalu disimpan oleh terminal MT5 milik pengguna (`FR-BOT-28`). UI tidak pernah menyimpan atau membaca balik kredensial broker. Server lisensi tidak pernah menerima kredensial broker maupun data trading.
 
 ---
 
@@ -222,7 +222,7 @@ UI berkomunikasi dengan engine hanya lewat satu Engine API berversi (`FR-PLAT-02
 |---|---|
 | Transport | HTTP/JSON untuk command dan query; WebSocket untuk event stream |
 | Bind default | `127.0.0.1` saja |
-| Akses jarak jauh | Hanya bila diaktifkan pengguna: TLS wajib dan token akses per perangkat; client Android dipasangkan lewat kode pairing |
+| Akses jarak jauh | Hanya bila diaktifkan pengguna: TLS wajib dan token akses per perangkat; client Android dipasangkan lewat kode pairing. Client memakai profil koneksi (`FR-PLAT-06`) dengan jalur loopback, LAN/Tailscale, VPS via Tailscale (utama), atau VPS via domain publik di belakang reverse proxy TLS; engine tidak membuka Engine API langsung ke internet publik. MCP bukan jalur UI↔engine |
 | Versi | Prefix versi di path (`/v1/...`); perubahan breaking menaikkan versi mayor; engine melayani versi lama selama masa transisi |
 | Skema | Didefinisikan di crate `api`; client dan server memakai tipe yang sama |
 
@@ -239,8 +239,8 @@ Command yang memengaruhi risiko (master rules, level otomasi, approval L2) dival
 ### 6.2 Client Tauri 2
 
 - Satu codebase Tauri 2 untuk Windows, Linux, dan Android (`FR-PLAT-03`).
-- Client menyimpan token akses engine di penyimpanan aman platform; tidak menyimpan kredensial broker.
-- Android: pemantauan, notifikasi, approval. Menjalankan engine di Android adalah `OD-16`.
+- Client menyimpan token akses engine dan profil koneksi (`FR-PLAT-06`) di penyimpanan aman platform; tidak menyimpan kredensial broker.
+- Android: client penuh setara desktop, tanpa engine (`OD-16` ditutup, K-1); notifikasi latar belakang lewat layanan push (PoC-04).
 - Kontrak visual mengikuti [`design.md`](design.md); framework frontend adalah `OD-07` (ADR-012 `PROPOSED`).
 
 ---
@@ -483,6 +483,10 @@ EA di terminal MT4/MT5 bertindak sebagai bridge ke engine lewat socket lokal ter
 
 **Kesehatan bridge (`FR-BOT-25`).** EA mengirim heartbeat berkala (timestamp, simbol/timeframe, status AutoTrading, latency, koneksi broker). Heartbeat hilang → `HEARTBEAT_LOST` fail-closed (`NFR-04`): order baru diblokir, alert operator, event di ledger. Rapor kualitas eksekusi diperluas (`FR-BOT-26`) menyimpan distribusi slippage/latency/fill/requote per bucket sebagai masukan revisi model biaya (`FR-RISK-09`).
 
+**Akun MT5 Managed/Attach (`FR-BOT-28`, PoC-11 dulu).** Mode Managed: engine menyiapkan satu instance terminal per akun, memakai instalasi yang ada atau portable di data dir AIGES per OS (Windows `%LOCALAPPDATA%\AIGES\mt5\<akun>\`, Linux/Wine `~/.local/share/aiges/mt5/<akun>/`). Mode Attach: engine menyinkronkan akun dari terminal yang sudah login, tanpa login ulang, dan tidak membaca, menyalin, atau mendekripsi file akun tersimpan MT5. Kredensial login diterima satu arah dari UI, dipakai sekali untuk login terminal, lalu dibuang; tidak pernah masuk DB, config, log, report, atau ledger AIGES. Bila terminal mewajibkan file config untuk login, file tersebut ber-ACL ketat dan dihapus segera setelah login (dibuktikan PoC-11). Tambah akun dan enable Algo Trading adalah command ber-approve gate yang tercatat di ledger tanpa password. Batas instance per mesin dari pengukuran RAM/CPU PoC-11.
+
+**MCP MT5 (K-5).** Kanal data opsional dengan allowlist tools baca (deny-by-default); tools order hanya lewat Event Gate, Risk Engine, dan token otorisasi; versi server MCP dikunci dan dicatat; cara memperoleh API key MCP di VPS dibuktikan di PoC-11.
+
 ### 12.4 State machine order (P2)
 
 ```text
@@ -665,6 +669,6 @@ Keputusan produk terbuka ada di PRD Bab 15.2. Keputusan teknis berikut belum dit
 | TO-02 | Penyimpanan secret di server headless (ADR-035) | `NFR-01` |
 | TO-03 | **Ditutup 18 Des 2026:** migrasi SQLite dibuat sendiri, tanpa pustaka (Bab 8.1) | ADR-037 |
 | TO-04 | Format spesifikasi deklaratif Strategy Builder | ADR-034, `FR-RESEARCH-19` |
-| TO-05 | Mekanisme pairing dan rotasi token client remote | ADR-029 |
+| TO-05 | Mekanisme pairing dan rotasi token client remote. Masukan: profil koneksi K-2 (`FR-PLAT-06`) | ADR-029 |
 | TO-06 | Lokasi modul klien bersama per provider (submodul crate atau crate kecil per provider). **Interim 20 Des 2026:** klien Exness bersama ditaruh di `crates/data/src/providers/exness/`; tetap terbuka sampai P1/P2 saat adapter eksekusi masuk. | ADR-033 |
 | TO-07 | Format penyimpanan tick dan kebijakan retensi (PoC-10) | Bab 8.1a, `FR-DATA-11` |
