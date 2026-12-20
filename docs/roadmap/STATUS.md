@@ -55,7 +55,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01** atau **P0A-02 �
 
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
-| [P0B-01](batches/P0B-01-b09-forecast-contract.md) | B-09 kontrak forecast/gerbang | B-09 | Critical | Siap | T0-13 |
+| [P0B-01](batches/P0B-01-b09-forecast-contract.md) | B-09 kontrak forecast/gerbang | B-09 | Critical | Berjalan | T0-13 |
 | [P0B-02](batches/P0B-02-b07-research-jobs.md) | B-07 job research + registry tim | B-07 | High | Siap | T0-16 |
 | [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian | B-04 | Critical | Draft | B-04a (Selesai); keputusan: OD-22 (gap/swap dalam stres, REJECT vs HALT), OD-23 (batas hari trading per akun dan crypto, kebijakan hard stop) |
 | [P0B-04](batches/P0B-04-b01-strategy-spec.md) | B-01 spesifikasi tertulis strategi awal | B-01 | Critical | Draft | M-P0-A; keputusan: OD-17 (spesifikasi final; arah EWMAC 16/64), OD-21 |
@@ -245,7 +245,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Belum mulai | P0B-10 | — | Belum bisa mulai: menunggu B-04 Selesai |
 | B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Belum mulai | P0B-02 | — | Bisa mulai: batch P0B-02 |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Belum bisa mulai: menunggu B-02 |
-| B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Belum mulai | P0B-01 | — | Bisa mulai: batch P0B-01 |
+| B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Berjalan | P0B-01 | — | Dikerjakan di batch P0B-01 (`feat/p0b-01-b09-forecast-contract`) |
 | B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | — |
 | B-11 | Dokumen pra-registrasi baseline: parameter, universe, periode IS/OOS,… | Critical · Single · A | Belum mulai | P0B-05 | — | Belum bisa mulai: menunggu B-01 |
 

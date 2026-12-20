@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-01 |
-| Status | Siap |
+| Status | Berjalan |
 | Task | B-09 |
 | Risiko | Critical |
 | Mode | Single |
