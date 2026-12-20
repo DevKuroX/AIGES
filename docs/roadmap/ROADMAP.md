@@ -4,8 +4,8 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.14 |
-| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
+| Versi | 1.15 |
+| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A + keputusan owner K-1..K-6 (v1.15: `FR-PLAT-06`, `FR-BOT-28`, PoC-11, Bab 4.9)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 20 Desember 2026 |
 | Mengikuti | [`PRD.md`](../PRD.md) v0.16, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.16 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
@@ -184,7 +184,7 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 | P1-E1 | P1.1 Adapter coverage | High | XL | M-P0-D | Belum mulai |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builder, router | High | XL | M-P0-D | Belum mulai |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | Medium | XL | M-P0-D | Belum mulai |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, mode pengguna; PoC-04 lebih dulu | High | XL | M-P0-D, PoC-04 | Belum mulai |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, mode pengguna, profil koneksi (`FR-PLAT-06`); PoC-04 lebih dulu | High | XL | M-P0-D, PoC-04 | Belum mulai |
 | P1-E5 | P1.5 Dry-run safety | Critical | XL | P1-E4 | Belum mulai |
 
 ### 4.7 P2 — Execution dan produksi
@@ -192,7 +192,7 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 | ID | Epic | Prioritas | Ukuran | Dependensi | Status |
 |---|---|---|---|---|---|
 | P2-E1 | Adapter Exness Trader API dan state machine order | Critical | XL | P1-E5, PoC-05 | Belum mulai |
-| P2-E2 | Bridge MT4/MT5 (opsional) | Medium | XL | P2-E1, PoC-06, PoC-07 | Belum mulai |
+| P2-E2 | Bridge MT4/MT5 (opsional), manajemen akun MT5 Managed/Attach (`FR-BOT-28`) | Medium | XL | P2-E1, PoC-06, PoC-07, PoC-11 | Belum mulai |
 | P2-E3 | Level otomasi L2–L3 dan full-auto Beginner | High | XL | P2-E1 | Belum mulai |
 | P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High | XL | P1-E4, `OD-20` | Belum mulai |
 | P2-E5 | Demo → canary → live dengan otorisasi owner per tahap | Critical | XL | P2-E1, P2-E3 | Belum mulai |
@@ -219,6 +219,38 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 | `FR-BOT-25` dashboard kesehatan bridge | P2-E2 | Belum mulai |
 | `FR-BOT-26` rapor kualitas eksekusi diperluas | P2-E1 | Belum mulai |
 | `FR-BOT-27` MT5 jembatan provider (hybrid, PoC dulu) | P2-E1/E2 | Belum mulai |
+
+### 4.9 Klasifikasi eksekusi task (keputusan owner K-6, 20 Des 2026)
+
+Setiap task punya **risiko eksekusi** (Critical / High / Low), **mode** (Single / Paralel), dan **kelas agen** (A / B / C).
+
+- **Critical:** menyentuh invarian (uang/desimal, Risk/Event Gate, jalur order, point-in-time/look-ahead, kebenaran SAKSI, validitas statistik, secret, migrasi DB). **High:** logika baru dengan batas jelas. **Low:** dokumen/status, laporan, fixture, script, kosmetik UI.
+- **Single:** bergantung pada task sebelumnya atau mengubah file yang sama. **Paralel:** modul terpisah tanpa dependensi.
+- **Kelas agen:** A = model terkuat, B = kuat, C = murah. Pemetaan kelas ke nama model ditentukan owner di luar repo.
+- Kelas C tidak boleh menyentuh migrasi, Risk, SAKSI, atau jalur order. Semua PR Critical diaudit penuh dengan uji mutasi. Paralel maksimal 2 agen build di PC owner, dengan worktree dan `CARGO_TARGET_DIR` terpisah.
+
+| Task | Risiko | Mode | Kelas agen |
+|---|---|---|---|
+| A-02, A-03 | Low | Paralel | C |
+| A-06, A-09, A-11 | Critical | Single | A |
+| A-07, A-08, A-10 | High | Paralel | B |
+| A-12 | High | Paralel | B |
+| A-13 | Low | Paralel | C |
+| B-01, B-02, B-04, B-08, B-09, B-11 | Critical | Single | A |
+| B-03, B-05, B-07, B-10 | High | Paralel | B |
+| B-06 | Low | Paralel | C |
+| C-01, C-02, C-03, C-04 | Critical | Single | A |
+| C-05, C-06, C-08 | High | Paralel | B |
+| C-09 | Low | Paralel | C |
+| D-02, D-03 | Critical | Single | A |
+| D-04, D-05 | High | Paralel | B |
+| P1-E1, P1-E3 | High | Paralel | B |
+| P1-E2, P1-E4 | High | Single | A |
+| P1-E5, P2-E1, P2-E2, P2-E3, P2-E5 | Critical | Single | A |
+| P2-E4 | High | Single | A |
+| Update status/dokumen, README, script lokal | Low | Paralel | C |
+
+A-01, A-04, A-05, D-01, dan task Tahap 0 tidak diklasifikasi: sudah selesai atau keputusan owner.
 
 ---
 
@@ -252,6 +284,7 @@ PoC menjawab pertanyaan teknis dengan data, sebelum keputusan atau fase yang ber
 | PoC-08 | Apakah pembacaan bersamaan mengganggu perekaman? | Recorder menulis sambil query research/UI berjalan (WAL) | Throughput tulis tetap ≥ kriteria PoC-01; latensi query tercatat | A-11, ADR-037 | Belum mulai |
 | PoC-09 | Apakah migrasi buatan sendiri aman dan dapat diulang? | Database sementara: jalankan migrasi 1..N, jalankan ulang, paksa satu migrasi gagal di tengah, buka database yang versinya lebih baru dari binary | Jalankan ulang tidak mengubah apa pun; migrasi gagal di-rollback penuh; versi tak dikenal ditolak saat start | T0-21, T0-15, ADR-037 | **Lulus di Windows** — 9/9 skenario PASS di PC Windows owner (termasuk kill `TerminateProcess` di tengah migrasi 200.000 baris; timing fresh 167,15 ms, noop 89,54 µs) + uji mutasi hapus transaksi → S3 FAIL `half_done_exists=true`; sandbox Linux sebelumnya 9/9 PASS; pola ini diterapkan di `T0-15` (`crates/storage/src/migrations.rs`, `crates/storage/migrations/0001_universal_schema.sql`) ([`research/poc/sqlite-migrations/`](../../research/poc/sqlite-migrations/README.md)) |
 | PoC-10 | Format penyimpanan tick apa yang memenuhi volume, retensi, dan reproduksibilitas? | Bandingkan SQLite (tabel/database per periode) dengan segmen biner append-only per instrumen per periode berindeks SQLite: ukuran per hari, kecepatan baca untuk agregasi dan replay, integritas (checksum, deteksi segmen terpotong), arsip dan pemulihan segmen yang dirujuk ledger | Kriteria lulus ditetapkan owner sebelum dijalankan; round-trip lossless; segmen terpotong terdeteksi; rekaman yang dirujuk ledger tidak dapat dihapus | A-11, C-01, `TO-07` | Belum mulai |
+| PoC-11 | Bisakah AIGES mengelola banyak akun MT5 lewat bridge tanpa menyimpan kredensial? | Windows (dan VPS target), 2–3 akun demo: login per instance, mode Attach, enable Algo Trading lewat bridge, ukur RAM/CPU per instance, cara memperoleh API key MCP di VPS | Password tidak tertulis ke disk sebagai teks biasa (atau file config ber-ACL ketat dan dihapus segera setelah login); mode Attach tanpa membuka file akun MT5; enable Algo Trading lewat bridge berhasil; RAM/CPU per instance terukur; cara memperoleh API key MCP di VPS terjawab | P2-E2, `FR-BOT-28`, `FR-BOT-27` | Belum mulai |
 
 ---
 
@@ -349,10 +382,10 @@ Setiap requirement P1/P2 punya satu milestone. Gelombang P1 dijelaskan di [`P1_E
 | P1.1 Adapter coverage | `FR-BOT-16`, `FR-BOT-17`, `FR-DATA-13` |
 | P1.2 Research expansion | `FR-RESEARCH-03`, `FR-RESEARCH-08`, `FR-RESEARCH-11`, `FR-RESEARCH-12`, `FR-RESEARCH-13`, `FR-RESEARCH-14`, `FR-RESEARCH-15`, `FR-RESEARCH-18`, `FR-RESEARCH-19`, `FR-RESEARCH-20`, `FR-RISK-07`, `FR-RISK-23`, `FR-RISK-24`, `FR-EVENT-04`, `FR-EVENT-06`, `FR-DATA-07` |
 | P1.3 Calibration, evidence, drift | `FR-DATA-08`, `FR-SAKSI-09`, `FR-SAKSI-10`, `FR-SAKSI-11`, `FR-SAKSI-13`, `FR-SAKSI-14`, `FR-SAKSI-15`, `FR-SAKSI-16` (lokal), `FR-SAKSI-17`, `FR-SAKSI-18`, `FR-SAKSI-19`, `FR-SAKSI-24`, `FR-SAKSI-25`, `FR-RISK-13`, `FR-RISK-22`, `FR-RISK-25`, `FR-DATA-12` (penuh), `FR-UX-06`, `FR-UX-07` (CLI) |
-| P1.4 Engine API, client, mode pengguna | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-SAKSI-23` (UI), `FR-UX-01` (tampilan), `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `FR-UX-07` (UI), `NFR-08` |
+| P1.4 Engine API, client, mode pengguna | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-PLAT-06`, `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-SAKSI-23` (UI), `FR-UX-01` (tampilan), `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `FR-UX-07` (UI), `NFR-08` |
 | P1.5 Dry-run safety | `FR-RISK-08`, `FR-RISK-10`, `FR-RISK-11`, `FR-RISK-12`, `FR-RISK-14`, `FR-BOT-03`, `FR-BOT-06`, `FR-BOT-07`, `FR-BOT-08`, `FR-BOT-09`, `FR-BOT-10`, `FR-BOT-13`, `FR-SAKSI-12`, `FR-RISK-18` (runtime) |
 | NFR phase-gated P1 | `NFR-03`, `NFR-06`, `NFR-09`, `NFR-10`, `NFR-11`, `NFR-12`, `NFR-13`, `NFR-14` — masing-masing sebelum fitur terkait aktif |
-| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27`, `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
+| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27`, `FR-BOT-28`, `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
 | Kontrak promosi | `PR-01` s.d. `PR-06` — dipetakan ke P1.5 (prasyarat demo) dan P2-E5 (demo → canary → live), mengacu PRD Bab 12.5 & 13.2 |
 
 Matriks traceability rinci P1/P2 dibuat saat fase itu dibuka.
@@ -370,5 +403,5 @@ Isi setiap keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Fase yang berg
 | P0-B | `OD-03`, `OD-17`, `OD-21`, `OD-22`, `OD-23` | — |
 | P0-C | `OD-03`, `OD-15`, `OD-22`, `OD-23` | — |
 | P0-D | `OD-08` | — |
-| P1 | `OD-02`, `OD-04`, `OD-07`, `OD-09`, `OD-11`, `OD-12`, `OD-13`, `OD-16`, `OD-19` | `TO-04`, `TO-05`, `TO-06` |
+| P1 | `OD-02`, `OD-04`, `OD-07`, `OD-09`, `OD-11`, `OD-12`, `OD-13`, `OD-16` (ditutup 20 Des 2026, K-1), `OD-19` | `TO-04`, `TO-05`, `TO-06` |
 | P2 | `OD-10`, `OD-20`, `OD-23` (protective order) | — |

@@ -17,7 +17,7 @@ Satu versi strategi yang lolos promosi berjalan di akun demo Exness lewat level 
 
 ## 3. Requirement
 
-- **Utama:** `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27` (PoC dulu), `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (cap waktu server dan kartu bagikan), `FR-UX-02` (L2–L3), `FR-UX-03`
+- **Utama:** `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27` (PoC dulu), `FR-BOT-28` (PoC dulu), `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (cap waktu server dan kartu bagikan), `FR-UX-02` (L2–L3), `FR-UX-03`
 - **Dependensi:** kontrak promosi `PR-01` s.d. `PR-06`; requirement P1.5
 
 ## 4. Keputusan yang harus ditutup
@@ -45,6 +45,7 @@ ROADMAP Bab 4.7: epic `P2-E1` s.d. `P2-E5`, dipecah menjadi task S/M/L saat P2 d
 
 - Membuka live tanpa otorisasi owner.
 - Membangun bridge MT4/MT5 sebelum PoC-06 dan PoC-07 selesai.
+- Mengaktifkan manajemen akun MT5 (`FR-BOT-28`) sebelum PoC-11 lulus.
 - Server lisensi menyimpan kredensial broker atau data trading.
 - Mengulang order pada status unknown sebelum rekonsiliasi.
 - Membuka listener engine atau bridge ke antarmuka publik tanpa TLS dan autentikasi.
@@ -64,6 +65,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 - PoC-02 engine sebagai Windows Service (produksi).
 - PoC-05 kapabilitas Exness Trader API.
 - PoC-06 dan PoC-07 latensi bridge MT5 (sebelum `P2-E2`).
+- PoC-11 manajemen akun MT5 lewat bridge tanpa penyimpanan kredensial oleh AIGES (sebelum `P2-E2`, `FR-BOT-28`).
 
 ## 10. Validasi dan evidence
 

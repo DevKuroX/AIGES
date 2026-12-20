@@ -504,8 +504,8 @@ Spesifikasi berikut adalah titik awal dan dilengkapi sebelum halaman dibangun (k
 | Aspek | Desktop (Windows, Linux) | Android |
 |---|---|---|
 | Layout | Shell penuh Bab 3 | Shell dilipat Bab 8 |
-| Koneksi engine | Lokal atau jarak jauh lewat Engine API | Jarak jauh lewat Engine API dengan pairing (ADR-029) |
-| Fokus utama | Analisis, konfigurasi, review | Pemantauan, notifikasi, approval, Signal Card |
+| Koneksi engine | Lokal atau jarak jauh lewat Engine API, dengan profil koneksi (`FR-PLAT-06`) | Jarak jauh lewat Engine API dengan pairing (ADR-029) dan profil koneksi (`FR-PLAT-06`): LAN/Tailscale ke PC, Tailscale atau domain ke VPS |
+| Fokus utama | Analisis, konfigurasi, review | Pemantauan, notifikasi, approval, Signal Card; fungsi tetap setara desktop (K-1, `OD-16` ditutup), hanya tata letaknya yang dilipat |
 | Notifikasi | Notifikasi OS | Push notification; membuka layar konfirmasi, tidak pernah mengeksekusi langsung dari notifikasi |
 | Kill switch | Selalu terlihat di status bar | Selalu satu ketukan dari layar utama |
 | Panduan | Panel tips dan tooltip hover | Panel tips dan tooltip tekan-lama |
