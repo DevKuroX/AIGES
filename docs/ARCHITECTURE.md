@@ -671,4 +671,4 @@ Keputusan produk terbuka ada di PRD Bab 15.2. Keputusan teknis berikut belum dit
 | TO-04 | Format spesifikasi deklaratif Strategy Builder | ADR-034, `FR-RESEARCH-19` |
 | TO-05 | Mekanisme pairing dan rotasi token client remote. Masukan: profil koneksi K-2 (`FR-PLAT-06`) | ADR-029 |
 | TO-06 | Lokasi modul klien bersama per provider (submodul crate atau crate kecil per provider). **Interim 20 Des 2026:** klien Exness bersama ditaruh di `crates/data/src/providers/exness/`; tetap terbuka sampai P1/P2 saat adapter eksekusi masuk. | ADR-033 |
-| TO-07 | Format penyimpanan tick dan kebijakan retensi (PoC-10) | Bab 8.1a, `FR-DATA-11` |
+| TO-07 | **Ditutup 20 Des 2026 (PoC-10):** segmen biner append-only `.atks` (harga integer point, timestamp UTC mikrodetik, delta+zigzag varint+zlib lossless, header 68 byte dengan magic/seq/count/min-max ts/SHA-256) terindeks SQLite + guard retensi ledger (`tick_segments`, `tick_frames`, `ledger_segment_refs`). SQLite murni gagal K-P10 #3 (`11,718 GB/thn > 6 GB/thn`); segmen `.atks` lulus 6/6 K-P10 (`1,000 GB/thn`, `728.676,5` tick/dtk baca bersamaan p95 `1,83 ms`, replay 1 minggu `0,633 dtk`). | Bab 8.1a, `FR-DATA-11` |
