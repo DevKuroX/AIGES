@@ -2,6 +2,7 @@ pub mod calendar;
 pub mod config;
 pub mod decision;
 pub mod error;
+pub mod exit_event;
 pub mod identity;
 pub mod job;
 pub mod market;
@@ -43,6 +44,11 @@ pub use decision::{
     RolloverProfile, SpreadCostModel, SwapCostModel, Tier1MasterRules, TopMoverSnapshotItem,
 };
 pub use error::{DomainError, DomainResult};
+pub use exit_event::{
+    validate_exit_event, ExitEvent, ExitEventDisposition, ExitEventRejection,
+    ExitEventSequenceState, PositionState, EXIT_EVENT_CONTRACT_VERSION, EXIT_EVENT_ID_MAX_CHARS,
+    EXIT_EVENT_REASON_MAX_CHARS,
+};
 pub use identity::{
     CanonicalInstrument, CanonicalInstrumentId, ContractType, CurrencyCode, EquityReference,
     ExternalId, InstrumentRegistration, Isin, Listing, ListingId, MarketClass, Provider,
