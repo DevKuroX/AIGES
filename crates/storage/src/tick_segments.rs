@@ -1,12 +1,14 @@
-//! Production `.atks` tick segment storage & SQLite index (A-11, FR-DATA-11, TO-07 closed by PoC-10).
+//! Production `.atks` tick segment storage & SQLite index (A-11, F-35, F-36, F-37, FR-DATA-11, TO-07).
 //!
 //! Each `.atks` file is an append-only sequence of self-verifying frames:
-//! - 68-byte header: magic `"ATKS"` (4B), `seq_no` (u64 LE), `record_count` (u32 LE),
-//!   `min_ts_us` (i64 LE), `max_ts_us` (i64 LE), `payload_len` (u32 LE), `sha256` (32B).
-//! - Payload: lossless delta + zigzag varint + zlib-compressed ticks (`ts_us`, `bid_pts`, `ask_pts`).
-//! - Startup integrity scan verifies every active/sealed segment and marks any truncated or
-//!   checksum-corrupted segment as `TRUNCATED_RECOVERED`.
-//! - Ledger retention guard refuses deleting or archiving any segment referenced by `ledger_segment_refs`.
+//! - **v1 (`ATKS`):** legacy format with single `ts_us` (`receive_ts_us`, `event_ts_us = None`);
+//!   fully readable by `verify_atks_bytes` so weekend v1 segments remain intact & readable.
+//! - **v2 (`ATK2`):** dual-timestamp format storing mandatory `receive_ts_us` (delta+zigzag varint)
+//!   and optional `event_ts_us` (1-bit-per-tick presence bitmap + delta+zigzag varint only when
+//!   present, NEVER filled with local clock), plus `bid_pts` and `spread_pts`, compressed with zlib.
+//!   68-byte header: magic `"ATK2"` (4B), `seq_no` (u64 LE), `record_count` (u32 LE),
+//!   `min_receive_ts_us` (i64 LE), `max_receive_ts_us` (i64 LE), `payload_len` (u32 LE), `sha256` (32B).
+//!   SHA-256 covers `receive_ts_us`, `event_ts_us` presence + value, `bid_pts`, and `ask_pts`.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -17,20 +19,24 @@ use chrono::{DateTime, Utc};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
-use rusqlite::params;
-use rusqlite::OptionalExtension;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::SqliteMarketStore;
 
 pub const ATKS_MAGIC: [u8; 4] = *b"ATKS";
+pub const ATKS_MAGIC_V2: [u8; 4] = *b"ATK2";
 pub const ATKS_HEADER_LEN: usize = 68;
+pub const ATKS_FORMAT_VERSION_V1: i64 = 1;
+pub const ATKS_FORMAT_VERSION_V2: i64 = 2;
 
-/// Lossless bid/ask tick record (integer points + integer UTC microseconds).
+/// Lossless bid/ask tick record (integer points + mandatory local `receive_ts_us` + optional
+/// provider `event_ts_us`, never defaulted to local clock).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredTick {
-    pub ts_us: i64,
+    pub receive_ts_us: i64,
+    pub event_ts_us: Option<i64>,
     pub bid_pts: i64,
     pub ask_pts: i64,
 }
@@ -45,6 +51,16 @@ pub struct TickGapEventRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TickRejectionRow {
+    pub instrument: String,
+    pub reason: String,
+    pub receive_ts_utc: String,
+    pub raw_bid: Option<String>,
+    pub raw_ask: Option<String>,
+    pub raw_event_ts: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartupScanReport {
     pub segments_scanned: usize,
     pub intact_segments: usize,
@@ -53,10 +69,33 @@ pub struct StartupScanReport {
     pub total_verified_ticks: usize,
 }
 
-pub fn checksum_stored_ticks(ticks: &[StoredTick]) -> [u8; 32] {
+/// Legacy v1 checksum (single `ts_us`, `bid_pts`, `ask_pts`).
+pub fn checksum_stored_ticks_v1(ticks: &[StoredTick]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     for t in ticks {
-        hasher.update(t.ts_us.to_le_bytes());
+        hasher.update(t.receive_ts_us.to_le_bytes());
+        hasher.update(t.bid_pts.to_le_bytes());
+        hasher.update(t.ask_pts.to_le_bytes());
+    }
+    hasher.finalize().into()
+}
+
+/// v2 checksum covering BOTH `receive_ts_us` AND optional `event_ts_us` (presence + value),
+/// plus `bid_pts` and `ask_pts` (`F-35`).
+pub fn checksum_stored_ticks_v2(ticks: &[StoredTick]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    for t in ticks {
+        hasher.update(t.receive_ts_us.to_le_bytes());
+        match t.event_ts_us {
+            Some(ets) => {
+                hasher.update([1u8]);
+                hasher.update(ets.to_le_bytes());
+            }
+            None => {
+                hasher.update([0u8]);
+                hasher.update(0i64.to_le_bytes());
+            }
+        }
         hasher.update(t.bid_pts.to_le_bytes());
         hasher.update(t.ask_pts.to_le_bytes());
     }
@@ -97,13 +136,15 @@ fn read_varint_zigzag(buf: &[u8], pos: &mut usize) -> DomainResult<i64> {
     Ok(((u >> 1) as i64) ^ (-((u & 1) as i64)))
 }
 
-fn encode_ticks_zlib(ticks: &[StoredTick]) -> DomainResult<Vec<u8>> {
+/// Encodes a v1 frame payload (kept for v1 backward-compatibility tests).
+#[cfg(test)]
+fn encode_ticks_v1_zlib(ticks: &[StoredTick]) -> DomainResult<Vec<u8>> {
     let mut raw = Vec::with_capacity(ticks.len() * 16);
     let mut prev_ts = 0i64;
     let mut prev_bid = 0i64;
     for t in ticks {
-        write_varint_zigzag(&mut raw, t.ts_us.wrapping_sub(prev_ts));
-        prev_ts = t.ts_us;
+        write_varint_zigzag(&mut raw, t.receive_ts_us.wrapping_sub(prev_ts));
+        prev_ts = t.receive_ts_us;
         write_varint_zigzag(&mut raw, t.bid_pts.wrapping_sub(prev_bid));
         prev_bid = t.bid_pts;
         write_varint_zigzag(&mut raw, t.ask_pts.wrapping_sub(t.bid_pts));
@@ -115,11 +156,11 @@ fn encode_ticks_zlib(ticks: &[StoredTick]) -> DomainResult<Vec<u8>> {
         .map_err(|e| DomainError::StorageError(e.to_string()))
 }
 
-fn decode_ticks_zlib(compressed: &[u8], expected_count: usize) -> DomainResult<Vec<StoredTick>> {
+fn decode_ticks_v1_zlib(compressed: &[u8], expected_count: usize) -> DomainResult<Vec<StoredTick>> {
     let mut dec = ZlibDecoder::new(compressed);
     let mut raw = Vec::new();
     dec.read_to_end(&mut raw)
-        .map_err(|e| DomainError::StorageError(format!("corrupt zlib frame: {e}")))?;
+        .map_err(|e| DomainError::StorageError(format!("corrupt zlib v1 frame: {e}")))?;
 
     let mut out = Vec::with_capacity(expected_count);
     let mut pos = 0usize;
@@ -135,7 +176,8 @@ fn decode_ticks_zlib(compressed: &[u8], expected_count: usize) -> DomainResult<V
         prev_bid = bid_pts;
         let ask_pts = bid_pts.wrapping_add(spread);
         out.push(StoredTick {
-            ts_us,
+            receive_ts_us: ts_us,
+            event_ts_us: None,
             bid_pts,
             ask_pts,
         });
@@ -143,7 +185,94 @@ fn decode_ticks_zlib(compressed: &[u8], expected_count: usize) -> DomainResult<V
     Ok(out)
 }
 
-/// Verifies every frame in an `.atks` byte buffer (magic, truncation, record count, SHA-256).
+fn encode_ticks_v2_zlib(ticks: &[StoredTick]) -> DomainResult<Vec<u8>> {
+    let bitmap_len = ticks.len().div_ceil(8);
+    let mut raw = Vec::with_capacity(bitmap_len + ticks.len() * 20);
+    let mut bitmap = vec![0u8; bitmap_len];
+    for (i, t) in ticks.iter().enumerate() {
+        if t.event_ts_us.is_some() {
+            bitmap[i / 8] |= 1u8 << (i % 8);
+        }
+    }
+    raw.extend_from_slice(&bitmap);
+
+    let mut prev_rx = 0i64;
+    let mut prev_ev = 0i64;
+    let mut prev_bid = 0i64;
+    for t in ticks {
+        write_varint_zigzag(&mut raw, t.receive_ts_us.wrapping_sub(prev_rx));
+        prev_rx = t.receive_ts_us;
+        if let Some(ev) = t.event_ts_us {
+            write_varint_zigzag(&mut raw, ev.wrapping_sub(prev_ev));
+            prev_ev = ev;
+        }
+        write_varint_zigzag(&mut raw, t.bid_pts.wrapping_sub(prev_bid));
+        prev_bid = t.bid_pts;
+        write_varint_zigzag(&mut raw, t.ask_pts.wrapping_sub(t.bid_pts));
+    }
+
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+    enc.write_all(&raw)
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+    enc.finish()
+        .map_err(|e| DomainError::StorageError(e.to_string()))
+}
+
+fn decode_ticks_v2_zlib(compressed: &[u8], expected_count: usize) -> DomainResult<Vec<StoredTick>> {
+    let mut dec = ZlibDecoder::new(compressed);
+    let mut raw = Vec::new();
+    dec.read_to_end(&mut raw)
+        .map_err(|e| DomainError::StorageError(format!("corrupt zlib v2 frame: {e}")))?;
+
+    let bitmap_len = expected_count.div_ceil(8);
+    if raw.len() < bitmap_len {
+        return Err(DomainError::StorageError(
+            "truncated event_ts bitmap in .atks v2".into(),
+        ));
+    }
+    let bitmap = &raw[..bitmap_len];
+    let mut pos = bitmap_len;
+    let mut out = Vec::with_capacity(expected_count);
+    let mut prev_rx = 0i64;
+    let mut prev_ev = 0i64;
+    let mut prev_bid = 0i64;
+
+    for i in 0..expected_count {
+        let d_rx = read_varint_zigzag(&raw, &mut pos)?;
+        let receive_ts_us = prev_rx.wrapping_add(d_rx);
+        prev_rx = receive_ts_us;
+
+        let has_ev = (bitmap[i / 8] & (1u8 << (i % 8))) != 0;
+        let event_ts_us = if has_ev {
+            let d_ev = read_varint_zigzag(&raw, &mut pos)?;
+            let ev = prev_ev.wrapping_add(d_ev);
+            prev_ev = ev;
+            Some(ev)
+        } else {
+            None
+        };
+
+        let d_bid = read_varint_zigzag(&raw, &mut pos)?;
+        let spread = read_varint_zigzag(&raw, &mut pos)?;
+        let bid_pts = prev_bid.wrapping_add(d_bid);
+        prev_bid = bid_pts;
+        let ask_pts = bid_pts.wrapping_add(spread);
+        out.push(StoredTick {
+            receive_ts_us,
+            event_ts_us,
+            bid_pts,
+            ask_pts,
+        });
+    }
+    if pos != raw.len() {
+        return Err(DomainError::StorageError(
+            "trailing unconsumed bytes in .atks v2 payload".into(),
+        ));
+    }
+    Ok(out)
+}
+
+/// Verifies every frame in an `.atks` byte buffer (supports BOTH v1 `"ATKS"` and v2 `"ATK2"`).
 /// Returns `(decoded_ticks, verified_frames, has_truncated_or_corrupt_tail)`.
 pub fn verify_atks_bytes(bytes: &[u8]) -> (Vec<StoredTick>, u64, bool) {
     let mut pos = 0usize;
@@ -155,9 +284,15 @@ pub fn verify_atks_bytes(bytes: &[u8]) -> (Vec<StoredTick>, u64, bool) {
         if pos + ATKS_HEADER_LEN > bytes.len() {
             return (ticks_all, frames, true);
         }
-        if bytes[pos..pos + 4] != ATKS_MAGIC {
+        let magic = &bytes[pos..pos + 4];
+        let is_v2 = if magic == ATKS_MAGIC_V2 {
+            true
+        } else if magic == ATKS_MAGIC {
+            false
+        } else {
             return (ticks_all, frames, true);
-        }
+        };
+
         let seq = u64::from_le_bytes(bytes[pos + 4..pos + 12].try_into().unwrap());
         let rec_count = u32::from_le_bytes(bytes[pos + 12..pos + 16].try_into().unwrap());
         let payload_len =
@@ -174,14 +309,23 @@ pub fn verify_atks_bytes(bytes: &[u8]) -> (Vec<StoredTick>, u64, bool) {
         if payload_end > bytes.len() {
             return (ticks_all, frames, true);
         }
-        let Ok(ticks) = decode_ticks_zlib(&bytes[payload_start..payload_end], rec_count as usize)
-        else {
+
+        let decoded = if is_v2 {
+            decode_ticks_v2_zlib(&bytes[payload_start..payload_end], rec_count as usize)
+        } else {
+            decode_ticks_v1_zlib(&bytes[payload_start..payload_end], rec_count as usize)
+        };
+        let Ok(ticks) = decoded else {
             return (ticks_all, frames, true);
         };
         if ticks.len() as u32 != rec_count {
             return (ticks_all, frames, true);
         }
-        let actual_sha = checksum_stored_ticks(&ticks);
+        let actual_sha = if is_v2 {
+            checksum_stored_ticks_v2(&ticks)
+        } else {
+            checksum_stored_ticks_v1(&ticks)
+        };
         if actual_sha.as_slice() != expected_sha {
             return (ticks_all, frames, true);
         }
@@ -192,6 +336,12 @@ pub fn verify_atks_bytes(bytes: &[u8]) -> (Vec<StoredTick>, u64, bool) {
     }
 
     (ticks_all, frames, false)
+}
+
+/// Reads and verifies all ticks from an `.atks` segment file (v1 or v2) for replay.
+pub fn read_atks_segment_file(path: &Path) -> DomainResult<(Vec<StoredTick>, u64, bool)> {
+    let bytes = fs::read(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
+    Ok(verify_atks_bytes(&bytes))
 }
 
 impl SqliteMarketStore {
@@ -207,8 +357,8 @@ impl SqliteMarketStore {
         Ok((max_seq as u64) + 1)
     }
 
-    /// Appends one compressed, SHA-256-verified `.atks` frame for `segment_id` and updates
-    /// the SQLite index (`tick_segments`, `tick_frames`).
+    /// Appends one compressed, SHA-256-verified `.atks` v2 frame (`ATK2`) for `segment_id`
+    /// and updates the SQLite index (`tick_segments`, `tick_frames`).
     #[allow(clippy::too_many_arguments)]
     pub fn append_tick_frame(
         &mut self,
@@ -225,8 +375,7 @@ impl SqliteMarketStore {
         }
         fs::create_dir_all(segments_dir).map_err(|e| DomainError::StorageError(e.to_string()))?;
 
-        // Only an ACTIVE (or new) segment may grow. Appending after a torn tail would make every
-        // later frame unreadable by the sequential verifier (silent data loss after a crash).
+        // F-37: only an ACTIVE (or new) segment may grow.
         let existing_status: Option<String> = self
             .conn
             .query_row(
@@ -245,11 +394,11 @@ impl SqliteMarketStore {
         }
 
         let seq = self.next_tick_frame_seq()?;
-        let min_ts = ticks.iter().map(|t| t.ts_us).min().unwrap_or(0);
-        let max_ts = ticks.iter().map(|t| t.ts_us).max().unwrap_or(0);
-        let sha_bytes = checksum_stored_ticks(ticks);
+        let min_ts = ticks.iter().map(|t| t.receive_ts_us).min().unwrap_or(0);
+        let max_ts = ticks.iter().map(|t| t.receive_ts_us).max().unwrap_or(0);
+        let sha_bytes = checksum_stored_ticks_v2(ticks);
         let sha_hex = hex::encode(sha_bytes);
-        let payload = encode_ticks_zlib(ticks)?;
+        let payload = encode_ticks_v2_zlib(ticks)?;
 
         let file_name = format!("{segment_id}.atks");
         let seg_path = segments_dir.join(&file_name);
@@ -263,7 +412,7 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         let mut header = [0u8; ATKS_HEADER_LEN];
-        header[0..4].copy_from_slice(&ATKS_MAGIC);
+        header[0..4].copy_from_slice(&ATKS_MAGIC_V2);
         header[4..12].copy_from_slice(&seq.to_le_bytes());
         header[12..16].copy_from_slice(&(ticks.len() as u32).to_le_bytes());
         header[16..24].copy_from_slice(&min_ts.to_le_bytes());
@@ -285,8 +434,8 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         tx.execute(
             "INSERT INTO tick_segments
-             (segment_id, instrument, tier, data_label, point_digits, file_name, min_ts_us, max_ts_us, record_count, frame_count, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 'ACTIVE')
+             (segment_id, instrument, tier, data_label, point_digits, file_name, min_ts_us, max_ts_us, record_count, frame_count, status, format_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 'ACTIVE', ?10)
              ON CONFLICT(segment_id) DO UPDATE SET
                  min_ts_us = MIN(min_ts_us, excluded.min_ts_us),
                  max_ts_us = MAX(max_ts_us, excluded.max_ts_us),
@@ -301,7 +450,8 @@ impl SqliteMarketStore {
                 file_name,
                 min_ts,
                 max_ts,
-                ticks.len() as i64
+                ticks.len() as i64,
+                ATKS_FORMAT_VERSION_V2
             ],
         )
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -326,8 +476,8 @@ impl SqliteMarketStore {
         Ok(seq)
     }
 
-    /// Scans all non-archived `.atks` segments on startup, verifies checksums & truncation,
-    /// and marks any damaged/truncated segment as `TRUNCATED_RECOVERED`.
+    /// Scans all non-archived `.atks` segments (v1 and v2) on startup, verifies checksums &
+    /// truncation, and marks any damaged/truncated segment as `TRUNCATED_RECOVERED`.
     pub fn scan_and_verify_tick_segments_on_startup(
         &mut self,
         segments_dir: &Path,
@@ -507,11 +657,93 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         Ok(())
     }
+
+    /// Audits a rejected live tick in `tick_rejections` (`F-36`) so rejected ticks are never
+    /// silently dropped and never mixed into `.atks` recordings.
+    pub fn record_tick_rejection(
+        &self,
+        instrument: &str,
+        reason: &str,
+        receive_ts_utc: DateTime<Utc>,
+        raw_bid: Option<&str>,
+        raw_ask: Option<&str>,
+        raw_event_ts: Option<&str>,
+    ) -> DomainResult<()> {
+        self.conn
+            .execute(
+                "INSERT INTO tick_rejections
+                 (instrument, reason, receive_ts_utc, raw_bid, raw_ask, raw_event_ts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    instrument,
+                    reason,
+                    utc_to_text(&receive_ts_utc),
+                    raw_bid,
+                    raw_ask,
+                    raw_event_ts
+                ],
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn load_tick_rejections(&self) -> DomainResult<Vec<TickRejectionRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT instrument, reason, receive_ts_utc, raw_bid, raw_ask, raw_event_ts
+                 FROM tick_rejections ORDER BY id ASC",
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(TickRejectionRow {
+                    instrument: r.get(0)?,
+                    reason: r.get(1)?,
+                    receive_ts_utc: r.get(2)?,
+                    raw_bid: r.get(3)?,
+                    raw_ask: r.get(4)?,
+                    raw_event_ts: r.get(5)?,
+                })
+            })
+            .map_err(|e| DomainError::StorageError(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        Ok(rows)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atks_v2_decoder_rejects_trailing_bytes_after_last_tick() {
+        let ticks = vec![
+            StoredTick {
+                receive_ts_us: 1_766_300_000_000_000,
+                event_ts_us: Some(1_766_299_999_990_000),
+                bid_pts: 117_000,
+                ask_pts: 117_012,
+            },
+            StoredTick {
+                receive_ts_us: 1_766_300_000_250_000,
+                event_ts_us: None,
+                bid_pts: 117_001,
+                ask_pts: 117_013,
+            },
+        ];
+        let good = encode_ticks_v2_zlib(&ticks).unwrap();
+        assert_eq!(decode_ticks_v2_zlib(&good, ticks.len()).unwrap(), ticks);
+
+        let mut raw = Vec::new();
+        ZlibDecoder::new(&good[..]).read_to_end(&mut raw).unwrap();
+        raw.push(0x00);
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(&raw).unwrap();
+        let padded = enc.finish().unwrap();
+        assert!(decode_ticks_v2_zlib(&padded, ticks.len()).is_err());
+    }
     use aiges_domain::utc_from_text;
 
     #[test]
@@ -527,12 +759,14 @@ mod tests {
 
         let ticks = vec![
             StoredTick {
-                ts_us: 1_766_000_000_000_000,
+                receive_ts_us: 1_766_000_000_000_000,
+                event_ts_us: Some(1_765_999_999_950_000),
                 bid_pts: 108_500,
                 ask_pts: 108_510,
             },
             StoredTick {
-                ts_us: 1_766_000_001_000_000,
+                receive_ts_us: 1_766_000_001_000_000,
+                event_ts_us: None,
                 bid_pts: 108_502,
                 ask_pts: 108_512,
             },
@@ -555,6 +789,14 @@ mod tests {
         assert_eq!(scan_ok.intact_segments, 1);
         assert!(scan_ok.truncated_or_corrupt_segments.is_empty());
         assert_eq!(scan_ok.total_verified_ticks, 2);
+
+        // Round-trip v2 lossless check: both timestamps preserved and None stays None
+        let (decoded, frames, corrupt) =
+            read_atks_segment_file(&seg_dir.join("EURUSD-2026-W51.atks")).unwrap();
+        assert!(!corrupt);
+        assert_eq!(frames, 1);
+        assert_eq!(decoded, ticks);
+        assert_eq!(decoded[1].event_ts_us, None);
 
         // Ledger reference blocks delete
         let now = utc_from_text("2026-12-20T07:00:00Z").unwrap();
@@ -583,6 +825,84 @@ mod tests {
     }
 
     #[test]
+    fn atks_v2_checksum_covers_receive_and_event_ts_and_v1_remains_readable() {
+        let t_a = vec![StoredTick {
+            receive_ts_us: 1_766_000_000_000_000,
+            event_ts_us: Some(1_765_999_999_900_000),
+            bid_pts: 108_500,
+            ask_pts: 108_510,
+        }];
+        let t_diff_rx = vec![StoredTick {
+            receive_ts_us: 1_766_000_000_000_001,
+            event_ts_us: Some(1_765_999_999_900_000),
+            bid_pts: 108_500,
+            ask_pts: 108_510,
+        }];
+        let t_diff_ev = vec![StoredTick {
+            receive_ts_us: 1_766_000_000_000_000,
+            event_ts_us: None,
+            bid_pts: 108_500,
+            ask_pts: 108_510,
+        }];
+        assert_ne!(
+            checksum_stored_ticks_v2(&t_a),
+            checksum_stored_ticks_v2(&t_diff_rx),
+            "receive_ts_us must affect v2 checksum"
+        );
+        assert_ne!(
+            checksum_stored_ticks_v2(&t_a),
+            checksum_stored_ticks_v2(&t_diff_ev),
+            "event_ts_us presence/value must affect v2 checksum"
+        );
+
+        // Build a genuine v1 frame ("ATKS") and prove verify_atks_bytes still decodes it cleanly.
+        let v1_ticks = vec![StoredTick {
+            receive_ts_us: 1_766_100_000_000_000,
+            event_ts_us: None,
+            bid_pts: 9_800_000,
+            ask_pts: 9_801_500,
+        }];
+        let v1_payload = encode_ticks_v1_zlib(&v1_ticks).unwrap();
+        let v1_sha = checksum_stored_ticks_v1(&v1_ticks);
+        let mut v1_frame = vec![0u8; ATKS_HEADER_LEN];
+        v1_frame[0..4].copy_from_slice(&ATKS_MAGIC);
+        v1_frame[4..12].copy_from_slice(&1u64.to_le_bytes());
+        v1_frame[12..16].copy_from_slice(&1u32.to_le_bytes());
+        v1_frame[16..24].copy_from_slice(&v1_ticks[0].receive_ts_us.to_le_bytes());
+        v1_frame[24..32].copy_from_slice(&v1_ticks[0].receive_ts_us.to_le_bytes());
+        v1_frame[32..36].copy_from_slice(&(v1_payload.len() as u32).to_le_bytes());
+        v1_frame[36..68].copy_from_slice(&v1_sha);
+        v1_frame.extend_from_slice(&v1_payload);
+
+        let (decoded_v1, frames_v1, corrupt_v1) = verify_atks_bytes(&v1_frame);
+        assert!(!corrupt_v1, "v1 .atks frame must remain readable");
+        assert_eq!(frames_v1, 1);
+        assert_eq!(decoded_v1, v1_ticks);
+    }
+
+    #[test]
+    fn tick_rejections_table_records_rejected_ticks_with_raw_text() {
+        let store = SqliteMarketStore::open_in_memory().unwrap();
+        let now = utc_from_text("2026-12-20T08:00:00Z").unwrap();
+        store
+            .record_tick_rejection(
+                "EURUSD",
+                "crossed_quote",
+                now,
+                Some("1.08530"),
+                Some("1.08520"),
+                Some("2026-12-20T08:00:00Z"),
+            )
+            .unwrap();
+        let rows = store.load_tick_rejections().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].instrument, "EURUSD");
+        assert_eq!(rows[0].reason, "crossed_quote");
+        assert_eq!(rows[0].raw_bid.as_deref(), Some("1.08530"));
+        assert_eq!(rows[0].raw_ask.as_deref(), Some("1.08520"));
+    }
+
+    #[test]
     fn recovered_segment_is_never_appended_to_and_new_segment_stays_readable() {
         let dir = std::env::temp_dir().join(format!(
             "aiges-storage-tick-recover-{}",
@@ -593,7 +913,8 @@ mod tests {
         let seg_dir = dir.join("ticks");
         let mut store = SqliteMarketStore::open(&db_path).unwrap();
         let t = |ts: i64| StoredTick {
-            ts_us: ts,
+            receive_ts_us: ts,
+            event_ts_us: Some(ts - 100),
             bid_pts: 108_000,
             ask_pts: 108_010,
         };
@@ -609,7 +930,6 @@ mod tests {
                 &[t(1), t(2)],
             )
             .unwrap();
-        // Torn write at the tail of the frame (crash during write).
         let path = seg_dir.join("EURUSD-A.atks");
         let len = fs::metadata(&path).unwrap().len();
         let f = OpenOptions::new().write(true).open(&path).unwrap();
@@ -623,7 +943,6 @@ mod tests {
             vec!["EURUSD-A".to_string()]
         );
 
-        // Appending after the torn tail would make every later frame unreadable: must be refused.
         let err = store
             .append_tick_frame(
                 &seg_dir,
@@ -637,7 +956,6 @@ mod tests {
             .expect_err("append to a TRUNCATED_RECOVERED segment must be refused");
         assert!(err.to_string().contains("refusing to append"), "{err}");
 
-        // A fresh segment written after recovery verifies completely.
         store
             .append_tick_frame(
                 &seg_dir,

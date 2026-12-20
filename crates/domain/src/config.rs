@@ -14,6 +14,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::calendar::{VenueHolidayConfig, VenueHolidayEntry, HOLIDAY_OWNER_CONFIG_REASON};
 use crate::decision::{
     CommissionCostModel, ComponentRate, CostModel, EventGateConfig, RiskMasterRules,
     RolloverProfile, SpreadCostModel, SwapCostModel,
@@ -46,6 +47,9 @@ pub const MARKET_PROFILE_IDX_EQUITY_SOURCE: &str = "config/market_profile.idx_eq
 pub const EVENT_GATE_EXPLORATORY_P0_VERSION: &str = "event-gate-exploratory-p0-v0.1";
 pub const EVENT_GATE_EXPLORATORY_P0_STATUS: &str = "exploratory_p0_event_gate";
 pub const EVENT_GATE_EXPLORATORY_P0_SOURCE: &str = "config/event_gate.idx_exploratory_v0_1.toml";
+/// Owner-maintained venue holiday config for venues without provider holiday feeds (`F-34`).
+pub const VENUE_HOLIDAYS_EXNESS_FX_VERSION: &str = "exness_fx_holidays_v0.1";
+pub const VENUE_HOLIDAYS_OWNER_SOURCE: &str = "owner_config_unverified";
 
 /// Canonical text of a config document: LF line endings, no trailing whitespace,
 /// exactly one trailing newline. Hashing this form keeps the SHA-256 identical
@@ -742,6 +746,100 @@ pub fn load_event_gate_config(path: &Path) -> DomainResult<EventGateConfig> {
     load_event_gate_config_from_str(&read_config_file(path)?)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVenueHolidayEntry {
+    date: Option<String>,
+    name: Option<String>,
+    hours_status: Option<String>,
+    reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVenueHolidayConfig {
+    version: Option<String>,
+    venue_id: Option<String>,
+    source: Option<String>,
+    source_url: Option<String>,
+    accessed_utc: Option<String>,
+    holidays: Option<Vec<RawVenueHolidayEntry>>,
+}
+
+/// Parses and validates a versioned venue holiday TOML document fail-closed (`F-34`).
+pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueHolidayConfig> {
+    let raw: RawVenueHolidayConfig = toml::from_str(content)
+        .map_err(|err| DomainError::ValidationError(format!("invalid holiday TOML: {err}")))?;
+    let version = required(raw.version, "version")?;
+    if version != VENUE_HOLIDAYS_EXNESS_FX_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unsupported holiday config version '{version}' (expected '{VENUE_HOLIDAYS_EXNESS_FX_VERSION}')"
+        )));
+    }
+    let venue_id = required(raw.venue_id, "venue_id")?;
+    if venue_id.trim().is_empty() {
+        return Err(DomainError::ValidationError(
+            "config field 'venue_id' must be non-empty".to_string(),
+        ));
+    }
+    let source = required(raw.source, "source")?;
+    if source != VENUE_HOLIDAYS_OWNER_SOURCE {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'source' must be '{VENUE_HOLIDAYS_OWNER_SOURCE}', got '{source}'"
+        )));
+    }
+    let source_url = required(raw.source_url, "source_url")?;
+    if !source_url.starts_with("https://") {
+        return Err(DomainError::ValidationError(
+            "config field 'source_url' must be an https:// URL".to_string(),
+        ));
+    }
+    let accessed_utc = required(raw.accessed_utc, "accessed_utc")?;
+    if chrono::NaiveDate::parse_from_str(accessed_utc.trim(), "%Y-%m-%d").is_err() {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'accessed_utc' must be YYYY-MM-DD, got '{accessed_utc}'"
+        )));
+    }
+    let raw_entries = required(raw.holidays, "holidays")?;
+    let mut holidays = Vec::with_capacity(raw_entries.len());
+    for (idx, item) in raw_entries.into_iter().enumerate() {
+        let date_s = required(item.date, &format!("holidays[{idx}].date"))?;
+        let date = chrono::NaiveDate::parse_from_str(date_s.trim(), "%Y-%m-%d").map_err(|err| {
+            DomainError::ValidationError(format!(
+                "invalid holiday date '{date_s}' at holidays[{idx}]: {err}"
+            ))
+        })?;
+        let name = required(item.name, &format!("holidays[{idx}].name"))?;
+        let hours_status = required(item.hours_status, &format!("holidays[{idx}].hours_status"))?;
+        let reason = required(item.reason, &format!("holidays[{idx}].reason"))?;
+        if reason != HOLIDAY_OWNER_CONFIG_REASON {
+            return Err(DomainError::ValidationError(format!(
+                "holidays[{idx}].reason must be '{HOLIDAY_OWNER_CONFIG_REASON}', got '{reason}'"
+            )));
+        }
+        holidays.push(VenueHolidayEntry {
+            date,
+            name,
+            hours_status,
+            reason,
+        });
+    }
+    Ok(VenueHolidayConfig {
+        version,
+        sha256: config_sha256(content),
+        venue_id,
+        source,
+        source_url,
+        accessed_utc,
+        holidays,
+    })
+}
+
+/// Loads a versioned venue holiday TOML file fail-closed (`F-34`).
+pub fn load_venue_holidays_config(path: &Path) -> DomainResult<VenueHolidayConfig> {
+    load_venue_holidays_config_from_str(&read_config_file(path)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1262,5 +1360,25 @@ leverage = "100"
         assert!(load_event_gate_config_from_str(&wrong_status).is_err());
         let unknown_field = format!("{EVENT_GATE_TOML}\nunknown_field = \"x\"\n");
         assert!(load_event_gate_config_from_str(&unknown_field).is_err());
+    }
+
+    #[test]
+    fn repo_venue_holidays_config_loads_with_hash_and_rejects_unknown_fields() {
+        const HOLIDAYS_TOML: &str =
+            include_str!("../../../config/venue_holidays.exness_fx_v0_1.toml");
+        let cfg = load_venue_holidays_config_from_str(HOLIDAYS_TOML)
+            .expect("repo venue holidays config must load");
+        assert_eq!(cfg.version, VENUE_HOLIDAYS_EXNESS_FX_VERSION);
+        assert_eq!(cfg.source, VENUE_HOLIDAYS_OWNER_SOURCE);
+        assert_eq!(cfg.sha256.len(), 64);
+        assert_eq!(cfg.holidays.len(), 2);
+        assert!(cfg
+            .holiday_on(chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap())
+            .is_some());
+        assert!(cfg
+            .holiday_on(chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap())
+            .is_some());
+        let bad = format!("{HOLIDAYS_TOML}\nextra = 1\n");
+        assert!(load_venue_holidays_config_from_str(&bad).is_err());
     }
 }

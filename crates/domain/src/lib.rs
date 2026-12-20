@@ -13,17 +13,23 @@ pub mod quality;
 pub mod quarantine;
 pub mod saksi;
 
-pub use calendar::{VenueCalendar, VenueCalendarDay, VenueCalendarSession};
+pub use calendar::{
+    evaluate_market_clock, evaluate_market_clock_at, MarketClockAssessment, VenueCalendar,
+    VenueCalendarDay, VenueCalendarSession, VenueHolidayConfig, VenueHolidayEntry,
+    DEFERRED_NO_PROVIDER, HOLIDAY_OWNER_CONFIG_REASON,
+};
 pub use config::{
     canonical_config_text, config_sha256, load_cost_model, load_cost_model_from_str,
     load_event_gate_config, load_event_gate_config_from_str, load_market_profile_spec,
     load_market_profile_spec_from_str, load_master_rules, load_master_rules_from_str,
+    load_venue_holidays_config, load_venue_holidays_config_from_str,
     CONFIG_STATUS_EXPLORATORY_OD03, COST_MODEL_IDX_EXPLORATORY_VERSION,
     COST_MODEL_SYNTHETIC_FOREX_VERSION, EVENT_GATE_EXPLORATORY_P0_SOURCE,
     EVENT_GATE_EXPLORATORY_P0_STATUS, EVENT_GATE_EXPLORATORY_P0_VERSION,
     MARKET_PROFILE_IDX_EQUITY_SOURCE, MARKET_PROFILE_IDX_EQUITY_STATUS,
     MARKET_PROFILE_IDX_EQUITY_VERSION, MASTER_RULES_EXPLORATORY_P0_VERSION,
-    SWAP_UNIT_ACCOUNT_CURRENCY_PER_LOT_PER_NIGHT,
+    SWAP_UNIT_ACCOUNT_CURRENCY_PER_LOT_PER_NIGHT, VENUE_HOLIDAYS_EXNESS_FX_VERSION,
+    VENUE_HOLIDAYS_OWNER_SOURCE,
 };
 pub use decision::{
     CommissionCostModel, ComponentRate, CostModel, Direction, EntryMode, EvaluatedResearchRecord,

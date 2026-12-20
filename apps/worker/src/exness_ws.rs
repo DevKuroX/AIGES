@@ -1,4 +1,4 @@
-//! Read-only Exness WebSocket tick stream client (A-11, ADR-030: Tokio only in I/O layer).
+//! Read-only Exness WebSocket tick stream client (A-11, F-35, F-36, ADR-030: Tokio only in I/O layer).
 //!
 //! Strictly subscribes to `/v1/server-events/accounts/{id}/ws/ticks` using required
 //! subprotocol `exness-ws-protocol`. No order placement, modification, or cancellation
@@ -94,38 +94,199 @@ pub async fn connect_and_subscribe_ticks(
     Ok((stream, negotiated))
 }
 
-/// Parses one Exness WS tick JSON payload into `(instrument_symbol, LiveTick)` without `f64`.
-pub fn parse_exness_ws_tick(
-    val: &serde_json::Value,
-    digits_lookup: impl Fn(&str) -> Option<u8>,
-) -> Option<(String, LiveTick)> {
-    let tick_obj = val.get("tick").unwrap_or(val);
-    let inst = tick_obj
-        .get("instrument")?
-        .as_str()?
-        .trim()
-        .to_ascii_uppercase();
-    let digits = digits_lookup(&inst)?;
-    let bid_pts = parse_price_json_to_points(tick_obj.get("bid")?, digits)?;
-    let ask_pts = parse_price_json_to_points(tick_obj.get("ask")?, digits)?;
-    if bid_pts <= 0 || ask_pts < bid_pts {
-        return None;
-    }
-    let ts_us = tick_obj
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectedTick {
+    pub instrument: String,
+    pub reason: String,
+    pub receive_ts_us: i64,
+    pub raw_bid: Option<String>,
+    pub raw_ask: Option<String>,
+    pub raw_event_ts: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WsTickParseOutcome {
+    Accepted { instrument: String, tick: LiveTick },
+    Rejected(RejectedTick),
+    IgnoredNonTick,
+}
+
+fn json_value_to_raw_text(val: Option<&serde_json::Value>) -> Option<String> {
+    val.map(|v| match v {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    })
+}
+
+/// Parses provider event timestamp from Exness WS tick payload WITHOUT any fallback to local clock (`F-35`).
+fn parse_provider_event_ts_us(tick_obj: &serde_json::Value) -> (Option<i64>, Option<String>) {
+    let raw_val = tick_obj
         .get("time")
         .or_else(|| tick_obj.get("timestamp"))
-        .and_then(|v| v.as_str())
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&Utc).timestamp_micros())
-        .unwrap_or_else(|| Utc::now().timestamp_micros());
-    Some((
-        inst,
-        LiveTick {
-            ts_us,
+        .or_else(|| tick_obj.get("ts"))
+        .or_else(|| tick_obj.get("time_msc"));
+    let raw_text = json_value_to_raw_text(raw_val);
+    let Some(v) = raw_val else {
+        return (None, None);
+    };
+    if let Some(s) = v.as_str() {
+        let trimmed = s.trim();
+        if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+            return (Some(dt.with_timezone(&Utc).timestamp_micros()), raw_text);
+        }
+        if let Ok(n) = trimmed.parse::<i64>() {
+            return (normalize_unix_epoch_to_us(n), raw_text);
+        }
+        return (None, raw_text);
+    }
+    if let Some(n) = v.as_i64() {
+        return (normalize_unix_epoch_to_us(n), raw_text);
+    }
+    (None, raw_text)
+}
+
+fn normalize_unix_epoch_to_us(n: i64) -> Option<i64> {
+    if n <= 0 {
+        return None;
+    }
+    if n >= 1_000_000_000_000_000_000 {
+        // nanoseconds -> microseconds
+        Some(n / 1_000)
+    } else if n >= 1_000_000_000_000_000 {
+        // already microseconds
+        Some(n)
+    } else if n >= 1_000_000_000_000 {
+        // milliseconds -> microseconds
+        n.checked_mul(1_000)
+    } else if n >= 1_000_000_000 {
+        // seconds -> microseconds
+        n.checked_mul(1_000_000)
+    } else {
+        None
+    }
+}
+
+/// Extracts the JSON field structure (key names + value JSON types only, no prices) of a WS tick message.
+pub fn extract_tick_field_structure(val: &serde_json::Value) -> serde_json::Value {
+    fn describe(v: &serde_json::Value) -> serde_json::Value {
+        match v {
+            serde_json::Value::Object(map) => {
+                let mut out = serde_json::Map::new();
+                for (k, inner) in map {
+                    out.insert(k.clone(), describe(inner));
+                }
+                serde_json::Value::Object(out)
+            }
+            serde_json::Value::Array(_) => serde_json::Value::String("array".to_string()),
+            serde_json::Value::String(_) => serde_json::Value::String("string".to_string()),
+            serde_json::Value::Number(_) => serde_json::Value::String("number".to_string()),
+            serde_json::Value::Bool(_) => serde_json::Value::String("bool".to_string()),
+            serde_json::Value::Null => serde_json::Value::String("null".to_string()),
+        }
+    }
+    describe(val)
+}
+
+/// Parses one Exness WS tick JSON payload with dual timestamps (`F-35`, no `Utc::now()` fallback)
+/// and structured rejection auditing (`F-36`).
+pub fn parse_exness_ws_tick(
+    val: &serde_json::Value,
+    receive_ts_us: i64,
+    digits_lookup: impl Fn(&str) -> Option<u8>,
+) -> WsTickParseOutcome {
+    let tick_obj = val.get("tick").unwrap_or(val);
+    let has_quote_fields = tick_obj.get("bid").is_some() || tick_obj.get("ask").is_some();
+    let Some(inst_raw) = tick_obj.get("instrument").and_then(|v| v.as_str()) else {
+        if !has_quote_fields {
+            return WsTickParseOutcome::IgnoredNonTick;
+        }
+        return WsTickParseOutcome::Rejected(RejectedTick {
+            instrument: "UNKNOWN".to_string(),
+            reason: "missing_instrument".to_string(),
+            receive_ts_us,
+            raw_bid: json_value_to_raw_text(tick_obj.get("bid")),
+            raw_ask: json_value_to_raw_text(tick_obj.get("ask")),
+            raw_event_ts: parse_provider_event_ts_us(tick_obj).1,
+        });
+    };
+    if !has_quote_fields && val.get("tick").is_none() {
+        return WsTickParseOutcome::IgnoredNonTick;
+    }
+
+    let inst = inst_raw.trim().to_ascii_uppercase();
+    let raw_bid = json_value_to_raw_text(tick_obj.get("bid"));
+    let raw_ask = json_value_to_raw_text(tick_obj.get("ask"));
+    let (event_ts_us, raw_event_ts) = parse_provider_event_ts_us(tick_obj);
+
+    let Some(digits) = digits_lookup(&inst) else {
+        return WsTickParseOutcome::Rejected(RejectedTick {
+            instrument: inst,
+            reason: "unknown_instrument".to_string(),
+            receive_ts_us,
+            raw_bid,
+            raw_ask,
+            raw_event_ts,
+        });
+    };
+
+    let Some(bid_pts) = tick_obj
+        .get("bid")
+        .and_then(|v| parse_price_json_to_points(v, digits))
+    else {
+        return WsTickParseOutcome::Rejected(RejectedTick {
+            instrument: inst,
+            reason: "invalid_or_lossy_bid".to_string(),
+            receive_ts_us,
+            raw_bid,
+            raw_ask,
+            raw_event_ts,
+        });
+    };
+
+    let Some(ask_pts) = tick_obj
+        .get("ask")
+        .and_then(|v| parse_price_json_to_points(v, digits))
+    else {
+        return WsTickParseOutcome::Rejected(RejectedTick {
+            instrument: inst,
+            reason: "invalid_or_lossy_ask".to_string(),
+            receive_ts_us,
+            raw_bid,
+            raw_ask,
+            raw_event_ts,
+        });
+    };
+
+    if bid_pts <= 0 {
+        return WsTickParseOutcome::Rejected(RejectedTick {
+            instrument: inst,
+            reason: "non_positive_bid".to_string(),
+            receive_ts_us,
+            raw_bid,
+            raw_ask,
+            raw_event_ts,
+        });
+    }
+    if ask_pts < bid_pts {
+        return WsTickParseOutcome::Rejected(RejectedTick {
+            instrument: inst,
+            reason: "crossed_quote".to_string(),
+            receive_ts_us,
+            raw_bid,
+            raw_ask,
+            raw_event_ts,
+        });
+    }
+
+    WsTickParseOutcome::Accepted {
+        instrument: inst,
+        tick: LiveTick {
+            receive_ts_us,
+            event_ts_us,
             bid_pts,
             ask_pts,
         },
-    ))
+    }
 }
 
 #[cfg(test)]
@@ -134,7 +295,8 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parses_exness_ws_tick_losslessly_and_rejects_crossed_quotes() {
+    fn parses_dual_timestamps_without_local_fallback_and_audits_rejections() {
+        let rx_us = 1_766_300_000_500_000i64;
         let valid = json!({
             "tick": {
                 "instrument": "EURUSD",
@@ -143,11 +305,35 @@ mod tests {
                 "ask": "1.08522"
             }
         });
-        let (inst, t) = parse_exness_ws_tick(&valid, |_| Some(5)).unwrap();
-        assert_eq!(inst, "EURUSD");
-        assert_eq!(t.bid_pts, 108_510);
-        assert_eq!(t.ask_pts, 108_522);
+        match parse_exness_ws_tick(&valid, rx_us, |_| Some(5)) {
+            WsTickParseOutcome::Accepted { instrument, tick } => {
+                assert_eq!(instrument, "EURUSD");
+                assert_eq!(tick.receive_ts_us, rx_us);
+                assert!(tick.event_ts_us.is_some());
+                assert_ne!(tick.event_ts_us, Some(rx_us));
+                assert_eq!(tick.bid_pts, 108_510);
+                assert_eq!(tick.ask_pts, 108_522);
+            }
+            other => panic!("expected Accepted, got {other:?}"),
+        }
 
+        // Missing provider timestamp -> event_ts_us MUST stay None (never filled with receive_ts or Utc::now)
+        let no_ts = json!({
+            "tick": {
+                "instrument": "EURUSD",
+                "bid": "1.08510",
+                "ask": "1.08522"
+            }
+        });
+        match parse_exness_ws_tick(&no_ts, rx_us, |_| Some(5)) {
+            WsTickParseOutcome::Accepted { tick, .. } => {
+                assert_eq!(tick.receive_ts_us, rx_us);
+                assert_eq!(tick.event_ts_us, None);
+            }
+            other => panic!("expected Accepted with None event_ts_us, got {other:?}"),
+        }
+
+        // Crossed quote -> Rejected with raw text preserved (F-36)
         let crossed = json!({
             "tick": {
                 "instrument": "EURUSD",
@@ -155,6 +341,40 @@ mod tests {
                 "ask": "1.08520"
             }
         });
-        assert!(parse_exness_ws_tick(&crossed, |_| Some(5)).is_none());
+        match parse_exness_ws_tick(&crossed, rx_us, |_| Some(5)) {
+            WsTickParseOutcome::Rejected(rej) => {
+                assert_eq!(rej.instrument, "EURUSD");
+                assert_eq!(rej.reason, "crossed_quote");
+                assert_eq!(rej.raw_bid.as_deref(), Some("1.08530"));
+                assert_eq!(rej.raw_ask.as_deref(), Some("1.08520"));
+            }
+            other => panic!("expected Rejected(crossed_quote), got {other:?}"),
+        }
+
+        // Lossy decimal -> Rejected
+        let lossy = json!({
+            "tick": {
+                "instrument": "EURUSD",
+                "bid": "1.085109",
+                "ask": "1.08522"
+            }
+        });
+        assert!(matches!(
+            parse_exness_ws_tick(&lossy, rx_us, |_| Some(5)),
+            WsTickParseOutcome::Rejected(RejectedTick { ref reason, .. }) if reason == "invalid_or_lossy_bid"
+        ));
+
+        // Unknown instrument -> Rejected
+        assert!(matches!(
+            parse_exness_ws_tick(&valid, rx_us, |_| None),
+            WsTickParseOutcome::Rejected(RejectedTick { ref reason, .. }) if reason == "unknown_instrument"
+        ));
+
+        // Subscribe ACK without bid/ask -> IgnoredNonTick
+        let ack = json!({ "id": "sub-1", "code": 200, "message": "ok" });
+        assert_eq!(
+            parse_exness_ws_tick(&ack, rx_us, |_| Some(5)),
+            WsTickParseOutcome::IgnoredNonTick
+        );
     }
 }

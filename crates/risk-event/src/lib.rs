@@ -1,122 +1,12 @@
 use aiges_domain::{
     Availability, CorporateActionEvent, CostModel, DailyBar, Decimal, EvaluatedResearchRecord,
-    EventAssessment, EventDecision, EventGateConfig, ListingId, MarketProfile, ResearchDecision,
-    ResearchOutput, RiskAssessment, RiskDecision, RiskMasterRules, VenueCalendar, VenueId,
+    EventAssessment, EventDecision, EventGateConfig, MarketProfile, ResearchDecision,
+    ResearchOutput, RiskAssessment, RiskDecision, RiskMasterRules,
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::NaiveDate;
 use rust_decimal_macros::dec;
 
-/// Status label recorded when no venue calendar covers the venue/date (`FR-EVENT-08`).
-pub const DEFERRED_NO_PROVIDER: &str = "deferred_no_provider";
-
-/// Output of Market Clock for one listing at a decision instant (`ARCHITECTURE 10.4`).
-///
-/// `availability` is `None` whenever the venue calendar is missing for the venue/date
-/// (or was not yet recorded at `decision_time`); it is never defaulted to `OPEN`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MarketClockAssessment {
-    pub availability: Option<Availability>,
-    pub calendar_status: String,
-    pub calendar_id: Option<String>,
-    pub calendar_version: Option<String>,
-    pub calendar_source: Option<String>,
-    pub reason: Option<String>,
-}
-
-fn deferred_no_provider(reason: String) -> MarketClockAssessment {
-    MarketClockAssessment {
-        availability: None,
-        calendar_status: DEFERRED_NO_PROVIDER.to_string(),
-        calendar_id: None,
-        calendar_version: None,
-        calendar_source: None,
-        reason: Some(reason),
-    }
-}
-
-/// Pure Market Clock: computes `Availability` for one listing from venue calendar data.
-///
-/// No system clock and no I/O: `decision_date`, `decision_time`, and the calendar
-/// records are all explicit inputs (`ARCHITECTURE 5.4`). A calendar version is
-/// applicable only when it belongs to the listing's venue, its validity window covers
-/// `decision_date`, and it was recorded at or before `decision_time` (point-in-time).
-/// When nothing applies, availability stays `None` with status `deferred_no_provider`
-/// (`FR-EVENT-08`), never `OPEN`.
-pub fn evaluate_market_clock(
-    listing_id: &ListingId,
-    venue_id: Option<&VenueId>,
-    decision_date: NaiveDate,
-    decision_time: DateTime<Utc>,
-    calendars: &[VenueCalendar],
-) -> MarketClockAssessment {
-    let Some(venue_id) = venue_id else {
-        return deferred_no_provider(format!(
-            "listing {listing_id} has no registered venue; venue calendar unavailable for {decision_date} (deferred_no_provider; FR-EVENT-08)"
-        ));
-    };
-
-    let mut applicable: Vec<&VenueCalendar> = calendars
-        .iter()
-        .filter(|cal| {
-            &cal.venue_id == venue_id
-                && cal.covers_date(decision_date)
-                && cal.recorded_at <= decision_time
-        })
-        .collect();
-    if applicable.is_empty() {
-        return deferred_no_provider(format!(
-            "no venue calendar for venue {venue_id} covering {decision_date} recorded at or before {decision_time} (deferred_no_provider; FR-EVENT-08; OD-06 open)"
-        ));
-    }
-    // Deterministic selection: latest recorded_at, then calendar_version, then calendar_id.
-    applicable.sort_by(|a, b| {
-        a.recorded_at
-            .cmp(&b.recorded_at)
-            .then_with(|| a.calendar_version.cmp(&b.calendar_version))
-            .then_with(|| a.calendar_id.cmp(&b.calendar_id))
-    });
-    let cal = applicable
-        .last()
-        .expect("applicable calendar list is non-empty");
-
-    let Some(day) = cal.day_on(decision_date) else {
-        return deferred_no_provider(format!(
-            "venue calendar {} (venue {}) has no entry for {decision_date} (deferred_no_provider; FR-EVENT-08)",
-            cal.calendar_id, cal.venue_id
-        ));
-    };
-
-    let availability = day.availability;
-    let calendar_status = match availability {
-        Availability::Open => "open_trading_day",
-        Availability::Closed | Availability::Holiday => "closed_holiday_or_weekend",
-        Availability::HaltSuspended | Availability::Maintenance | Availability::Reopening => {
-            "closed_venue_state"
-        }
-    }
-    .to_string();
-    let reason = if availability == Availability::Open {
-        None
-    } else {
-        Some(format!(
-            "{decision_date} venue {} availability is {} (calendar={} version={} source={})",
-            cal.venue_id,
-            availability.as_str(),
-            cal.calendar_id,
-            cal.calendar_version,
-            cal.source
-        ))
-    };
-
-    MarketClockAssessment {
-        availability: Some(availability),
-        calendar_status,
-        calendar_id: Some(cal.calendar_id.clone()),
-        calendar_version: Some(cal.calendar_version.clone()),
-        calendar_source: Some(cal.source.clone()),
-        reason,
-    }
-}
+pub use aiges_domain::{evaluate_market_clock, MarketClockAssessment, DEFERRED_NO_PROVIDER};
 
 /// Portfolio snapshot for Tier 2 Portfolio Risk Control (used in P0-C SAKSI and P2).
 #[derive(Debug, Clone)]
@@ -667,7 +557,8 @@ mod tests {
     use aiges_domain::{
         Availability, DataQuality, Direction, EntryMode, ListingId, MarketContextSnapshot,
         MarketRegimeState, PriceAdjustmentBasis, ResearchCandidate, Symbol, TimestampSet,
-        VenueCalendarDay, VenueSegment, AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
+        VenueCalendar, VenueCalendarDay, VenueId, VenueSegment,
+        AVAILABILITY_NOTE_UNVERIFIED_ZERO_TRADE,
     };
     use rust_decimal_macros::dec;
 

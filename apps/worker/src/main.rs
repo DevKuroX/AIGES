@@ -213,6 +213,12 @@ enum Commands {
         /// Optional number of simulated WS disconnects to test gap recording + reconnect
         #[arg(long, default_value_t = 0)]
         simulate_disconnects: u32,
+        /// Optional versioned venue holiday TOML config (F-34; defaults to config/venue_holidays.exness_fx_v0_1.toml if present)
+        #[arg(long)]
+        holidays_config: Option<PathBuf>,
+        /// Optional output path to write UTF-8 summary JSON directly (avoids shell encoding issues)
+        #[arg(long)]
+        summary_out: Option<PathBuf>,
     },
     /// Runs the engine under the Windows Service Control Manager (Windows only).
     ServiceRun {
@@ -454,6 +460,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             buffer_seconds,
             duration_sec,
             simulate_disconnects,
+            holidays_config,
+            summary_out,
         } => {
             let cfg = aiges_data::recorder::RecorderConfig {
                 max_active_instruments: max_active,
@@ -469,6 +477,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 config: cfg,
                 duration_sec,
                 simulate_disconnects,
+                holidays_config,
+                summary_out,
             };
             let summary = aiges_worker::recorder_runner::run_price_recorder(params)
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
