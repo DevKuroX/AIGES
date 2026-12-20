@@ -19,7 +19,9 @@ pub enum ExnessClientError {
         endpoint: String,
         message: String,
     },
-    #[error("REAL ACCOUNT REJECTED: PoC-05 is strictly restricted to DEMO accounts (is_demo=true)")]
+    #[error(
+        "REAL ACCOUNT REJECTED: PoC-05 is strictly restricted to DEMO accounts (is_demo=true)"
+    )]
     RealAccountRejected,
     #[error("aborted due to repeated HTTP 429 rate-limit responses ({0} consecutive)")]
     RepeatedRateLimit(u32),
@@ -200,61 +202,66 @@ impl ExnessReadOnlyClient {
             "/v1/configuration/accounts/{}/account",
             self.creds.account_id()
         );
-        let val = self
-            .signed_get_json(ap, &path, "getAccountDetails")
-            .await?;
-        let is_demo = val
-            .get("is_demo")
-            .and_then(|v| v.as_bool())
-            .ok_or(ExnessClientError::MissingField("is_demo"))?;
-        if !is_demo {
-            return Err(ExnessClientError::RealAccountRejected);
-        }
-        let settings = val.get("settings");
-        let raw_settings_keys = settings
-            .and_then(|s| s.as_object())
-            .map(|o| {
-                let mut ks: Vec<String> = o.keys().cloned().collect();
-                ks.sort();
-                ks
-            })
-            .unwrap_or_default();
-
-        Ok(AccountSummary {
-            account_id_masked: self.creds.masked_account_id(),
-            is_demo,
-            account_type: val
-                .get("account_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            stream_id: val
-                .get("stream_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            create_date: val
-                .get("create_date")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            currency: settings
-                .and_then(|s| s.get("currency"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            leverage: settings.and_then(|s| s.get("leverage")).cloned(),
-            execution_mode: settings
-                .and_then(|s| s.get("execution_mode"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            margin_call: settings.and_then(|s| s.get("margin_call")).cloned(),
-            stop_out: settings
-                .and_then(|s| s.get("stop_out").or_else(|| s.get("stopout")))
-                .cloned(),
-            raw_settings_keys,
-        })
+        let val = self.signed_get_json(ap, &path, "getAccountDetails").await?;
+        account_summary_from_json(&val, self.creds.masked_account_id())
     }
+}
 
+/// Pure, unit-tested conversion of `getAccountDetails` JSON into an [`AccountSummary`].
+/// Fails closed through [`enforce_demo_flag`] before any field is read, so the
+/// real-account guard on the actual call path is covered by tests.
+pub fn account_summary_from_json(
+    val: &serde_json::Value,
+    account_id_masked: String,
+) -> Result<AccountSummary, ExnessClientError> {
+    enforce_demo_flag(val)?;
+    let is_demo = true;
+    let settings = val.get("settings");
+    let raw_settings_keys = settings
+        .and_then(|s| s.as_object())
+        .map(|o| {
+            let mut ks: Vec<String> = o.keys().cloned().collect();
+            ks.sort();
+            ks
+        })
+        .unwrap_or_default();
+
+    Ok(AccountSummary {
+        account_id_masked,
+        is_demo,
+        account_type: val
+            .get("account_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        stream_id: val
+            .get("stream_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        create_date: val
+            .get("create_date")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        currency: settings
+            .and_then(|s| s.get("currency"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        leverage: settings.and_then(|s| s.get("leverage")).cloned(),
+        execution_mode: settings
+            .and_then(|s| s.get("execution_mode"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        margin_call: settings.and_then(|s| s.get("margin_call")).cloned(),
+        stop_out: settings
+            .and_then(|s| s.get("stop_out").or_else(|| s.get("stopout")))
+            .cloned(),
+        raw_settings_keys,
+    })
+}
+
+impl ExnessReadOnlyClient {
     pub async fn get_and_apply_limits(&self) -> Result<serde_json::Value, ExnessClientError> {
         let ap = self.require_ap()?;
         let path = format!(
@@ -344,5 +351,25 @@ mod tests {
             enforce_demo_flag(&json!({"account_type": "Standard"})),
             Err(ExnessClientError::MissingField("is_demo"))
         ));
+    }
+
+    #[test]
+    fn account_summary_path_rejects_real_or_missing_demo_flag() {
+        let real =
+            json!({"is_demo": false, "account_type": "Standard", "settings": {"currency": "USD"}});
+        assert!(matches!(
+            account_summary_from_json(&real, "***0000".into()),
+            Err(ExnessClientError::RealAccountRejected)
+        ));
+        let missing = json!({"account_type": "Standard"});
+        assert!(matches!(
+            account_summary_from_json(&missing, "***0000".into()),
+            Err(ExnessClientError::MissingField("is_demo"))
+        ));
+        let demo = json!({"is_demo": true, "account_type": "Standard", "settings": {"currency": "IDR", "leverage": 2000}});
+        let summary = account_summary_from_json(&demo, "***0000".into()).expect("demo accepted");
+        assert!(summary.is_demo);
+        assert_eq!(summary.account_id_masked, "***0000");
+        assert_eq!(summary.currency.as_deref(), Some("IDR"));
     }
 }
