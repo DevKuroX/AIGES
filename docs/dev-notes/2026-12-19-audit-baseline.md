@@ -111,7 +111,7 @@ Koreksi penting: **SAKSI Rust bukan “belum dimulai” secara literal.** Ada im
 
 ## 9. Catatan susulan (20 Desember 2026)
 
-- **Baseline v2 dikunci.** PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12 menerapkan penyelarasan 20 Des 2026 (16 FR baru dari dev note ide fitur, penyempurnaan SP-03). Tag `docs-baseline-v1` dan `docs-baseline-v2` dipasang dan di-push ke origin, menutup temuan Bab 7 poin 2.
+- **Baseline v2 dikunci.** PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12 menerapkan penyelarasan 20 Des 2026 (16 FR baru dari dev note ide fitur, penyempurnaan SP-03). Commit baseline v2: `9adee2e`. Tag `docs-baseline-v1` dan `docs-baseline-v2` **belum** di origin: push tag dari sesi otomatis diblokir proxy (HTTP 403), jadi menunggu owner memasang tag; temuan Bab 7 poin 2 belum tertutup penuh sampai tag ada.
 - **Adapter sintetis di crate produksi.** Adapter data sintetis masih berada di crate `data` produksi (dari T0-17). Belum ada pemisahan ke crate khusus uji; dicatat sebagai utang teknis untuk P0-A saat adapter nyata pertama dibangun. Bukan requirement; tidak memengaruhi digest.
 - **Model margin universal sudah diimplementasikan.** Margin = notional ÷ leverage (IDX leverage 1), cap margin akun 30% (G-10), sudah ada sejak T0-10; asumsi lama di dokumen yang menyebut margin belum tergarap tidak berlaku lagi.
 - **Suite SAKSI v1.1 (P-11 stres) tetap Proposed Change** menunggu `OD-22`; tidak diubah oleh penyelarasan ini.

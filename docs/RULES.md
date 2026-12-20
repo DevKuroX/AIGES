@@ -227,4 +227,4 @@ Atas perintah penyelarasan owner (18 Desember 2026), keputusan seri diskusi 18 D
 | `roadmap/milestones/` | Versi pada commit penyelarasan |
 | [`design.md`](design.md) | 0.3 |
 
-Baseline v2 dikunci owner 20 Desember 2026 (PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12); tag git `docs-baseline-v1` dan `docs-baseline-v2` dipasang dan di-push ke origin. Baseline v1 tetap rujukan historis. Aturan 9.2 berlaku sama untuk baseline v2.
+Baseline v2 dikunci owner 20 Desember 2026 (PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12; commit `9adee2e`). Tag git `docs-baseline-v1` (commit `f9a14a4`) dan `docs-baseline-v2` menunggu dipasang owner karena push tag dari sesi otomatis diblokir; isi baseline sudah terkunci di `main`. Baseline v1 tetap rujukan historis. Aturan 9.2 berlaku sama untuk baseline v2.
