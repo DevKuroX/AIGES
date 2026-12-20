@@ -26,8 +26,9 @@ pub use intraday::{
 };
 pub use jobs::{CancelOutcome, FinishOutcome, SubmitJobResult};
 pub use tick_segments::{
-    checksum_stored_ticks, verify_atks_bytes, StartupScanReport, StoredTick, TickGapEventRow,
-    ATKS_HEADER_LEN, ATKS_MAGIC,
+    checksum_stored_ticks_v1, checksum_stored_ticks_v2, read_atks_segment_file, verify_atks_bytes,
+    StartupScanReport, StoredTick, TickGapEventRow, TickRejectionRow, ATKS_FORMAT_VERSION_V1,
+    ATKS_FORMAT_VERSION_V2, ATKS_HEADER_LEN, ATKS_MAGIC, ATKS_MAGIC_V2,
 };
 
 fn opt_ts(v: &Option<DateTime<Utc>>) -> Option<String> {
@@ -2300,7 +2301,8 @@ mod tests {
                 (2, "venue_calendar".to_string()),
                 (3, "engine_host".to_string()),
                 (4, "intraday_bars".to_string()),
-                (5, "tick_recorder".to_string())
+                (5, "tick_recorder".to_string()),
+                (6, "tick_recorder_v2".to_string())
             ]
         );
 
@@ -2313,7 +2315,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 5);
+        assert_eq!(count, 6);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2347,7 +2349,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 6, "rejected database must keep its version rows");
+        assert_eq!(rows, 7, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

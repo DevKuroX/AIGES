@@ -1,0 +1,25 @@
+# Versioned venue holiday config for Exness FX (F-34, owner decision 2.2, 2026-12-20).
+#
+# Initial scope is strictly 2026-12-25 and 2027-01-01. Exness Help Center does not
+# publish exact open/close hours publicly for 2026/2027 holidays (hours are sent via
+# Personal Area / client email), so hours are explicitly marked unverified and NOT
+# fabricated. Both dates are treated as full-day CLOSED with reason
+# `holiday_owner_config_unverified`.
+
+version = "exness_fx_holidays_v0.1"
+venue_id = "EXNESS_FX"
+source = "owner_config_unverified"
+source_url = "https://www.exness.help/hc/en-us/articles/360007671579-Trading-hours-for-Forex-currency-pairs"
+accessed_utc = "2026-12-20"
+
+[[holidays]]
+date = "2026-12-25"
+name = "Christmas Day 2026"
+hours_status = "jam belum terverifikasi"
+reason = "holiday_owner_config_unverified"
+
+[[holidays]]
+date = "2027-01-01"
+name = "New Year's Day 2027"
+hours_status = "jam belum terverifikasi"
+reason = "holiday_owner_config_unverified"
