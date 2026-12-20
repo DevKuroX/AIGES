@@ -1,0 +1,2632 @@
+{
+  "generated_at_utc": "2026-12-20T03:45:52.960745100+00:00",
+  "key_format": "exness_hex_128_seed_plus_pub",
+  "access_point_host": "https://ap-e3b37595.exness.com",
+  "account": {
+    "account_id_masked": "***8261",
+    "is_demo": true,
+    "account_type": "Standard",
+    "stream_id": "sg4.3.trial.std",
+    "create_date": "2026-12-10T23:31:02.296181Z",
+    "currency": "IDR",
+    "leverage": "2000",
+    "execution_mode": "market",
+    "margin_call": null,
+    "stop_out": null,
+    "raw_settings_keys": [
+      "account_status",
+      "currency",
+      "execution_mode",
+      "leverage",
+      "margin_call_level",
+      "stopout_level",
+      "trade_mode"
+    ]
+  },
+  "limits": {
+    "limits": {
+      "rest": {
+        "global_account_rate": {
+          "limit": 15,
+          "window_seconds": 1
+        },
+        "methods": [
+          {
+            "api_operation_id": "getCandleHistory",
+            "http_method": "GET",
+            "limits": {
+              "max_candles_per_request": 1000,
+              "max_candles_per_request_description": "The maximum number of candles that can be requested in a single API call. Requests exceeding this limit will be rejected."
+            },
+            "path": "/v1/market-data/accounts/{account_id}/candles",
+            "rate_limit": {
+              "limit": 2,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "placePendingOrder",
+            "http_method": "POST",
+            "path": "/v1/trading/accounts/{account_id}/orders",
+            "rate_limit": {
+              "limit": 4,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "modifyOrder",
+            "http_method": "PATCH",
+            "path": "/v1/trading/accounts/{account_id}/orders/{order_id}",
+            "rate_limit": {
+              "limit": 4,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "cancelPendingOrder",
+            "http_method": "DELETE",
+            "path": "/v1/trading/accounts/{account_id}/orders/{order_id}",
+            "rate_limit": {
+              "limit": 4,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "openPosition",
+            "http_method": "POST",
+            "path": "/v1/trading/accounts/{account_id}/positions",
+            "rate_limit": {
+              "limit": 4,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "closePosition",
+            "http_method": "DELETE",
+            "path": "/v1/trading/accounts/{account_id}/positions/{position_id}",
+            "rate_limit": {
+              "limit": 4,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getTradingStateSnapshot",
+            "http_method": "GET",
+            "path": "/v1/trading/accounts/{account_id}/snapshot",
+            "rate_limit": {
+              "limit": 2,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getOperationStatus",
+            "http_method": "GET",
+            "path": "/v1/trading/accounts/{account_id}/operations/{operation_id}",
+            "rate_limit": {
+              "limit": 10,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getOrdersHistory",
+            "http_method": "GET",
+            "limits": {
+              "history_age_days": 30,
+              "history_range_days": 30
+            },
+            "path": "/v1/history/accounts/{account_id}/orders",
+            "rate_limit": {
+              "limit": 2,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getDealsHistory",
+            "http_method": "GET",
+            "limits": {
+              "history_age_days": 30,
+              "history_range_days": 30
+            },
+            "path": "/v1/history/accounts/{account_id}/deals",
+            "rate_limit": {
+              "limit": 2,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getAccountDetails",
+            "http_method": "GET",
+            "path": "/v1/configuration/accounts/{account_id}/account",
+            "rate_limit": {
+              "limit": 4,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getAvailableInstrumentList",
+            "http_method": "GET",
+            "path": "/v1/configuration/accounts/{account_id}/instruments",
+            "rate_limit": {
+              "limit": 2,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getInstrumentCondition",
+            "http_method": "GET",
+            "path": "/v1/configuration/accounts/{account_id}/instruments/{instrument}/conditions",
+            "rate_limit": {
+              "limit": 4,
+              "window_seconds": 1
+            }
+          },
+          {
+            "api_operation_id": "getLimits",
+            "http_method": "GET",
+            "path": "/v1/configuration/accounts/{account_id}/limits",
+            "rate_limit": {
+              "limit": 2,
+              "window_seconds": 1
+            }
+          }
+        ]
+      },
+      "websocket": {
+        "endpoints": [
+          {
+            "api_operation_id": "getWSEvents",
+            "connection_rate": {
+              "burst": 10,
+              "limit": 5,
+              "window_seconds": 1.0
+            },
+            "http_method": "POST",
+            "inbound_message_rate": {
+              "burst": 50,
+              "limit": 25,
+              "window_seconds": 1.0
+            },
+            "path": "/v1/server-events/accounts/{account_id}/ws/events",
+            "subscription_operation_rate": {
+              "account_state": {
+                "burst": 20,
+                "limit": 10,
+                "window_seconds": 1.0
+              },
+              "hmr": {
+                "burst": 100,
+                "limit": 5,
+                "window_seconds": 1.0
+              },
+              "instruments": {
+                "burst": 100,
+                "limit": 5,
+                "window_seconds": 1.0
+              },
+              "transactions": {
+                "burst": 20,
+                "limit": 10,
+                "window_seconds": 1.0
+              }
+            }
+          },
+          {
+            "api_operation_id": "getWSTicks",
+            "connection_rate": {
+              "burst": 10,
+              "limit": 5,
+              "window_seconds": 1.0
+            },
+            "http_method": "POST",
+            "inbound_message_rate": {
+              "burst": 50,
+              "limit": 25,
+              "window_seconds": 1.0
+            },
+            "path": "/v1/server-events/accounts/{account_id}/ws/ticks",
+            "subscription_operation_rate": {
+              "ticks": {
+                "burst": 100,
+                "limit": 25,
+                "window_seconds": 1.0
+              }
+            }
+          }
+        ],
+        "global_account_limits": {
+          "connection_rate": {
+            "burst": 20,
+            "limit": 10,
+            "window_seconds": 1.0
+          },
+          "inbound_message_rate": {
+            "burst": 100,
+            "limit": 50,
+            "window_seconds": 1.0
+          },
+          "max_active_connections": 5,
+          "max_inbound_message_bytes": 8192,
+          "strikes": {
+            "period_ms": 600000,
+            "refill_amount": 1,
+            "threshold": 10
+          }
+        }
+      }
+    }
+  },
+  "snapshot_keys": [
+    "account_state",
+    "orders",
+    "positions"
+  ],
+  "total_instruments_count": 337,
+  "majors_available": [
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY",
+    "AUDUSD",
+    "USDCAD",
+    "USDCHF",
+    "NZDUSD"
+  ],
+  "conditions_snapshot_utc": "2026-12-20T03:41:04.848855700+00:00",
+  "conditions_by_major": {
+    "AUDUSD": {
+      "base_currency": "AUD",
+      "calc_mode": "forex",
+      "category": "Majors",
+      "contract_size": "100000",
+      "description": "Australian Dollar vs US Dollar",
+      "exec_mode": "market",
+      "instrument": "AUDUSD",
+      "international_name": "AUD/USD",
+      "margin_currency": "AUD",
+      "margin_percent": "1",
+      "point_digits": 5,
+      "quote_currency": "USD",
+      "swap_long": "0",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 3
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 1
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "swap_short": "-1.9",
+      "trade_mode": "trading_disabled",
+      "trade_sessions": [
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sun, 22:04:59",
+          "week_start_time": "Sun, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Sun, 23:59:59",
+          "week_start_time": "Sun, 22:05:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Mon, 23:59:59",
+          "week_start_time": "Mon, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Tue, 23:59:59",
+          "week_start_time": "Tue, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Wed, 23:59:59",
+          "week_start_time": "Wed, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Thu, 23:59:59",
+          "week_start_time": "Thu, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Fri, 21:57:59",
+          "week_start_time": "Fri, 00:00:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Fri, 23:59:59",
+          "week_start_time": "Fri, 21:58:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sat, 23:59:59",
+          "week_start_time": "Sat, 00:00:00"
+        }
+      ],
+      "volume_max": "200",
+      "volume_min": "0.01",
+      "volume_step": "0.01"
+    },
+    "EURUSD": {
+      "base_currency": "EUR",
+      "calc_mode": "forex",
+      "category": "Majors",
+      "contract_size": "100000",
+      "description": "Euro vs US Dollar",
+      "exec_mode": "market",
+      "instrument": "EURUSD",
+      "international_name": "EUR/USD",
+      "margin_currency": "EUR",
+      "margin_percent": "1",
+      "point_digits": 5,
+      "quote_currency": "USD",
+      "swap_long": "-5.7",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 3
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 1
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "swap_short": "0",
+      "trade_mode": "trading_disabled",
+      "trade_sessions": [
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sun, 22:04:59",
+          "week_start_time": "Sun, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Sun, 23:59:59",
+          "week_start_time": "Sun, 22:05:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Mon, 23:59:59",
+          "week_start_time": "Mon, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Tue, 23:59:59",
+          "week_start_time": "Tue, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Wed, 23:59:59",
+          "week_start_time": "Wed, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Thu, 23:59:59",
+          "week_start_time": "Thu, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Fri, 21:58:59",
+          "week_start_time": "Fri, 00:00:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Fri, 23:59:59",
+          "week_start_time": "Fri, 21:59:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sat, 23:59:59",
+          "week_start_time": "Sat, 00:00:00"
+        }
+      ],
+      "volume_max": "200",
+      "volume_min": "0.01",
+      "volume_step": "0.01"
+    },
+    "GBPUSD": {
+      "base_currency": "GBP",
+      "calc_mode": "forex",
+      "category": "Majors",
+      "contract_size": "100000",
+      "description": "Great Britain Pound vs US Dollar",
+      "exec_mode": "market",
+      "instrument": "GBPUSD",
+      "international_name": "GBP/USD",
+      "margin_currency": "GBP",
+      "margin_percent": "1",
+      "point_digits": 5,
+      "quote_currency": "USD",
+      "swap_long": "-2.1",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 3
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 1
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "swap_short": "-0.5",
+      "trade_mode": "trading_disabled",
+      "trade_sessions": [
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sun, 22:04:59",
+          "week_start_time": "Sun, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Sun, 23:59:59",
+          "week_start_time": "Sun, 22:05:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Mon, 23:59:59",
+          "week_start_time": "Mon, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Tue, 23:59:59",
+          "week_start_time": "Tue, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Wed, 23:59:59",
+          "week_start_time": "Wed, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Thu, 23:59:59",
+          "week_start_time": "Thu, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Fri, 21:58:59",
+          "week_start_time": "Fri, 00:00:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Fri, 23:59:59",
+          "week_start_time": "Fri, 21:59:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sat, 23:59:59",
+          "week_start_time": "Sat, 00:00:00"
+        }
+      ],
+      "volume_max": "200",
+      "volume_min": "0.01",
+      "volume_step": "0.01"
+    },
+    "NZDUSD": {
+      "base_currency": "NZD",
+      "calc_mode": "forex",
+      "category": "Majors",
+      "contract_size": "100000",
+      "description": "New Zealand Dollar vs US Dollar",
+      "exec_mode": "market",
+      "instrument": "NZDUSD",
+      "international_name": "NZD/USD",
+      "margin_currency": "NZD",
+      "margin_percent": "1",
+      "point_digits": 5,
+      "quote_currency": "USD",
+      "swap_long": "-3.8",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 3
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 1
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "swap_short": "0",
+      "trade_mode": "trading_disabled",
+      "trade_sessions": [
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sun, 22:04:59",
+          "week_start_time": "Sun, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Sun, 23:59:59",
+          "week_start_time": "Sun, 22:05:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Mon, 23:59:59",
+          "week_start_time": "Mon, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Tue, 23:59:59",
+          "week_start_time": "Tue, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Wed, 23:59:59",
+          "week_start_time": "Wed, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Thu, 23:59:59",
+          "week_start_time": "Thu, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Fri, 21:58:59",
+          "week_start_time": "Fri, 00:00:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Fri, 23:59:59",
+          "week_start_time": "Fri, 21:59:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sat, 23:59:59",
+          "week_start_time": "Sat, 00:00:00"
+        }
+      ],
+      "volume_max": "200",
+      "volume_min": "0.01",
+      "volume_step": "0.01"
+    },
+    "USDCAD": {
+      "base_currency": "USD",
+      "calc_mode": "forex",
+      "category": "Majors",
+      "contract_size": "100000",
+      "description": "US Dollar vs Canadian Dollar",
+      "exec_mode": "market",
+      "instrument": "USDCAD",
+      "international_name": "USD/CAD",
+      "margin_currency": "USD",
+      "margin_percent": "1",
+      "point_digits": 5,
+      "quote_currency": "CAD",
+      "swap_long": "0",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 1
+        },
+        {
+          "day": "THU",
+          "multiplier": 3
+        },
+        {
+          "day": "FRI",
+          "multiplier": 1
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "swap_short": "-8.7",
+      "trade_mode": "trading_disabled",
+      "trade_sessions": [
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sun, 22:04:59",
+          "week_start_time": "Sun, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Sun, 23:59:59",
+          "week_start_time": "Sun, 22:05:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Mon, 23:59:59",
+          "week_start_time": "Mon, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Tue, 23:59:59",
+          "week_start_time": "Tue, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Wed, 23:59:59",
+          "week_start_time": "Wed, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Thu, 23:59:59",
+          "week_start_time": "Thu, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Fri, 21:58:59",
+          "week_start_time": "Fri, 00:00:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Fri, 23:59:59",
+          "week_start_time": "Fri, 21:59:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sat, 23:59:59",
+          "week_start_time": "Sat, 00:00:00"
+        }
+      ],
+      "volume_max": "200",
+      "volume_min": "0.01",
+      "volume_step": "0.01"
+    },
+    "USDCHF": {
+      "base_currency": "USD",
+      "calc_mode": "forex",
+      "category": "Majors",
+      "contract_size": "100000",
+      "description": "US Dollar vs Swiss Franc",
+      "exec_mode": "market",
+      "instrument": "USDCHF",
+      "international_name": "USD/CHF",
+      "margin_currency": "USD",
+      "margin_percent": "1",
+      "point_digits": 5,
+      "quote_currency": "CHF",
+      "swap_long": "0",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 3
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 1
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "swap_short": "-11.6",
+      "trade_mode": "trading_disabled",
+      "trade_sessions": [
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sun, 22:04:59",
+          "week_start_time": "Sun, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Sun, 23:59:59",
+          "week_start_time": "Sun, 22:05:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Mon, 23:59:59",
+          "week_start_time": "Mon, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Tue, 23:59:59",
+          "week_start_time": "Tue, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Wed, 23:59:59",
+          "week_start_time": "Wed, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Thu, 23:59:59",
+          "week_start_time": "Thu, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Fri, 21:58:59",
+          "week_start_time": "Fri, 00:00:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Fri, 23:59:59",
+          "week_start_time": "Fri, 21:59:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sat, 23:59:59",
+          "week_start_time": "Sat, 00:00:00"
+        }
+      ],
+      "volume_max": "200",
+      "volume_min": "0.01",
+      "volume_step": "0.01"
+    },
+    "USDJPY": {
+      "base_currency": "USD",
+      "calc_mode": "forex",
+      "category": "Majors",
+      "contract_size": "100000",
+      "description": "US Dollar vs Japanese Yen",
+      "exec_mode": "market",
+      "instrument": "USDJPY",
+      "international_name": "USD/JPY",
+      "margin_currency": "USD",
+      "margin_percent": "1",
+      "point_digits": 3,
+      "quote_currency": "JPY",
+      "swap_long": "0",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 3
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 1
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "swap_short": "-14.3",
+      "trade_mode": "trading_disabled",
+      "trade_sessions": [
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sun, 22:04:59",
+          "week_start_time": "Sun, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Sun, 23:59:59",
+          "week_start_time": "Sun, 22:05:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Mon, 23:59:59",
+          "week_start_time": "Mon, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Tue, 23:59:59",
+          "week_start_time": "Tue, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Wed, 23:59:59",
+          "week_start_time": "Wed, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Thu, 23:59:59",
+          "week_start_time": "Thu, 00:00:00"
+        },
+        {
+          "trade_mode": "enabled",
+          "week_end_time": "Fri, 21:58:59",
+          "week_start_time": "Fri, 00:00:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Fri, 23:59:59",
+          "week_start_time": "Fri, 21:59:00"
+        },
+        {
+          "trade_mode": "trading_disabled",
+          "week_end_time": "Sat, 23:59:59",
+          "week_start_time": "Sat, 00:00:00"
+        }
+      ],
+      "volume_max": "300",
+      "volume_min": "0.01",
+      "volume_step": "0.01"
+    }
+  },
+  "history_depth": [
+    {
+      "instrument": "EURUSD",
+      "timeframe": "D1",
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 4,
+      "full_bars_fetched": 2417,
+      "full_fetch_requests": 4,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "D1",
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 4,
+      "full_bars_fetched": 2417,
+      "full_fetch_requests": 4,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "D1",
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 4,
+      "full_bars_fetched": 2417,
+      "full_fetch_requests": 4,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "AUDUSD",
+      "timeframe": "D1",
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 4,
+      "full_bars_fetched": 2417,
+      "full_fetch_requests": 4,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "USDCAD",
+      "timeframe": "D1",
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 4,
+      "full_bars_fetched": 2417,
+      "full_fetch_requests": 4,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "USDCHF",
+      "timeframe": "D1",
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 4,
+      "full_bars_fetched": 2417,
+      "full_fetch_requests": 4,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "NZDUSD",
+      "timeframe": "D1",
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 4,
+      "full_bars_fetched": 2417,
+      "full_fetch_requests": 4,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "EURUSD",
+      "timeframe": "H1",
+      "earliest_utc": "2019-03-25T09:00:00+00:00",
+      "latest_utc": "2026-12-18T21:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 50,
+      "full_bars_fetched": 48202,
+      "full_fetch_requests": 50,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "EURUSD",
+      "timeframe": "M15",
+      "earliest_utc": "2022-05-01T21:00:00+00:00",
+      "latest_utc": "2026-12-18T21:45:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 117,
+      "full_bars_fetched": 1993,
+      "full_fetch_requests": 3,
+      "bid_ask_separate": true,
+      "note": "sample_window_days=30; full history estimated from earliest_utc"
+    },
+    {
+      "instrument": "EURUSD",
+      "timeframe": "M1",
+      "earliest_utc": "2024-05-01T00:00:00+00:00",
+      "latest_utc": "2026-12-18T21:58:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 991,
+      "full_bars_fetched": 7189,
+      "full_fetch_requests": 9,
+      "bid_ask_separate": true,
+      "note": "sample_window_days=7; full history estimated from earliest_utc"
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "H1",
+      "earliest_utc": "2019-03-25T09:00:00+00:00",
+      "latest_utc": "2026-12-18T21:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 50,
+      "full_bars_fetched": 48202,
+      "full_fetch_requests": 50,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "M15",
+      "earliest_utc": "2022-05-01T21:00:00+00:00",
+      "latest_utc": "2026-12-18T21:45:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 117,
+      "full_bars_fetched": 1992,
+      "full_fetch_requests": 3,
+      "bid_ask_separate": true,
+      "note": "sample_window_days=30; full history estimated from earliest_utc"
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "M1",
+      "earliest_utc": "2024-05-01T00:00:00+00:00",
+      "latest_utc": "2026-12-18T21:58:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 991,
+      "full_bars_fetched": 7162,
+      "full_fetch_requests": 9,
+      "bid_ask_separate": true,
+      "note": "sample_window_days=7; full history estimated from earliest_utc"
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "H1",
+      "earliest_utc": "2019-03-25T09:00:00+00:00",
+      "latest_utc": "2026-12-18T21:00:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 50,
+      "full_bars_fetched": 48202,
+      "full_fetch_requests": 50,
+      "bid_ask_separate": true,
+      "note": null
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "M15",
+      "earliest_utc": "2022-05-01T21:00:00+00:00",
+      "latest_utc": "2026-12-18T21:45:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 117,
+      "full_bars_fetched": 1993,
+      "full_fetch_requests": 3,
+      "bid_ask_separate": true,
+      "note": "sample_window_days=30; full history estimated from earliest_utc"
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "M1",
+      "earliest_utc": "2024-05-01T00:00:00+00:00",
+      "latest_utc": "2026-12-18T21:58:00+00:00",
+      "probe_requests": 1,
+      "estimated_full_history_requests": 991,
+      "full_bars_fetched": 7174,
+      "full_fetch_requests": 9,
+      "bid_ask_separate": true,
+      "note": "sample_window_days=7; full history estimated from earliest_utc"
+    }
+  ],
+  "quality_summaries": [
+    {
+      "instrument": "EURUSD",
+      "timeframe": "D1",
+      "bar_count": 2417,
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2417
+      },
+      "volume_nonzero_count": 2417,
+      "volume_zero_count": 0,
+      "volume_min": "172",
+      "volume_max": "288050",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 433,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 405,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.599999999998,
+        "median": 1.0,
+        "p90": 2.5,
+        "p99": 10.0,
+        "max": 39.6
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.599999999998,
+        "median": 1.0,
+        "p90": 7.0,
+        "p99": 12.099999999998,
+        "max": 45.0
+      }
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "D1",
+      "bar_count": 2417,
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2417
+      },
+      "volume_nonzero_count": 2417,
+      "volume_zero_count": 0,
+      "volume_min": "347",
+      "volume_max": "374422",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 542,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 405,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.8,
+        "median": 1.2,
+        "p90": 3.5,
+        "p99": 11.8,
+        "max": 22.9
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.8,
+        "median": 1.2,
+        "p90": 11.8,
+        "p99": 29.7,
+        "max": 40.0
+      }
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "D1",
+      "bar_count": 2417,
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2417
+      },
+      "volume_nonzero_count": 2417,
+      "volume_zero_count": 0,
+      "volume_min": "393",
+      "volume_max": "422218",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 523,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 405,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.8,
+        "median": 1.1,
+        "p90": 6.9,
+        "p99": 12.0,
+        "max": 35.0
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.8,
+        "median": 1.1,
+        "p90": 11.9,
+        "p99": 35.0,
+        "max": 35.0
+      }
+    },
+    {
+      "instrument": "AUDUSD",
+      "timeframe": "D1",
+      "bar_count": 2417,
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2417
+      },
+      "volume_nonzero_count": 2417,
+      "volume_zero_count": 0,
+      "volume_min": "360",
+      "volume_max": "212596",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 731,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 405,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.8,
+        "median": 1.5,
+        "p90": 2.1,
+        "p99": 7.2,
+        "max": 33.8
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.9,
+        "median": 1.5,
+        "p90": 6.8,
+        "p99": 23.2,
+        "max": 45.0
+      }
+    },
+    {
+      "instrument": "USDCAD",
+      "timeframe": "D1",
+      "bar_count": 2417,
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2417
+      },
+      "volume_nonzero_count": 2417,
+      "volume_zero_count": 0,
+      "volume_min": "173",
+      "volume_max": "132654",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 360,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 405,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 1.1,
+        "median": 2.2,
+        "p90": 4.0,
+        "p99": 11.0,
+        "max": 40.0
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 1.1,
+        "median": 2.1,
+        "p90": 11.0,
+        "p99": 16.4,
+        "max": 40.0
+      }
+    },
+    {
+      "instrument": "USDCHF",
+      "timeframe": "D1",
+      "bar_count": 2417,
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2417
+      },
+      "volume_nonzero_count": 2417,
+      "volume_zero_count": 0,
+      "volume_min": "222",
+      "volume_max": "178492",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 493,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 405,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.9,
+        "median": 1.4,
+        "p90": 3.1,
+        "p99": 10.0,
+        "max": 50.0
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 0.9,
+        "median": 1.4,
+        "p90": 10.0,
+        "p99": 30.0,
+        "max": 50.0
+      }
+    },
+    {
+      "instrument": "NZDUSD",
+      "timeframe": "D1",
+      "bar_count": 2417,
+      "earliest_utc": "2019-03-25T00:00:00+00:00",
+      "latest_utc": "2026-12-18T00:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2417
+      },
+      "volume_nonzero_count": 2417,
+      "volume_zero_count": 0,
+      "volume_min": "238",
+      "volume_max": "127978",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 785,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 405,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 1.2,
+        "median": 2.0,
+        "p90": 4.9,
+        "p99": 11.4,
+        "max": 50.0
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 2417,
+        "min": 1.2,
+        "median": 2.0,
+        "p90": 10.0,
+        "p99": 28.7,
+        "max": 65.0
+      }
+    },
+    {
+      "instrument": "EURUSD",
+      "timeframe": "H1",
+      "bar_count": 48202,
+      "earliest_utc": "2019-03-25T09:00:00+00:00",
+      "latest_utc": "2026-12-18T21:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2005,
+        "1": 2007,
+        "2": 2008,
+        "3": 2008,
+        "4": 2008,
+        "5": 2008,
+        "6": 2009,
+        "7": 2009,
+        "8": 2009,
+        "9": 2010,
+        "10": 2010,
+        "11": 2010,
+        "12": 2010,
+        "13": 2010,
+        "14": 2010,
+        "15": 2010,
+        "16": 2010,
+        "17": 2010,
+        "18": 2008,
+        "19": 2008,
+        "20": 2006,
+        "21": 2005,
+        "22": 2007,
+        "23": 2007
+      },
+      "volume_nonzero_count": 48202,
+      "volume_zero_count": 0,
+      "volume_min": "24",
+      "volume_max": "66688",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 155,
+      "weekday_gap_count": 2,
+      "weekend_or_holiday_gap_count": 409,
+      "max_weekday_gap_sec": 10800,
+      "top_weekday_gaps": [
+        {
+          "from_utc": "2024-12-08T23:00:00+00:00",
+          "to_utc": "2024-12-09T02:00:00+00:00",
+          "gap_seconds": 10800
+        },
+        {
+          "from_utc": "2022-02-08T23:00:00+00:00",
+          "to_utc": "2022-02-09T01:00:00+00:00",
+          "gap_seconds": 7200
+        }
+      ],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 48202,
+        "min": 0.3,
+        "median": 1.0,
+        "p90": 1.2,
+        "p99": 8.2,
+        "max": 45.0
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 48202,
+        "min": 0.3,
+        "median": 1.0,
+        "p90": 1.1,
+        "p99": 7.6,
+        "max": 45.0
+      }
+    },
+    {
+      "instrument": "EURUSD",
+      "timeframe": "M15",
+      "bar_count": 1993,
+      "earliest_utc": "2026-11-20T03:45:00+00:00",
+      "latest_utc": "2026-12-18T21:45:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 80,
+        "1": 80,
+        "2": 80,
+        "3": 81,
+        "4": 84,
+        "5": 84,
+        "6": 84,
+        "7": 84,
+        "8": 84,
+        "9": 84,
+        "10": 84,
+        "11": 84,
+        "12": 84,
+        "13": 84,
+        "14": 84,
+        "15": 84,
+        "16": 84,
+        "17": 84,
+        "18": 84,
+        "19": 84,
+        "20": 84,
+        "21": 84,
+        "22": 80,
+        "23": 80
+      },
+      "volume_nonzero_count": 1993,
+      "volume_zero_count": 0,
+      "volume_min": "49",
+      "volume_max": "11467",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 1,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 4,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 1993,
+        "min": 0.599999999998,
+        "median": 0.6,
+        "p90": 0.800000000003,
+        "p99": 4.900000000002,
+        "max": 9.8
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 1993,
+        "min": 0.599999999998,
+        "median": 0.6,
+        "p90": 0.800000000003,
+        "p99": 5.200000000002,
+        "max": 12.099999999998
+      }
+    },
+    {
+      "instrument": "EURUSD",
+      "timeframe": "M1",
+      "bar_count": 7189,
+      "earliest_utc": "2026-12-13T22:05:00+00:00",
+      "latest_utc": "2026-12-18T21:58:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 300,
+        "1": 300,
+        "2": 300,
+        "3": 300,
+        "4": 300,
+        "5": 300,
+        "6": 300,
+        "7": 300,
+        "8": 300,
+        "9": 300,
+        "10": 300,
+        "11": 300,
+        "12": 300,
+        "13": 300,
+        "14": 300,
+        "15": 300,
+        "16": 300,
+        "17": 300,
+        "18": 300,
+        "19": 300,
+        "20": 300,
+        "21": 299,
+        "22": 290,
+        "23": 300
+      },
+      "volume_nonzero_count": 7189,
+      "volume_zero_count": 0,
+      "volume_min": "1",
+      "volume_max": "746",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 0,
+      "weekday_gap_count": 5,
+      "weekend_or_holiday_gap_count": 0,
+      "max_weekday_gap_sec": 120,
+      "top_weekday_gaps": [
+        {
+          "from_utc": "2026-12-14T22:03:00+00:00",
+          "to_utc": "2026-12-14T22:05:00+00:00",
+          "gap_seconds": 120
+        },
+        {
+          "from_utc": "2026-12-15T21:59:00+00:00",
+          "to_utc": "2026-12-15T22:01:00+00:00",
+          "gap_seconds": 120
+        },
+        {
+          "from_utc": "2026-12-15T22:03:00+00:00",
+          "to_utc": "2026-12-15T22:05:00+00:00",
+          "gap_seconds": 120
+        },
+        {
+          "from_utc": "2026-12-16T22:01:00+00:00",
+          "to_utc": "2026-12-16T22:03:00+00:00",
+          "gap_seconds": 120
+        },
+        {
+          "from_utc": "2026-12-17T21:59:00+00:00",
+          "to_utc": "2026-12-17T22:01:00+00:00",
+          "gap_seconds": 120
+        }
+      ],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 7189,
+        "min": 0.599999999998,
+        "median": 0.6,
+        "p90": 0.6,
+        "p99": 5.200000000002,
+        "max": 11.000000000002
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 7189,
+        "min": 0.599999999998,
+        "median": 0.6,
+        "p90": 0.6,
+        "p99": 5.4,
+        "max": 11.000000000002
+      }
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "H1",
+      "bar_count": 48202,
+      "earliest_utc": "2019-03-25T09:00:00+00:00",
+      "latest_utc": "2026-12-18T21:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2005,
+        "1": 2007,
+        "2": 2008,
+        "3": 2008,
+        "4": 2008,
+        "5": 2008,
+        "6": 2009,
+        "7": 2009,
+        "8": 2009,
+        "9": 2010,
+        "10": 2010,
+        "11": 2010,
+        "12": 2010,
+        "13": 2010,
+        "14": 2010,
+        "15": 2010,
+        "16": 2010,
+        "17": 2010,
+        "18": 2008,
+        "19": 2008,
+        "20": 2006,
+        "21": 2005,
+        "22": 2007,
+        "23": 2007
+      },
+      "volume_nonzero_count": 48202,
+      "volume_zero_count": 0,
+      "volume_min": "33",
+      "volume_max": "58028",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 248,
+      "weekday_gap_count": 2,
+      "weekend_or_holiday_gap_count": 409,
+      "max_weekday_gap_sec": 10800,
+      "top_weekday_gaps": [
+        {
+          "from_utc": "2024-12-08T23:00:00+00:00",
+          "to_utc": "2024-12-09T02:00:00+00:00",
+          "gap_seconds": 10800
+        },
+        {
+          "from_utc": "2022-02-08T23:00:00+00:00",
+          "to_utc": "2022-02-09T01:00:00+00:00",
+          "gap_seconds": 7200
+        }
+      ],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 48202,
+        "min": 0.4,
+        "median": 1.2,
+        "p90": 2.1,
+        "p99": 11.9,
+        "max": 40.0
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 48202,
+        "min": 0.4,
+        "median": 1.2,
+        "p90": 1.8,
+        "p99": 11.8,
+        "max": 40.0
+      }
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "M15",
+      "bar_count": 1992,
+      "earliest_utc": "2026-11-20T03:45:00+00:00",
+      "latest_utc": "2026-12-18T21:45:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 80,
+        "1": 80,
+        "2": 80,
+        "3": 81,
+        "4": 84,
+        "5": 84,
+        "6": 84,
+        "7": 84,
+        "8": 84,
+        "9": 84,
+        "10": 84,
+        "11": 84,
+        "12": 84,
+        "13": 84,
+        "14": 84,
+        "15": 84,
+        "16": 84,
+        "17": 84,
+        "18": 84,
+        "19": 84,
+        "20": 84,
+        "21": 84,
+        "22": 79,
+        "23": 80
+      },
+      "volume_nonzero_count": 1992,
+      "volume_zero_count": 0,
+      "volume_min": "4",
+      "volume_max": "11271",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 1,
+      "weekday_gap_count": 1,
+      "weekend_or_holiday_gap_count": 4,
+      "max_weekday_gap_sec": 1800,
+      "top_weekday_gaps": [
+        {
+          "from_utc": "2026-12-17T21:45:00+00:00",
+          "to_utc": "2026-12-17T22:15:00+00:00",
+          "gap_seconds": 1800
+        }
+      ],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 1992,
+        "min": 0.8,
+        "median": 0.800000000003,
+        "p90": 1.0,
+        "p99": 8.6,
+        "max": 21.3
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 1992,
+        "min": 0.8,
+        "median": 0.800000000003,
+        "p90": 1.0,
+        "p99": 8.399999999998,
+        "max": 29.600000000002
+      }
+    },
+    {
+      "instrument": "GBPUSD",
+      "timeframe": "M1",
+      "bar_count": 7162,
+      "earliest_utc": "2026-12-13T22:05:00+00:00",
+      "latest_utc": "2026-12-18T21:58:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 300,
+        "1": 300,
+        "2": 300,
+        "3": 300,
+        "4": 300,
+        "5": 300,
+        "6": 300,
+        "7": 300,
+        "8": 300,
+        "9": 300,
+        "10": 300,
+        "11": 300,
+        "12": 300,
+        "13": 300,
+        "14": 300,
+        "15": 300,
+        "16": 300,
+        "17": 300,
+        "18": 300,
+        "19": 300,
+        "20": 300,
+        "21": 299,
+        "22": 263,
+        "23": 300
+      },
+      "volume_nonzero_count": 7162,
+      "volume_zero_count": 0,
+      "volume_min": "1",
+      "volume_max": "1033",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 0,
+      "weekday_gap_count": 5,
+      "weekend_or_holiday_gap_count": 0,
+      "max_weekday_gap_sec": 960,
+      "top_weekday_gaps": [
+        {
+          "from_utc": "2026-12-17T21:59:00+00:00",
+          "to_utc": "2026-12-17T22:15:00+00:00",
+          "gap_seconds": 960
+        },
+        {
+          "from_utc": "2026-12-16T21:59:00+00:00",
+          "to_utc": "2026-12-16T22:08:00+00:00",
+          "gap_seconds": 540
+        },
+        {
+          "from_utc": "2026-12-14T21:59:00+00:00",
+          "to_utc": "2026-12-14T22:05:00+00:00",
+          "gap_seconds": 360
+        },
+        {
+          "from_utc": "2026-12-15T21:59:00+00:00",
+          "to_utc": "2026-12-15T22:03:00+00:00",
+          "gap_seconds": 240
+        },
+        {
+          "from_utc": "2026-12-16T22:08:00+00:00",
+          "to_utc": "2026-12-16T22:10:00+00:00",
+          "gap_seconds": 120
+        }
+      ],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 7162,
+        "min": 0.8,
+        "median": 0.800000000002,
+        "p90": 0.800000000003,
+        "p99": 10.6,
+        "max": 28.300000000002
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 7162,
+        "min": 0.8,
+        "median": 0.800000000002,
+        "p90": 0.800000000003,
+        "p99": 10.300000000002,
+        "max": 29.3
+      }
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "H1",
+      "bar_count": 48202,
+      "earliest_utc": "2019-03-25T09:00:00+00:00",
+      "latest_utc": "2026-12-18T21:00:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 2005,
+        "1": 2007,
+        "2": 2008,
+        "3": 2008,
+        "4": 2008,
+        "5": 2008,
+        "6": 2009,
+        "7": 2009,
+        "8": 2009,
+        "9": 2010,
+        "10": 2010,
+        "11": 2010,
+        "12": 2010,
+        "13": 2010,
+        "14": 2010,
+        "15": 2010,
+        "16": 2010,
+        "17": 2010,
+        "18": 2008,
+        "19": 2008,
+        "20": 2006,
+        "21": 2005,
+        "22": 2007,
+        "23": 2007
+      },
+      "volume_nonzero_count": 48202,
+      "volume_zero_count": 0,
+      "volume_min": "14",
+      "volume_max": "113334",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 258,
+      "weekday_gap_count": 2,
+      "weekend_or_holiday_gap_count": 409,
+      "max_weekday_gap_sec": 10800,
+      "top_weekday_gaps": [
+        {
+          "from_utc": "2024-12-08T23:00:00+00:00",
+          "to_utc": "2024-12-09T02:00:00+00:00",
+          "gap_seconds": 10800
+        },
+        {
+          "from_utc": "2022-02-08T23:00:00+00:00",
+          "to_utc": "2022-02-09T01:00:00+00:00",
+          "gap_seconds": 7200
+        }
+      ],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 48202,
+        "min": 0.7,
+        "median": 1.1,
+        "p90": 3.8,
+        "p99": 12.9,
+        "max": 35.0
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 48202,
+        "min": 0.8,
+        "median": 1.1,
+        "p90": 2.7,
+        "p99": 13.8,
+        "max": 35.0
+      }
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "M15",
+      "bar_count": 1993,
+      "earliest_utc": "2026-11-20T03:45:00+00:00",
+      "latest_utc": "2026-12-18T21:45:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 80,
+        "1": 80,
+        "2": 80,
+        "3": 81,
+        "4": 84,
+        "5": 84,
+        "6": 84,
+        "7": 84,
+        "8": 84,
+        "9": 84,
+        "10": 84,
+        "11": 84,
+        "12": 84,
+        "13": 84,
+        "14": 84,
+        "15": 84,
+        "16": 84,
+        "17": 84,
+        "18": 84,
+        "19": 84,
+        "20": 84,
+        "21": 84,
+        "22": 80,
+        "23": 80
+      },
+      "volume_nonzero_count": 1993,
+      "volume_zero_count": 0,
+      "volume_min": "18",
+      "volume_max": "7273",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 0,
+      "weekday_gap_count": 0,
+      "weekend_or_holiday_gap_count": 4,
+      "max_weekday_gap_sec": 0,
+      "top_weekday_gaps": [],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 1993,
+        "min": 0.999999999998,
+        "median": 1.0,
+        "p90": 1.0,
+        "p99": 14.6,
+        "max": 26.3
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 1993,
+        "min": 0.999999999998,
+        "median": 1.0,
+        "p90": 1.0,
+        "p99": 13.6,
+        "max": 28.100000000002
+      }
+    },
+    {
+      "instrument": "USDJPY",
+      "timeframe": "M1",
+      "bar_count": 7174,
+      "earliest_utc": "2026-12-13T22:05:00+00:00",
+      "latest_utc": "2026-12-18T21:58:00+00:00",
+      "bid_ask_separate": true,
+      "timezone_all_utc": true,
+      "open_hours_utc_histogram": {
+        "0": 300,
+        "1": 300,
+        "2": 300,
+        "3": 300,
+        "4": 300,
+        "5": 300,
+        "6": 300,
+        "7": 300,
+        "8": 300,
+        "9": 300,
+        "10": 300,
+        "11": 300,
+        "12": 300,
+        "13": 300,
+        "14": 300,
+        "15": 300,
+        "16": 300,
+        "17": 300,
+        "18": 300,
+        "19": 300,
+        "20": 300,
+        "21": 299,
+        "22": 275,
+        "23": 300
+      },
+      "volume_nonzero_count": 7174,
+      "volume_zero_count": 0,
+      "volume_min": "1",
+      "volume_max": "1213",
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "jump_gt_50bps_count": 0,
+      "weekday_gap_count": 4,
+      "weekend_or_holiday_gap_count": 0,
+      "max_weekday_gap_sec": 360,
+      "top_weekday_gaps": [
+        {
+          "from_utc": "2026-12-14T21:59:00+00:00",
+          "to_utc": "2026-12-14T22:05:00+00:00",
+          "gap_seconds": 360
+        },
+        {
+          "from_utc": "2026-12-15T21:59:00+00:00",
+          "to_utc": "2026-12-15T22:05:00+00:00",
+          "gap_seconds": 360
+        },
+        {
+          "from_utc": "2026-12-16T21:59:00+00:00",
+          "to_utc": "2026-12-16T22:05:00+00:00",
+          "gap_seconds": 360
+        },
+        {
+          "from_utc": "2026-12-17T21:59:00+00:00",
+          "to_utc": "2026-12-17T22:05:00+00:00",
+          "gap_seconds": 360
+        }
+      ],
+      "spread_close": {
+        "unit": "pip",
+        "sample_count": 7174,
+        "min": 0.999999999998,
+        "median": 1.0,
+        "p90": 1.0,
+        "p99": 13.8,
+        "max": 28.4
+      },
+      "spread_open": {
+        "unit": "pip",
+        "sample_count": 7174,
+        "min": 0.999999999998,
+        "median": 1.0,
+        "p90": 1.0,
+        "p99": 13.0,
+        "max": 34.800000000003
+      }
+    }
+  ],
+  "dukascopy_comparison": [
+    {
+      "instrument": "EURUSD",
+      "period": "2020-covid-us-dst",
+      "dukascopy_nonempty_hours": 116,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 116,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 116,
+        "min": 0.0,
+        "median": 0.5,
+        "p90": 0.8999999761581421,
+        "p99": 5.0,
+        "max": 34.399999999998876
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 116,
+        "min": 1.0,
+        "median": 1.0,
+        "p90": 2.5,
+        "p99": 8.0,
+        "max": 8.0
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 116,
+        "min": 1.0,
+        "median": 1.0,
+        "p90": 1.5,
+        "p99": 8.0,
+        "max": 8.0
+      },
+      "example_hour_utc": "2020-03-09T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.30000000000196536,
+      "example_exness_close_spread_pips": 1.0,
+      "example_mid_close_diff_pips": 0.15000000000098268
+    },
+    {
+      "instrument": "EURUSD",
+      "period": "2022-eu-dst-end",
+      "dukascopy_nonempty_hours": 103,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 103,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 103,
+        "min": 0.0,
+        "median": 0.5,
+        "p90": 0.6000000238418579,
+        "p99": 1.0,
+        "max": 13.900000000000023
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 103,
+        "min": 0.8,
+        "median": 1.0,
+        "p90": 4.0,
+        "p99": 7.5,
+        "max": 8.7
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 103,
+        "min": 0.8,
+        "median": 1.0,
+        "p90": 1.0,
+        "p99": 4.0,
+        "max": 7.7
+      },
+      "example_hour_utc": "2022-10-24T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.49999999999994493,
+      "example_exness_close_spread_pips": 0.8,
+      "example_mid_close_diff_pips": 0.14999999999987246
+    },
+    {
+      "instrument": "EURUSD",
+      "period": "2024-normal",
+      "dukascopy_nonempty_hours": 118,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 118,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 118,
+        "min": 0.0,
+        "median": 0.20000000298023224,
+        "p90": 0.30000001192092896,
+        "p99": 1.600000023841858,
+        "max": 10.40000000000152
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 118,
+        "min": 1.0,
+        "median": 1.0,
+        "p90": 1.3,
+        "p99": 3.4,
+        "max": 6.4
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 118,
+        "min": 1.0,
+        "median": 1.0,
+        "p90": 1.0,
+        "p99": 4.0,
+        "max": 14.5
+      },
+      "example_hour_utc": "2024-06-03T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.2999999999997449,
+      "example_exness_close_spread_pips": 1.0,
+      "example_mid_close_diff_pips": 0.14999999999876223
+    },
+    {
+      "instrument": "EURUSD",
+      "period": "2026-latest-complete-week",
+      "dukascopy_nonempty_hours": 111,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 111,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 111,
+        "min": 0.0,
+        "median": 0.30000001192092896,
+        "p90": 0.4000000059604645,
+        "p99": 1.399999976158142,
+        "max": 11.2000000000001
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 111,
+        "min": 0.599999999998,
+        "median": 0.6,
+        "p90": 0.6,
+        "p99": 2.7,
+        "max": 3.4
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 111,
+        "min": 0.599999999998,
+        "median": 0.6,
+        "p90": 0.6,
+        "p99": 4.8,
+        "max": 6.399999999998
+      },
+      "example_hour_utc": "2026-12-07T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.2999999999997449,
+      "example_exness_close_spread_pips": 0.6,
+      "example_mid_close_diff_pips": 0.15000000000098268
+    },
+    {
+      "instrument": "GBPUSD",
+      "period": "2020-covid-us-dst",
+      "dukascopy_nonempty_hours": 119,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 119,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 119,
+        "min": 0.0,
+        "median": 1.399999976158142,
+        "p90": 2.200000047683716,
+        "p99": 12.399999618530272,
+        "max": 40.000000000000036
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 119,
+        "min": 1.5,
+        "median": 1.5,
+        "p90": 3.5,
+        "p99": 5.9,
+        "max": 5.9
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 119,
+        "min": 1.5,
+        "median": 1.5,
+        "p90": 2.9,
+        "p99": 5.9,
+        "max": 5.9
+      },
+      "example_hour_utc": "2020-03-09T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.7999999999985796,
+      "example_exness_close_spread_pips": 1.5,
+      "example_mid_close_diff_pips": 0.15000000000098268
+    },
+    {
+      "instrument": "GBPUSD",
+      "period": "2022-eu-dst-end",
+      "dukascopy_nonempty_hours": 115,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 115,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 115,
+        "min": 0.0,
+        "median": 1.399999976158142,
+        "p90": 1.899999976158142,
+        "p99": 3.5,
+        "max": 25.000000000001688
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 115,
+        "min": 0.8,
+        "median": 1.2,
+        "p90": 4.0,
+        "p99": 8.1,
+        "max": 15.2
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 115,
+        "min": 0.8,
+        "median": 1.2,
+        "p90": 1.2,
+        "p99": 15.2,
+        "max": 15.2
+      },
+      "example_hour_utc": "2022-10-24T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 1.4999999999987246,
+      "example_exness_close_spread_pips": 0.8,
+      "example_mid_close_diff_pips": 0.049999999998107114
+    },
+    {
+      "instrument": "GBPUSD",
+      "period": "2024-normal",
+      "dukascopy_nonempty_hours": 104,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 104,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 104,
+        "min": 0.0,
+        "median": 0.699999988079071,
+        "p90": 1.0,
+        "p99": 3.5,
+        "max": 18.500000000001293
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 104,
+        "min": 1.2,
+        "median": 1.2,
+        "p90": 1.9,
+        "p99": 14.3,
+        "max": 22.1
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 104,
+        "min": 1.2,
+        "median": 1.2,
+        "p90": 1.2,
+        "p99": 4.1,
+        "max": 29.7
+      },
+      "example_hour_utc": "2024-06-03T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.4999999999988347,
+      "example_exness_close_spread_pips": 1.2,
+      "example_mid_close_diff_pips": 0.05000000000032756
+    },
+    {
+      "instrument": "GBPUSD",
+      "period": "2026-latest-complete-week",
+      "dukascopy_nonempty_hours": 112,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 112,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 112,
+        "min": 0.0,
+        "median": 0.6000000238418579,
+        "p90": 0.800000011920929,
+        "p99": 2.6649999976181427,
+        "max": 29.799999999999827
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 112,
+        "min": 0.8,
+        "median": 0.800000000002,
+        "p90": 0.800000000003,
+        "p99": 9.300000000002,
+        "max": 9.300000000002
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 112,
+        "min": 0.8,
+        "median": 0.800000000002,
+        "p90": 0.800000000003,
+        "p99": 5.5,
+        "max": 29.3
+      },
+      "example_hour_utc": "2026-12-07T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.5999999999994898,
+      "example_exness_close_spread_pips": 0.800000000002,
+      "example_mid_close_diff_pips": 0.10000000000065512
+    },
+    {
+      "instrument": "USDJPY",
+      "period": "2020-covid-us-dst",
+      "dukascopy_nonempty_hours": 16,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 16,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 16,
+        "min": 0.0,
+        "median": 0.6000000238418579,
+        "p90": 1.2999999523162842,
+        "p99": 5.0,
+        "max": 26.500000000000057
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 16,
+        "min": 1.1,
+        "median": 1.1,
+        "p90": 4.3,
+        "p99": 6.9,
+        "max": 6.9
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 16,
+        "min": 1.1,
+        "median": 1.1,
+        "p90": 3.6,
+        "p99": 5.6,
+        "max": 5.6
+      },
+      "example_hour_utc": "2020-03-09T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.30000000000001137,
+      "example_exness_close_spread_pips": 1.1,
+      "example_mid_close_diff_pips": 0.10000000000047748
+    },
+    {
+      "instrument": "USDJPY",
+      "period": "2022-eu-dst-end",
+      "dukascopy_nonempty_hours": 46,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 46,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 46,
+        "min": 0.0,
+        "median": 0.699999988079071,
+        "p90": 1.2000000476837158,
+        "p99": 8.399999618530273,
+        "max": 28.600000000000136
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 46,
+        "min": 1.1,
+        "median": 1.1,
+        "p90": 7.1,
+        "p99": 12.0,
+        "max": 12.0
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 46,
+        "min": 1.1,
+        "median": 1.1,
+        "p90": 7.5,
+        "p99": 12.0,
+        "max": 12.0
+      },
+      "example_hour_utc": "2022-10-25T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.8000000000009777,
+      "example_exness_close_spread_pips": 1.1,
+      "example_mid_close_diff_pips": 0.04999999999881766
+    },
+    {
+      "instrument": "USDJPY",
+      "period": "2024-normal",
+      "dukascopy_nonempty_hours": 93,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 93,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 93,
+        "min": 0.0,
+        "median": 0.6000000238418579,
+        "p90": 0.8999999761581421,
+        "p99": 2.0,
+        "max": 34.40000000000225
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 93,
+        "min": 1.1,
+        "median": 1.1,
+        "p90": 6.9,
+        "p99": 13.8,
+        "max": 35.0
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 93,
+        "min": 1.1,
+        "median": 1.1,
+        "p90": 4.3,
+        "p99": 13.1,
+        "max": 25.1
+      },
+      "example_hour_utc": "2024-06-03T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.7000000000005002,
+      "example_exness_close_spread_pips": 1.1,
+      "example_mid_close_diff_pips": 0.20000000000095497
+    },
+    {
+      "instrument": "USDJPY",
+      "period": "2026-latest-complete-week",
+      "dukascopy_nonempty_hours": 64,
+      "exness_h1_bars_in_week": 120,
+      "overlapping_hours": 64,
+      "dukascopy_tick_spread_pips": {
+        "unit": "pip",
+        "sample_count": 64,
+        "min": 0.0,
+        "median": 0.4000000059604645,
+        "p90": 0.6000000238418579,
+        "p99": 0.8999999761581421,
+        "max": 13.700000000000044
+      },
+      "exness_h1_close_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 64,
+        "min": 0.999999999998,
+        "median": 1.0,
+        "p90": 1.8,
+        "p99": 6.5,
+        "max": 16.0
+      },
+      "exness_h1_open_spread_overlap_pips": {
+        "unit": "pip",
+        "sample_count": 64,
+        "min": 0.999999999998,
+        "median": 1.0,
+        "p90": 1.8,
+        "p99": 9.2,
+        "max": 15.8
+      },
+      "example_hour_utc": "2026-12-08T12:00:00Z",
+      "example_dukascopy_close_spread_pips": 0.10000000000047748,
+      "example_exness_close_spread_pips": 1.0,
+      "example_mid_close_diff_pips": 0.14999999999929514
+    }
+  ]
+}

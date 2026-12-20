@@ -1,0 +1,25 @@
+{
+  "started_utc": "2026-12-20T03:46:41.463159+00:00",
+  "finished_utc": "2026-12-20T03:46:58.813719+00:00",
+  "duration_sec": 15.3670031,
+  "negotiated_subprotocol": "exness-ws-protocol",
+  "ack_received": true,
+  "ack_code_type": "int",
+  "subscribed_instruments": [
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY"
+  ],
+  "total_ticks": 3,
+  "ticks_per_instrument": {
+    "EURUSD": 1,
+    "GBPUSD": 1,
+    "USDJPY": 1
+  },
+  "all_ticks_have_bid_and_ask": true,
+  "inter_tick_ms_per_instrument": {},
+  "reconnect_tested": true,
+  "reconnect_succeeded": true,
+  "ticks_after_reconnect": 3,
+  "notes": []
+}
