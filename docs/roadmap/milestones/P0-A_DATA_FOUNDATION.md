@@ -22,7 +22,7 @@ Engine headless merekam data nyata minimal satu instrumen per kelas pasar (forex
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-01` (arah owner: forex major kandidat jalur mendalam; ditutup setelah empat bukti provider), `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02`, `TO-07` (ARCHITECTURE Bab 17). Keputusan pembuka Tahap 0 sudah ditetapkan 18 Des 2026.
+`OD-01` (arah owner: forex major kandidat jalur mendalam; ditutup setelah empat bukti provider), `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02` (padanan `TO-02` = `ADR-035` `PROPOSED`), `TO-07` (ARCHITECTURE Bab 17). Keputusan pembuka Tahap 0 sudah ditetapkan 18 Des 2026.
 
 ## 5. Entry criteria
 

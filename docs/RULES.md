@@ -219,12 +219,12 @@ Ditetapkan atas perintah owner, 18 Desember 2026. Baseline ini adalah titik awal
 
 Atas perintah penyelarasan owner (18 Desember 2026), keputusan seri diskusi 18 Desember 2026 (research engine, simulator, bot management, risk, baseline strategi, semantik dan suite SAKSI) diterapkan ke dokumen utama. Peta perubahannya ada di PRD Lampiran C.
 
-| Dokumen | Versi kandidat v2 |
+| Dokumen | Versi baseline v2 |
 |---|---|
-| [`PRD.md`](PRD.md) | 0.14 |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 0.14 |
-| [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) | 1.11 |
-| `roadmap/milestones/` | Versi pada commit penyelarasan |
+| [`PRD.md`](PRD.md) | 0.15 |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 0.15 |
+| [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md) | 1.12 |
+| `roadmap/milestones/` | Versi pada commit `9adee2e` |
 | [`design.md`](design.md) | 0.3 |
 
-Baseline v2 dikunci owner 20 Desember 2026 (PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12; commit `9adee2e`). Tag git `docs-baseline-v1` (commit `f9a14a4`) dan `docs-baseline-v2` menunggu dipasang owner karena push tag dari sesi otomatis diblokir; isi baseline sudah terkunci di `main`. Baseline v1 tetap rujukan historis. Aturan 9.2 berlaku sama untuk baseline v2.
+Baseline v2 dikunci owner 20 Desember 2026 (PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12; commit `9adee2e`). Tag git `docs-baseline-v1` (commit `f9a14a4`) dan `docs-baseline-v2` (commit `9adee2e`) terpasang di `origin`; isi baseline terkunci di `main`. ROADMAP v1.13 (koreksi status dan traceability, 20 Des 2026) berlaku di atas baseline v2 tanpa mengubah requirement atau keputusan. Baseline v1 tetap rujukan historis. Aturan 9.2 berlaku sama untuk baseline v2.

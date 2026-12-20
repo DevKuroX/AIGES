@@ -17,12 +17,12 @@ Satu versi strategi yang lolos promosi berjalan di akun demo Exness lewat level 
 
 ## 3. Requirement
 
-- **Utama:** `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (cap waktu server dan kartu bagikan), `FR-UX-02` (L2–L3), `FR-UX-03`
+- **Utama:** `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27` (PoC dulu), `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (cap waktu server dan kartu bagikan), `FR-UX-02` (L2–L3), `FR-UX-03`
 - **Dependensi:** kontrak promosi `PR-01` s.d. `PR-06`; requirement P1.5
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-03` (angka master rules final), `OD-10` (kontrak Trade Proposal dan Execution Order), `OD-20` (EULA dan regulasi), `OD-23` (konfirmasi protective order per provider); otorisasi owner per kenaikan tahap.
+`OD-03` (angka master rules final), `OD-10` (kontrak Trade Proposal dan Execution Order), `OD-20` (EULA dan regulasi) dan `ADR-036` (`PROPOSED`), `OD-23` (konfirmasi protective order per provider); otorisasi owner per kenaikan tahap.
 
 ## 5. Entry criteria
 
