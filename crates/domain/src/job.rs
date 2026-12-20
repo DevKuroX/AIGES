@@ -102,6 +102,7 @@ pub enum JobType {
     VerifyReproducibility,
     RunResearchBaseline,
     RunSaksiShadow,
+    BackfillProviderBars,
 }
 
 impl JobType {
@@ -111,6 +112,7 @@ impl JobType {
             Self::VerifyReproducibility => "verify_reproducibility",
             Self::RunResearchBaseline => "run_research_baseline",
             Self::RunSaksiShadow => "run_saksi_shadow",
+            Self::BackfillProviderBars => "backfill_provider_bars",
         }
     }
 
@@ -120,6 +122,7 @@ impl JobType {
             "verify_reproducibility" => Ok(Self::VerifyReproducibility),
             "run_research_baseline" => Ok(Self::RunResearchBaseline),
             "run_saksi_shadow" => Ok(Self::RunSaksiShadow),
+            "backfill_provider_bars" => Ok(Self::BackfillProviderBars),
             _ => Err(DomainError::ValidationError(format!(
                 "unknown job_type '{raw}'"
             ))),

@@ -37,6 +37,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "engine_host",
         sql: include_str!("../migrations/0003_engine_host.sql"),
     },
+    Migration {
+        version: 4,
+        name: "intraday_bars",
+        sql: include_str!("../migrations/0004_intraday_bars.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]

@@ -36,6 +36,7 @@ pub enum QuarantineReason {
     UnparseableRow,
     PostExDateCorporateActionRevision,
     UnverifiedZeroTradeRow,
+    NonMonotonicTimestamp,
 }
 
 impl QuarantineReason {
@@ -54,6 +55,7 @@ impl QuarantineReason {
             Self::UnparseableRow => "unparseable_row",
             Self::PostExDateCorporateActionRevision => "post_ex_date_corporate_action_revision",
             Self::UnverifiedZeroTradeRow => "unverified_zero_trade_row",
+            Self::NonMonotonicTimestamp => "non_monotonic_timestamp",
         }
     }
 }

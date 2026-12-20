@@ -599,6 +599,72 @@ impl SqliteMarketStore {
         Ok(reaped)
     }
 
+    /// Recovers any jobs left in `RUNNING` state from a prior crashed daemon process.
+    /// Must only be called once on daemon startup after the single-instance OS lock has
+    /// been acquired (guaranteeing no other writer/worker is executing those jobs).
+    /// Jobs with remaining attempts (`attempt_count < max_attempts`) are requeued so
+    /// checkpointed jobs (such as `backfill_provider_bars`) resume automatically.
+    pub fn recover_interrupted_running_jobs(&mut self, now: DateTime<Utc>) -> DomainResult<usize> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| storage_err(e.to_string()))?;
+        let mut stmt = tx
+            .prepare("SELECT job_id FROM jobs WHERE status = 'RUNNING' ORDER BY created_at ASC")
+            .map_err(|e| storage_err(e.to_string()))?;
+        let ids: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|e| storage_err(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| storage_err(e.to_string()))?;
+        drop(stmt);
+
+        let mut recovered = 0usize;
+        for raw_id in ids {
+            let job_id = JobId::new(&raw_id)?;
+            let Some(job) = load_job_from(&tx, &job_id)? else {
+                continue;
+            };
+            if job.status != JobStatus::Running {
+                continue;
+            }
+            if job.attempt_count < job.max_attempts {
+                let reason = "interrupted by daemon crash; requeued on startup for resume";
+                tx.execute(
+                    "UPDATE job_attempts
+                     SET finished_at = ?3, outcome = 'FAILED_TRANSIENT',
+                         error_class = 'TRANSIENT', error_message = ?4
+                     WHERE job_id = ?1 AND attempt_number = ?2 AND finished_at IS NULL",
+                    params![
+                        job.job_id.as_str(),
+                        job.attempt_count,
+                        utc_to_text(&now),
+                        reason
+                    ],
+                )
+                .map_err(|e| storage_err(e.to_string()))?;
+                tx.execute(
+                    "UPDATE jobs
+                     SET status = 'QUEUED', last_heartbeat_at = NULL,
+                         error_class = 'TRANSIENT', error_message = ?2
+                     WHERE job_id = ?1 AND status = 'RUNNING'",
+                    params![job.job_id.as_str(), reason],
+                )
+                .map_err(|e| storage_err(e.to_string()))?;
+            } else {
+                timeout_running_job_in_tx(
+                    &tx,
+                    &job,
+                    now,
+                    "interrupted by daemon crash with no remaining retry attempts",
+                )?;
+            }
+            recovered += 1;
+        }
+        tx.commit().map_err(|e| storage_err(e.to_string()))?;
+        Ok(recovered)
+    }
+
     /// Finishes the currently open attempt of a RUNNING job.
     ///
     /// Rules:

@@ -8,6 +8,7 @@ use aiges_domain::DomainResult;
 
 pub mod clock;
 pub mod daemon;
+pub mod exness_credentials;
 pub mod instance_lock;
 pub mod runner;
 pub mod service;

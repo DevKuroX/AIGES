@@ -7,8 +7,8 @@ use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::clock::SystemClock;
 use aiges_worker::runner::{
-    self, IngestBeiParams, RunResearchBaselineParams, RunSaksiShadowParams,
-    VerifyReproducibilityParams,
+    self, BackfillProviderBarsParams, IngestBeiParams, RunResearchBaselineParams,
+    RunSaksiShadowParams, VerifyReproducibilityParams,
 };
 use clap::{Parser, Subcommand};
 use rust_decimal_macros::dec;
@@ -131,7 +131,7 @@ enum Commands {
         /// SQLite database file used by the engine daemon/service
         #[arg(long)]
         db: PathBuf,
-        /// Job type: ingest_bei | verify_reproducibility | run_research_baseline | run_saksi_shadow
+        /// Job type: ingest_bei | verify_reproducibility | run_research_baseline | run_saksi_shadow | backfill_provider_bars
         #[arg(long)]
         job_type: String,
         /// Job parameters as JSON matching the job type's params contract (mutually exclusive with --params-file)
@@ -170,6 +170,18 @@ enum Commands {
         /// Job identifier returned by submit-job
         #[arg(long)]
         job_id: String,
+    },
+    /// Prints canonical intraday bar summary and DB digest for an engine database.
+    IntradaySummary {
+        /// SQLite database file used by the engine daemon/service
+        #[arg(long)]
+        db: PathBuf,
+        /// Optional forex instrument symbol (e.g. EURUSD) for per-instrument summary
+        #[arg(long)]
+        instrument: Option<String>,
+        /// Timeframe (default H1)
+        #[arg(long, default_value = "H1")]
+        timeframe: String,
     },
     /// Runs the engine under the Windows Service Control Manager (Windows only).
     ServiceRun {
@@ -396,6 +408,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             max_attempts,
         ),
         Commands::JobStatus { db, job_id } => run_job_status(db, job_id),
+        Commands::IntradaySummary {
+            db,
+            instrument,
+            timeframe,
+        } => run_intraday_summary(db, instrument, timeframe),
         Commands::ServiceRun {
             data_dir,
             db_file,
@@ -458,6 +475,9 @@ fn run_submit_job(
         JobType::RunSaksiShadow => {
             serde_json::to_value(serde_json::from_value::<RunSaksiShadowParams>(raw_payload)?)?
         }
+        JobType::BackfillProviderBars => serde_json::to_value(serde_json::from_value::<
+            BackfillProviderBarsParams,
+        >(raw_payload)?)?,
     };
     let new_job = NewJob {
         job_type,
@@ -507,6 +527,33 @@ fn run_job_status(db: PathBuf, job_id: String) -> Result<(), Box<dyn std::error:
             "job": job,
             "report_count": reports.len(),
             "reports": reports,
+        }))?
+    );
+    Ok(())
+}
+
+fn run_intraday_summary(
+    db: PathBuf,
+    instrument: Option<String>,
+    timeframe: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let store = SqliteMarketStore::open(&db)?;
+    let db_digest = store.intraday_db_canonical_digest()?;
+    let instrument_summary = if let Some(sym) = instrument {
+        let reg = aiges_data::providers::exness::exness_forex_registration(&sym)?;
+        Some(store.intraday_bars_summary(
+            &reg.listing.listing_id,
+            reg.listing.symbol.as_str(),
+            &timeframe,
+        )?)
+    } else {
+        None
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "db_canonical_digest_sha256": db_digest,
+            "instrument_summary": instrument_summary,
         }))?
     );
     Ok(())

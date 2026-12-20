@@ -5,10 +5,10 @@
 | Atribut | Nilai |
 |---|---|
 | Dokumen | System Architecture |
-| Versi | 0.15 |
-| Status | **Baseline dokumen v2** — v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035, ADR-036, dan ADR lama yang ditandai) adalah gerbang fase dan menunggu keputusan owner |
-| Tanggal | 18 Desember 2026 |
-| Mengikuti | [`PRD.md`](PRD.md) v0.15 |
+| Versi | 0.16 |
+| Status | **Baseline dokumen v2 + keputusan owner 20 Des 2026 (`ADR-035` desktop Windows ACCEPTED, `TO-06` interim).** v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). v0.16 mencatat penerimaan parsial `ADR-035` (desktop Windows) dan lokasi interim `TO-06`. ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 headless/`TO-02`, ADR-036) adalah gerbang fase dan menunggu keputusan owner |
+| Tanggal | 20 Desember 2026 |
+| Mengikuti | [`PRD.md`](PRD.md) v0.16 |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
 
 ### Porsi dokumen
@@ -594,7 +594,7 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 | ADR-032 | Master rules, model biaya, dan profile sebagai konfigurasi berversi ber-hash | ACCEPTED |
 | ADR-033 | Kontrak adapter data dan eksekusi dengan capability declaration | ACCEPTED |
 | ADR-034 | Strategy interface dan registry | ACCEPTED |
-| ADR-035 | Penyimpanan secret di credential store OS | PROPOSED |
+| ADR-035 | Penyimpanan secret di credential store OS | ACCEPTED (desktop Windows, 20 Des 2026); headless tetap `TO-02` |
 | ADR-036 | Lisensi client, server lisensi, dan update bertanda tangan | PROPOSED (P2) |
 | ADR-037 | SQLite WAL satu writer, migrasi berversi, Evidence Ledger berbentuk hash chain | ACCEPTED |
 | ADR-038 | Evaluator referensi independen untuk suite uji sintetis SAKSI | ACCEPTED |
@@ -627,7 +627,7 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 
 **ADR-034 — Strategy interface (ACCEPTED 18 Des 2026).** Trait murni dengan `StrategySpec`; registry compile-time di P0-B; spesifikasi deklaratif untuk Strategy Builder di P1. Alternatif skrip bebas (mis. bahasa skrip tertanam) ditunda karena menyulitkan determinisme dan audit.
 
-**ADR-035 — Secret (PROPOSED).** Credential store OS. Untuk server headless tanpa Secret Service, pilihan terbuka antara file terenkripsi dengan kunci dari credential mekanisme service manager (mis. systemd credentials) atau passphrase saat start (`TO-02`).
+**ADR-035 — Secret (ACCEPTED desktop Windows 20 Des 2026; headless tetap `TO-02`).** Desktop Windows menggunakan Windows Credential Manager (`keyring` di lapisan worker). Untuk server headless tanpa Secret Service, pilihan terbuka antara file terenkripsi dengan kunci dari credential mekanisme service manager (mis. systemd credentials) atau passphrase saat start (`TO-02`).
 
 **ADR-036 — Lisensi dan update (PROPOSED, P2).** Lihat Bab 13.
 
@@ -666,5 +666,5 @@ Keputusan produk terbuka ada di PRD Bab 15.2. Keputusan teknis berikut belum dit
 | TO-03 | **Ditutup 18 Des 2026:** migrasi SQLite dibuat sendiri, tanpa pustaka (Bab 8.1) | ADR-037 |
 | TO-04 | Format spesifikasi deklaratif Strategy Builder | ADR-034, `FR-RESEARCH-19` |
 | TO-05 | Mekanisme pairing dan rotasi token client remote | ADR-029 |
-| TO-06 | Lokasi modul klien bersama per provider (submodul crate atau crate kecil per provider) | ADR-033 |
+| TO-06 | Lokasi modul klien bersama per provider (submodul crate atau crate kecil per provider). **Interim 20 Des 2026:** klien Exness bersama ditaruh di `crates/data/src/providers/exness/`; tetap terbuka sampai P1/P2 saat adapter eksekusi masuk. | ADR-033 |
 | TO-07 | Format penyimpanan tick dan kebijakan retensi (PoC-10) | Bab 8.1a, `FR-DATA-11` |
