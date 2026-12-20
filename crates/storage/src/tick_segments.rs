@@ -18,6 +18,7 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use rusqlite::params;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -223,6 +224,25 @@ impl SqliteMarketStore {
             return Ok(0);
         }
         fs::create_dir_all(segments_dir).map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        // Only an ACTIVE (or new) segment may grow. Appending after a torn tail would make every
+        // later frame unreadable by the sequential verifier (silent data loss after a crash).
+        let existing_status: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT status FROM tick_segments WHERE segment_id = ?1",
+                params![segment_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        if let Some(status) = existing_status {
+            if status != "ACTIVE" {
+                return Err(DomainError::StorageError(format!(
+                    "segment '{segment_id}' is {status}; refusing to append (start a new segment)"
+                )));
+            }
+        }
 
         let seq = self.next_tick_frame_seq()?;
         let min_ts = ticks.iter().map(|t| t.ts_us).min().unwrap_or(0);
@@ -559,6 +579,80 @@ mod tests {
             vec!["EURUSD-2026-W51".to_string()]
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovered_segment_is_never_appended_to_and_new_segment_stays_readable() {
+        let dir = std::env::temp_dir().join(format!(
+            "aiges-storage-tick-recover-{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("aiges.sqlite");
+        let seg_dir = dir.join("ticks");
+        let mut store = SqliteMarketStore::open(&db_path).unwrap();
+        let t = |ts: i64| StoredTick {
+            ts_us: ts,
+            bid_pts: 108_000,
+            ask_pts: 108_010,
+        };
+
+        store
+            .append_tick_frame(
+                &seg_dir,
+                "EURUSD-A",
+                "EURUSD",
+                "active",
+                "live_forex_major",
+                5,
+                &[t(1), t(2)],
+            )
+            .unwrap();
+        // Torn write at the tail of the frame (crash during write).
+        let path = seg_dir.join("EURUSD-A.atks");
+        let len = fs::metadata(&path).unwrap().len();
+        let f = OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_len(len - 5).unwrap();
+        drop(f);
+        let scan = store
+            .scan_and_verify_tick_segments_on_startup(&seg_dir)
+            .unwrap();
+        assert_eq!(
+            scan.truncated_or_corrupt_segments,
+            vec!["EURUSD-A".to_string()]
+        );
+
+        // Appending after the torn tail would make every later frame unreadable: must be refused.
+        let err = store
+            .append_tick_frame(
+                &seg_dir,
+                "EURUSD-A",
+                "EURUSD",
+                "active",
+                "live_forex_major",
+                5,
+                &[t(3)],
+            )
+            .expect_err("append to a TRUNCATED_RECOVERED segment must be refused");
+        assert!(err.to_string().contains("refusing to append"), "{err}");
+
+        // A fresh segment written after recovery verifies completely.
+        store
+            .append_tick_frame(
+                &seg_dir,
+                "EURUSD-B",
+                "EURUSD",
+                "active",
+                "live_forex_major",
+                5,
+                &[t(3), t(4)],
+            )
+            .unwrap();
+        let bytes = fs::read(seg_dir.join("EURUSD-B.atks")).unwrap();
+        let (ticks, frames, corrupt) = verify_atks_bytes(&bytes);
+        assert!(!corrupt);
+        assert_eq!((frames, ticks.len()), (1, 2));
         let _ = fs::remove_dir_all(&dir);
     }
 }

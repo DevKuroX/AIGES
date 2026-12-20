@@ -245,7 +245,14 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
         Duration::from_secs(86_400)
     };
     let mut next_sim_disconnect = run_start + sim_interval;
-    let period_tag = Utc::now().format("%Y-W%V").to_string();
+    // ISO week-based year (%G, not %Y) so 2026-12-28..31 and 2027-01-01..03 stay in 2026-W53,
+    // plus the run start so a restart after a crash never appends to a (possibly torn) older file.
+    let run_started_utc = Utc::now();
+    let period_tag = format!(
+        "{}-r{}",
+        run_started_utc.format("%G-W%V"),
+        run_started_utc.format("%Y%m%dT%H%M%SZ")
+    );
 
     let flush_all = |store: &mut SqliteMarketStore,
                      pending: &mut BTreeMap<String, Vec<StoredTick>>,
