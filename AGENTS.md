@@ -10,6 +10,7 @@ File ini adalah titik masuk wajib bagi coding agent. Isinya navigasi, bukan sali
 - Source of truth teknis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) v0.15 (baseline v2). Hanya ADR berstatus `ACCEPTED` yang mengikat; ADR `PROPOSED` belum boleh menjadi dasar implementasi tanpa keputusan owner.
 - Aturan kerja: [`docs/RULES.md`](docs/RULES.md).
 - Posisi proyek, urutan kerja, dan traceability: [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md).
+- **Kondisi aktual setiap task:** [`docs/roadmap/STATUS.md`](docs/roadmap/STATUS.md). **Unit kerja:** batch di [`docs/roadmap/batches/`](docs/roadmap/batches/README.md); kalau diminta mengerjakan sebuah batch, ikuti file batch itu dan README-nya. Laporan ke [`docs/reports/`](docs/reports/README.md).
 - Dokumen pendukung, dev note, dan arsip bukan penentu keputusan.
 - Persetujuan dokumentasi bukan izin coding. Implementasi hanya atas perintah eksplisit owner.
 - Dokumen terkunci sebagai baseline dokumen v2 ([`docs/RULES.md`](docs/RULES.md) Bab 9). Jangan mengubah isinya tanpa keputusan owner.
@@ -36,6 +37,9 @@ Jangan menganggap ringkasan percakapan sebagai sumber kebenaran. Verifikasi ke d
 | [`docs/PRD.md`](docs/PRD.md) | Apa dan kenapa: requirement, fase, acceptance, keputusan owner |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Bagaimana: modul, kontrak teknis, runtime, ADR |
 | [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md) | Backlog berprioritas, PoC wajib, posisi proyek, traceability |
+| [`docs/roadmap/STATUS.md`](docs/roadmap/STATUS.md) | Tracker: status, batch, bukti, dan alasan setiap task |
+| [`docs/roadmap/batches/`](docs/roadmap/batches/README.md) | Unit kerja (1 batch = 1 PR) dan aturan pembagiannya |
+| [`docs/reports/`](docs/reports/README.md) | Laporan setiap batch (ter-commit) |
 | [`docs/roadmap/milestones/`](docs/roadmap/milestones/) | Per fase: tujuan, MVP, task, boleh/tidak boleh, deliverable, PoC, validasi, gerbang |
 | [`docs/design.md`](docs/design.md) | Kontrak visual UI dan panduan pengguna per halaman (semua platform) |
 | [`docs/RULES.md`](docs/RULES.md) | Aturan kerja dan governance |

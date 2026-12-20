@@ -101,3 +101,6 @@ jobs:
 
       - name: Run zero-dependency secret scanner on tracked files and git history
         run: cargo run --locked -p aiges-worker --bin aiges-audit -- secret-scan --ref HEAD
+
+      - name: Check task tracker and batch rules (STATUS.md, batches/)
+        run: cargo run --locked -p aiges-worker --bin aiges-audit -- roadmap-status

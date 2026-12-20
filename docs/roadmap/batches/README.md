@@ -1,0 +1,94 @@
+# Batch kerja
+
+Keputusan owner 20 Des 2026: milestone dipecah menjadi **batch**. Milestone tetap gerbang hasil (lulus/tidak lulus), sedangkan batch adalah unit kerja yang bisa dijalankan mandiri oleh agen di PC atau VPS tanpa prompt di chat.
+
+**1 batch = 1 file = 1 branch = 1 PR = 1 sesi agen.**
+
+Cara menjalankan, cukup satu kalimat ke agen:
+
+> Kerjakan `docs/roadmap/batches/<file>.md` sesuai `docs/roadmap/batches/README.md`.
+
+## 1. Pembagian batch
+
+Risiko, mode, dan kelas agen setiap task berasal dari [`ROADMAP.md`](../ROADMAP.md) Bab 4.9 (keputusan owner K-6).
+
+| Risiko task | Isi batch | Mode | Kelas agen | Gate wajib | Bukti tambahan |
+|---|---|---|---|---|---|
+| **Critical** | **Tepat 1 task** (task L/XL dipecah menjadi sub-batch, mis. B-04a/B-04b) | Single | A | A, B, C (bila ada asumsi teknis), D, E, F | Uji mutasi wajib; audit independen auditor sebelum merge |
+| **High** | 1 task, atau 2 task kecil yang saling terkait | Single atau Paralel | B (atau A) | A, B, D, E, F | Uji mutasi untuk logika baru |
+| **Low / Medium kecil** | 2–5 task kecil yang terkait, digabung | Paralel | C (atau B) | A, D, F | — |
+
+Aturan tambahan:
+
+- Risiko batch tidak boleh lebih rendah dari risiko task tertinggi di dalamnya.
+- Kelas C tidak boleh menyentuh migrasi, Risk, SAKSI, jalur order, atau secret.
+- Batch hanya berisi task yang semua dependensinya `Selesai` (ROADMAP 3.3 #4), kecuali deviasi yang tertulis di batch dan disetujui owner.
+- Task yang menunggu keputusan owner tidak dibuat batch-nya sampai keputusan ada.
+
+- Epic XL (P1-E*, P2-E*) dipecah menjadi beberapa batch per bagian (mis. `P14-01`..`P14-04` untuk P1-E4), sesuai ROADMAP 3.3 #3. Pemecahan Draft saat ini mengikuti milestone P1/P2 dan difinalkan saat fase itu dibuka.
+- Task yang tidak butuh coding (keputusan owner seperti D-01, atau aksi owner seperti ToS A-04) tidak dibuatkan batch.
+
+Semua aturan di atas dicek CI (`aiges-audit roadmap-status`).
+
+**Peta lengkap 0 → live** ada di [`STATUS.md`](../STATUS.md) Bab "Rencana batch": setiap task ROADMAP yang butuh coding sudah punya batch, berstatus `Siap` (boleh dikerjakan) atau `Draft` (sudah dipetakan, isinya dilengkapi auditor saat dependensinya hampir selesai, supaya tidak basi oleh hasil batch sebelumnya atau keputusan owner yang belum ada).
+
+## 2. Paralel tanpa konflik
+
+Dua batch boleh berjalan bersamaan **hanya** bila keduanya saling menyebut di field `Paralel dengan`, dan:
+
+1. daftar `Touches` keduanya tidak bertumpuk (path sama, atau folder yang memuat path lain);
+2. tidak keduanya menambah migrasi (`Migrasi: ya`), karena nomor migrasi akan bentrok;
+3. tidak keduanya Critical;
+4. maksimal 2 batch build bersamaan di PC owner, masing-masing dengan worktree dan `CARGO_TARGET_DIR` sendiri di `%TEMP%`.
+
+`docs/roadmap/STATUS.md` dan `docs/roadmap/ROADMAP.md` boleh disentuh semua batch, tetapi **hanya baris task milik batch itu sendiri**.
+
+## 3. Header batch (wajib, dibaca CI)
+
+| Field | Isi |
+|---|---|
+| ID | `<FASE>-<nomor>`, mis. `P0A-01`. Nama file diawali ID |
+| Status | `Draft` · `Siap` · `Berjalan` · `Review` · `Selesai` · `Dibatalkan` |
+| Task | ID task ROADMAP, dipisah koma |
+| Risiko | `Critical` · `High` · `Low` |
+| Mode | `Single` · `Paralel` |
+| Kelas agen | `A` · `B` · `C` |
+| Touches | Path/folder yang boleh diubah, dipisah koma (folder diakhiri `/`) |
+| Migrasi | `ya` / `tidak` |
+| Paralel dengan | ID batch lain, atau `—` |
+| Branch | Nama branch PR |
+| Laporan | `docs/reports/<ID>.md` |
+
+Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
+
+## 4. Siklus hidup
+
+1. **Draft → Siap:** auditor menulis batch, owner menyetujui.
+2. **Siap → Berjalan:** agen mulai. Commit pertama di branch mengubah status batch menjadi `Berjalan` dan status task di STATUS menjadi `Berjalan` (dengan alasan).
+3. **Berjalan → Review:** PR dibuka, CI hijau, laporan ter-commit.
+4. **Review → Selesai:** auditor mengaudit (build/test/mutasi sendiri), memperbaiki temuan kecil, owner menyetujui, lalu merge. Status task diperbarui sesuai bukti.
+
+Agen **tidak pernah merge**.
+
+## 5. Aturan kerja umum (berlaku untuk semua batch)
+
+- Mulai dari `main` terbaru: `git fetch origin && git checkout main && git pull --ff-only origin main`. Buat branch sesuai header.
+- Baca `AGENTS.md`, `docs/RULES.md`, batch ini, dan semua rujukan yang disebut batch.
+- Ubah **hanya** path di `Touches`. Kalau perlu menyentuh path lain, berhenti dan laporkan.
+- Tidak ada endpoint order. Secret, nomor akun, dan data mentah provider tidak dicetak dan tidak di-commit. Pemindai A-12 di CI akan gagal.
+- JANGAN sentuh `docs/dev-notes/2026-12-18-project-audit.md` (untracked milik owner).
+- Build dengan `CARGO_INCREMENTAL=0`. Uji mutasi di worktree `%TEMP%\aiges-mut-<ID>` dengan `CARGO_TARGET_DIR` di `%TEMP%`, lalu hapus. Tidak ada log di `target/`.
+- Berhenti dan laporkan kalau sisa disk C: < 8 GB.
+- Akses Exness dari PC owner: Tailscale aktif dengan "Use Tailscale DNS". `Resolve-DnsName api.exness.com` tidak boleh `::1` / `202.3.218.137` (blokir ISP, F-39). Kalau masih, verdict BLOCKED.
+- File JSON dan laporan harus UTF-8 dan ditulis oleh program (bukan `Tee-Object`).
+- Migrasi lama tidak pernah diubah. Dependency baru didaftar beserta alasannya.
+- Verdict hanya `PASS` / `FAIL` / `BLOCKED` / `INCONCLUSIVE` / `NOT RUN`. Kriteria yang tidak terpenuhi = FAIL. Jangan pernah mengubah BLOCKED, INCONCLUSIVE, atau NOT RUN menjadi PASS.
+- Dokumen baseline (PRD, ARCHITECTURE, RULES) tidak diubah. Di ROADMAP hanya kolom status/evidence task milik batch. Konflik spec dilaporkan sebagai temuan.
+- Sebelum push: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `cargo run --locked -p aiges-worker --bin aiges-audit -- roadmap-status`, dan `... -- secret-scan --ref HEAD`.
+
+## 6. Laporan
+
+- Ditulis ke `docs/reports/<ID>.md` dengan format **Task Report 10 bagian** (lihat [`_TEMPLATE.md`](_TEMPLATE.md)), lalu ikut di-commit di PR yang sama.
+- Isinya: perintah persis + potongan output, tabel angka, tabel mutasi, verdict per gate, nomor PR, temuan, hal yang belum terbukti, dan bukti kebersihan.
+- **Temuan baru diberi ID `<ID batch>-F<n>`** (mis. `P0A-01-F1`), sehingga batch yang berjalan paralel tidak bentrok nomor. Auditor memetakannya ke log temuan.
+- Di chat agen cukup menulis ringkasan maksimal 10 baris plus path laporan.

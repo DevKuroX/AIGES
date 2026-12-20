@@ -3,6 +3,8 @@
 //! Strictly NEVER prints any matched secret value — outputs only rule ID, location
 //! (`path:line` or `git:<commit>:<path>:<line>`), and category.
 
+mod roadmap;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,43 +70,43 @@ const ALLOWLIST: &[AllowlistEntry] = &[
     },
     AllowlistEntry {
         rule_id: "pem_private_key",
-        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        path_contains: "apps/worker/src/bin/aiges-audit",
         line_contains: "BEGIN ",
         reason: "Scanner rule definition and unit test dummy pattern inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "ed25519_hex_128_key",
-        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        path_contains: "apps/worker/src/bin/aiges-audit",
         line_contains: "dummy_hex_128",
         reason: "Scanner unit test synthetic 128-hex dummy pattern inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "exness_api_key_token",
-        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        path_contains: "apps/worker/src/bin/aiges-audit",
         line_contains: "exnsk-",
         reason: "Scanner rule definition, allowlist table, and unit test dummy pattern inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "credential_assignment",
-        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        path_contains: "apps/worker/src/bin/aiges-audit",
         line_contains: "SuperSecret99",
         reason: "Scanner unit test dummy password assignment inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "base64_near_keyword",
-        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        path_contains: "apps/worker/src/bin/aiges-audit",
         line_contains: "AbCdEfGhIjKlMnOpQrStUvWxYz",
         reason: "Scanner unit test dummy base64 string inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "unmasked_exness_account_id",
-        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        path_contains: "apps/worker/src/bin/aiges-audit",
         line_contains: "31000999888",
         reason: "Scanner unit test dummy account number inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "unmasked_exness_account_id",
-        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        path_contains: "apps/worker/src/bin/aiges-audit",
         line_contains: "31000000001",
         reason: "Previous synthetic dummy account number in aiges-audit.rs allowlist history",
     },
@@ -706,7 +708,7 @@ fn run_packaging_audit(target_dir: &Path, release_dir: &Path, fail_on_forbidden:
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
-        eprintln!("Usage: aiges-audit <secret-scan|packaging-audit> [options]");
+        eprintln!("Usage: aiges-audit <secret-scan|packaging-audit|roadmap-status> [options]");
         return ExitCode::from(2);
     };
 
@@ -789,6 +791,33 @@ fn main() -> ExitCode {
                 i += 1;
             }
             run_packaging_audit(&target_dir, &release_dir, fail_on_forbidden)
+        }
+        "roadmap-status" => {
+            let repo_root = match args.get(1).map(String::as_str) {
+                Some("--repo") => PathBuf::from(args.get(2).cloned().unwrap_or_else(|| ".".into())),
+                Some(other) => {
+                    eprintln!("Unknown option: {other}");
+                    return ExitCode::from(2);
+                }
+                None => PathBuf::from("."),
+            };
+            match roadmap::run(&repo_root) {
+                Ok(errs) if errs.is_empty() => {
+                    println!("ROADMAP_STATUS_OK");
+                    ExitCode::SUCCESS
+                }
+                Ok(errs) => {
+                    for e in &errs {
+                        eprintln!("ROADMAP_STATUS_ERROR {e}");
+                    }
+                    eprintln!("ROADMAP_STATUS_FAILED errors={}", errs.len());
+                    ExitCode::from(1)
+                }
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    ExitCode::from(2)
+                }
+            }
         }
         other => {
             eprintln!("Unknown subcommand: {other}");

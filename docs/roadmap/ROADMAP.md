@@ -4,8 +4,8 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.15 |
-| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A + keputusan owner K-1..K-6 (v1.15: `FR-PLAT-06`, `FR-BOT-28`, PoC-11, Bab 4.9)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
+| Versi | 1.16 |
+| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A + keputusan owner K-1..K-6 (v1.15: `FR-PLAT-06`, `FR-BOT-28`, PoC-11, Bab 4.9)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). v1.16 (keputusan owner 20 Des 2026): unit kerja **batch** dan tracker [`STATUS.md`](STATUS.md) (Bab 3.4); kata pertama status `T0-02` diselaraskan dengan Bab 1 (`Sebagian`). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 20 Desember 2026 |
 | Mengikuti | [`PRD.md`](../PRD.md) v0.16, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.16 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
@@ -85,6 +85,14 @@ Gerbang dan aturan progresi: PRD Bab 12–13. Tidak ada fase yang terbuka hanya 
 5. Task yang membutuhkan keputusan owner (`OD-*`, `TO-*`) berstatus `Menunggu keputusan` sampai keputusan ditetapkan.
 6. Status task: `Belum mulai`, `Berjalan`, `Menunggu keputusan`, `Terhalang`, `Selesai`. `Selesai` hanya dengan evidence yang disebut di milestone terkait.
 
+### 3.4 Batch dan tracker status (keputusan owner 20 Des 2026)
+
+1. **Status aktual setiap task** dilacak di [`STATUS.md`](STATUS.md): satu baris per task Bab 4.1–4.7 dan PoC Bab 6, dengan status, batch, bukti, dan alasan. Kolom status di backlog ini tetap ada untuk evidence; kata pertamanya wajib sama dengan STATUS.
+2. **Unit kerja adalah batch** di [`batches/`](batches/README.md): 1 batch = 1 file = 1 branch = 1 PR = 1 sesi agen. Milestone tetap gerbang hasil.
+3. **Pembagian batch:** task Critical (Bab 4.9) = tepat satu task per batch, Single, kelas agen A, gate A–F + uji mutasi + audit independen. Task kecil Low/Medium digabung dalam satu batch dan boleh paralel. Dua batch hanya berjalan paralel bila saling dideklarasikan dan tidak bertumpuk path atau nomor migrasi.
+4. **Laporan** setiap batch ter-commit di [`docs/reports/`](../reports/README.md).
+5. CI (`aiges-audit roadmap-status`) menolak PR yang membuat STATUS tidak lengkap atau melanggar aturan batch.
+
 ---
 
 ## 4. Backlog
@@ -96,7 +104,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
 | T0-01 | Putuskan ADR-030 s.d. ADR-034 dan ADR-037, serta `TO-03` | Critical | S | — | `TO-01`, `TO-03` | Selesai |
-| T0-02 | PoC-01 throughput rekaman tick | High | S | — | PoC-01 | Selesai dijalankan di Windows (PR #37) — 3 run di PC owner (Windows 10 Pro 19045, Celeron N4000 2c/2t, 11,8 GB, SSD SATA 128 GB, WinDefend stopped/real-time off): SQLite WAL batch 1000 rata-rata 23.726 tick/detik (24.720 / 22.846 / 23.612), batch 100 5.467, batch 1 3.691, FULL batch 1000 20.466, biner flush 18.397.510, biner fsync 252.360; **di bawah target asumsi 40.000 tick/detik** (10× perkiraan puncak 4.000; beban puncak nyata belum terukur sampai P0-A). Keputusan owner 19 Des 2026: hasil diterima sebagai **Sebagian**; target 40.000 berasal dari asumsi lama (100 instrumen tick penuh), dengan rekaman bertingkat `FR-DATA-10` kapasitas watchlist tick penuh di PC ini sekitar 60 instrumen pada lonjakan 10×; keputusan final kapasitas dan format rekaman di P0-A (`A-11`, PoC-10) setelah beban nyata dan perangkat target terukur; tidak menghalangi T0-21/T0-19/T0-15 |
+| T0-02 | PoC-01 throughput rekaman tick | High | S | — | PoC-01 | Sebagian — dijalankan di Windows (PR #37) — 3 run di PC owner (Windows 10 Pro 19045, Celeron N4000 2c/2t, 11,8 GB, SSD SATA 128 GB, WinDefend stopped/real-time off): SQLite WAL batch 1000 rata-rata 23.726 tick/detik (24.720 / 22.846 / 23.612), batch 100 5.467, batch 1 3.691, FULL batch 1000 20.466, biner flush 18.397.510, biner fsync 252.360; **di bawah target asumsi 40.000 tick/detik** (10× perkiraan puncak 4.000; beban puncak nyata belum terukur sampai P0-A). Keputusan owner 19 Des 2026: hasil diterima sebagai **Sebagian**; target 40.000 berasal dari asumsi lama (100 instrumen tick penuh), dengan rekaman bertingkat `FR-DATA-10` kapasitas watchlist tick penuh di PC ini sekitar 60 instrumen pada lonjakan 10×; keputusan final kapasitas dan format rekaman di P0-A (`A-11`, PoC-10) setelah beban nyata dan perangkat target terukur; tidak menghalangi T0-21/T0-19/T0-15 |
 | T0-03 | `domain`: identitas berlapis (instrumen kanonis, listing, venue, provider) | Critical | L | T0-01 | G-01, G-19; ADR-026 | Selesai — build, test, clippy bersih; 3 uji mutasi; round-trip storage (PR #9, #10). Ingest BEI end-to-end belum teruji, dilacak di `T0-17` |
 | T0-04 | `domain`: observasi, semantik harga, basis bar, jenis volume | Critical | M | T0-03 | G-02 | Selesai — tipe observasi universal (`Quote`, `Trade`, `Bar`, `InstrumentEvent`), `PriceSemantic`, `BarPriceBasis`, `VolumeKind`, `Missing`/`NotApplicable`, pemetaan `DailyBar`; build/test/clippy bersih (commit `fb0d5e8`) |
 | T0-05 | `domain`: enum `Availability` dan `DataQuality` terpisah | Critical | S | T0-03 | G-03 | Selesai — enum terpisah, `Option<Availability>`, alasan zero-trade, pemetaan validator, test; build/test/clippy bersih (commit `a3193ee`) |
