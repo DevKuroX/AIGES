@@ -21,13 +21,15 @@ Gelombang dikerjakan berurutan. Pemetaan requirement ke gelombang ada di ROADMAP
 
 | Gelombang | Fokus | Requirement |
 |---|---|---|
-| **P1.1** Adapter coverage | Adapter forex, bursa saham, crypto berikutnya; evaluasi SAKSI per pasar | `FR-BOT-16`, `FR-BOT-17` |
-| **P1.2** Research expansion | `CandidateLifecycle`, strategy library, Strategy Builder, router, sentimen sebagai hipotesis, varian exit, status pasar | `FR-RESEARCH-03`, `08`, `11`–`15`, `18`–`20`; `FR-RISK-07`; `FR-EVENT-04`, `06`; `FR-DATA-07` |
-| **P1.3** Calibration, evidence, drift | Calibration/Strategy Lab, replay lab, Monte Carlo, drift, rekam jejak terverifikasi (lokal), cermin trader, nilai dari diam, edge per provider, peluang akun bertahan | `FR-DATA-08`; `FR-SAKSI-09`–`11`, `13`–`15`, `16` (lokal), `17`–`19`; `FR-RISK-13`; `FR-UX-06` |
-| **P1.4** Engine API, client, mode pengguna | Engine API, client Tauri, Control Center, alert, mode Master/Beginner, level otomasi L0–L1, mode belajar | `FR-PLAT-02`, `FR-PLAT-03` (client); `FR-BOT-11`, `12`, `14`, `15`, `21`; `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`; `NFR-08` |
+| **P1.1** Adapter coverage | Adapter forex, bursa saham, crypto berikutnya; evaluasi SAKSI per pasar; failover provider | `FR-BOT-16`, `FR-BOT-17`, `FR-DATA-13` |
+| **P1.2** Research expansion | `CandidateLifecycle`, strategy library, Strategy Builder, router, sentimen sebagai hipotesis, varian exit, status pasar | `FR-RESEARCH-03`, `08`, `11`–`15`, `18`–`20`; `FR-RISK-07`, `23`, `24`; `FR-EVENT-04`, `06`; `FR-DATA-07` (partial scaling pra-rencana dan monitor konflik lintas strategi) |
+| **P1.3** Calibration, evidence, drift | Calibration/Strategy Lab, replay lab, Monte Carlo, drift, rekam jejak terverifikasi (lokal), cermin trader, nilai dari diam, edge per provider, peluang akun bertahan | `FR-DATA-08`, `12` (penuh); `FR-SAKSI-09`–`11`, `13`–`15`, `16` (lokal), `17`–`19`, `24`, `25`; `FR-RISK-13`, `22`, `25`; `FR-UX-06`, `07` (CLI) (drawdown fingerprint, atribusi, alert korelasi, adaptive cooldown, skor kesehatan provider, replay mode) |
+| **P1.4** Engine API, client, mode pengguna | Engine API, client Tauri, Control Center, alert, mode Master/Beginner, level otomasi L0–L1, mode belajar | `FR-PLAT-02`, `FR-PLAT-03` (client); `FR-BOT-11`, `12`, `14`, `15`, `21`; `FR-SAKSI-23` (UI heatmap); `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `FR-UX-07` (UI replay); `NFR-08` |
 | **P1.5** Dry-run safety | Token, kill switch, emergency exit, rekonsiliasi, worker posisi, startup fail-closed, dry-run anti-bypass | `FR-RISK-08`, `10`–`12`, `14`; `FR-BOT-03`, `06`–`10`, `13`; `FR-SAKSI-12`; `FR-RISK-18` (runtime) |
 
 NFR phase-gated (`NFR-03`, `06`, `09`–`14`) diselesaikan sebelum fitur terkaitnya aktif.
+
+Requirement penyelarasan v0.15 yang jatuh di P1 (ROADMAP Bab 4.8) sudah dipetakan ke gelombang di atas: `FR-DATA-13` → P1.1; `FR-RISK-23`, `FR-RISK-24` → P1.2; `FR-DATA-12` (penuh), `FR-SAKSI-24`, `FR-SAKSI-25`, `FR-RISK-22`, `FR-RISK-25`, `FR-UX-07` (CLI) → P1.3; `FR-SAKSI-23` (UI), `FR-UX-07` (UI) → P1.4. Matriks traceability rinci dibuat saat P1 dibuka.
 
 ## 4. Keputusan yang harus ditutup
 

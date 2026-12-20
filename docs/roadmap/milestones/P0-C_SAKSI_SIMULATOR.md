@@ -17,7 +17,7 @@ Run SAKSI atas sinyal M-P0-B menghasilkan laporan expectancy setelah biaya untuk
 
 ## 3. Requirement
 
-- **Utama:** `FR-EVIDENCE-01`, `FR-EVIDENCE-04`, `FR-SAKSI-01` s.d. `FR-SAKSI-07`, `FR-SAKSI-20` s.d. `FR-SAKSI-22`, `FR-RISK-18` (simulasi), `FR-RISK-20`, `NFR-05`
+- **Utama:** `FR-EVIDENCE-01`, `FR-EVIDENCE-04`, `FR-SAKSI-01` s.d. `FR-SAKSI-07`, `FR-SAKSI-20` s.d. `FR-SAKSI-22`, `FR-SAKSI-23` (desain heatmap), `FR-RISK-18` (simulasi), `FR-RISK-20`, `NFR-05`
 - **Dependensi:** `FR-EVIDENCE-02`, `FR-EVIDENCE-03`, `FR-RESEARCH-07`, `FR-RESEARCH-09`, `FR-RISK-01` s.d. `FR-RISK-06`, `FR-RISK-09`, `FR-RISK-16`, `FR-RISK-17`, `FR-RISK-19`, `FR-RESEARCH-21`, `FR-RESEARCH-22`, `FR-EVENT-03`
 
 ## 4. Keputusan yang harus ditutup
