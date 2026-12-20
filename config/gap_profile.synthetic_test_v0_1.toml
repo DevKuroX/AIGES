@@ -1,0 +1,24 @@
+# AIGES gap profile configuration — synthetic test-only fixture (B-04a, FR-RISK-19).
+#
+# STATUS: SYNTHETIC TEST ONLY. Production gap profiles (G) must be calibrated
+# from historical gap data with documented methodology (OD-22).
+version = "gap-profile-synthetic-test-v0.1"
+status = "synthetic_test_only"
+valid_from = "2026-01-01T00:00:00Z"
+valid_to = "2027-01-01T00:00:00Z"
+recorded_at = "2026-12-20T00:00:00Z"
+
+[[instruments]]
+canonical_instrument = "EURUSD"
+gap_price = "0.0020"
+methodology = "synthetic_test_only"
+
+[[instruments]]
+canonical_instrument = "GBPUSD"
+gap_price = "0.0030"
+methodology = "synthetic_test_only"
+
+[[instruments]]
+canonical_instrument = "USDJPY"
+gap_price = "0.30"
+methodology = "synthetic_test_only"

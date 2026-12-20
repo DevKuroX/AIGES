@@ -1,0 +1,27 @@
+# AIGES Risk Tier-1 master rules configuration — universal exploratory P0-B (B-04a).
+#
+# STATUS: EXPLORATORY / TEST ASSUMPTION ONLY. OD-03 (final master rules numbers)
+# and OD-22 (stress multiplier M and portfolio stress budgets) are still open.
+# Must not be used for live trading.
+#
+# Owner decision G-10: `max_margin_utilization_pct = 0.30` is the ACCOUNT MARGIN
+# LIMIT (total margin used across open positions as a fraction of equity), NOT a
+# per-position allocation cap and NOT a maximum loss.
+version = "master-rules-tier1-exploratory-v0.1"
+status = "exploratory_assumption_od03_open"
+
+# Maximum planned loss per trade as a fraction of equity (risk budget).
+max_trade_risk_pct = "0.01"
+# Account margin limit (30% of equity, total across open positions).
+max_margin_utilization_pct = "0.30"
+# Minimum net reward-to-risk ratio after all costs (spread, commission, slippage).
+min_net_rr = "1.50"
+# Maximum effective leverage (gross notional exposure / equity), owned by AIGES.
+max_effective_leverage = "10.0"
+# Stressed risk budget multiplier M: Budget_stressed = M * Budget_planned (FR-RISK-19).
+stressed_budget_multiplier_m = "2.0"
+# Exposure caps as fractions of account equity (FR-RISK-17).
+max_gross_exposure_pct = "10.0"
+max_instrument_exposure_pct = "5.0"
+max_currency_exposure_pct = "6.0"
+max_asset_class_exposure_pct = "10.0"

@@ -512,6 +512,107 @@ pub struct RiskMasterRules {
     pub max_concurrent_positions: usize,
 }
 
+/// Strategy exit contract declared in the proposal (FR-RISK-15, OD-21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitKind {
+    /// Fixed take-profit level derived from market structure.
+    FixedTarget,
+    /// Exit by signal reversal without fixed TP (OD-21 substitute check required).
+    SignalReversal,
+}
+
+impl ExitKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::FixedTarget => "fixed_target",
+            Self::SignalReversal => "signal_reversal",
+        }
+    }
+}
+
+/// Point-in-time FX conversion quote for currency conversion when
+/// `account_currency != quote_currency` (B-04a owner decision 2.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FxRateQuote {
+    pub base_currency: String,
+    pub quote_currency: String,
+    /// Units of `quote_currency` per 1 unit of `base_currency` (strictly > 0).
+    pub rate: Decimal,
+    /// Timestamp when this FX quote was observed (UTC; must be `<= decision_time`).
+    pub as_of_utc: DateTime<Utc>,
+    /// Maximum allowed age in seconds relative to `decision_time`.
+    pub max_age_seconds: i64,
+    /// Provenance/source identifier of the FX rate (must be non-empty).
+    pub source: String,
+}
+
+/// Versioned universal Risk Tier-1 master rules loaded from TOML (ADR-032, B-04a).
+/// All numeric thresholds live in config, never in code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tier1MasterRules {
+    pub version: String,
+    pub sha256: String,
+    pub status: String,
+    /// Maximum planned loss per trade as a fraction of equity (risk budget).
+    pub max_trade_risk_pct: Decimal,
+    /// Account margin limit: max total margin used across open positions as a fraction of equity (G-10).
+    pub max_margin_utilization_pct: Decimal,
+    /// Minimum net Reward-to-Risk ratio after all costs (FR-RISK-05, FR-RISK-15).
+    pub min_net_rr: Decimal,
+    /// Maximum effective leverage (`gross notional exposure / equity`, FR-RISK-17).
+    pub max_effective_leverage: Decimal,
+    /// Stressed risk budget multiplier `M`: `Budget_stressed = M * Budget_planned` (FR-RISK-19).
+    pub stressed_budget_multiplier_m: Decimal,
+    /// Exposure caps as fractions of account equity (FR-RISK-17).
+    pub max_gross_exposure_pct: Decimal,
+    pub max_instrument_exposure_pct: Decimal,
+    pub max_currency_exposure_pct: Decimal,
+    pub max_asset_class_exposure_pct: Decimal,
+}
+
+/// Per-instrument gap stress parameter `G` (in quote price units, FR-RISK-19).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GapProfileEntry {
+    pub canonical_instrument: String,
+    pub gap_price: Decimal,
+    pub methodology: String,
+}
+
+/// Versioned, validity-windowed gap profile configuration (FR-RISK-19, ADR-032).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GapProfileConfig {
+    pub version: String,
+    pub sha256: String,
+    pub status: String,
+    pub valid_from: DateTime<Utc>,
+    pub valid_to: DateTime<Utc>,
+    pub recorded_at: DateTime<Utc>,
+    pub instruments: Vec<GapProfileEntry>,
+}
+
+impl GapProfileConfig {
+    /// Returns the gap profile entry for `canonical_instrument` iff the profile
+    /// is recorded at or before `decision_time` and `decision_time` falls within
+    /// `[valid_from, valid_to]` (fail-closed on missing or expired profile).
+    pub fn gap_for(
+        &self,
+        canonical_instrument: &str,
+        decision_time: DateTime<Utc>,
+    ) -> Option<&GapProfileEntry> {
+        if self.recorded_at > decision_time
+            || decision_time < self.valid_from
+            || decision_time > self.valid_to
+        {
+            return None;
+        }
+        self.instruments.iter().find(|e| {
+            e.canonical_instrument
+                .eq_ignore_ascii_case(canonical_instrument)
+        })
+    }
+}
+
 /// Versioned Event Gate configuration (G-06, ADR-032).
 ///
 /// Shock-detection thresholds are data, not code: they are loaded from a versioned

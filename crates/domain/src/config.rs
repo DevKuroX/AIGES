@@ -16,14 +16,19 @@ use sha2::{Digest, Sha256};
 
 use crate::calendar::{VenueHolidayConfig, VenueHolidayEntry, HOLIDAY_OWNER_CONFIG_REASON};
 use crate::decision::{
-    CommissionCostModel, ComponentRate, CostModel, EventGateConfig, RiskMasterRules,
-    RolloverProfile, SpreadCostModel, SwapCostModel,
+    CommissionCostModel, ComponentRate, CostModel, EventGateConfig, GapProfileConfig,
+    GapProfileEntry, RiskMasterRules, RolloverProfile, SpreadCostModel, SwapCostModel,
+    Tier1MasterRules,
 };
 use crate::error::{DomainError, DomainResult};
 use crate::identity::MarketClass;
 use crate::profile::{MarketProfileSpec, TickSizeTier};
 
 pub const MASTER_RULES_EXPLORATORY_P0_VERSION: &str = "master-rules-exploratory-p0-v0.1";
+pub const MASTER_RULES_TIER1_EXPLORATORY_VERSION: &str = "master-rules-tier1-exploratory-v0.1";
+pub const GAP_PROFILE_SYNTHETIC_TEST_VERSION: &str = "gap-profile-synthetic-test-v0.1";
+pub const GAP_PROFILE_STATUS_SYNTHETIC_TEST: &str = "synthetic_test_only";
+pub const GAP_PROFILE_STATUS_EXPLORATORY_OD22: &str = "exploratory_assumption_od22_open";
 pub const COST_MODEL_IDX_EXPLORATORY_VERSION: &str = "idx-cost-exploratory-v0.2";
 /// Synthetic non-IDX universal-model instance used in unit tests to prove
 /// per-lot commission, bid/ask spread, swap/rollover, and leverage components.
@@ -840,6 +845,231 @@ pub fn load_venue_holidays_config(path: &Path) -> DomainResult<VenueHolidayConfi
     load_venue_holidays_config_from_str(&read_config_file(path)?)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTier1MasterRules {
+    version: Option<String>,
+    status: Option<String>,
+    max_trade_risk_pct: Option<String>,
+    max_margin_utilization_pct: Option<String>,
+    min_net_rr: Option<String>,
+    max_effective_leverage: Option<String>,
+    stressed_budget_multiplier_m: Option<String>,
+    max_gross_exposure_pct: Option<String>,
+    max_instrument_exposure_pct: Option<String>,
+    max_currency_exposure_pct: Option<String>,
+    max_asset_class_exposure_pct: Option<String>,
+}
+
+fn require_positive(field: &str, value: Decimal) -> DomainResult<()> {
+    if value <= Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "config field '{field}' must be > 0, got {value}"
+        )));
+    }
+    Ok(())
+}
+
+/// Parses and validates a universal Tier-1 master rules TOML document fail-closed (B-04a, ADR-032).
+pub fn load_tier1_master_rules_from_str(content: &str) -> DomainResult<Tier1MasterRules> {
+    let raw: RawTier1MasterRules = toml::from_str(content).map_err(|err| {
+        DomainError::ValidationError(format!("invalid tier1 master rules TOML: {err}"))
+    })?;
+
+    let version = required(raw.version, "version")?;
+    if version != MASTER_RULES_TIER1_EXPLORATORY_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown tier1 master rules config version '{version}' (known: {MASTER_RULES_TIER1_EXPLORATORY_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != CONFIG_STATUS_EXPLORATORY_OD03 {
+        return Err(DomainError::ValidationError(format!(
+            "tier1 master rules config status must be '{CONFIG_STATUS_EXPLORATORY_OD03}', got '{status}'"
+        )));
+    }
+
+    let max_trade_risk_pct = parse_decimal(
+        "max_trade_risk_pct",
+        &required(raw.max_trade_risk_pct, "max_trade_risk_pct")?,
+    )?;
+    require_fraction("max_trade_risk_pct", max_trade_risk_pct)?;
+
+    let max_margin_utilization_pct = parse_decimal(
+        "max_margin_utilization_pct",
+        &required(raw.max_margin_utilization_pct, "max_margin_utilization_pct")?,
+    )?;
+    require_fraction("max_margin_utilization_pct", max_margin_utilization_pct)?;
+
+    let min_net_rr = parse_decimal("min_net_rr", &required(raw.min_net_rr, "min_net_rr")?)?;
+    require_positive("min_net_rr", min_net_rr)?;
+
+    let max_effective_leverage = parse_decimal(
+        "max_effective_leverage",
+        &required(raw.max_effective_leverage, "max_effective_leverage")?,
+    )?;
+    require_positive("max_effective_leverage", max_effective_leverage)?;
+
+    let stressed_budget_multiplier_m = parse_decimal(
+        "stressed_budget_multiplier_m",
+        &required(
+            raw.stressed_budget_multiplier_m,
+            "stressed_budget_multiplier_m",
+        )?,
+    )?;
+    if stressed_budget_multiplier_m < Decimal::ONE {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'stressed_budget_multiplier_m' must be >= 1, got {stressed_budget_multiplier_m}"
+        )));
+    }
+
+    let max_gross_exposure_pct = parse_decimal(
+        "max_gross_exposure_pct",
+        &required(raw.max_gross_exposure_pct, "max_gross_exposure_pct")?,
+    )?;
+    require_positive("max_gross_exposure_pct", max_gross_exposure_pct)?;
+
+    let max_instrument_exposure_pct = parse_decimal(
+        "max_instrument_exposure_pct",
+        &required(
+            raw.max_instrument_exposure_pct,
+            "max_instrument_exposure_pct",
+        )?,
+    )?;
+    require_positive("max_instrument_exposure_pct", max_instrument_exposure_pct)?;
+
+    let max_currency_exposure_pct = parse_decimal(
+        "max_currency_exposure_pct",
+        &required(raw.max_currency_exposure_pct, "max_currency_exposure_pct")?,
+    )?;
+    require_positive("max_currency_exposure_pct", max_currency_exposure_pct)?;
+
+    let max_asset_class_exposure_pct = parse_decimal(
+        "max_asset_class_exposure_pct",
+        &required(
+            raw.max_asset_class_exposure_pct,
+            "max_asset_class_exposure_pct",
+        )?,
+    )?;
+    require_positive("max_asset_class_exposure_pct", max_asset_class_exposure_pct)?;
+
+    Ok(Tier1MasterRules {
+        version,
+        sha256: config_sha256(content),
+        status,
+        max_trade_risk_pct,
+        max_margin_utilization_pct,
+        min_net_rr,
+        max_effective_leverage,
+        stressed_budget_multiplier_m,
+        max_gross_exposure_pct,
+        max_instrument_exposure_pct,
+        max_currency_exposure_pct,
+        max_asset_class_exposure_pct,
+    })
+}
+
+/// Loads a universal Tier-1 master rules TOML file fail-closed (B-04a).
+pub fn load_tier1_master_rules(path: &Path) -> DomainResult<Tier1MasterRules> {
+    load_tier1_master_rules_from_str(&read_config_file(path)?)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGapProfileEntry {
+    canonical_instrument: Option<String>,
+    gap_price: Option<String>,
+    methodology: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGapProfileConfig {
+    version: Option<String>,
+    status: Option<String>,
+    valid_from: Option<String>,
+    valid_to: Option<String>,
+    recorded_at: Option<String>,
+    instruments: Option<Vec<RawGapProfileEntry>>,
+}
+
+/// Parses and validates a versioned gap profile TOML document fail-closed (FR-RISK-19, ADR-032).
+pub fn load_gap_profile_config_from_str(content: &str) -> DomainResult<GapProfileConfig> {
+    let raw: RawGapProfileConfig = toml::from_str(content)
+        .map_err(|err| DomainError::ValidationError(format!("invalid gap profile TOML: {err}")))?;
+
+    let version = required(raw.version, "version")?;
+    if version != GAP_PROFILE_SYNTHETIC_TEST_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown gap profile config version '{version}' (known: {GAP_PROFILE_SYNTHETIC_TEST_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != GAP_PROFILE_STATUS_SYNTHETIC_TEST && status != GAP_PROFILE_STATUS_EXPLORATORY_OD22
+    {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile config status must be '{GAP_PROFILE_STATUS_SYNTHETIC_TEST}' or '{GAP_PROFILE_STATUS_EXPLORATORY_OD22}', got '{status}'"
+        )));
+    }
+
+    let valid_from_raw = required(raw.valid_from, "valid_from")?;
+    let valid_from = crate::provenance::utc_from_text(&valid_from_raw)?;
+    let valid_to_raw = required(raw.valid_to, "valid_to")?;
+    let valid_to = crate::provenance::utc_from_text(&valid_to_raw)?;
+    if valid_to < valid_from {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile valid_to ({valid_to}) must be >= valid_from ({valid_from})"
+        )));
+    }
+    let recorded_at_raw = required(raw.recorded_at, "recorded_at")?;
+    let recorded_at = crate::provenance::utc_from_text(&recorded_at_raw)?;
+
+    let raw_entries = required(raw.instruments, "instruments")?;
+    let mut instruments = Vec::with_capacity(raw_entries.len());
+    for (idx, item) in raw_entries.into_iter().enumerate() {
+        let canonical_instrument = required(
+            item.canonical_instrument,
+            &format!("instruments[{idx}].canonical_instrument"),
+        )?;
+        if canonical_instrument.trim().is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "instruments[{idx}].canonical_instrument must be non-empty"
+            )));
+        }
+        let gap_price = parse_decimal(
+            &format!("instruments[{idx}].gap_price"),
+            &required(item.gap_price, &format!("instruments[{idx}].gap_price"))?,
+        )?;
+        require_non_negative(&format!("instruments[{idx}].gap_price"), gap_price)?;
+        let methodology = required(item.methodology, &format!("instruments[{idx}].methodology"))?;
+        if methodology.trim().is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "instruments[{idx}].methodology must be non-empty"
+            )));
+        }
+        instruments.push(GapProfileEntry {
+            canonical_instrument: canonical_instrument.trim().to_string(),
+            gap_price,
+            methodology: methodology.trim().to_string(),
+        });
+    }
+
+    Ok(GapProfileConfig {
+        version,
+        sha256: config_sha256(content),
+        status,
+        valid_from,
+        valid_to,
+        recorded_at,
+        instruments,
+    })
+}
+
+/// Loads a versioned gap profile TOML file fail-closed (FR-RISK-19).
+pub fn load_gap_profile_config(path: &Path) -> DomainResult<GapProfileConfig> {
+    load_gap_profile_config_from_str(&read_config_file(path)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1380,5 +1610,71 @@ leverage = "100"
             .is_some());
         let bad = format!("{HOLIDAYS_TOML}\nextra = 1\n");
         assert!(load_venue_holidays_config_from_str(&bad).is_err());
+    }
+
+    #[test]
+    fn repo_tier1_master_rules_and_gap_profile_configs_load_and_fail_closed() {
+        const TIER1_TOML: &str =
+            include_str!("../../../config/master_rules.tier1_exploratory_v0_1.toml");
+        const GAP_TOML: &str = include_str!("../../../config/gap_profile.synthetic_test_v0_1.toml");
+        const FX_COST_TOML: &str =
+            include_str!("../../../config/cost_model.fx_exploratory_v0_1.toml");
+
+        let rules = load_tier1_master_rules_from_str(TIER1_TOML)
+            .expect("repo tier1 master rules config must load");
+        assert_eq!(rules.version, MASTER_RULES_TIER1_EXPLORATORY_VERSION);
+        assert_eq!(rules.status, CONFIG_STATUS_EXPLORATORY_OD03);
+        assert_eq!(rules.sha256.len(), 64);
+        assert_eq!(rules.max_trade_risk_pct, dec!(0.01));
+        assert_eq!(rules.max_margin_utilization_pct, dec!(0.30));
+        assert_eq!(rules.min_net_rr, dec!(1.50));
+        assert_eq!(rules.max_effective_leverage, dec!(10.0));
+        assert_eq!(rules.stressed_budget_multiplier_m, dec!(2.0));
+
+        // Fail-closed on unknown field, wrong status, or invalid multiplier < 1
+        assert!(
+            load_tier1_master_rules_from_str(&format!("{TIER1_TOML}\nextra = \"1\"\n")).is_err()
+        );
+        assert!(load_tier1_master_rules_from_str(
+            &TIER1_TOML.replace(CONFIG_STATUS_EXPLORATORY_OD03, "final")
+        )
+        .is_err());
+        assert!(load_tier1_master_rules_from_str(&TIER1_TOML.replace(
+            "stressed_budget_multiplier_m = \"2.0\"",
+            "stressed_budget_multiplier_m = \"0.5\""
+        ))
+        .is_err());
+
+        let gap = load_gap_profile_config_from_str(GAP_TOML)
+            .expect("repo synthetic gap profile config must load");
+        assert_eq!(gap.version, GAP_PROFILE_SYNTHETIC_TEST_VERSION);
+        assert_eq!(gap.status, GAP_PROFILE_STATUS_SYNTHETIC_TEST);
+        assert_eq!(gap.sha256.len(), 64);
+        assert_eq!(gap.instruments.len(), 3);
+        let t_ok = crate::provenance::utc_from_text("2026-12-20T12:00:00Z").unwrap();
+        assert_eq!(
+            gap.gap_for("EURUSD", t_ok).map(|e| e.gap_price),
+            Some(dec!(0.0020))
+        );
+        // Before recorded_at -> None (no lookahead)
+        let t_early = crate::provenance::utc_from_text("2026-12-19T00:00:00Z").unwrap();
+        assert!(gap.gap_for("EURUSD", t_early).is_none());
+        // Expired -> None
+        let t_late = crate::provenance::utc_from_text("2027-02-01T00:00:00Z").unwrap();
+        assert!(gap.gap_for("EURUSD", t_late).is_none());
+        // Unknown status or negative gap -> Err
+        assert!(load_gap_profile_config_from_str(
+            &GAP_TOML.replace(GAP_PROFILE_STATUS_SYNTHETIC_TEST, "production")
+        )
+        .is_err());
+        assert!(load_gap_profile_config_from_str(
+            &GAP_TOML.replace("gap_price = \"0.0020\"", "gap_price = \"-0.0010\"")
+        )
+        .is_err());
+
+        let fx_cost =
+            load_cost_model_from_str(FX_COST_TOML).expect("repo fx cost model config must load");
+        assert_eq!(fx_cost.version, COST_MODEL_SYNTHETIC_FOREX_VERSION);
+        assert_eq!(fx_cost.account_currency, "USD");
     }
 }
