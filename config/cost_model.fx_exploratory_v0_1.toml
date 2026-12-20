@@ -1,0 +1,47 @@
+# AIGES universal cost & margin model configuration — FX exploratory instance (B-04a).
+#
+# STATUS: EXPLORATORY / TEST ASSUMPTION ONLY. OD-03 is still open.
+# Values represent an exploratory raw-spread/commission FX profile for B-04a
+# unit verification and must not be used for live trading.
+version = "fx-cost-synthetic-v0.1"
+status = "exploratory_assumption_od03_open"
+
+# Account/settlement currency of this cost-model quote (converted via FX quote if account differs).
+account_currency = "USD"
+# Units per standard forex lot (100,000 units of base currency).
+contract_size = "100000"
+# Conservative one-way slippage assumption in basis points, applied per side.
+slippage_bps_per_side = "0.5"
+
+# Spread charged from actual bid/ask quotes (half-spread per side).
+[spread]
+mode = "bid_ask"
+
+# Commission per side of each leg (USD per standard lot per side).
+[commission]
+buy_bps = "not_applicable"
+sell_bps = "not_applicable"
+per_lot_per_side = "3.50"
+
+# Swap/rollover profile (exploratory estimate; OD-22 stress band applies in SAKSI).
+[swap]
+mode = "per_night"
+long_per_lot_per_night = "-7.00"
+short_per_lot_per_night = "2.00"
+unit = "account_currency_per_lot_per_night"
+rollover_time = "17:00"
+rollover_timezone = "America/New_York"
+
+[swap.day_multipliers]
+monday = "1"
+tuesday = "1"
+wednesday = "3"
+thursday = "1"
+friday = "1"
+saturday = "0"
+sunday = "0"
+
+# Broker margin leverage input (100:1 -> 1% margin requirement).
+# Distinct from AIGES effective leverage limit in master rules.
+[margin]
+leverage = "100"

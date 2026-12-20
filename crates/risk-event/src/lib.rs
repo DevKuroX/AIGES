@@ -6,7 +6,21 @@ use aiges_domain::{
 use chrono::NaiveDate;
 use rust_decimal_macros::dec;
 
+pub mod tier1;
+
 pub use aiges_domain::{evaluate_market_clock, MarketClockAssessment, DEFERRED_NO_PROVIDER};
+pub use tier1::{
+    compute_net_rr_and_breakeven, evaluate_tier1_risk, floor_lot_to_step, resolve_fx_rate,
+    AccountRiskSnapshot, ExposureBreakdown, InstrumentRiskSpec, OpenPositionExposure,
+    Tier1Proposal, Tier1RiskAssessment, REASON_ALLOW_PASSED_ALL_TIER1,
+    REASON_BELOW_LOT_MIN_EFFECTIVE_LEVERAGE, REASON_BELOW_LOT_MIN_EXPOSURE_CAP,
+    REASON_BELOW_LOT_MIN_MARGIN_CAP, REASON_BELOW_LOT_MIN_PLANNED_RISK,
+    REASON_BELOW_LOT_MIN_STRESSED_RISK, REASON_COST_MODEL_ERROR, REASON_FX_CONVERSION_UNAVAILABLE,
+    REASON_GAP_PROFILE_UNAVAILABLE, REASON_INVALID_GEOMETRY, REASON_INVALID_INPUTS,
+    REASON_LIMIT_BREACHED_AT_FINAL_LOT, REASON_MISSING_TAKE_PROFIT, REASON_NET_RR_BELOW_MINIMUM,
+    REASON_OD21_SUBSTITUTE_UNDECIDED, REASON_REDUCED_BY_EFFECTIVE_LEVERAGE,
+    REASON_REDUCED_BY_EXPOSURE_CAP, REASON_REDUCED_BY_MARGIN_CAP, REASON_REDUCED_BY_STRESSED_RISK,
+};
 
 /// Portfolio snapshot for Tier 2 Portfolio Risk Control (used in P0-C SAKSI and P2).
 #[derive(Debug, Clone)]
@@ -212,8 +226,10 @@ pub fn evaluate_risk(
         (account_margin_cap_idr - portfolio.open_allocated_capital_idr).max(Decimal::ZERO);
     let effective_alloc_cap = remaining_account_margin_idr;
 
-    let lots_by_risk = (max_trade_risk_budget_idr / risk_per_lot).floor();
-    let lots_by_alloc = (effective_alloc_cap / capital_per_lot).floor();
+    let lots_by_risk = floor_lot_to_step(max_trade_risk_budget_idr / risk_per_lot, Decimal::ONE)
+        .unwrap_or(Decimal::ZERO);
+    let lots_by_alloc = floor_lot_to_step(effective_alloc_cap / capital_per_lot, Decimal::ONE)
+        .unwrap_or(Decimal::ZERO);
 
     if lots_by_risk < Decimal::ONE {
         reasons.push(format!(
@@ -306,11 +322,7 @@ pub fn evaluate_risk(
         dir.pnl_per_unit(cand.entry_price, cand.take_profit_gross) * shares - cost_at_tp;
     let planned_risk_idr = sl_dist * shares + cost_at_sl;
     let stressed_risk_idr = sl_dist * rules.gap_stress_multiplier * shares + cost_at_sl;
-    let net_rr = if planned_risk_idr > Decimal::ZERO {
-        net_tp_idr / planned_risk_idr
-    } else {
-        Decimal::ZERO
-    };
+    let (net_rr, _) = compute_net_rr_and_breakeven(net_tp_idr, planned_risk_idr);
 
     if net_tp_idr <= Decimal::ZERO || net_rr < rules.min_net_rr {
         reasons.push(format!(
