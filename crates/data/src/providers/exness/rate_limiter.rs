@@ -88,7 +88,10 @@ impl BlockingRateLimiter {
     ) -> Result<usize, String> {
         let mut guard = self.state.lock().expect("rate limiter mutex");
         let headroom = guard.headroom;
-        let rest = limits_json
+        // Exness `GET /limits` wraps `"rest"` inside an outer `"limits"` object:
+        // `{"limits": {"rest": {...}, "ws": {...}}}` (F-32). Accept both wrapped and unwrapped.
+        let root = limits_json.get("limits").unwrap_or(limits_json);
+        let rest = root
             .get("rest")
             .ok_or_else(|| "GET /limits response has no 'rest' object".to_string())?;
 
@@ -227,6 +230,18 @@ impl BlockingRateLimiter {
     }
 }
 
+/// Extracts the WebSocket strike threshold from an Exness `GET /limits` payload
+/// (`limits.ws.strikes.threshold`, defaulting conservatively to `10` if absent).
+pub fn extract_ws_strike_threshold(limits_json: &serde_json::Value) -> u32 {
+    let root = limits_json.get("limits").unwrap_or(limits_json);
+    root.get("ws")
+        .and_then(|ws| ws.get("strikes"))
+        .and_then(|s| s.get("threshold"))
+        .and_then(|v| v.as_u64())
+        .map(|v| v.clamp(1, 100) as u32)
+        .unwrap_or(10)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +337,34 @@ mod tests {
         let (cnt, abort) = limiter.record_429_and_should_abort();
         assert_eq!(cnt, MAX_CONSECUTIVE_429);
         assert!(abort);
+    }
+
+    #[test]
+    fn wrapped_limits_envelope_f32_parses_rest_and_ws_strikes() {
+        let wrapped = json!({
+            "limits": {
+                "rest": {
+                    "global_account_rate": { "limit": 15, "window_seconds": 1 },
+                    "methods": [
+                        {
+                            "api_operation_id": "getCandleHistory",
+                            "http_method": "GET",
+                            "rate_limit": { "limit": 2, "window_seconds": 1 }
+                        }
+                    ]
+                },
+                "ws": {
+                    "strikes": { "threshold": 10 }
+                }
+            }
+        });
+        let limiter = BlockingRateLimiter::new(0.75);
+        let applied = limiter
+            .configure_from_limits_json(&wrapped)
+            .expect("wrapped Exness GET /limits envelope must parse");
+        assert_eq!(applied, 1);
+        assert_eq!(limiter.effective_limit_for("getCandleHistory"), Some(1));
+        assert_eq!(limiter.effective_limit_for("__global__"), Some(11));
+        assert_eq!(extract_ws_strike_threshold(&wrapped), 10);
     }
 }
