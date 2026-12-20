@@ -197,6 +197,9 @@ pub fn resolve_fx_rate(
     if from_ccy.eq_ignore_ascii_case(to_ccy) {
         return Some((Decimal::ONE, "same_currency_identity".to_string()));
     }
+    // Pick the most recent valid quote (not merely the first in slice order), so a
+    // still-fresh older quote never wins over a newer one (auditor, PR #58).
+    let mut best: Option<(DateTime<Utc>, Decimal, String)> = None;
     for quote in fx_rates {
         if quote.rate <= Decimal::ZERO || quote.source.trim().is_empty() {
             continue;
@@ -208,21 +211,27 @@ pub fn resolve_fx_rate(
         if age_sec < 0 || age_sec > quote.max_age_seconds {
             continue;
         }
-        if quote.base_currency.eq_ignore_ascii_case(from_ccy)
+        let candidate = if quote.base_currency.eq_ignore_ascii_case(from_ccy)
             && quote.quote_currency.eq_ignore_ascii_case(to_ccy)
         {
-            return Some((quote.rate, quote.source.clone()));
-        }
-        if quote.base_currency.eq_ignore_ascii_case(to_ccy)
+            Some((quote.rate, quote.source.clone()))
+        } else if quote.base_currency.eq_ignore_ascii_case(to_ccy)
             && quote.quote_currency.eq_ignore_ascii_case(from_ccy)
         {
-            return Some((
+            Some((
                 Decimal::ONE / quote.rate,
                 format!("inverse:{}", quote.source),
-            ));
+            ))
+        } else {
+            None
+        };
+        if let Some((rate, source)) = candidate {
+            if best.as_ref().is_none_or(|(t, _, _)| quote.as_of_utc > *t) {
+                best = Some((quote.as_of_utc, rate, source));
+            }
         }
     }
-    None
+    best.map(|(_, rate, source)| (rate, source))
 }
 
 fn bps_or_zero(rate: ComponentRate) -> Decimal {
@@ -1205,6 +1214,67 @@ mod tests {
             ask: Some(dec!(1.1001)),
             decision_time: decision_time(),
         }
+    }
+
+    #[test]
+    fn fx_resolution_prefers_most_recent_valid_quote() {
+        let older = FxRateQuote {
+            rate: dec!(15_000),
+            as_of_utc: utc_from_text("2026-12-20T11:51:00Z").unwrap(),
+            source: "older_quote".to_string(),
+            ..usd_idr_quote()
+        };
+        let newer = FxRateQuote {
+            rate: dec!(16_000),
+            as_of_utc: utc_from_text("2026-12-20T11:59:00Z").unwrap(),
+            source: "newer_quote".to_string(),
+            ..usd_idr_quote()
+        };
+        let oldest = FxRateQuote {
+            rate: dec!(14_000),
+            as_of_utc: utc_from_text("2026-12-20T11:50:00Z").unwrap(),
+            source: "oldest_quote".to_string(),
+            ..usd_idr_quote()
+        };
+        // Neither "first match wins" nor "last match wins" may pass this ordering.
+        let (rate, src) =
+            resolve_fx_rate("USD", "IDR", decision_time(), &[older, newer, oldest]).unwrap();
+        assert_eq!(rate, dec!(16_000));
+        assert_eq!(src, "newer_quote");
+    }
+
+    #[test]
+    fn quote_currency_exposure_cap_also_limits_size() {
+        // USD exposure from an open USDJPY position must limit a new EURUSD trade via its
+        // quote currency (USD), not only via its base currency (EUR). Auditor, PR #58.
+        let r = rules();
+        let cm = fx_cost_model();
+        let gp = gap_profile();
+        let spec = eurusd_spec();
+        let mut acct = usd_account(dec!(10_000));
+        acct.open_positions.push(OpenPositionExposure {
+            canonical_instrument: "USDJPY".to_string(),
+            asset_class: MarketClass::Forex,
+            base_currency: Some("USD".to_string()),
+            quote_currency: "JPY".to_string(),
+            direction: Direction::Long,
+            notional_account: dec!(50_000),
+        });
+        let res = evaluate_tier1_risk(
+            &eurusd_long_proposal(),
+            &spec,
+            &acct,
+            &r,
+            &cm,
+            Some(&gp),
+            &[],
+        );
+        // USD cap 6.0 x 10,000 = 60,000; remaining 10,000 / 110,000 per lot -> 0.09 lot.
+        assert_eq!(res.decision, RiskDecision::Reduce, "{:?}", res.reason_codes);
+        assert_eq!(res.lot_size, dec!(0.09));
+        assert!(res
+            .reason_codes
+            .contains(&REASON_REDUCED_BY_EXPOSURE_CAP.to_string()));
     }
 
     #[test]
