@@ -104,6 +104,12 @@ const ALLOWLIST: &[AllowlistEntry] = &[
     },
     AllowlistEntry {
         rule_id: "unmasked_exness_account_id",
+        path_contains: "apps/worker/src/bin/aiges-audit.rs",
+        line_contains: "31000000001",
+        reason: "Previous synthetic dummy account number in aiges-audit.rs allowlist history",
+    },
+    AllowlistEntry {
+        rule_id: "unmasked_exness_account_id",
         path_contains: "crates/data/src/providers/exness/credentials.rs",
         line_contains: "31000",
         reason: "Offline unit test synthetic account ID in credential masking test",
