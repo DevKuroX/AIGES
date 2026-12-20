@@ -111,14 +111,20 @@ const ALLOWLIST: &[AllowlistEntry] = &[
     AllowlistEntry {
         rule_id: "unmasked_exness_account_id",
         path_contains: "crates/data/src/providers/exness/credentials.rs",
-        line_contains: "31000",
+        line_contains: "31000000001",
         reason: "Offline unit test synthetic account ID in credential masking test",
     },
     AllowlistEntry {
         rule_id: "unmasked_exness_account_id",
         path_contains: "research/poc/exness-api/src/credentials.rs",
-        line_contains: "31000",
+        line_contains: "31000000001",
         reason: "Offline unit test synthetic account ID in PoC-05 credential masking test",
+    },
+    AllowlistEntry {
+        rule_id: "unmasked_exness_account_id",
+        path_contains: "crates/data/src/providers/exness/client.rs",
+        line_contains: "\"31000000001\"",
+        reason: "Synthetic dummy account id in offline TcpListener client test fixture (F-60)",
     },
     AllowlistEntry {
         rule_id: "credential_assignment",
@@ -794,6 +800,22 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowlist_never_covers_a_non_dummy_account_id() {
+        for path in [
+            "crates/data/src/providers/exness/credentials.rs",
+            "crates/data/src/providers/exness/client.rs",
+            "research/poc/exness-api/src/credentials.rs",
+        ] {
+            let line = format!("let id = \"{}{}\";", "31000", "123456");
+            assert!(has_unmasked_exness_account_id(&line));
+            assert!(
+                !is_allowlisted("unmasked_exness_account_id", path, &line),
+                "allowlist must not hide a non-dummy account id in {path}"
+            );
+        }
+    }
 
     #[test]
     fn allowlist_entries_all_have_non_empty_reasons() {
