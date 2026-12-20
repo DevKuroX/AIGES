@@ -3,6 +3,7 @@ pub mod config;
 pub mod decision;
 pub mod error;
 pub mod exit_event;
+pub mod forecast;
 pub mod identity;
 pub mod job;
 pub mod market;
@@ -48,6 +49,13 @@ pub use exit_event::{
     validate_exit_event, ExitEvent, ExitEventDisposition, ExitEventRejection,
     ExitEventSequenceState, PositionState, EXIT_EVENT_CONTRACT_VERSION, EXIT_EVENT_ID_MAX_CHARS,
     EXIT_EVENT_REASON_MAX_CHARS,
+};
+pub use forecast::{
+    load_forecast_combination_config, load_forecast_combination_config_from_str, CombinedDecision,
+    FamilyForecastBreakdown, ForecastCombinationConfig, ForecastCombinationOutput, ForecastValue,
+    GateCounterfactualRecord, GateOutcome, GateStatus, InterFamilyWeighting,
+    IntraFamilyAggregation, RegimeSizingContext, SourceDeclaration, SourceOutputContract,
+    CONFIG_STATUS_EXPLORATORY_OD17, FORECAST_COMBINATION_EXPLORATORY_VERSION,
 };
 pub use identity::{
     CanonicalInstrument, CanonicalInstrumentId, ContractType, CurrencyCode, EquityReference,

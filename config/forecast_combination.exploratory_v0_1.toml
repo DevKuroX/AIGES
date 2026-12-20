@@ -1,0 +1,33 @@
+# AIGES forecast & gate combination configuration — exploratory P0-B (B-09, FR-RESEARCH-21).
+#
+# STATUS: EXPLORATORY / TEST ASSUMPTION ONLY. OD-17 (final forecast scale,
+# ABSTAIN threshold, and signal family taxonomy) is still open.
+# Must not be used as final production parameters.
+version = "forecast-combination-exploratory-v0.1"
+status = "exploratory_assumption_od17_open"
+
+# Forecast scale bounds (Decimal, scale_min < 0 < scale_max).
+scale_min = "-20"
+scale_max = "20"
+
+# Minimum |net_forecast| to produce a directional candidate;
+# |net_forecast| < abstain_threshold -> ABSTAIN (FR-RESEARCH-09, FR-RESEARCH-21).
+abstain_threshold = "5"
+
+# Intra-family aggregation rule (one family, one vote — PRD Bab 7.6).
+intra_family_aggregation = "equal_mean"
+
+# Inter-family weighting policy. P0 strictly enforces equal weighting across families;
+# non-equal/custom weights are rejected fail-closed until P1 (FR-RESEARCH-11).
+inter_family_weighting = "equal"
+
+# Registered signal families (exploratory taxonomy while OD-17 is open).
+registered_families = [
+  "trend_following",
+  "price_pullback",
+  "carry",
+  "mean_reversion",
+  "event_gate",
+  "invalidation_gate",
+  "external_candidate",
+]
