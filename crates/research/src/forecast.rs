@@ -235,6 +235,18 @@ pub fn combine_forecasts_and_gates(
         }
         sorted_gates.push(g.clone());
     }
+    // Every declared gate must report an outcome: a silent gate must never count as PASS
+    // (fail-closed, auditor PR #61).
+    for decl in decl_map.values() {
+        if let SourceOutputContract::Gate { rule_id } = &decl.output {
+            if !seen_gates.contains(&(decl.id.as_str(), rule_id.as_str())) {
+                return Err(DomainError::ValidationError(format!(
+                    "declared gate source '{}' ({}) produced no outcome; refusing to treat it as PASS",
+                    decl.id, rule_id
+                )));
+            }
+        }
+    }
     sorted_gates.sort_by(|a, b| {
         a.source_id
             .cmp(&b.source_id)
@@ -493,6 +505,67 @@ mod tests {
         // Unregistered family -> Err
         let bad_fam = forecast_decl("x", "unknown_family");
         assert!(validate_source_declarations(&[bad_fam], &c).is_err());
+    }
+
+    #[test]
+    fn declared_gate_without_outcome_fails_closed_instead_of_passing() {
+        // A declared event gate that reports nothing must not let a strong candidate through.
+        let c = cfg();
+        let decls = vec![
+            forecast_decl("ewmac", "trend_following"),
+            gate_decl("calendar", "event_gate", "high_impact_lockout"),
+        ];
+        let err = combine_forecasts_and_gates(
+            &decls,
+            &[fv("ewmac", "trend_following", dec!(15))],
+            &[],
+            None,
+            &c,
+            t0(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("produced no outcome"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_forecast_and_short_side_evidence_are_handled() {
+        let c = cfg();
+        let decls = vec![
+            forecast_decl("ewmac", "trend_following"),
+            forecast_decl("carry_x", "carry"),
+        ];
+        // The same source reporting twice is rejected.
+        assert!(combine_forecasts_and_gates(
+            &decls,
+            &[
+                fv("ewmac", "trend_following", dec!(-12)),
+                fv("ewmac", "trend_following", dec!(-12))
+            ],
+            &[],
+            None,
+            &c,
+            t0(),
+        )
+        .is_err());
+
+        // Short candidate: the negative family supports, the positive family opposes.
+        let out = combine_forecasts_and_gates(
+            &decls,
+            &[
+                fv("ewmac", "trend_following", dec!(-18)),
+                fv("carry_x", "carry", dec!(2)),
+            ],
+            &[],
+            None,
+            &c,
+            t0(),
+        )
+        .unwrap();
+        assert_eq!(out.direction, Some(Direction::Short));
+        assert_eq!(out.supporting_evidence.len(), 1);
+        assert_eq!(out.supporting_evidence[0].observed_value, "-18");
+        assert_eq!(out.opposing_evidence.len(), 1);
+        assert_eq!(out.opposing_evidence[0].observed_value, "2");
     }
 
     #[test]
