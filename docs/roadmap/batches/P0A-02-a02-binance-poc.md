@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-02 |
-| Status | Berjalan |
+| Status | Review |
 | Task | A-02 |
 | Risiko | High |
 | Mode | Paralel |
@@ -73,10 +73,10 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | OD-05 (crypto) dan FR-DATA-01/02/11 dipetakan ke butir Bab 4 | NOT RUN |
-| C — PoC | Bab 4 butir 1–9 | NOT RUN |
-| D — Implementation | Crate PoC: fmt, clippy `-D warnings`, test, mutasi | NOT RUN |
-| F — Evidence | Kutipan dokumen resmi + URL; tanpa data mentah di repo; `secret-scan` lulus | NOT RUN |
+| A — Requirement | OD-05 (crypto) dan FR-DATA-01/02/11 dipetakan ke butir Bab 4 | PASS |
+| C — PoC | Bab 4 butir 1–9 | INCONCLUSIVE |
+| D — Implementation | Crate PoC: fmt, clippy `-D warnings`, test, mutasi | PASS |
+| F — Evidence | Kutipan dokumen resmi + URL; tanpa data mentah di repo; `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 

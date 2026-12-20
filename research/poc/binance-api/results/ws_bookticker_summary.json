@@ -1,0 +1,40 @@
+{
+  "started_utc": "2026-12-20T15:39:34.625326200+00:00",
+  "finished_utc": "2026-12-20T16:10:34.626813200+00:00",
+  "duration_sec": 1860,
+  "ws_url": "wss://stream.binance.com:9443/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker",
+  "planned_reconnect_succeeded": true,
+  "unexpected_disconnects": 0,
+  "symbols": [
+    {
+      "symbol": "BTCUSDT",
+      "valid_ticks": 264694,
+      "rejected_ticks": 0,
+      "rejected_reasons": {},
+      "updates_per_sec_median": 88,
+      "updates_per_sec_p95": 434,
+      "updates_per_sec_max": 1123,
+      "spread_bps_median": "0.0022",
+      "spread_bps_p99": "0.2589",
+      "spread_bps_max": "2.9961",
+      "spread_abs_median": "0.01",
+      "spread_abs_p99": "1.2",
+      "spread_abs_max": "13.91"
+    },
+    {
+      "symbol": "ETHUSDT",
+      "valid_ticks": 178739,
+      "rejected_ticks": 0,
+      "rejected_reasons": {},
+      "updates_per_sec_median": 59,
+      "updates_per_sec_p95": 313,
+      "updates_per_sec_max": 793,
+      "spread_bps_median": "0.0652",
+      "spread_bps_p99": "0.4560",
+      "spread_bps_max": "6.7208",
+      "spread_abs_median": "0.01",
+      "spread_abs_p99": "0.07",
+      "spread_abs_max": "1.03"
+    }
+  ]
+}
