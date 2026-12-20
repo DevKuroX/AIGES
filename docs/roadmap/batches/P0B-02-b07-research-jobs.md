@@ -10,13 +10,13 @@
 | Kelas agen | B |
 | Touches | crates/domain/src/team.rs, crates/domain/src/lib.rs, crates/storage/src/teams.rs, crates/storage/src/lib.rs, crates/storage/src/migrations.rs, crates/storage/migrations/, apps/worker/, docs/reports/P0B-02.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya |
-| Paralel dengan | P0A-02 |
+| Paralel dengan | P0A-02, P0A-01 |
 | Branch | feat/p0b-02-b07-research-jobs |
 | Laporan | docs/reports/P0B-02.md |
 
 Prioritas: P0-B (fondasi tim research dan Bot Engine Manager) · Kesulitan: Sedang · Model kelas B
 
-**Jangan dijalankan bersamaan dengan P0B-01.** Keduanya menyentuh `crates/domain/src/lib.rs`, dan P0B-01 Critical. Paralel hanya dengan P0A-02.
+**Jangan dijalankan bersamaan dengan P0B-01.** Keduanya menyentuh `crates/domain/src/lib.rs`, dan P0B-01 Critical. Paralel hanya dengan P0A-02 atau P0A-01 (P0A-01 tanpa perubahan kode).
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5.
 

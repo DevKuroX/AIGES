@@ -8,9 +8,9 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | research/p0-a/price-recorder-live/, apps/worker/src/exness_ws.rs, docs/reports/P0A-01.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | research/p0-a/price-recorder-live/, docs/reports/P0A-01.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | — |
+| Paralel dengan | P0B-02 |
 | Branch | evidence/p0a-01-a11-live-forex |
 | Laporan | docs/reports/P0A-01.md |
 
@@ -27,7 +27,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 - **Deliverable:** `research/p0-a/price-recorder-live/summary.json` (tanpa tick mentah), laporan `docs/reports/P0A-01.md`, pembaruan status A-11 dan PoC-05.
 - **Kriteria terima:** semua butir Bab 7 PASS.
 - **Dependensi:** T0-16, A-06, PoC-10 (semua Selesai). Kode recorder sudah di main (PR #54–#56).
-- **Yang tidak boleh berubah:** format `.atks`, migrasi, Risk, SAKSI.
+- **Yang tidak boleh berubah:** semua kode (batch ini bukti lapangan saja), format `.atks`, migrasi.
 - **Di luar scope:** fix F-48 (refresh kalender blocking di 00:00 UTC), crypto, saham.
 
 ## 2. Wajib dibaca
@@ -42,7 +42,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 1. A-11 naik ke `Selesai` **hanya** bila semua butir Bab 7 PASS. Kalau ada yang FAIL atau NOT RUN, tetap `Sebagian` dengan alasan.
 2. PoC-05 dan A-04 tetap `Sebagian` selama ToS Exness belum dikonfirmasi owner (F-14), walaupun PoC-05 #8 terpenuhi.
-3. Nama field waktu provider tidak boleh ditebak lagi. Kalau rasio `missing_event_ts` ≈ 100%, perbaiki parser **hanya** berdasarkan contoh struktur payload nyata yang tercatat, dengan test, atau laporkan sebagai temuan.
+3. Batch ini **tanpa perubahan kode** (bukti lapangan saja), supaya aman berjalan paralel dengan P0B-02. Kalau rasio `missing_event_ts` ≈ 100% (nama field waktu provider salah), catat contoh struktur payload nyata dan laporkan sebagai temuan `P0A-01-F<n>`. Perbaikannya masuk batch lanjutan, dan A-11 tetap `Sebagian`.
 
 ## 4. Pekerjaan
 
@@ -68,12 +68,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 ## 5. Test dan uji mutasi
 
-Hanya wajib bila `exness_ws.rs` diubah (keputusan 3):
-
-| # | Mutasi | Harus ditangkap oleh |
-|---|---|---|
-| M1 | Parser waktu provider dikembalikan ke nama field lama | Test berbasis contoh struktur payload nyata |
-| M2 | Waktu provider kosong diisi jam lokal | Test `event_ts = None` |
+Tidak ada perubahan kode (keputusan 3), jadi tidak ada uji mutasi. Verifikasi berupa angka lapangan di Bab 4.
 
 ## 6. Validation gates
 
@@ -81,13 +76,12 @@ Hanya wajib bila `exness_ws.rs` diubah (keputusan 3):
 |---|---|---|
 | A — Requirement | FR-DATA-02 (event/receive ts, state pasar), FR-DATA-10, FR-DATA-11, NFR-07 dipetakan ke angka | NOT RUN |
 | C — PoC lapangan | Bab 4 butir 2–6 | NOT RUN |
-| D — Implementation | Bila ada perubahan kode: fmt/clippy/test + mutasi | NOT RUN |
 | E — System | Segmen v1 akhir pekan (`recorder-weekend`) tetap terbaca | NOT RUN |
 | F — Evidence | Angka dari program, bukan ketikan; diff tanpa tick mentah/nomor akun | NOT RUN |
 
 ## 7. Selesai bila
 
 - Rekaman OPEN ≥ 60 menit untuk 7 major, disconnect 2× tercatat, dan crash + segmen baru terbukti.
-- Rasio `missing_event_ts` < 100% (atau parser diperbaiki dengan bukti payload nyata).
+- Rasio `missing_event_ts` < 100%. Kalau ≈ 100%, A-11 tetap `Sebagian` dan ada temuan beserta contoh struktur payload.
 - K-P10 #3 PASS dengan data nyata.
 - STATUS dan ROADMAP: A-11 sesuai bukti; PoC-05 mencatat #8.

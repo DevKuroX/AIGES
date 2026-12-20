@@ -66,7 +66,7 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 1. **Draft → Siap:** auditor menulis batch, owner menyetujui.
 2. **Siap → Berjalan:** agen mulai. Commit pertama di branch mengubah status batch menjadi `Berjalan` dan status task di STATUS menjadi `Berjalan` (dengan alasan).
 3. **Berjalan → Review:** PR dibuka, CI hijau, laporan ter-commit.
-4. **Review → Selesai:** auditor mengaudit (build/test/mutasi sendiri), memperbaiki temuan kecil, owner menyetujui, lalu merge. Status task diperbarui sesuai bukti.
+4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan kecil diperbaiki auditor; temuan besar mengembalikan batch ke `Berjalan`.
 
 Agen **tidak pernah merge**.
 
