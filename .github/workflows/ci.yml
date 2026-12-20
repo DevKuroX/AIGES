@@ -86,3 +86,18 @@ jobs:
             exit 1
           fi
           echo "tests/saksi_reference is clean"
+
+  secret-audit:
+    name: Secret & history scan (A-12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run zero-dependency secret scanner on tracked files and git history
+        run: cargo run --locked -p aiges-worker --bin aiges-audit -- secret-scan
