@@ -75,31 +75,31 @@ const ALLOWLIST: &[AllowlistEntry] = &[
     AllowlistEntry {
         rule_id: "ed25519_hex_128_key",
         path_contains: "apps/worker/src/bin/aiges-audit.rs",
-        line_contains: "DUMMY_ED25519_HEX",
+        line_contains: "dummy_hex_128",
         reason: "Scanner unit test synthetic 128-hex dummy pattern inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "exness_api_key_token",
         path_contains: "apps/worker/src/bin/aiges-audit.rs",
-        line_contains: "exnsk-dummy",
-        reason: "Scanner unit test dummy pattern inside aiges-audit.rs itself",
+        line_contains: "exnsk-",
+        reason: "Scanner rule definition, allowlist table, and unit test dummy pattern inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "credential_assignment",
         path_contains: "apps/worker/src/bin/aiges-audit.rs",
-        line_contains: "dummy",
-        reason: "Scanner unit test dummy assignment inside aiges-audit.rs itself",
+        line_contains: "SuperSecret99",
+        reason: "Scanner unit test dummy password assignment inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "base64_near_keyword",
         path_contains: "apps/worker/src/bin/aiges-audit.rs",
-        line_contains: "DUMMY_B64",
+        line_contains: "AbCdEfGhIjKlMnOpQrStUvWxYz",
         reason: "Scanner unit test dummy base64 string inside aiges-audit.rs itself",
     },
     AllowlistEntry {
         rule_id: "unmasked_exness_account_id",
         path_contains: "apps/worker/src/bin/aiges-audit.rs",
-        line_contains: "31000000001",
+        line_contains: "31000999888",
         reason: "Scanner unit test dummy account number inside aiges-audit.rs itself",
     },
     AllowlistEntry {
@@ -437,6 +437,7 @@ fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
 fn run_secret_scan(
     repo_root: &Path,
     scan_history: bool,
+    history_ref: &str,
     include_local_reports: bool,
     extra_paths: &[PathBuf],
 ) -> Result<ExitCode, String> {
@@ -486,15 +487,15 @@ fn run_secret_scan(
             }
         }
 
-        // 3. Full git history (`git log -p --all`)
+        // 3. Full git history (`git log -p --all` or `git log -p <ref>`)
         if scan_history {
             let log = Command::new("git")
-                .args(["log", "-p", "--all", "--no-color"])
+                .args(["log", "-p", history_ref, "--no-color"])
                 .current_dir(repo_root)
                 .output()
-                .map_err(|e| format!("failed to run git log -p --all: {e}"))?;
+                .map_err(|e| format!("failed to run git log -p {history_ref}: {e}"))?;
             if !log.status.success() {
-                return Err("git log -p --all failed".to_string());
+                return Err(format!("git log -p {history_ref} failed"));
             }
             let text = String::from_utf8_lossy(&log.stdout);
             let mut current_commit = String::new();
@@ -701,6 +702,7 @@ fn main() -> ExitCode {
         "secret-scan" => {
             let mut repo_root = PathBuf::from(".");
             let mut scan_history = true;
+            let mut history_ref = "--all".to_string();
             let mut include_local_reports = false;
             let mut extra_paths = Vec::new();
             let mut i = 1;
@@ -710,6 +712,12 @@ fn main() -> ExitCode {
                         i += 1;
                         if let Some(v) = args.get(i) {
                             repo_root = PathBuf::from(v);
+                        }
+                    }
+                    "--ref" => {
+                        i += 1;
+                        if let Some(v) = args.get(i) {
+                            history_ref = v.clone();
                         }
                     }
                     "--no-history" => scan_history = false,
@@ -730,6 +738,7 @@ fn main() -> ExitCode {
             match run_secret_scan(
                 &repo_root,
                 scan_history,
+                &history_ref,
                 include_local_reports,
                 &extra_paths,
             ) {

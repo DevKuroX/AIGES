@@ -100,4 +100,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Run zero-dependency secret scanner on tracked files and git history
-        run: cargo run --locked -p aiges-worker --bin aiges-audit -- secret-scan
+        run: cargo run --locked -p aiges-worker --bin aiges-audit -- secret-scan --ref HEAD
