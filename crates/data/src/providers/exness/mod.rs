@@ -17,7 +17,7 @@ pub use adapter::{
 };
 pub use client::{
     account_summary_from_json, enforce_demo_flag, AccountSummary, ExnessBlockingClient,
-    ExnessCandlePage, ExnessCandleSource, ExnessClientError,
+    ExnessCandlePage, ExnessCandleSource, ExnessClientError, RetryStats,
 };
 pub use credentials::{CredentialError, ExnessCredentials};
 pub use rate_limiter::{BlockingRateLimiter, DEFAULT_HEADROOM, MAX_CONSECUTIVE_429};

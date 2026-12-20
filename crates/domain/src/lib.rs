@@ -14,8 +14,9 @@ pub mod quarantine;
 pub mod saksi;
 
 pub use calendar::{
-    evaluate_market_clock, evaluate_market_clock_at, MarketClockAssessment, VenueCalendar,
-    VenueCalendarDay, VenueCalendarSession, VenueHolidayConfig, VenueHolidayEntry,
+    evaluate_all_registered_venues, evaluate_market_clock, evaluate_market_clock_at,
+    time_in_session_window, MarketClockAssessment, VenueCalendar, VenueCalendarDay,
+    VenueCalendarSession, VenueHolidayConfig, VenueHolidayEntry, VenueMarketClockEntry,
     DEFERRED_NO_PROVIDER, HOLIDAY_OWNER_CONFIG_REASON,
 };
 pub use config::{

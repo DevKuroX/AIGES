@@ -183,6 +183,15 @@ enum Commands {
         #[arg(long, default_value = "H1")]
         timeframe: String,
     },
+    /// Prints Market Clock availability for every venue registered in an engine database (A-10).
+    MarketClockStatus {
+        /// SQLite database file used by the engine daemon/service
+        #[arg(long)]
+        db: PathBuf,
+        /// Optional UTC evaluation instant (RFC 3339); defaults to current UTC time
+        #[arg(long)]
+        at_utc: Option<String>,
+    },
     /// Runs the headless Price Recorder (A-11): subscribes to Exness WS ticks and persists
     /// lossless `.atks` compressed segments + SQLite index (FR-DATA-10/11, FR-PLAT-01).
     RecordTicks {
@@ -450,6 +459,19 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             instrument,
             timeframe,
         } => run_intraday_summary(db, instrument, timeframe),
+        Commands::MarketClockStatus { db, at_utc } => {
+            let store = aiges_storage::SqliteMarketStore::open(&db)?;
+            let eval_at = match at_utc {
+                Some(raw) => aiges_domain::utc_from_text(&raw)?,
+                None => chrono::Utc::now(),
+            };
+            let venues = store.load_registered_venue_ids()?;
+            let calendars = store.load_venue_calendars()?;
+            let entries =
+                aiges_domain::evaluate_all_registered_venues(&venues, eval_at, &calendars);
+            println!("{}", serde_json::to_string_pretty(&entries)?);
+            Ok(())
+        }
         Commands::RecordTicks {
             data_dir,
             db_file,
