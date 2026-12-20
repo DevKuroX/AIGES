@@ -1,0 +1,90 @@
+# Protokol audit batch
+
+Keputusan owner 21 Des 2026. Setiap PR batch diaudit dengan protokol ini sebelum merge. Protokol ini bisa dijalankan siapa saja: auditor Claude atau agen lain. Audit bukan milestone: milestone adalah gerbang hasil produk, sedangkan audit adalah langkah tetap di setiap batch (lihat [`batches/README.md`](batches/README.md) Bab 4, langkah Review → Selesai).
+
+Cara menjalankan:
+
+> Audit PR #<n> (batch <ID>) sesuai `docs/roadmap/AUDIT.md`. Sinkron dulu: `git fetch origin`, `git checkout main`, `git pull --ff-only origin main`.
+
+## 1. Siapa yang mengaudit
+
+| Risiko batch | Auditor |
+|---|---|
+| **Critical** | Auditor Claude, atau agen kelas A di **sesi berbeda** dari pembuat batch. Idealnya juga **model berbeda** (mis. batch dikerjakan Antigravity, diaudit Opus, atau sebaliknya) |
+| High | Agen kelas A/B di sesi terpisah dari pembuat |
+| Low | CI + checklist singkat (Bab 3 butir 1–4 dan 7), boleh agen kelas B/C |
+
+**Aturan pokok: auditor tidak pernah sesi yang sama dengan pembuat batch.** Laporan pembuat dianggap klaim, bukan bukti.
+
+## 2. Persiapan
+
+```powershell
+git fetch origin
+git checkout main
+git pull --ff-only origin main
+git fetch origin pull/<n>/head:audit-<n>
+git worktree add $env:TEMP\aiges-audit-<n> audit-<n>
+cd $env:TEMP\aiges-audit-<n>
+$env:CARGO_TARGET_DIR = "$env:TEMP\aiges-audit-<n>-target"; $env:CARGO_INCREMENTAL = "0"
+```
+
+Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main...audit-<n>`), dan rujukan PRD/ARCHITECTURE di batch.
+
+## 3. Checklist
+
+1. **Jalankan sendiri, jangan percaya laporan:**
+   - `cargo fmt --all -- --check`
+   - `cargo clippy --workspace --all-targets --locked -- -D warnings`
+   - `cargo test --workspace --locked` dengan `AIGES_BEI_SAMPLES_DIR=data\bei-samples`; bandingkan jumlah test dengan laporan
+   - `aiges-audit roadmap-status`
+   - `aiges-audit secret-scan --ref HEAD`
+2. **Lingkup:** `git diff --name-only origin/main...audit-<n>` hanya berisi path di `Touches`. Migrasi lama tidak berubah. Dependency baru tercatat beserta alasannya.
+3. **Mutasi batch:** ulangi minimal 2 mutasi dari tabel batch dan pastikan gagal **saat test berjalan**. Gagal kompilasi tidak dihitung sebagai tertangkap.
+4. **Mutasi auditor (wajib ≥ 3 untuk High/Critical)**, diarahkan ke pola yang terbukti sering lolos di AIGES:
+   - **Fail-open:** data, gerbang, kalender, kurs, atau config yang kosong/hilang malah dianggap lolos (contoh nyata: P0B-01-A1, F-40).
+   - **Satu sisi saja:** cek yang hanya teruji untuk long/base/bid tapi tidak untuk short/quote/ask (F-71).
+   - **Urutan input:** hasil berubah kalau urutan input diubah (F-72).
+   - **Batas:** `<` lawan `<=`, inklusif lawan eksklusif (F-42).
+   - **Retry dan error:** error di tengah jalan menghentikan job, atau diam-diam diabaikan (F-45, F-41).
+   - **Data karangan:** nilai default yang menggantikan data hilang (jam lokal, kurs 1, G = 0).
+5. **Kesesuaian spec:** setiap requirement di batch punya test atau bukti; tidak bertentangan dengan PRD/ARCHITECTURE; batas crate (ARCHITECTURE Bab 4) dan ADR dipatuhi.
+6. **Aturan tetap:**
+   - tidak ada jalur order yang melewati Event Gate/Risk/token;
+   - tidak ada data karangan;
+   - secret dan nomor akun tidak muncul (termasuk fixture test dan laporan);
+   - data mentah provider tidak di-commit;
+   - verdict tidak dinaikkan (NOT RUN/INCONCLUSIVE ≠ PASS).
+7. **Status:** baris STATUS dan ROADMAP sesuai bukti (Selesai hanya bila semua gate PASS); batch `Status` = `Review`; laporan ter-commit.
+8. **Bukti lapangan** (batch live/PoC): angka di laporan cocok dengan file ringkasan hasil program, bukan ketikan.
+
+## 4. Audit UI (mulai P1-E4, batch yang menyentuh `apps/client/`)
+
+1. Setiap halaman yang berubah sesuai [`docs/design.md`](../design.md): komponen, warna/tipografi, istilah, dan panduan pengguna per halaman.
+2. Screenshot setiap halaman yang berubah di ukuran desktop dan Android (lebar ponsel), mode terang/gelap bila didukung, dilampirkan di laporan audit.
+3. Mode Master dan Beginner: fitur yang dibatasi memang tersembunyi/terkunci di Beginner.
+4. Aksi berbahaya (kill switch, hapus, ubah risiko, otorisasi order, login akun MT5) wajib punya konfirmasi eksplisit, dan tidak ada yang terkirim tanpa approve gate.
+5. Status kosong, memuat, error, dan koneksi engine putus ditampilkan jelas; UI tidak pernah menampilkan data lama seolah terbaru.
+6. Aksesibilitas dasar: label untuk kontrol, urutan fokus keyboard, kontras teks.
+7. Tidak ada secret, token pairing, atau kredensial broker yang tampil atau tersimpan di client (ARCHITECTURE Bab 3, K-3).
+8. Profil koneksi (`FR-PLAT-06`): tanpa base URL hardcode; loopback, LAN, Tailscale, dan domain VPS teruji.
+
+## 5. Keputusan
+
+| Hasil | Tindakan |
+|---|---|
+| Semua cek lulus, CI 4 job hijau | **Langsung merge** (squash), tanpa menunggu owner (keputusan owner 21 Des 2026) |
+| Temuan kecil (test kurang, guard kecil, typo spec) | Auditor memperbaiki di branch PR dengan test + bukti mutasi, tunggu CI hijau, lalu merge |
+| Temuan besar (desain salah, scope keluar `Touches`, risiko uang/order, data karangan) | **Jangan merge.** Tulis temuan dan kembalikan ke batch (status `Berjalan`) |
+| PR paralel bentrok di STATUS/ROADMAP | Rebase, isi angka Ringkasan dengan hasil hitung (`roadmap-status` menunjukkan angka yang benar), lalu jalankan ulang cek |
+
+Setelah merge: hapus worktree dan target di `%TEMP%`. Status batch menjadi `Selesai` di commit berikutnya yang menyentuh batch itu.
+
+## 6. Laporan audit
+
+Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge:
+
+- PR, commit yang diaudit, auditor (sesi/model)
+- Hasil Bab 3 per butir: perintah + potongan output, jumlah test
+- Tabel mutasi: batch dan auditor (mutasi, tertangkap/lolos, test penangkap)
+- Temuan: ID `<ID batch>-A<n>`, severity, bukti, tindakan (diperbaiki di commit X / dikembalikan)
+- Keputusan: merge / dikembalikan

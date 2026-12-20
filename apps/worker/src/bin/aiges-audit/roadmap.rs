@@ -146,6 +146,8 @@ pub fn parse_roadmap(text: &str) -> Roadmap {
 
 #[derive(Debug, Clone)]
 pub struct StatusRow {
+    /// `### ` heading the row sits under in STATUS.md (phase name).
+    pub section: String,
     pub id: String,
     pub status: String,
     pub batch: String,
@@ -156,7 +158,13 @@ pub struct StatusRow {
 pub fn parse_status(text: &str) -> Result<Vec<StatusRow>, String> {
     let mut rows = Vec::new();
     let mut cols: Option<(usize, usize, usize, usize)> = None;
+    let mut section = String::new();
     for line in text.lines() {
+        if let Some(h) = line.strip_prefix("### ") {
+            section = h.trim().to_string();
+        } else if line.starts_with("## ") {
+            section.clear();
+        }
         let c = cells(line);
         if c.is_empty() {
             cols = None;
@@ -185,6 +193,7 @@ pub fn parse_status(text: &str) -> Result<Vec<StatusRow>, String> {
             ));
         }
         rows.push(StatusRow {
+            section: section.clone(),
             id,
             status: strip_markup(&c[s]),
             batch: strip_markup(&c[b]),
@@ -279,6 +288,89 @@ pub fn paths_overlap(a: &str, b: &str) -> bool {
 
 /// Files every batch may edit concurrently: each batch touches only its own rows/sections.
 const SHARED_FILES: &[&str] = &["docs/roadmap/STATUS.md", "docs/roadmap/ROADMAP.md"];
+
+/// One row of the `## Ringkasan` table: phase name -> (status column -> count).
+pub type Summary = BTreeMap<String, BTreeMap<String, usize>>;
+
+/// Parses the `## Ringkasan` table of STATUS.md (first column = phase, other columns = statuses).
+pub fn parse_summary(text: &str) -> Result<Summary, String> {
+    let mut out = Summary::new();
+    let mut in_section = false;
+    let mut header: Option<Vec<String>> = None;
+    for line in text.lines() {
+        if line.starts_with("## ") {
+            if in_section {
+                break;
+            }
+            in_section = line.trim() == "## Ringkasan";
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let c = cells(line);
+        if c.is_empty() {
+            continue;
+        }
+        let Some(h) = &header else {
+            header = Some(c);
+            continue;
+        };
+        if c.iter().all(|x| x.chars().all(|ch| ch == '-' || ch == ':')) {
+            continue;
+        }
+        let mut counts = BTreeMap::new();
+        for (name, value) in h.iter().zip(c.iter()).skip(1) {
+            let n: usize = strip_markup(value)
+                .parse()
+                .map_err(|_| format!("Ringkasan: '{}' / '{}' is not a number", c[0], name))?;
+            counts.insert(name.clone(), n);
+        }
+        out.insert(strip_markup(&c[0]), counts);
+    }
+    if out.is_empty() {
+        return Err("STATUS.md has no '## Ringkasan' table".to_string());
+    }
+    Ok(out)
+}
+
+/// The summary must equal the counts recomputed from the task rows (so parallel PRs cannot
+/// leave it stale), and every status column must be present.
+pub fn check_summary(summary: &Summary, status: &[StatusRow]) -> Vec<String> {
+    let mut errs = Vec::new();
+    let mut actual: Summary = Summary::new();
+    for row in status {
+        *actual
+            .entry(row.section.clone())
+            .or_default()
+            .entry(row.status.clone())
+            .or_default() += 1;
+    }
+    for (phase, counts) in &actual {
+        let Some(declared) = summary.get(phase) else {
+            errs.push(format!("Ringkasan: no row for phase '{phase}'"));
+            continue;
+        };
+        for st in TASK_STATUSES {
+            let want = counts.get(*st).copied().unwrap_or(0);
+            match declared.get(*st) {
+                None if want > 0 => errs.push(format!(
+                    "Ringkasan: column '{st}' is missing but phase '{phase}' has {want}"
+                )),
+                Some(got) if *got != want => errs.push(format!(
+                    "Ringkasan: '{phase}' / '{st}' says {got}, task rows give {want}"
+                )),
+                _ => {}
+            }
+        }
+    }
+    for phase in summary.keys() {
+        if !actual.contains_key(phase) {
+            errs.push(format!("Ringkasan: phase '{phase}' has no task rows"));
+        }
+    }
+    errs
+}
 
 pub struct CheckInput<'a> {
     pub roadmap: &'a Roadmap,
@@ -476,7 +568,9 @@ pub fn run(repo_root: &Path) -> Result<Vec<String>, String> {
         fs::read_to_string(repo_root.join(rel)).map_err(|e| format!("cannot read {rel}: {e}"))
     };
     let roadmap = parse_roadmap(&read("docs/roadmap/ROADMAP.md")?);
-    let status = parse_status(&read("docs/roadmap/STATUS.md")?)?;
+    let status_text = read("docs/roadmap/STATUS.md")?;
+    let status = parse_status(&status_text)?;
+    let summary = parse_summary(&status_text)?;
     let mut batches = Vec::new();
     let dir = repo_root.join("docs/roadmap/batches");
     let mut entries: Vec<_> = fs::read_dir(&dir)
@@ -491,12 +585,14 @@ pub fn run(repo_root: &Path) -> Result<Vec<String>, String> {
         batches.push(parse_batch(&rel, &read(&rel)?));
     }
     let existing = |rel: &str| !rel.is_empty() && repo_root.join(rel).is_file();
-    Ok(check(&CheckInput {
+    let mut errs = check(&CheckInput {
         roadmap: &roadmap,
         status: &status,
         batches: &batches,
         existing: &existing,
-    }))
+    });
+    errs.extend(check_summary(&summary, &status));
+    Ok(errs)
 }
 
 #[cfg(test)]
@@ -780,6 +876,33 @@ mod tests {
             "{errs}"
         );
         assert!(errs.contains("unknown batch 'P0A-99'"), "{errs}");
+    }
+
+    #[test]
+    fn summary_must_match_task_rows_and_have_every_used_status_column() {
+        let doc = "## Ringkasan\n\n| Fase | Selesai | Belum mulai |\n|---|---|---|\n| P0-A | 1 | 1 |\n\n## Task\n\n### P0-A\n\n| ID | Task | Status | Batch | Bukti | Alasan |\n|---|---|---|---|---|---|\n| A-01 | t | Selesai | — | — | — |\n| A-02 | t | Belum mulai | — | — | — |\n| A-07 | t | Sebagian | — | — | x |\n";
+        let st = parse_status(doc).unwrap();
+        assert!(st.iter().all(|r| r.section == "P0-A"));
+        let sum = parse_summary(doc).unwrap();
+        let errs = check_summary(&sum, &st).join("\n");
+        assert!(errs.contains("column 'Sebagian' is missing"), "{errs}");
+
+        let ok = doc.replace(
+            "| Fase | Selesai | Belum mulai |\n|---|---|---|\n| P0-A | 1 | 1 |",
+            "| Fase | Selesai | Sebagian | Belum mulai |\n|---|---|---|---|\n| P0-A | 1 | 1 | 1 |",
+        );
+        let st = parse_status(&ok).unwrap();
+        assert_eq!(
+            check_summary(&parse_summary(&ok).unwrap(), &st),
+            Vec::<String>::new()
+        );
+
+        let stale = ok.replace("| P0-A | 1 | 1 | 1 |", "| P0-A | 2 | 0 | 1 |");
+        let errs = check_summary(&parse_summary(&stale).unwrap(), &st).join("\n");
+        assert!(
+            errs.contains("'P0-A' / 'Selesai' says 2, task rows give 1"),
+            "{errs}"
+        );
     }
 
     #[test]
