@@ -158,7 +158,7 @@ pub fn run_saksi_simulation(
     origin_class: DataOriginClass,
     horizon_bars: u32,
     received_at: chrono::DateTime<chrono::Utc>,
-) -> SaksiRunOutput {
+) -> aiges_domain::DomainResult<SaksiRunOutput> {
     let mut sorted_records: Vec<&EvaluatedResearchRecord> = records.iter().collect();
     sorted_records.sort_by(|a, b| {
         (a.research.decision_date, a.research.signal_id.as_str())
@@ -229,7 +229,7 @@ pub fn run_saksi_simulation(
                 sim_lots,
                 sim_shares,
                 horizon_bars,
-            );
+            )?;
             quality.evaluation_sequence = evaluation_sequence;
             results.push(quality);
 
@@ -408,7 +408,7 @@ pub fn run_saksi_simulation(
                 sim_lots,
                 sim_shares,
                 horizon_bars,
-            );
+            )?;
             constrained.evaluation_sequence = evaluation_sequence;
             constrained.tier2_audit = Some(tier2_audit);
 
@@ -449,7 +449,7 @@ pub fn run_saksi_simulation(
             sim_lots,
             sim_shares,
             horizon_bars,
-        );
+        )?;
         res.evaluation_sequence = evaluation_sequence;
         results.push(res);
     }
@@ -518,7 +518,7 @@ pub fn run_saksi_simulation(
         gate_separation_notice: "Technical PASS != Simulation Assumption Validity != Statistical PASS. Exploratory run on short BEI sample proves deterministic simulator & ledger mechanics only, NOT predictive edge.".to_string(),
     };
 
-    SaksiRunOutput { report, results }
+    Ok(SaksiRunOutput { report, results })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -531,7 +531,7 @@ pub fn simulate_single_candidate(
     lots: Decimal,
     shares: Decimal,
     horizon_bars: u32,
-) -> SaksiTradeResult {
+) -> aiges_domain::DomainResult<SaksiTradeResult> {
     let cand = rec
         .research
         .candidate
@@ -556,7 +556,7 @@ pub fn simulate_single_candidate(
         .risk_per_unit(cand.entry_price, cand.stop_loss)
         .max(dec!(0.000000001));
     let planned_cost_at_sl =
-        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares);
+        cost_model.roundtrip_cost_for(dir, cand.entry_price, cand.stop_loss, shares)?;
     let planned_risk_idr = planned_risk_per_share * shares + planned_cost_at_sl;
 
     // --- PHASE 1: LIMIT FILL SEARCH (until valid_until or expiry_bars active bars) ---
@@ -595,7 +595,7 @@ pub fn simulate_single_candidate(
     }
 
     let (Some(start_idx), Some(fill_price)) = (fill_idx, fill_price_opt) else {
-        return SaksiTradeResult {
+        return Ok(SaksiTradeResult {
             signal_id: rec.research.signal_id.clone(),
             cohort,
             lifecycle_final: CandidateLifecycle::Expired,
@@ -637,7 +637,7 @@ pub fn simulate_single_candidate(
                 cand.expiry_bars,
                 cand.valid_until
             ),
-        };
+        });
     };
 
     let fill_date = future_bars[start_idx].trade_date;
@@ -646,7 +646,7 @@ pub fn simulate_single_candidate(
             .risk_per_unit(fill_price, cand.stop_loss)
             .max(dec!(0.000000001));
         actual_sl_dist * shares
-            + cost_model.roundtrip_cost_for(dir, fill_price, cand.stop_loss, shares)
+            + cost_model.roundtrip_cost_for(dir, fill_price, cand.stop_loss, shares)?
     };
     let risk_per_share = dir
         .risk_per_unit(fill_price, cand.stop_loss)
@@ -853,7 +853,7 @@ pub fn simulate_single_candidate(
     // End of observed window reached: distinguish suspended freeze vs active window-end timeout
     if let Some(last_bar) = future_bars.last() {
         if last_bar.has_known_availability_block() || last_bar.has_data_quality_block() {
-            return SaksiTradeResult {
+            return Ok(SaksiTradeResult {
                 signal_id: rec.research.signal_id.clone(),
                 cohort,
                 lifecycle_final: CandidateLifecycle::Active,
@@ -895,7 +895,7 @@ pub fn simulate_single_candidate(
                     last_bar.data_quality.as_str(),
                     last_valid_price.round_dp(0)
                 ),
-            };
+            });
         }
 
         return build_closed_result(
@@ -951,11 +951,11 @@ fn build_closed_result(
     mae_r: f64,
     bars_held: u32,
     audit_note: String,
-) -> SaksiTradeResult {
+) -> aiges_domain::DomainResult<SaksiTradeResult> {
     let cand = rec.research.candidate.as_ref().unwrap();
     let gross_pnl_idr = cand.direction.pnl_per_unit(fill_price, exit_price) * shares;
     let total_cost_idr =
-        cost_model.roundtrip_cost_for(cand.direction, fill_price, exit_price, shares);
+        cost_model.roundtrip_cost_for(cand.direction, fill_price, exit_price, shares)?;
     let net_pnl_idr = gross_pnl_idr - total_cost_idr;
     let actual_simulated_risk_idr = if net_pnl_idr < Decimal::ZERO {
         -net_pnl_idr
@@ -968,7 +968,7 @@ fn build_closed_result(
         None
     };
 
-    SaksiTradeResult {
+    Ok(SaksiTradeResult {
         signal_id: rec.research.signal_id.clone(),
         cohort,
         lifecycle_final: CandidateLifecycle::Closed,
@@ -1004,7 +1004,7 @@ fn build_closed_result(
         mae_r: Some(mae_r),
         bars_held,
         audit_note,
-    }
+    })
 }
 
 fn summarize_cohort(cohort: SaksiCohort, results: &[SaksiTradeResult]) -> CohortSummary {
@@ -1440,7 +1440,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(out.results.len(), 2);
         assert_eq!(out.results[0].cohort, SaksiCohort::PrimarySignalQuality);
         assert_eq!(
@@ -1505,7 +1506,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
         let r = out
             .results
             .iter()
@@ -1559,7 +1561,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
         let r = out
             .results
             .iter()
@@ -1742,7 +1745,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
         let out2 = run_saksi_simulation(
             &recs,
             &map,
@@ -1753,7 +1757,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T05:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
 
         // Golden replay invariance across different wall-clock timestamps
         assert_eq!(
@@ -1797,7 +1802,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
         assert!(
             out_stress.report.primary_cohort.net_expectancy_r.unwrap()
                 < out1.report.primary_cohort.net_expectancy_r.unwrap()
@@ -1871,7 +1877,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(out.report.primary_cohort.filled_trades, 1);
         assert_eq!(out.report.primary_cohort.skipped_portfolio_tier2, 1);
         assert_eq!(
@@ -1979,7 +1986,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
 
         let quality = out.report.primary_signal_quality_cohort.as_ref().unwrap();
         assert_eq!(quality.filled_trades, 2);
@@ -2080,6 +2088,7 @@ mod tests {
             dec!(1_000),
             10,
         )
+        .unwrap()
     }
 
     fn close_to(a: f64, b: f64) -> bool {
@@ -2210,7 +2219,9 @@ mod tests {
                 assert!(close_to(a, b), "{name}: mae");
             }
             if let (Some(fill), Some(exit)) = (short.fill_price, short.exit_price) {
-                let expected = cm.roundtrip_cost_for(Direction::Short, fill, exit, short.shares);
+                let expected = cm
+                    .roundtrip_cost_for(Direction::Short, fill, exit, short.shares)
+                    .unwrap();
                 assert_eq!(short.total_cost_idr, expected, "{name}: short cost");
                 assert_eq!(
                     short.net_pnl_idr,
@@ -2290,10 +2301,12 @@ mod tests {
         // Costs: the short sells at entry and buys back at exit, so the sell-side rate
         // applies to the entry notional.
         let cm = test_cost_model();
-        let short_cost =
-            cm.roundtrip_cost_for(Direction::Short, dec!(10_000), dec!(9_000), dec!(1_000));
-        let long_cost =
-            cm.roundtrip_cost_for(Direction::Long, dec!(10_000), dec!(9_000), dec!(1_000));
+        let short_cost = cm
+            .roundtrip_cost_for(Direction::Short, dec!(10_000), dec!(9_000), dec!(1_000))
+            .unwrap();
+        let long_cost = cm
+            .roundtrip_cost_for(Direction::Long, dec!(10_000), dec!(9_000), dec!(1_000))
+            .unwrap();
         assert_eq!(tp.total_cost_idr, short_cost);
         assert!(
             short_cost > long_cost,
@@ -2402,7 +2415,8 @@ mod tests {
                 DataOriginClass::OfficialSchemaSample,
                 2,
                 aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-            );
+            )
+            .unwrap();
             let r = out
                 .results
                 .iter()
@@ -2472,7 +2486,8 @@ mod tests {
             DataOriginClass::OfficialSchemaSample,
             10,
             aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-        );
+        )
+        .unwrap();
         let r = out
             .results
             .iter()
@@ -2598,7 +2613,8 @@ mod tests {
                 DataOriginClass::OfficialSchemaSample,
                 10,
                 aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
-            );
+            )
+            .unwrap();
 
             let a = out
                 .results
@@ -2639,5 +2655,68 @@ mod tests {
             assert_eq!(audit.skip_reason, None);
             assert_eq!(b.outcome, SaksiOutcome::TimeoutClose, "{}", b.audit_note);
         }
+    }
+
+    #[test]
+    fn saksi_fails_closed_on_bid_ask_cost_model_without_quotes() {
+        let d0 = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        let rec = mk_eval_record(
+            "sig-bid-ask",
+            "BBCA",
+            d0,
+            10_000.0,
+            9_500.0,
+            11_000.0,
+            RiskDecision::Allow,
+            EventDecision::Clear,
+            10,
+        );
+        let bars = vec![
+            mk_bar(
+                "BBCA",
+                d0,
+                Some(10_100.0),
+                10_200.0,
+                10_000.0,
+                10_100.0,
+                true,
+            ),
+            mk_bar(
+                "BBCA",
+                d0 + Duration::days(1),
+                Some(10_050.0),
+                10_200.0,
+                9_950.0,
+                10_100.0,
+                true,
+            ),
+            mk_bar(
+                "BBCA",
+                d0 + Duration::days(2),
+                Some(10_200.0),
+                11_100.0,
+                10_150.0,
+                11_050.0,
+                true,
+            ),
+        ];
+        let mut map = BTreeMap::new();
+        map.insert("BBCA".to_string(), bars);
+        let mut bid_ask_cost = test_cost_model();
+        bid_ask_cost.spread = aiges_domain::SpreadCostModel::BidAsk;
+
+        let err = run_saksi_simulation(
+            &[rec],
+            &map,
+            &BTreeMap::new(),
+            &test_rules(),
+            &bid_ask_cost,
+            dec!(100_000_000),
+            DataOriginClass::OfficialSchemaSample,
+            10,
+            aiges_domain::utc_from_text("2026-12-16T00:00:00Z").unwrap(),
+        )
+        .expect_err("bid_ask cost model without quote stream must fail closed");
+        assert!(err.to_string().contains("bid_ask"));
     }
 }

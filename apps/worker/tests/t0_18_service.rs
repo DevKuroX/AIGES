@@ -29,6 +29,7 @@ fn config_path(name: &str) -> String {
 fn research_params() -> RunResearchBaselineParams {
     RunResearchBaselineParams {
         date: synthetic_decision_date().to_string(),
+        decision_time: Some(format!("{}T09:00:00Z", synthetic_decision_date())),
         equity_idr: "100000000".to_string(),
         rules_config: config_path("master_rules.idx_exploratory_p0.toml"),
         cost_model_config: config_path("cost_model.idx_exploratory_v0_2.toml"),
@@ -118,6 +119,50 @@ fn submit_job_cli_enqueues_into_running_daemon_and_job_status_shows_report() {
         String::from_utf8_lossy(&submit.stderr)
     );
     let submitted: serde_json::Value = serde_json::from_slice(&submit.stdout).unwrap();
+    assert_eq!(submitted["created"], true);
+
+    // Also verify `--params-file` (F-05) accepts UTF-8 JSON file (including UTF-8 BOM from
+    // PowerShell 5.1 `Set-Content -Encoding utf8`) and rejects simultaneous `--params-json`.
+    let params_file_path = dir.path().join("params.json");
+    std::fs::write(&params_file_path, format!("\u{feff}{params_json}")).unwrap();
+    let submit_file = Command::new(bin)
+        .args(["submit-job", "--db"])
+        .arg(&db_path)
+        .args(["--job-type", "run_research_baseline", "--params-file"])
+        .arg(&params_file_path)
+        .args([
+            "--input-ref",
+            "db:synthetic",
+            "--idempotency-key",
+            "poc02-cli-submit-file",
+            "--timeout-seconds",
+            "300",
+        ])
+        .output()
+        .expect("submit-job --params-file must run");
+    assert!(
+        submit_file.status.success(),
+        "submit-job --params-file failed: {}",
+        String::from_utf8_lossy(&submit_file.stderr)
+    );
+    let conflict = Command::new(bin)
+        .args(["submit-job", "--db"])
+        .arg(&db_path)
+        .args([
+            "--job-type",
+            "run_research_baseline",
+            "--params-json",
+            &params_json,
+            "--params-file",
+        ])
+        .arg(&params_file_path)
+        .args(["--idempotency-key", "poc02-cli-conflict"])
+        .output()
+        .expect("submit-job conflict check must run");
+    assert!(
+        !conflict.status.success(),
+        "--params-json and --params-file must be mutually exclusive"
+    );
     assert_eq!(submitted["created"], true);
     assert_eq!(submitted["status"], "QUEUED");
     let job_id_text = submitted["job_id"].as_str().unwrap().to_string();

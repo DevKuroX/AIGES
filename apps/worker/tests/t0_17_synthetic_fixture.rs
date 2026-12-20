@@ -208,7 +208,8 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
         DataOriginClass::SyntheticFixture,
         10,
         utc_from_text(SAKSI_RUN1).unwrap(),
-    );
+    )
+    .unwrap();
     let sim_replay = run_saksi_simulation(
         &records,
         &bars_by_ticker,
@@ -219,7 +220,8 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
         DataOriginClass::SyntheticFixture,
         10,
         utc_from_text(SAKSI_RUN2).unwrap(),
-    );
+    )
+    .unwrap();
 
     assert_eq!(
         store.persist_saksi_run(&sim.report, &sim.results).unwrap(),

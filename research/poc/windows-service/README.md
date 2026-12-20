@@ -100,8 +100,9 @@ Copy-Item -Recurse -Force C:\Users\devkurox\workspace\AIGES\data\bei-samples C:\
 # (data dir tidak lagi dapat ditulis user biasa).
 $worker = "$env:ProgramFiles\AIGES\bin\aiges-worker.exe"
 $db = "C:\ProgramData\AIGES\engine\aiges.sqlite"
-$params = '{"dir":"C:\\ProgramData\\AIGES\\engine\\bei-samples"}'
-& $worker submit-job --db $db --job-type verify_reproducibility --params-json $params `
+$paramsFile = "$ev\poc02-verify-params.json"
+'{"dir":"C:\\ProgramData\\AIGES\\engine\\bei-samples"}' | Set-Content -Path $paramsFile -Encoding utf8
+& $worker submit-job --db $db --job-type verify_reproducibility --params-file $paramsFile `
     --input-ref "dir:C:\ProgramData\AIGES\engine\bei-samples" `
     --idempotency-key "poc02-verify-1" --timeout-seconds 600 | Tee-Object "$ev\submit-job.json"
 ```

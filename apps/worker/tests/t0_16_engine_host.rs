@@ -34,6 +34,7 @@ fn config_path(name: &str) -> String {
 fn research_params() -> RunResearchBaselineParams {
     RunResearchBaselineParams {
         date: synthetic_decision_date().to_string(),
+        decision_time: Some(format!("{}T09:00:00Z", synthetic_decision_date())),
         equity_idr: "100000000".to_string(),
         rules_config: config_path("master_rules.idx_exploratory_p0.toml"),
         cost_model_config: config_path("cost_model.idx_exploratory_v0_2.toml"),
@@ -114,6 +115,25 @@ fn runner_executes_research_baseline_job_and_records_append_only_report() {
 
     let result = execute_job(&claimed, &mut store, &clock).expect("research job must succeed");
     let output_json: serde_json::Value = serde_json::from_str(&result.output_json).unwrap();
+    // F-02: historical decision_time must not read the wall clock (2030-01-01); it must match
+    // the explicit historical decision_time.
+    assert_eq!(
+        result.report.decision_time,
+        utc_from_text(&format!("{}T09:00:00Z", synthetic_decision_date())).unwrap()
+    );
+    // And omitting decision_time without calendar sessions must fail closed.
+    let mut no_dt_params = research_params();
+    no_dt_params.decision_time = None;
+    let mut no_dt_job = research_job("runner-e2e-no-dt");
+    no_dt_job.payload = serde_json::to_value(no_dt_params).unwrap();
+    let sub_no_dt = store.submit_job(&no_dt_job, clock.now()).unwrap();
+    let claimed_no_dt = store
+        .claim_job(&sub_no_dt.job.job_id, clock.now())
+        .unwrap()
+        .unwrap();
+    let err_no_dt = execute_job(&claimed_no_dt, &mut store, &clock)
+        .expect_err("omitting decision_time without calendar sessions must fail closed");
+    assert!(matches!(err_no_dt, JobExecutionError::Failed { .. }));
     // Synthetic fixture bars carry the synthetic source product, not the BEI
     // `idx_equity_eod_professional` source, so the BEI research baseline evaluates 0
     // instruments on this database while still exercising the full job/report contract.

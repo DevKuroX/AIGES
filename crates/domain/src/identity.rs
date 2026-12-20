@@ -91,19 +91,23 @@ macro_rules! identifier {
 
 identifier!(
     /// Venue identity: exchange, broker, or crypto exchange (e.g. `IDX`, `EXNESS`).
-    VenueId, "venue_id"
+    VenueId,
+    "venue_id"
 );
 identifier!(
     /// Data-provider identity, separate from the venue (e.g. `bei`, `dukascopy`).
-    ProviderId, "provider_id"
+    ProviderId,
+    "provider_id"
 );
 identifier!(
     /// Venue-independent instrument identity.
-    CanonicalInstrumentId, "canonical_instrument_id"
+    CanonicalInstrumentId,
+    "canonical_instrument_id"
 );
 identifier!(
     /// Identity of one listing: instrument × venue × provider × symbol × validity.
-    ListingId, "listing_id"
+    ListingId,
+    "listing_id"
 );
 
 /// Symbol exactly as the provider publishes it (e.g. `BBCA`, `EURUSDm`, `BTC/USDT`).
@@ -118,7 +122,9 @@ impl Symbol {
         let s = raw.trim();
         if s.is_empty()
             || s.len() > 32
-            || !s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+            || !s
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
         {
             return Err(DomainError::InvalidSymbol(raw.to_string()));
         }
@@ -146,7 +152,10 @@ impl VenueSegment {
     pub fn new(raw: &str) -> DomainResult<Self> {
         let s = raw.trim();
         if s.is_empty() || s.len() > 32 || !s.chars().all(valid_id_char) {
-            return Err(DomainError::InvalidIdentifier { kind: "venue_segment", value: raw.to_string() });
+            return Err(DomainError::InvalidIdentifier {
+                kind: "venue_segment",
+                value: raw.to_string(),
+            });
         }
         Ok(Self(s.to_string()))
     }
@@ -171,7 +180,10 @@ impl CurrencyCode {
     pub fn new(raw: &str) -> DomainResult<Self> {
         let s = raw.trim().to_uppercase();
         if !(2..=10).contains(&s.len()) || !s.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(DomainError::InvalidIdentifier { kind: "currency", value: raw.to_string() });
+            return Err(DomainError::InvalidIdentifier {
+                kind: "currency",
+                value: raw.to_string(),
+            });
         }
         Ok(Self(s))
     }
@@ -360,7 +372,10 @@ mod tests {
 
     #[test]
     fn identifiers_validate_without_changing_case() {
-        assert_eq!(ListingId::new("bei:IDX:BBCA:RG").unwrap().as_str(), "bei:IDX:BBCA:RG");
+        assert_eq!(
+            ListingId::new("bei:IDX:BBCA:RG").unwrap().as_str(),
+            "bei:IDX:BBCA:RG"
+        );
         assert!(ListingId::new("").is_err());
         assert!(ListingId::new("has space").is_err());
         assert!(VenueId::new(&"a".repeat(129)).is_err());

@@ -26,7 +26,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
 
@@ -56,10 +56,8 @@ jobs:
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # `cargo fmt --check` is intentionally NOT enabled: the repository is not
-      # fully rustfmt-clean yet (e.g. crates/data/src/bei_identity.rs). Enabling it
-      # would fail on untouched legacy files; it can be turned on once the whole
-      # repository is formatted (see T0-20 PR description).
+      - name: Format check
+        run: cargo fmt --all -- --check
 
   saksi-reference:
     name: SAKSI Python reference suite

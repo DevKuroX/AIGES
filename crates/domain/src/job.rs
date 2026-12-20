@@ -177,6 +177,7 @@ impl JobStatus {
 pub enum ErrorClass {
     Transient,
     Permanent,
+    Panic,
 }
 
 impl ErrorClass {
@@ -184,6 +185,7 @@ impl ErrorClass {
         match self {
             Self::Transient => "TRANSIENT",
             Self::Permanent => "PERMANENT",
+            Self::Panic => "PANIC",
         }
     }
 
@@ -191,6 +193,7 @@ impl ErrorClass {
         match raw {
             "TRANSIENT" => Ok(Self::Transient),
             "PERMANENT" => Ok(Self::Permanent),
+            "PANIC" => Ok(Self::Panic),
             _ => Err(DomainError::ValidationError(format!(
                 "unknown error_class '{raw}'"
             ))),

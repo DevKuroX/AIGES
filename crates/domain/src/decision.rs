@@ -420,16 +420,16 @@ impl CostModel {
 
     /// Round-trip cost for models that do not need bid/ask quotes. Models with
     /// a `BidAsk` spread require [`CostModel::roundtrip_cost_with_quotes`] and
-    /// fail closed (panic with a clear message) when called here without quotes.
+    /// fail closed with `Err(DomainError::ValidationError(_))` when called here
+    /// without quotes (never panics; F-03).
     pub fn roundtrip_cost_for(
         &self,
         direction: Direction,
         entry_price: Decimal,
         exit_price: Decimal,
         shares: Decimal,
-    ) -> Decimal {
+    ) -> DomainResult<Decimal> {
         self.roundtrip_cost_with_quotes(direction, entry_price, exit_price, shares, None, None)
-            .expect("roundtrip_cost_for requires a cost model without bid/ask spread")
     }
 
     /// Round-trip cost of a **long** position (buy at entry, sell at exit).
@@ -439,7 +439,7 @@ impl CostModel {
         entry_price: Decimal,
         exit_price: Decimal,
         shares: Decimal,
-    ) -> Decimal {
+    ) -> DomainResult<Decimal> {
         self.roundtrip_cost_for(Direction::Long, entry_price, exit_price, shares)
     }
 
@@ -618,8 +618,12 @@ mod tests {
         // Short 10,000 -> 9,000, 100 shares (sell entry, buy exit):
         //   sell notional 1,000,000 * 0.0035 = 3,500
         //   buy  notional   900,000 * 0.0025 = 2,250  => total 5,750
-        let long = cm.roundtrip_cost_for(Direction::Long, dec!(10000), dec!(9000), dec!(100));
-        let short = cm.roundtrip_cost_for(Direction::Short, dec!(10000), dec!(9000), dec!(100));
+        let long = cm
+            .roundtrip_cost_for(Direction::Long, dec!(10000), dec!(9000), dec!(100))
+            .unwrap();
+        let short = cm
+            .roundtrip_cost_for(Direction::Short, dec!(10000), dec!(9000), dec!(100))
+            .unwrap();
         assert_eq!(long, dec!(5_650));
         assert_eq!(
             long,
@@ -630,7 +634,8 @@ mod tests {
             dec!(1000000) * dec!(0.0035) + dec!(900000) * dec!(0.0025)
         );
         assert_eq!(
-            cm.roundtrip_cost_idr(dec!(10000), dec!(9000), dec!(100)),
+            cm.roundtrip_cost_idr(dec!(10000), dec!(9000), dec!(100))
+                .unwrap(),
             long
         );
         // IDX margin requirement is 1x: margin == notional.
@@ -776,8 +781,14 @@ leverage = "100"
             .expect_err("not_applicable swap must not silently return zero");
         assert!(err.to_string().contains("not applicable"));
 
-        // A bid_ask model without valid quotes fails closed, never charges silent zero.
+        // A bid_ask model without valid quotes fails closed, never charges silent zero or panics.
         let fx = fx_model();
+        assert!(fx
+            .roundtrip_cost_for(Direction::Long, dec!(1.1000), dec!(1.1050), dec!(100_000))
+            .is_err());
+        assert!(fx
+            .roundtrip_cost_idr(dec!(1.1000), dec!(1.1050), dec!(100_000))
+            .is_err());
         assert!(fx
             .roundtrip_cost_with_quotes(
                 Direction::Long,

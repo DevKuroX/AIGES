@@ -630,9 +630,13 @@ impl SqliteMarketStore {
                 }
             }
             AttemptOutcome::FailedPermanent => {
-                if error_class != Some(ErrorClass::Permanent) {
+                if !matches!(
+                    error_class,
+                    Some(ErrorClass::Permanent) | Some(ErrorClass::Panic)
+                ) {
                     return Err(DomainError::ValidationError(
-                        "FAILED_PERMANENT attempt requires error_class PERMANENT".to_string(),
+                        "FAILED_PERMANENT attempt requires error_class PERMANENT or PANIC"
+                            .to_string(),
                     ));
                 }
             }
@@ -646,9 +650,13 @@ impl SqliteMarketStore {
             }
         }
         if let Some(report) = report {
-            if outcome != AttemptOutcome::Succeeded {
+            let allow_report = outcome == AttemptOutcome::Succeeded
+                || (outcome == AttemptOutcome::FailedPermanent
+                    && error_class == Some(ErrorClass::Panic));
+            if !allow_report {
                 return Err(DomainError::ValidationError(
-                    "a report can only be attached to a SUCCEEDED attempt".to_string(),
+                    "a report can only be attached to a SUCCEEDED or PANIC-failed attempt"
+                        .to_string(),
                 ));
             }
             if report.job_id != *job_id {
@@ -720,9 +728,14 @@ impl SqliteMarketStore {
             AttemptOutcome::FailedPermanent => {
                 updated.status = JobStatus::Failed;
                 updated.finished_at = Some(now);
-                updated.result_ref = None;
-                updated.error_class = Some(ErrorClass::Permanent);
+                updated.error_class = error_class.or(Some(ErrorClass::Permanent));
                 updated.error_message = error_message.clone();
+                if let Some(report) = report {
+                    insert_report_in_tx(&tx, report)?;
+                    updated.result_ref = result_ref.clone();
+                } else {
+                    updated.result_ref = None;
+                }
             }
             AttemptOutcome::Cancelled => {
                 updated.status = JobStatus::Cancelled;
