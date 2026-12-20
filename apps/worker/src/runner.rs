@@ -1003,7 +1003,9 @@ fn run_saksi_shadow(
     rt.store
         .persist_research_evaluation(&all_derivations, &all_records)?;
 
-    let received_at = last_decision_time;
+    // `received_at` is the real run time (excluded from the SAKSI digest); only
+    // `decision_time` must avoid the wall clock for historical runs (F-02, F-25).
+    let received_at = rt.clock.now();
     let sim = run_saksi_simulation(
         &all_records,
         &by_listing,

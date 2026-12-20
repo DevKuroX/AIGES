@@ -72,47 +72,73 @@ impl BlockingRateLimiter {
             .map(|(p, _)| p.effective_limit)
     }
 
-    pub fn configure_from_limits_json(&self, limits_json: &serde_json::Value) {
+    /// Applies the quotas from an Exness `GET /limits` response.
+    ///
+    /// Expected shape (Exness Trader API, verified in PoC-05):
+    /// `{"rest": {"global_account_rate": {"limit", "window_seconds"},
+    ///            "methods": [{"api_operation_id", "rate_limit": {"limit", "window_seconds"}}]}}`.
+    ///
+    /// The global account rate becomes the `__global__` bucket (checked on every request) and
+    /// replaces the pre-limits `__default__`. Returns the number of per-operation quotas applied.
+    /// Fails closed with an error when neither the global rate nor any operation quota can be
+    /// read, so a schema change can never silently fall back to an unverified default.
+    pub fn configure_from_limits_json(
+        &self,
+        limits_json: &serde_json::Value,
+    ) -> Result<usize, String> {
         let mut guard = self.state.lock().expect("rate limiter mutex");
         let headroom = guard.headroom;
-
-        if let Some(rest_arr) = limits_json
+        let rest = limits_json
             .get("rest")
-            .or_else(|| limits_json.get("rest_limits"))
-            .and_then(|v| v.as_array())
-        {
-            for item in rest_arr {
-                let op = item
-                    .get("operation_id")
-                    .or_else(|| item.get("operation"))
-                    .or_else(|| item.get("endpoint"))
-                    .and_then(|v| v.as_str());
-                let limit = item
-                    .get("limit")
-                    .or_else(|| item.get("requests"))
-                    .or_else(|| item.get("max_requests"))
-                    .and_then(|v| v.as_u64());
-                let window_sec = item
-                    .get("window_seconds")
-                    .or_else(|| item.get("period_seconds"))
-                    .or_else(|| item.get("interval_seconds"))
-                    .or_else(|| item.get("window"))
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(1)
-                    .max(1);
+            .ok_or_else(|| "GET /limits response has no 'rest' object".to_string())?;
 
-                if let (Some(op_name), Some(lim)) = (op, limit) {
-                    let pol = Self::policy_for(
-                        lim.min(u32::MAX as u64) as u32,
-                        Duration::from_secs(window_sec),
-                        headroom,
+        let read_rate = |v: &serde_json::Value| -> Option<(u32, Duration)> {
+            let limit = v.get("limit").and_then(|x| x.as_u64())?;
+            let window = v.get("window_seconds").and_then(|x| x.as_u64())?;
+            if limit == 0 || window == 0 {
+                return None;
+            }
+            Some((
+                limit.min(u32::MAX as u64) as u32,
+                Duration::from_secs(window),
+            ))
+        };
+
+        let global = rest.get("global_account_rate").and_then(read_rate);
+        let mut applied = 0usize;
+        if let Some(methods) = rest.get("methods").and_then(|v| v.as_array()) {
+            for item in methods {
+                let op = item.get("api_operation_id").and_then(|v| v.as_str());
+                let rate = item.get("rate_limit").and_then(read_rate);
+                if let (Some(op_name), Some((lim, win))) = (op, rate) {
+                    guard.buckets.insert(
+                        op_name.to_string(),
+                        (Self::policy_for(lim, win, headroom), VecDeque::new()),
                     );
-                    guard
-                        .buckets
-                        .insert(op_name.to_string(), (pol, VecDeque::new()));
+                    applied += 1;
                 }
             }
         }
+
+        match global {
+            Some((lim, win)) => {
+                let pol = Self::policy_for(lim, win, headroom);
+                guard
+                    .buckets
+                    .insert("__global__".to_string(), (pol.clone(), VecDeque::new()));
+                guard
+                    .buckets
+                    .insert("__default__".to_string(), (pol, VecDeque::new()));
+            }
+            None if applied == 0 => {
+                return Err(
+                    "GET /limits: no global_account_rate and no methods[].rate_limit could be read (fail-closed)"
+                        .to_string(),
+                );
+            }
+            None => {}
+        }
+        Ok(applied)
     }
 
     /// Computes how long to sleep before allowing `operation_id` at `now`, and records
@@ -125,31 +151,45 @@ impl BlockingRateLimiter {
         } else {
             "__default__".to_string()
         };
-        let (policy, timestamps) = guard
-            .buckets
-            .get_mut(&key)
-            .expect("default rate limit bucket must exist");
+        let mut keys = vec![key];
+        if guard.buckets.contains_key("__global__") && keys[0] != "__global__" {
+            keys.push("__global__".to_string());
+        }
 
-        while let Some(&front) = timestamps.front() {
-            if now.saturating_duration_since(front) >= policy.window {
-                timestamps.pop_front();
-            } else {
-                break;
+        // First pass: prune and find the longest required wait across all applicable buckets.
+        let mut max_wait: Option<Duration> = None;
+        for k in &keys {
+            let (policy, timestamps) = guard
+                .buckets
+                .get_mut(k)
+                .expect("rate limit bucket must exist");
+            while let Some(&front) = timestamps.front() {
+                if now.saturating_duration_since(front) >= policy.window {
+                    timestamps.pop_front();
+                } else {
+                    break;
+                }
+            }
+            if timestamps.len() >= policy.effective_limit as usize {
+                let oldest = *timestamps.front().expect("non-empty bucket");
+                let wait = policy
+                    .window
+                    .saturating_sub(now.saturating_duration_since(oldest))
+                    + Duration::from_millis(10);
+                max_wait = Some(max_wait.map_or(wait, |w| w.max(wait)));
             }
         }
-
-        if timestamps.len() < policy.effective_limit as usize {
-            timestamps.push_back(now);
-            guard.total_requests += 1;
-            Ok(())
-        } else {
-            let oldest = *timestamps.front().expect("non-empty bucket");
-            let wait = policy
-                .window
-                .saturating_sub(now.saturating_duration_since(oldest))
-                + Duration::from_millis(10);
-            Err(wait)
+        if let Some(wait) = max_wait {
+            return Err(wait);
         }
+        // Second pass: every bucket has room; record the slot in all of them.
+        for k in &keys {
+            if let Some((_, timestamps)) = guard.buckets.get_mut(k) {
+                timestamps.push_back(now);
+            }
+        }
+        guard.total_requests += 1;
+        Ok(())
     }
 
     pub fn acquire_blocking(&self, operation_id: &str) {
@@ -192,26 +232,83 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Shape copied from the real Exness `GET /limits` response recorded in PoC-05
+    /// (`research/poc/exness-api/results/rest_probe_summary.json`), trimmed to the fields used.
+    fn exness_limits_fixture() -> serde_json::Value {
+        json!({
+            "rest": {
+                "global_account_rate": { "limit": 15, "window_seconds": 1 },
+                "methods": [
+                    { "api_operation_id": "getCandleHistory", "http_method": "GET",
+                      "rate_limit": { "limit": 2, "window_seconds": 1 } },
+                    { "api_operation_id": "getAccountDetails", "http_method": "GET",
+                      "rate_limit": { "limit": 4, "window_seconds": 1 } }
+                ]
+            }
+        })
+    }
+
     #[test]
     fn headroom_caps_effective_limit_at_75_percent_and_blocks_excess() {
         let limiter = BlockingRateLimiter::new(0.75);
-        limiter.configure_from_limits_json(&json!({
-            "rest": [
-                { "operation_id": "getCandleHistory", "limit": 4, "window_seconds": 1 }
-            ]
-        }));
-        // floor(4 * 0.75) == 3
-        assert_eq!(limiter.effective_limit_for("getCandleHistory"), Some(3));
+        let applied = limiter
+            .configure_from_limits_json(&exness_limits_fixture())
+            .expect("real Exness limits shape must parse");
+        assert_eq!(applied, 2);
+        // floor(4 * 0.75) == 3; floor(2 * 0.75) == 1; global floor(15 * 0.75) == 11.
+        assert_eq!(limiter.effective_limit_for("getAccountDetails"), Some(3));
+        assert_eq!(limiter.effective_limit_for("getCandleHistory"), Some(1));
+        assert_eq!(limiter.effective_limit_for("__global__"), Some(11));
 
         let t0 = Instant::now();
-        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_ok());
-        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_ok());
-        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_ok());
-        // 4th request inside the same 1s window must be throttled!
+        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
+        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
+        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
         let wait = limiter
-            .try_acquire_at("getCandleHistory", t0)
+            .try_acquire_at("getAccountDetails", t0)
             .expect_err("4th request must exceed 0.75 headroom on limit=4");
         assert!(wait >= Duration::from_secs(1));
+
+        // Candles: limit 2/s -> only 1 request per second at 0.75 headroom.
+        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_ok());
+        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_err());
+    }
+
+    #[test]
+    fn global_account_rate_applies_across_operations() {
+        let limiter = BlockingRateLimiter::new(0.75);
+        limiter
+            .configure_from_limits_json(&json!({
+                "rest": {
+                    "global_account_rate": { "limit": 4, "window_seconds": 1 },
+                    "methods": [
+                        { "api_operation_id": "a", "rate_limit": { "limit": 100, "window_seconds": 1 } },
+                        { "api_operation_id": "b", "rate_limit": { "limit": 100, "window_seconds": 1 } }
+                    ]
+                }
+            }))
+            .unwrap();
+        let t0 = Instant::now();
+        // global floor(4 * 0.75) == 3 shared by both operations.
+        assert!(limiter.try_acquire_at("a", t0).is_ok());
+        assert!(limiter.try_acquire_at("b", t0).is_ok());
+        assert!(limiter.try_acquire_at("a", t0).is_ok());
+        assert!(limiter.try_acquire_at("b", t0).is_err());
+        // Operations unknown to /limits fall under the global rate as well.
+        assert!(limiter.try_acquire_at("unknownOp", t0).is_err());
+    }
+
+    #[test]
+    fn unreadable_limits_fail_closed_instead_of_silent_default() {
+        let limiter = BlockingRateLimiter::new(0.75);
+        // The old (wrong) assumed shape must be rejected, not silently ignored.
+        let err = limiter
+            .configure_from_limits_json(&json!({
+                "rest": [ { "operation_id": "getCandleHistory", "limit": 4, "window_seconds": 1 } ]
+            }))
+            .expect_err("unreadable limits must fail closed");
+        assert!(err.contains("fail-closed"));
+        assert!(limiter.configure_from_limits_json(&json!({})).is_err());
     }
 
     #[test]

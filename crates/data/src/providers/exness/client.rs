@@ -31,6 +31,8 @@ pub enum ExnessClientError {
     RealAccountRejected,
     #[error("aborted due to repeated HTTP 429 rate-limit responses ({0} consecutive)")]
     RepeatedRateLimit(u32),
+    #[error("invalid GET /limits response: {0}")]
+    InvalidLimits(String),
     #[error("missing expected field '{0}' in API response")]
     MissingField(&'static str),
     #[error("invalid access point URL returned by discovery (must be https://)")]
@@ -297,7 +299,9 @@ impl ExnessBlockingClient {
             self.creds.account_id()
         );
         let (_, val) = self.signed_get_raw(ap, &path, "getLimits")?;
-        self.limiter.configure_from_limits_json(&val);
+        self.limiter
+            .configure_from_limits_json(&val)
+            .map_err(ExnessClientError::InvalidLimits)?;
         Ok(val)
     }
 
