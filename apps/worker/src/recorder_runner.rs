@@ -76,6 +76,8 @@ pub struct RecorderRunSummary {
     pub holiday_config_version: Option<String>,
     pub holiday_config_sha256: Option<String>,
     pub provider_calendars_persisted: usize,
+    /// Instruments whose provider `trade_sessions` could not be parsed or persisted (F-41).
+    pub provider_calendar_errors: Vec<(String, String)>,
     pub startup_scan: StartupScanReport,
     pub registered_instruments: Vec<(String, String, String, u8)>,
     pub rejected_instruments: Vec<(String, String, String)>,
@@ -236,6 +238,27 @@ fn load_optional_holiday_config(
     Ok(None)
 }
 
+/// Picks the holiday overlay for one instrument's provider calendar (F-34, F-40).
+///
+/// Exness `trade_sessions` carries no holidays, so a forex major calendar built without the
+/// versioned holiday config would mark 25 Dec / 1 Jan as OPEN. Fail closed instead.
+fn holiday_overlay_for<'a>(
+    sym: &str,
+    asset_class: InstrumentAssetClass,
+    holiday_cfg: Option<&'a VenueHolidayConfig>,
+) -> Result<Option<&'a VenueHolidayConfig>, String> {
+    if asset_class != InstrumentAssetClass::ForexMajor {
+        return Ok(None);
+    }
+    match holiday_cfg {
+        Some(cfg) => Ok(Some(cfg)),
+        None => Err(format!(
+            "BLOCKED: forex major '{sym}' requires a venue holiday config (F-34/F-40); \
+             pass --holidays-config or run from the repo root so config/venue_holidays.exness_fx_v0_1.toml is found"
+        )),
+    }
+}
+
 pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummary, String> {
     std::fs::create_dir_all(&params.data_dir)
         .map_err(|e| format!("failed to create data_dir: {e}"))?;
@@ -268,6 +291,7 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
     );
     let mut rejected_instruments = Vec::new();
     let mut provider_calendars_persisted = 0usize;
+    let mut provider_calendar_errors: Vec<(String, String)> = Vec::new();
     let now_utc = Utc::now();
 
     let requested: Vec<(String, RecordingTier)> = params
@@ -322,18 +346,15 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
 
         // Persist provider trade_sessions into versioned 0002 venue_calendars (F-34).
         if let Some(ts_val) = cond.get("trade_sessions") {
-            let hol_overlay = if asset_class == InstrumentAssetClass::ForexMajor {
-                holiday_cfg.as_ref()
-            } else {
-                None
-            };
-            if let Ok(cal) =
-                parse_exness_trade_sessions_to_calendar(&sym, ts_val, now_utc, 14, hol_overlay)
-            {
-                store
-                    .persist_venue_calendar(&cal)
-                    .map_err(|e| e.to_string())?;
-                provider_calendars_persisted += 1;
+            let hol_overlay = holiday_overlay_for(&sym, asset_class, holiday_cfg.as_ref())?;
+            match parse_exness_trade_sessions_to_calendar(&sym, ts_val, now_utc, 14, hol_overlay) {
+                Ok(cal) => {
+                    store
+                        .persist_venue_calendar(&cal)
+                        .map_err(|e| e.to_string())?;
+                    provider_calendars_persisted += 1;
+                }
+                Err(e) => provider_calendar_errors.push((sym.clone(), e)),
             }
         }
     }
@@ -496,21 +517,27 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
                 for entry in &registered_entries {
                     if let Ok(cond) = client.get_instrument_condition(&entry.instrument) {
                         if let Some(ts_val) = cond.get("trade_sessions") {
-                            let hol_overlay =
-                                if entry.asset_class == InstrumentAssetClass::ForexMajor {
-                                    holiday_cfg.as_ref()
-                                } else {
-                                    None
-                                };
-                            if let Ok(cal) = parse_exness_trade_sessions_to_calendar(
+                            // Startup already proved the overlay exists for forex majors.
+                            let hol_overlay = holiday_overlay_for(
+                                &entry.instrument,
+                                entry.asset_class,
+                                holiday_cfg.as_ref(),
+                            )
+                            .unwrap_or(None);
+                            match parse_exness_trade_sessions_to_calendar(
                                 &entry.instrument,
                                 ts_val,
                                 refresh_at,
                                 14,
                                 hol_overlay,
                             ) {
-                                let _ = store.persist_venue_calendar(&cal);
-                                provider_calendars_persisted += 1;
+                                Ok(cal) => match store.persist_venue_calendar(&cal) {
+                                    Ok(()) => provider_calendars_persisted += 1,
+                                    Err(e) => provider_calendar_errors
+                                        .push((entry.instrument.clone(), e.to_string())),
+                                },
+                                Err(e) => provider_calendar_errors
+                                    .push((entry.instrument.clone(), e)),
                             }
                         }
                     }
@@ -722,6 +749,7 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
         holiday_config_version: holiday_cfg.as_ref().map(|h| h.version.clone()),
         holiday_config_sha256: holiday_cfg.as_ref().map(|h| h.sha256.clone()),
         provider_calendars_persisted,
+        provider_calendar_errors,
         startup_scan,
         registered_instruments: registered_entries
             .into_iter()
@@ -765,6 +793,38 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
 mod tests {
     use super::*;
     use crate::exness_ws::RejectedTick;
+
+    #[test]
+    fn forex_major_without_holiday_config_fails_closed() {
+        let err = holiday_overlay_for("EURUSD", InstrumentAssetClass::ForexMajor, None)
+            .expect_err("forex major without holiday config must be refused (F-40)");
+        assert!(err.starts_with("BLOCKED:"), "{err}");
+        assert!(err.contains("EURUSD"), "{err}");
+
+        // Non-forex instruments never get the forex holiday overlay.
+        let cfg = aiges_domain::load_venue_holidays_config_from_str(include_str!(
+            "../../../config/venue_holidays.exness_fx_v0_1.toml"
+        ))
+        .unwrap();
+        assert!(holiday_overlay_for(
+            "BTCUSD",
+            InstrumentAssetClass::CryptoCfdTestOnly,
+            Some(&cfg)
+        )
+        .unwrap()
+        .is_none());
+        assert!(
+            holiday_overlay_for("BTCUSD", InstrumentAssetClass::CryptoCfdTestOnly, None)
+                .unwrap()
+                .is_none()
+        );
+        let picked = holiday_overlay_for("EURUSD", InstrumentAssetClass::ForexMajor, Some(&cfg))
+            .unwrap()
+            .expect("forex major gets the holiday overlay");
+        assert!(picked
+            .holiday_on(chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap())
+            .is_some());
+    }
 
     #[test]
     fn rejected_tick_is_audited_in_sqlite_and_never_enters_recording() {

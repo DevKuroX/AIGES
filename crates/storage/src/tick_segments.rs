@@ -716,6 +716,34 @@ impl SqliteMarketStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atks_v2_decoder_rejects_trailing_bytes_after_last_tick() {
+        let ticks = vec![
+            StoredTick {
+                receive_ts_us: 1_766_300_000_000_000,
+                event_ts_us: Some(1_766_299_999_990_000),
+                bid_pts: 117_000,
+                ask_pts: 117_012,
+            },
+            StoredTick {
+                receive_ts_us: 1_766_300_000_250_000,
+                event_ts_us: None,
+                bid_pts: 117_001,
+                ask_pts: 117_013,
+            },
+        ];
+        let good = encode_ticks_v2_zlib(&ticks).unwrap();
+        assert_eq!(decode_ticks_v2_zlib(&good, ticks.len()).unwrap(), ticks);
+
+        let mut raw = Vec::new();
+        ZlibDecoder::new(&good[..]).read_to_end(&mut raw).unwrap();
+        raw.push(0x00);
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(&raw).unwrap();
+        let padded = enc.finish().unwrap();
+        assert!(decode_ticks_v2_zlib(&padded, ticks.len()).is_err());
+    }
     use aiges_domain::utc_from_text;
 
     #[test]
