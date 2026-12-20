@@ -4,10 +4,10 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.11 |
-| Status | **Kandidat baseline dokumen v2** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14 dan terkunci setelah review owner. Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
+| Versi | 1.12 |
+| Status | **Kandidat baseline dokumen v2** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 18 Desember 2026 |
-| Mengikuti | [`PRD.md`](../PRD.md) v0.14, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.14 |
+| Mengikuti | [`PRD.md`](../PRD.md) v0.15, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.15 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
 
 ### Porsi dokumen
@@ -28,7 +28,7 @@ Per 18 Desember 2026, berdasarkan dokumen dan audit kode ([`dev-notes/2026-12-18
 
 | Area | Status | Dasar |
 |---|---|---|
-| Dokumentasi | Baseline v1 (PRD v0.13, ARCHITECTURE v0.13, ROADMAP v1.10, milestone, design.md v0.2) terkunci. **Kandidat baseline v2** (PRD v0.14, ARCHITECTURE v0.14, ROADMAP v1.11) menerapkan keputusan seri diskusi 18 Des 2026 dan menunggu review owner. ADR-030 s.d. ADR-034, ADR-037, dan ADR-038 diterima owner; ADR-029, ADR-035, ADR-036 tetap `PROPOSED` sebagai gerbang P0-A/P1/P2 | Repository; PRD Lampiran C |
+| Dokumentasi | Baseline v1 (PRD v0.13, ARCHITECTURE v0.13, ROADMAP v1.10, milestone, design.md v0.2) terkunci. **Baseline v2 terkunci** (PRD v0.15, ARCHITECTURE v0.15, ROADMAP v1.12): menerapkan keputusan seri diskusi 18 Des 2026 dan penyelarasan 20 Des 2026 (16 FR baru dari dev note ide fitur, penyempurnaan SP-03). ADR-030 s.d. ADR-034, ADR-037, dan ADR-038 diterima owner; ADR-029, ADR-035, ADR-036 tetap `PROPOSED` sebagai gerbang P0-A/P1/P2 | Repository; PRD Lampiran C |
 | Kode | Vertical slice eksploratif IDX: ingest BEI, research pullback IDX, Risk/Event, SAKSI, ledger, engine host (job runner + daemon). Build bersih, 147 test Rust (146 dijalankan; 1 test E2E BEI dilewati tanpa sampel), clippy bersih | Audit kode |
 | Kesesuaian kode dengan kontrak universal | **Belum sesuai** (19 kesenjangan, 9 tinggi). Kode berstatus legacy pra-penyelarasan; setiap kesenjangan dipetakan ke satu task backlog (RULES Bab 9.3) | Audit kode |
 | Tahap 0 | **BERJALAN**: rencana disetujui dan perintah coding diberikan owner 18 Des 2026 | Bab 4.1 |
@@ -197,6 +197,29 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 | P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High | XL | P1-E4, `OD-20` | Belum mulai |
 | P2-E5 | Demo → canary → live dengan otorisasi owner per tahap | Critical | XL | P2-E1, P2-E3 | Belum mulai |
 
+### 4.8 Requirement penyelarasan v0.15 (dari dev note ide fitur, 20 Des 2026)
+
+16 ide di `docs/dev-notes/2026-12-19-ide-fitur-rekomendasi.md` dipromosikan menjadi requirement (PRD Lampiran D). Dikerjakan pada fase masing-masing; tidak membuka pekerjaan baru di luar fase. Yang bertanda PoC menunggu buktinya lebih dulu.
+
+| Requirement | Fase | Status |
+|---|---|---|
+| `FR-RESEARCH-23` registri hipotesis otomatis | P0-B (aktif sejak awal P0-B) | Belum mulai |
+| `FR-DATA-12` skor kesehatan provider | P0-A (desain), P1.3 (penuh) | Belum mulai |
+| `FR-DATA-14` profil spread intraday | P0-A (ukur/kumpul), P2 (pakai) | Belum mulai |
+| `FR-EVENT-09` warm-up sesi (diukur dulu) | P0-A (ukur), P0-B (terap) | Belum mulai |
+| `FR-SAKSI-23` heatmap keyakinan sinyal | P0-C (desain), P1.4 (UI) | Belum mulai |
+| `FR-SAKSI-24` drawdown fingerprint | P1.3 | Belum mulai |
+| `FR-SAKSI-25` atribusi performa | P1.3 | Belum mulai |
+| `FR-RISK-22` alert korelasi posisi | P1.3 | Belum mulai |
+| `FR-RISK-23` partial scaling pra-rencana | P1.2 | Belum mulai |
+| `FR-RISK-24` konflik lintas strategi | P1.2 | Belum mulai |
+| `FR-RISK-25` adaptive cooldown | P1.3 | Belum mulai |
+| `FR-UX-07` research replay mode | P1.3 (CLI), P1.4 (UI) | Belum mulai |
+| `FR-DATA-13` failover provider | P1.1 | Belum mulai |
+| `FR-BOT-25` dashboard kesehatan bridge | P2-E2 | Belum mulai |
+| `FR-BOT-26` rapor kualitas eksekusi diperluas | P2-E1 | Belum mulai |
+| `FR-BOT-27` MT5 jembatan provider (hybrid, PoC dulu) | P2-E1/E2 | Belum mulai |
+
 ---
 
 ## 5. Milestone
@@ -322,13 +345,13 @@ Setiap requirement P1/P2 punya satu milestone. Gelombang P1 dijelaskan di [`P1_E
 
 | Milestone | Requirement |
 |---|---|
-| P1.1 Adapter coverage | `FR-BOT-16`, `FR-BOT-17` |
-| P1.2 Research expansion | `FR-RESEARCH-03`, `FR-RESEARCH-08`, `FR-RESEARCH-11`, `FR-RESEARCH-12`, `FR-RESEARCH-13`, `FR-RESEARCH-14`, `FR-RESEARCH-15`, `FR-RESEARCH-18`, `FR-RESEARCH-19`, `FR-RESEARCH-20`, `FR-RISK-07`, `FR-EVENT-04`, `FR-EVENT-06`, `FR-DATA-07` |
-| P1.3 Calibration, evidence, drift | `FR-DATA-08`, `FR-SAKSI-09`, `FR-SAKSI-10`, `FR-SAKSI-11`, `FR-SAKSI-13`, `FR-SAKSI-14`, `FR-SAKSI-15`, `FR-SAKSI-16` (lokal), `FR-SAKSI-17`, `FR-SAKSI-18`, `FR-SAKSI-19`, `FR-RISK-13`, `FR-UX-06` |
-| P1.4 Engine API, client, mode pengguna | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `NFR-08` |
+| P1.1 Adapter coverage | `FR-BOT-16`, `FR-BOT-17`, `FR-DATA-13` |
+| P1.2 Research expansion | `FR-RESEARCH-03`, `FR-RESEARCH-08`, `FR-RESEARCH-11`, `FR-RESEARCH-12`, `FR-RESEARCH-13`, `FR-RESEARCH-14`, `FR-RESEARCH-15`, `FR-RESEARCH-18`, `FR-RESEARCH-19`, `FR-RESEARCH-20`, `FR-RISK-07`, `FR-RISK-23`, `FR-RISK-24`, `FR-EVENT-04`, `FR-EVENT-06`, `FR-DATA-07` |
+| P1.3 Calibration, evidence, drift | `FR-DATA-08`, `FR-SAKSI-09`, `FR-SAKSI-10`, `FR-SAKSI-11`, `FR-SAKSI-13`, `FR-SAKSI-14`, `FR-SAKSI-15`, `FR-SAKSI-16` (lokal), `FR-SAKSI-17`, `FR-SAKSI-18`, `FR-SAKSI-19`, `FR-SAKSI-24`, `FR-SAKSI-25`, `FR-RISK-13`, `FR-RISK-22`, `FR-RISK-25`, `FR-DATA-12` (penuh), `FR-UX-06`, `FR-UX-07` (CLI) |
+| P1.4 Engine API, client, mode pengguna | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-SAKSI-23` (UI), `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `FR-UX-07` (UI), `NFR-08` |
 | P1.5 Dry-run safety | `FR-RISK-08`, `FR-RISK-10`, `FR-RISK-11`, `FR-RISK-12`, `FR-RISK-14`, `FR-BOT-03`, `FR-BOT-06`, `FR-BOT-07`, `FR-BOT-08`, `FR-BOT-09`, `FR-BOT-10`, `FR-BOT-13`, `FR-SAKSI-12`, `FR-RISK-18` (runtime) |
 | NFR phase-gated P1 | `NFR-03`, `NFR-06`, `NFR-09`, `NFR-10`, `NFR-11`, `NFR-12`, `NFR-13`, `NFR-14` — masing-masing sebelum fitur terkait aktif |
-| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
+| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27`, `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
 
 Matriks traceability rinci P1/P2 dibuat saat fase itu dibuka.
 

@@ -17,7 +17,7 @@ Engine headless merekam data nyata minimal satu instrumen per kelas pasar (forex
 
 ## 3. Requirement
 
-- **Utama:** `FR-EVIDENCE-02`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-DATA-09` (opsional), `FR-DATA-10`, `FR-DATA-11`, `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`, `FR-PLAT-01`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
+- **Utama:** `FR-EVIDENCE-02`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-DATA-09` (opsional), `FR-DATA-10`, `FR-DATA-11`, `FR-DATA-12` (desain skor kesehatan provider), `FR-DATA-14` (ukur/kumpul profil spread), `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`, `FR-EVENT-09` (ukur warm-up), `FR-PLAT-01`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
 - **Dependensi (bukan klaim milestone ini):** `FR-EVIDENCE-01`, `FR-EVIDENCE-03`, `FR-RESEARCH-02`
 
 ## 4. Keputusan yang harus ditutup

@@ -4,9 +4,9 @@
 |---|---|
 | Tanggal | 19 Desember 2026 |
 | Jenis | Dokumen pendukung — ide dan gagasan dari sesi diskusi. **Bukan source of truth, bukan perintah implementasi, bukan persetujuan coding.** Implementasi hanya atas perintah eksplisit owner |
-| Status | Draf awal — menunggu review dan keputusan owner per item |
+| Status | **Diterapkan.** Keputusan owner 20 Des 2026: keenam belas ide dipromosikan menjadi requirement di PRD v0.15 (`FR-DATA-12`–`14`, `FR-RESEARCH-23`, `FR-EVENT-09`, `FR-SAKSI-23`–`25`, `FR-RISK-22`–`25`, `FR-BOT-25`–`27`, `FR-UX-07`; peta lengkap di PRD Lampiran D.1 dan ROADMAP Bab 4.8). Dokumen ini tetap pendukung, bukan source of truth; isinya adalah alasan dan pembahasan di balik requirement |
 | Revisi | 20 Des 2026 — koreksi klaim yang tidak didukung sumber: angka spread per sesi yang tidak ada di probe Dukascopy (#4, #8) diubah menjadi hipotesis yang diukur; klaim "~7 varian" (#1) dan peluang rentetan kalah (#14) dikoreksi; rujukan yang belum terverifikasi ditandai atau dihapus (#3, #5, #11, #12); tumpang tindih dengan requirement yang sudah ada dicatat per ide. Ditambah ide #16 (MT5 sebagai jembatan provider, hybrid tanpa bundling) |
-| Dibaca bersama | `docs/PRD.md` v0.14, `docs/ARCHITECTURE.md` v0.14, `docs/roadmap/ROADMAP.md` v1.11, `docs/research/REFERENCE-HARVEST-MATRIX.md` |
+| Dibaca bersama | `docs/PRD.md` v0.15 (Lampiran D), `docs/ARCHITECTURE.md` v0.15 (Bab 16a), `docs/roadmap/ROADMAP.md` v1.12 (Bab 4.8), `docs/research/REFERENCE-HARVEST-MATRIX.md` |
 
 Dokumen ini mencatat 16 ide fitur. Sebagian belum ada di PRD/ROADMAP; sebagian lain sudah tercakup sebagian oleh requirement yang ada (dicatat per ide), beserta alasan konkrit mengapa setiap ide relevan dan kapan paling masuk akal dikerjakan. Setiap ide dinilai dari tiga sudut: **masalah nyata yang dipecahkan**, **bukti atau logika yang mendasari**, dan **risiko kalau tidak ada**.
 
