@@ -1,6 +1,6 @@
 # AIGES — Coding Agent Entry Point
 
-**Status:** Baseline dokumen v2 terkunci 20 Des 2026 (PRD v0.15 · ARCHITECTURE v0.15 · ROADMAP v1.12; tag `docs-baseline-v2`). Baseline v1 (PRD v0.13 · ARCHITECTURE v0.13 · ROADMAP v1.10; tag `docs-baseline-v1`) tetap rujukan historis (`docs/RULES.md` Bab 9.4)
+**Status:** Baseline dokumen v2 terkunci 20 Des 2026 (PRD v0.15 · ARCHITECTURE v0.15 · ROADMAP v1.12; commit `9adee2e`). Tag git `docs-baseline-v1` dan `docs-baseline-v2` menunggu dipasang owner (push tag dari sesi otomatis diblokir). Baseline v1 (PRD v0.13 · ARCHITECTURE v0.13 · ROADMAP v1.10, commit `f9a14a4`) tetap rujukan historis (`docs/RULES.md` Bab 9.4)
 
 File ini adalah titik masuk wajib bagi coding agent. Isinya navigasi, bukan salinan dokumentasi.
 
