@@ -148,7 +148,7 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 | B-07 | Job research per kelas pasar; registry tim/peran | High | M | T0-16 | `FR-BOT-01`, `02`, `04`, `05` | Belum mulai |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | High | S | B-02 | `FR-RESEARCH-04`, `10` | Belum mulai |
 | B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast bersih | High | M | T0-13 | `FR-RESEARCH-21`, `FR-RESEARCH-06` | Belum mulai |
-| B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya di ledger | High | S | T0-13 | `FR-RESEARCH-22` | Belum mulai |
+| B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya di ledger | High | S | T0-13 | `FR-RESEARCH-22` | Selesai — kontrak `ExitEvent` (`exit-event-v1`) dan validator murni `validate_exit_event` (`crates/domain/src/exit_event.rs`, tanpa I/O/jam sistem), pencatatan append-only Evidence Ledger (`crates/storage/migrations/0007_exit_event.sql`, `crates/storage/src/exit_events.rs`: `exit_events` + `exit_event_journal` dengan trigger anti-UPDATE/DELETE, idempoten lintas restart); 228 test workspace lulus (+17 test baru B-10) + 3/3 mutasi tertangkap; eksekusi event oleh SAKSI di luar scope (C-track) |
 | B-11 | Dokumen pra-registrasi baseline: parameter, universe, periode IS/OOS, model biaya, definisi bar harian, kriteria evaluasi; diberi hash sebelum histori dibuka | Critical | S | B-01, A-01 | PRD Bab 12.4, `SP-03` | Belum mulai |
 
 ### 4.4 P0-C — SAKSI

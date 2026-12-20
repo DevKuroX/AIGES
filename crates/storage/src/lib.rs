@@ -16,10 +16,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod exit_events;
 mod intraday;
 mod jobs;
 mod migrations;
 mod tick_segments;
+pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
     BackfillCheckpoint, IntradayInstrumentSummary, IntradayPagePersistOutcome,
     IntradaySpreadSummary, StoredIntradayRow,
@@ -2328,7 +2330,8 @@ mod tests {
                 (3, "engine_host".to_string()),
                 (4, "intraday_bars".to_string()),
                 (5, "tick_recorder".to_string()),
-                (6, "tick_recorder_v2".to_string())
+                (6, "tick_recorder_v2".to_string()),
+                (7, "exit_event".to_string())
             ]
         );
 
@@ -2341,7 +2344,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 6);
+        assert_eq!(count, 7);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2375,7 +2378,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 7, "rejected database must keep its version rows");
+        assert_eq!(rows, 8, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }
