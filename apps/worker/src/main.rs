@@ -2,7 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aiges_domain::{decimal_to_canonical_text, Clock, Decimal, JobId, JobScope, JobType, NewJob};
+use aiges_domain::{
+    decimal_to_canonical_text, Clock, Decimal, JobId, JobScope, JobType, MarketClass, NewJob,
+    TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
+};
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::clock::SystemClock;
@@ -250,6 +253,73 @@ enum Commands {
     },
     /// Stops and removes the engine Windows Service (Windows only; requires Administrator).
     ServiceUninstall,
+    /// Registers a research team/worker in the engine database (FR-BOT-01, B-07).
+    TeamRegister {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        team_id: String,
+        #[arg(long, default_value = "research_team")]
+        role: String,
+        #[arg(long)]
+        market_class: String,
+        #[arg(long = "venue", required = true)]
+        venues: Vec<String>,
+        #[arg(long = "instrument", required = true)]
+        instruments: Vec<String>,
+        #[arg(long = "permission", required = true)]
+        permissions: Vec<String>,
+        #[arg(long, default_value = "rules-v0.1")]
+        rules_version: String,
+        #[arg(long, default_value_t = 1)]
+        max_concurrent_jobs: u32,
+        #[arg(long, default_value = "cli:operator")]
+        actor: String,
+        #[arg(long, default_value = "operator team registration")]
+        reason: String,
+    },
+    /// Lists all registered research teams as UTF-8 JSON (B-07).
+    TeamList {
+        #[arg(long)]
+        db: PathBuf,
+    },
+    /// Activates a registered or paused team (lifecycle -> active; B-07).
+    TeamStart {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        team_id: String,
+        #[arg(long, default_value = "cli:operator")]
+        actor: String,
+        #[arg(long, default_value = "operator started team")]
+        reason: String,
+    },
+    /// Pauses or retires a team (lifecycle -> paused or retired; B-07).
+    TeamStop {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        team_id: String,
+        #[arg(long, default_value_t = false)]
+        retire: bool,
+        #[arg(long, default_value = "cli:operator")]
+        actor: String,
+        #[arg(long, default_value = "operator stopped team")]
+        reason: String,
+    },
+    /// Updates a team's maximum concurrent jobs limit (B-07).
+    TeamLimit {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        team_id: String,
+        #[arg(long)]
+        max_concurrent_jobs: u32,
+        #[arg(long, default_value = "cli:operator")]
+        actor: String,
+        #[arg(long, default_value = "operator updated concurrency limit")]
+        reason: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -514,6 +584,104 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => run_service_run(data_dir, db_file, poll_ms),
         Commands::ServiceInstall { data_dir } => run_service_install(data_dir),
         Commands::ServiceUninstall => run_service_uninstall(),
+        Commands::TeamRegister {
+            db,
+            team_id,
+            role,
+            market_class,
+            venues,
+            instruments,
+            permissions,
+            rules_version,
+            max_concurrent_jobs,
+            actor,
+            reason,
+        } => {
+            let role = TeamRole::parse(&role)?;
+            let market_class = MarketClass::parse(&market_class)?;
+            let mut parsed_perms = Vec::with_capacity(permissions.len());
+            for p in &permissions {
+                parsed_perms.push(TeamPermission::parse(p)?);
+            }
+            let now = clock.now();
+            let record = TeamRecord {
+                team_id,
+                role,
+                market_class,
+                allowed_venues: venues,
+                allowed_instruments: instruments,
+                permissions: parsed_perms,
+                lifecycle: TeamLifecycle::Registered,
+                rules_version,
+                max_concurrent_jobs,
+                last_heartbeat_at: None,
+                registered_at: now,
+                updated_at: now,
+            };
+            let mut store = SqliteMarketStore::open(&db)?;
+            store.register_team(&record, &actor, &reason)?;
+            println!("{}", serde_json::to_string_pretty(&record)?);
+            Ok(())
+        }
+        Commands::TeamList { db } => {
+            let store = SqliteMarketStore::open(&db)?;
+            let teams = store.list_teams()?;
+            println!("{}", serde_json::to_string_pretty(&teams)?);
+            Ok(())
+        }
+        Commands::TeamStart {
+            db,
+            team_id,
+            actor,
+            reason,
+        } => {
+            let mut store = SqliteMarketStore::open(&db)?;
+            let updated = store.transition_team_lifecycle(
+                &team_id,
+                TeamLifecycle::Active,
+                &actor,
+                &reason,
+                clock.now(),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&updated)?);
+            Ok(())
+        }
+        Commands::TeamStop {
+            db,
+            team_id,
+            retire,
+            actor,
+            reason,
+        } => {
+            let target = if retire {
+                TeamLifecycle::Retired
+            } else {
+                TeamLifecycle::Paused
+            };
+            let mut store = SqliteMarketStore::open(&db)?;
+            let updated =
+                store.transition_team_lifecycle(&team_id, target, &actor, &reason, clock.now())?;
+            println!("{}", serde_json::to_string_pretty(&updated)?);
+            Ok(())
+        }
+        Commands::TeamLimit {
+            db,
+            team_id,
+            max_concurrent_jobs,
+            actor,
+            reason,
+        } => {
+            let mut store = SqliteMarketStore::open(&db)?;
+            let updated = store.update_team_limit(
+                &team_id,
+                max_concurrent_jobs,
+                &actor,
+                &reason,
+                clock.now(),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&updated)?);
+            Ok(())
+        }
     }
 }
 

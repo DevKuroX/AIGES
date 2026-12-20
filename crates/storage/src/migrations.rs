@@ -57,6 +57,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "exit_event",
         sql: include_str!("../migrations/0007_exit_event.sql"),
     },
+    Migration {
+        version: 8,
+        name: "team_registry",
+        sql: include_str!("../migrations/0008_team_registry.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]
