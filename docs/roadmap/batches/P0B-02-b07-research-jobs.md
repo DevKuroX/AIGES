@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-02 |
-| Status | Berjalan |
+| Status | Review |
 | Task | B-07 |
 | Risiko | High |
 | Mode | Paralel |
@@ -87,11 +87,11 @@ Test wajib:
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | FR-BOT-01/02/04/05 (bagian P0-B) dipetakan ke test | NOT RUN |
-| B — Design | Batas crate, ADR-030 (inti sinkron), ADR-037 (migrasi baru, lama tidak diubah) | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M5 tertangkap | NOT RUN |
-| E — System | Regresi: engine-host/daemon, service, BEI, sintetis, recorder | NOT RUN |
-| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | FR-BOT-01/02/04/05 (bagian P0-B) dipetakan ke test | PASS |
+| B — Design | Batas crate, ADR-030 (inti sinkron), ADR-037 (migrasi baru, lama tidak diubah) | PASS |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M5 tertangkap | PASS |
+| E — System | Regresi: engine-host/daemon, service, BEI, sintetis, recorder | PASS |
+| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 

@@ -17,7 +17,7 @@ Terakhir disinkronkan: 20 Des 2026, main `df64e6f` (PR #59).
 |---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 1 |
 | P0-A — Data Foundation | 4 | 4 | 5 | 0 | 0 |
-| P0-B — Research Baseline | 2 | 1 | 7 | 1 | 0 |
+| P0-B — Research Baseline | 3 | 1 | 6 | 1 | 0 |
 | P0-C — SAKSI | 0 | 1 | 8 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 4 | 1 | 0 |
 | P1 — Expansion | 0 | 0 | 5 | 0 | 0 |
@@ -56,7 +56,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01** atau **P0A-02 �
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
 | [P0B-01](batches/P0B-01-b09-forecast-contract.md) | B-09 kontrak forecast/gerbang | B-09 | Critical | Review | T0-13 |
-| [P0B-02](batches/P0B-02-b07-research-jobs.md) | B-07 job research + registry tim | B-07 | High | Berjalan | T0-16 |
+| [P0B-02](batches/P0B-02-b07-research-jobs.md) | B-07 job research + registry tim | B-07 | High | Review | T0-16 |
 | [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian | B-04 | Critical | Draft | B-04a (Selesai); keputusan: OD-22 (gap/swap dalam stres, REJECT vs HALT), OD-23 (batas hari trading per akun dan crypto, kebijakan hard stop) |
 | [P0B-04](batches/P0B-04-b01-strategy-spec.md) | B-01 spesifikasi tertulis strategi awal | B-01 | Critical | Draft | M-P0-A; keputusan: OD-17 (spesifikasi final; arah EWMAC 16/64), OD-21 |
 | [P0B-05](batches/P0B-05-b11-preregistration.md) | B-11 dokumen pra-registrasi baseline (di-hash sebelum histori dibuka) | B-11 | Critical | Draft | B-01, A-01 |
@@ -243,7 +243,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net… | Critical · Single · A | Sebagian | P0B-03 | PR #58 | B-04a selesai; B-04b (rugi harian, risiko gabungan, stres agregat) menunggu OD-22 dan OD-23 |
 | B-05 | Event Gate per profile | High · Paralel · B | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu A-10 Selesai |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Belum mulai | P0B-10 | — | Belum bisa mulai: menunggu B-04 Selesai |
-| B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Berjalan | P0B-02 | — | Dikerjakan di batch P0B-02 (`feat/p0b-02-b07-research-jobs`) |
+| B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Selesai | P0B-02 | `docs/reports/P0B-02.md` | — |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Belum bisa mulai: menunggu B-02 |
 | B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Selesai | P0B-01 | `docs/reports/P0B-01.md` | — |
 | B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | — |
