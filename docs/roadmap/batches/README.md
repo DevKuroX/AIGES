@@ -25,7 +25,12 @@ Aturan tambahan:
 - Batch hanya berisi task yang semua dependensinya `Selesai` (ROADMAP 3.3 #4), kecuali deviasi yang tertulis di batch dan disetujui owner.
 - Task yang menunggu keputusan owner tidak dibuat batch-nya sampai keputusan ada.
 
+- Epic XL (P1-E*, P2-E*) dipecah menjadi beberapa batch per bagian (mis. `P14-01`..`P14-04` untuk P1-E4), sesuai ROADMAP 3.3 #3. Pemecahan Draft saat ini mengikuti milestone P1/P2 dan difinalkan saat fase itu dibuka.
+- Task yang tidak butuh coding (keputusan owner seperti D-01, atau aksi owner seperti ToS A-04) tidak dibuatkan batch.
+
 Semua aturan di atas dicek CI (`aiges-audit roadmap-status`).
+
+**Peta lengkap 0 → live** ada di [`STATUS.md`](../STATUS.md) Bab "Rencana batch": setiap task ROADMAP yang butuh coding sudah punya batch, berstatus `Siap` (boleh dikerjakan) atau `Draft` (sudah dipetakan, isinya dilengkapi auditor saat dependensinya hampir selesai, supaya tidak basi oleh hasil batch sebelumnya atau keputusan owner yang belum ada).
 
 ## 2. Paralel tanpa konflik
 
