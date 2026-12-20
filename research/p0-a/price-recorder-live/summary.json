@@ -1,0 +1,66 @@
+{
+  "run_mode": "weekend_mechanics_crypto_cfd_plus_forex_closed",
+  "recorded_at_utc": "2026-12-20T07:48:07Z",
+  "note": "FX market closed (Sunday < 22:05 UTC). Live action 60-minute forex OPEN run is pending market open; A-11 status remains Sebagian until completed. Crypto CFD ticks are labeled test_only_mechanics and excluded from research/Discovery/SAKSI.",
+  "main_run": {
+    "started_utc": "2026-12-20T07:48:07.687438400+00:00",
+    "finished_utc": "2026-12-20T07:49:37.764969900+00:00",
+    "duration_seconds": 90.08,
+    "account_id_masked": "***8261",
+    "negotiated_subprotocol": "exness-ws-protocol",
+    "ws_strike_threshold": 10,
+    "registered_instruments": [
+      { "symbol": "EURUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
+      { "symbol": "GBPUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
+      { "symbol": "USDJPY", "tier": "active", "data_label": "live_forex_major", "point_digits": 3 },
+      { "symbol": "AUDUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
+      { "symbol": "USDCAD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
+      { "symbol": "USDCHF", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
+      { "symbol": "NZDUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
+      { "symbol": "BTCUSD", "tier": "discovery_calibration", "data_label": "test_only_mechanics", "point_digits": 2 },
+      { "symbol": "ETHUSD", "tier": "discovery_calibration", "data_label": "test_only_mechanics", "point_digits": 2 }
+    ],
+    "rejected_instruments": [
+      { "symbol": "XAUUSD", "tier": "discovery_calibration", "reason": "watchlist capacity exceeded (max 2)" },
+      { "symbol": "EURGBP", "tier": "discovery_calibration", "reason": "watchlist capacity exceeded (max 2)" }
+    ],
+    "disconnects_total": 2,
+    "reconnects_succeeded": 2,
+    "frames_flushed_total": 77,
+    "gap_events_recorded_crypto": 4,
+    "closed_events_recorded_forex": 21,
+    "forex_ticks_recorded_during_closed": 0,
+    "crypto_tick_rates": {
+      "BTCUSD": { "total_ticks": 66, "active_seconds_observed": 62, "median_per_sec": 1.0, "p95_per_sec": 2.0, "max_per_sec": 2 },
+      "ETHUSD": { "total_ticks": 39, "active_seconds_observed": 33, "median_per_sec": 1.0, "p95_per_sec": 2.0, "max_per_sec": 2 }
+    }
+  },
+  "crash_recovery_run": {
+    "killed_pid": 6568,
+    "truncated_segment": "BTCUSD-2026-W51",
+    "old_bytes": 182,
+    "truncated_bytes": 172,
+    "startup_scan": {
+      "segments_scanned": 2,
+      "intact_segments": 1,
+      "truncated_or_corrupt_segments": ["BTCUSD-2026-W51"],
+      "total_verified_frames": 3,
+      "total_verified_ticks": 3
+    },
+    "post_restart_frames_flushed": 13,
+    "post_restart_ticks": { "BTCUSD": 12, "ETHUSD": 6 }
+  },
+  "poc01_poc08_chosen_format_atks": {
+    "format": "atks_binary_delta_varint_zlib_plus_sqlite_index",
+    "dataset_ticks": 3024000,
+    "sustained_write_ticks_per_sec": 728676.5,
+    "concurrent_read_p50_ms": 0.76,
+    "concurrent_read_p95_ms": 1.83,
+    "projected_size_gb_per_year_7_majors": 1.000,
+    "replay_1_week_7_majors_sec": 0.633
+  },
+  "live_forex_60min_open_run": {
+    "status": "NOT RUN",
+    "reason": "FX market closed on Sunday 2026-12-20 07:48 UTC (opens Sunday 22:05 UTC)"
+  }
+}

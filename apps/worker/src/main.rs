@@ -183,6 +183,37 @@ enum Commands {
         #[arg(long, default_value = "H1")]
         timeframe: String,
     },
+    /// Runs the headless Price Recorder (A-11): subscribes to Exness WS ticks and persists
+    /// lossless `.atks` compressed segments + SQLite index (FR-DATA-10/11, FR-PLAT-01).
+    RecordTicks {
+        /// Engine data directory (holds SQLite index, `ticks/*.atks`, and `engine.lock`)
+        #[arg(long)]
+        data_dir: PathBuf,
+        /// SQLite database file name inside the data directory
+        #[arg(long, default_value = "aiges.sqlite")]
+        db_file: String,
+        /// Active-tier instruments (repeatable, e.g. --active EURUSD --active GBPUSD)
+        #[arg(long = "active")]
+        active_instruments: Vec<String>,
+        /// Discovery/Calibration-tier instruments (repeatable, e.g. --discovery BTCUSD)
+        #[arg(long = "discovery")]
+        discovery_instruments: Vec<String>,
+        /// Maximum active-tier watchlist capacity
+        #[arg(long, default_value_t = 7)]
+        max_active: usize,
+        /// Maximum discovery/calibration-tier watchlist capacity
+        #[arg(long, default_value_t = 3)]
+        max_discovery: usize,
+        /// Pre-signal ring buffer duration in seconds (SAKSI-C13)
+        #[arg(long, default_value_t = 300)]
+        buffer_seconds: i64,
+        /// Recording duration in seconds (stops cleanly afterward or on Ctrl+C / engine.stop)
+        #[arg(long, default_value_t = 60)]
+        duration_sec: u64,
+        /// Optional number of simulated WS disconnects to test gap recording + reconnect
+        #[arg(long, default_value_t = 0)]
+        simulate_disconnects: u32,
+    },
     /// Runs the engine under the Windows Service Control Manager (Windows only).
     ServiceRun {
         /// Engine data directory fixed at install time (default C:\\ProgramData\\AIGES\\engine)
@@ -413,6 +444,37 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             instrument,
             timeframe,
         } => run_intraday_summary(db, instrument, timeframe),
+        Commands::RecordTicks {
+            data_dir,
+            db_file,
+            active_instruments,
+            discovery_instruments,
+            max_active,
+            max_discovery,
+            buffer_seconds,
+            duration_sec,
+            simulate_disconnects,
+        } => {
+            let cfg = aiges_data::recorder::RecorderConfig {
+                max_active_instruments: max_active,
+                max_discovery_instruments: max_discovery,
+                pre_signal_buffer_seconds: buffer_seconds,
+                ..Default::default()
+            };
+            let params = aiges_worker::recorder_runner::RecorderRunParams {
+                data_dir,
+                db_file,
+                active_instruments,
+                discovery_instruments,
+                config: cfg,
+                duration_sec,
+                simulate_disconnects,
+            };
+            let summary = aiges_worker::recorder_runner::run_price_recorder(params)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+            Ok(())
+        }
         Commands::ServiceRun {
             data_dir,
             db_file,

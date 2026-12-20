@@ -6,6 +6,7 @@ pub mod bei_identity;
 pub mod bei_itch;
 pub mod pipeline;
 pub mod providers;
+pub mod recorder;
 pub mod synthetic;
 pub mod validator;
 

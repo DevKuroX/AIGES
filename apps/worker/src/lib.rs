@@ -9,7 +9,9 @@ use aiges_domain::DomainResult;
 pub mod clock;
 pub mod daemon;
 pub mod exness_credentials;
+pub mod exness_ws;
 pub mod instance_lock;
+pub mod recorder_runner;
 pub mod runner;
 pub mod service;
 #[cfg(windows)]
