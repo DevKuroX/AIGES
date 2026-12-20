@@ -1,0 +1,150 @@
+{
+  "schema_version": "aiges-p0a-exness-h1-backfill-summary-v1",
+  "captured_at_utc": "2026-12-20T05:31:55Z",
+  "environment": {
+    "os": "Microsoft Windows 10 Pro x86_64",
+    "binary": "target/release/aiges-worker.exe",
+    "provider": "exness",
+    "account_class": "demo_verified_is_demo_true",
+    "account_id_masked": "***8261",
+    "timeframe": "H1",
+    "requested_from_utc": "2019-03-25T00:00:00Z",
+    "requested_to_utc": "2026-12-18T22:00:00Z",
+    "license_status": "research_personal_no_redistribution",
+    "demo_vs_real_parity": "demo_feed_unverified_vs_real"
+  },
+  "db1_run": {
+    "total_duration_seconds": 312.2,
+    "db_canonical_digest_sha256": "2e06cd37bd72d85cff474990e06a991e27dfae76d91df9a7470603b6cdd3cdc7",
+    "same_key_resubmit_created": false,
+    "instruments": [
+      {
+        "instrument": "EURUSD",
+        "paired_h1_bars": 48202,
+        "observation_rows": 96404,
+        "first_bar_utc": "2019-03-25T09:00:00.000000Z",
+        "last_bar_utc": "2026-12-18T21:00:00.000000Z",
+        "quarantine_total": 0,
+        "weekday_gaps": 2,
+        "weekend_or_holiday_gaps": 409,
+        "spread_close_pips": { "median": 1.00, "p90": 1.20, "p99": 8.20, "max": 45.00 },
+        "requests_made": 56,
+        "rate_limit_429_count": 6,
+        "canonical_digest_sha256": "c696b8a644ed5648c56fc6f85615196d01959a7580fbbf609f3648399c9d0f05"
+      },
+      {
+        "instrument": "GBPUSD",
+        "paired_h1_bars": 48202,
+        "observation_rows": 96404,
+        "first_bar_utc": "2019-03-25T09:00:00.000000Z",
+        "last_bar_utc": "2026-12-18T21:00:00.000000Z",
+        "quarantine_total": 0,
+        "weekday_gaps": 2,
+        "weekend_or_holiday_gaps": 409,
+        "spread_close_pips": { "median": 1.20, "p90": 2.10, "p99": 11.90, "max": 40.00 },
+        "requests_made": 52,
+        "rate_limit_429_count": 2,
+        "canonical_digest_sha256": "7dffb204d35eb980b012d313d367a0b91dd34be3105cca145e6ff7be9911060e"
+      },
+      {
+        "instrument": "USDJPY",
+        "paired_h1_bars": 48202,
+        "observation_rows": 96404,
+        "first_bar_utc": "2019-03-25T09:00:00.000000Z",
+        "last_bar_utc": "2026-12-18T21:00:00.000000Z",
+        "quarantine_total": 0,
+        "weekday_gaps": 2,
+        "weekend_or_holiday_gaps": 409,
+        "spread_close_pips": { "median": 1.10, "p90": 3.80, "p99": 12.90, "max": 35.00 },
+        "requests_made": 52,
+        "rate_limit_429_count": 2,
+        "canonical_digest_sha256": "4efd974256a802d3a0315100a7ce88a65bedaf859bad830e29ede23cb36380d7"
+      },
+      {
+        "instrument": "AUDUSD",
+        "paired_h1_bars": 48202,
+        "observation_rows": 96404,
+        "first_bar_utc": "2019-03-25T09:00:00.000000Z",
+        "last_bar_utc": "2026-12-18T21:00:00.000000Z",
+        "quarantine_total": 0,
+        "weekday_gaps": 2,
+        "weekend_or_holiday_gaps": 409,
+        "spread_close_pips": { "median": 1.40, "p90": 1.90, "p99": 5.90, "max": 45.00 },
+        "requests_made": 51,
+        "rate_limit_429_count": 1,
+        "canonical_digest_sha256": "42c8daa236444b7ba188b8663a344cf40444f0441a72a24d06cbe040aee5191c"
+      },
+      {
+        "instrument": "USDCAD",
+        "paired_h1_bars": 48202,
+        "observation_rows": 96404,
+        "first_bar_utc": "2019-03-25T09:00:00.000000Z",
+        "last_bar_utc": "2026-12-18T21:00:00.000000Z",
+        "quarantine_total": 0,
+        "weekday_gaps": 2,
+        "weekend_or_holiday_gaps": 409,
+        "spread_close_pips": { "median": 2.10, "p90": 2.30, "p99": 9.50, "max": 40.00 },
+        "requests_made": 51,
+        "rate_limit_429_count": 1,
+        "canonical_digest_sha256": "1ec287857eb22635dbe1e0cd80d2306bc63d545f1c56043f6bdb686666766565"
+      },
+      {
+        "instrument": "USDCHF",
+        "paired_h1_bars": 48201,
+        "observation_rows": 96402,
+        "first_bar_utc": "2019-03-25T09:00:00.000000Z",
+        "last_bar_utc": "2026-12-18T21:00:00.000000Z",
+        "quarantine_total": 0,
+        "weekday_gaps": 2,
+        "weekend_or_holiday_gaps": 409,
+        "spread_close_pips": { "median": 1.40, "p90": 1.80, "p99": 10.00, "max": 50.00 },
+        "requests_made": 56,
+        "rate_limit_429_count": 6,
+        "canonical_digest_sha256": "0cc79a001e06fb6d935256f76b3a5bc9cf94947c1f2d105e350911ae81259d64"
+      },
+      {
+        "instrument": "NZDUSD",
+        "paired_h1_bars": 48202,
+        "observation_rows": 96404,
+        "first_bar_utc": "2019-03-25T09:00:00.000000Z",
+        "last_bar_utc": "2026-12-18T21:00:00.000000Z",
+        "quarantine_total": 0,
+        "weekday_gaps": 2,
+        "weekend_or_holiday_gaps": 409,
+        "spread_close_pips": { "median": 2.00, "p90": 3.30, "p99": 11.80, "max": 57.40 },
+        "requests_made": 59,
+        "rate_limit_429_count": 9,
+        "canonical_digest_sha256": "c36b304c6b7654022f3f693117f05cf5a2464e7e3d5b10c26913a5f962b03767"
+      }
+    ]
+  },
+  "db2_reproducibility_run": {
+    "total_duration_seconds": 225.4,
+    "db_canonical_digest_sha256": "2e06cd37bd72d85cff474990e06a991e27dfae76d91df9a7470603b6cdd3cdc7",
+    "matches_db1_exact": true
+  },
+  "crash_resume_test": {
+    "instrument": "EURUSD",
+    "killed_daemon_at_paired_bars": 7000,
+    "status_after_kill": "RUNNING",
+    "attempts_after_resume": 2,
+    "resume_duration_seconds": 26.3,
+    "final_paired_h1_bars": 48202,
+    "final_observation_rows": 96404,
+    "final_canonical_digest_sha256": "c696b8a644ed5648c56fc6f85615196d01959a7580fbbf609f3648399c9d0f05",
+    "matches_db1_eurusd_exact": true
+  },
+  "poc05_revision_check": {
+    "elapsed_seconds_range": [5613, 5865],
+    "d1_pairs_checked": ["EURUSD", "GBPUSD", "USDJPY"],
+    "d1_common_bars_each": 312,
+    "d1_modified_bars_total": 0,
+    "h1_pairs_checked": ["EURUSD", "GBPUSD", "USDJPY"],
+    "h1_common_bars_each": 498,
+    "h1_modified_bars_total": 0
+  },
+  "poc05_ws_probe_30m": {
+    "status": "NOT_RUN",
+    "reason": "FX market closed on Sunday 2026-12-20 ~05:19 UTC (market opens ~21:00-22:00 UTC)"
+  }
+}

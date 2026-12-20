@@ -16,8 +16,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod intraday;
 mod jobs;
 mod migrations;
+pub use intraday::{
+    BackfillCheckpoint, IntradayInstrumentSummary, IntradayPagePersistOutcome,
+    IntradaySpreadSummary, StoredIntradayRow,
+};
 pub use jobs::{CancelOutcome, FinishOutcome, SubmitJobResult};
 
 fn opt_ts(v: &Option<DateTime<Utc>>) -> Option<String> {
@@ -2288,7 +2293,8 @@ mod tests {
             vec![
                 (1, "universal_schema".to_string()),
                 (2, "venue_calendar".to_string()),
-                (3, "engine_host".to_string())
+                (3, "engine_host".to_string()),
+                (4, "intraday_bars".to_string())
             ]
         );
 
@@ -2301,7 +2307,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2316,7 +2322,7 @@ mod tests {
                 .conn
                 .execute(
                     "INSERT INTO schema_migrations (version, name, checksum)
-                     VALUES (4, 'future', 'deadbeef')",
+                     VALUES (99, 'future', 'deadbeef')",
                     [],
                 )
                 .unwrap();
@@ -2327,7 +2333,7 @@ mod tests {
         };
         let message = err.to_string();
         assert!(
-            message.contains("newer") && message.contains("version 4"),
+            message.contains("newer") && message.contains("version 99"),
             "unexpected error: {message}"
         );
         assert!(path.exists(), "open() must not delete the database file");
@@ -2335,7 +2341,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 4, "rejected database must keep its version rows");
+        assert_eq!(rows, 5, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

@@ -157,6 +157,14 @@ async fn daemon_loop_with_executor(
     let stop_flag = Arc::new(AtomicBool::new(false));
     spawn_signal_listeners(stop_flag.clone());
     let stop_file = data_dir.join(STOP_FILE_NAME);
+    let mut store = store;
+    match store.recover_interrupted_running_jobs(clock.now()) {
+        Ok(0) => {}
+        Ok(n) => log(&format!(
+            "recovered {n} interrupted RUNNING job(s) from prior daemon crash"
+        )),
+        Err(e) => return Err(format!("failed to recover interrupted running jobs: {e}")),
+    }
     let mut store_slot = Some(store);
     let sleep_duration = Duration::from_millis(poll_ms.max(10));
 

@@ -9,15 +9,20 @@
 //! and heartbeats. Research/Risk/SAKSI core logic stays synchronous; the daemon calls
 //! this module from `tokio::task::spawn_blocking`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
+use aiges_data::providers::exness::{
+    exness_forex_registration, normalize_and_validate_exness_page, ExnessBlockingClient,
+    ExnessCandleSource, EXNESS_PIPELINE_VERSION,
+};
 use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
 use aiges_domain::{
-    decimal_from_canonical_text, Clock, DailyBar, DataOriginClass, Decimal, ErrorClass,
-    EvaluatedResearchRecord, JobContract, JobType, MarketProfile, MarketProfileDerivation, NewJob,
-    ReportContract, VenueCalendar, VenueId, REPORT_SCHEMA_VERSION,
+    decimal_from_canonical_text, utc_from_text, utc_to_text, Clock, DailyBar, DataOriginClass,
+    Decimal, ErrorClass, EvaluatedResearchRecord, JobContract, JobType, MarketProfile,
+    MarketProfileDerivation, NewJob, ReportContract, VenueCalendar, VenueId, REPORT_SCHEMA_VERSION,
 };
 use aiges_research::{
     build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
@@ -27,7 +32,7 @@ use aiges_risk_event::{
     combine_decisions, evaluate_event_gate, evaluate_market_clock, evaluate_risk, PortfolioState,
 };
 use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
-use aiges_storage::{FinishOutcome, SqliteMarketStore};
+use aiges_storage::{BackfillCheckpoint, FinishOutcome, SqliteMarketStore};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +78,24 @@ pub struct RunSaksiShadowParams {
     pub cost_model_config: String,
     pub market_profile_config: String,
     pub event_gate_config: String,
+}
+
+fn default_backfill_count_per_page() -> u32 {
+    1000
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackfillProviderBarsParams {
+    pub provider: String,
+    pub instrument: String,
+    pub timeframe: String,
+    /// Inclusive UTC RFC 3339 start timestamp (e.g. `2019-03-25T00:00:00Z`).
+    pub from: String,
+    /// Inclusive UTC RFC 3339 end timestamp (e.g. `2026-12-18T22:00:00Z`).
+    pub to: String,
+    #[serde(default = "default_backfill_count_per_page")]
+    pub count_per_page: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +226,10 @@ fn execute_job_inner(
         JobType::RunSaksiShadow => {
             let params: RunSaksiShadowParams = serde_json::from_value(payload.parameters)?;
             run_saksi_shadow(&mut rt, params)
+        }
+        JobType::BackfillProviderBars => {
+            let params: BackfillProviderBarsParams = serde_json::from_value(payload.parameters)?;
+            run_backfill_provider_bars(&mut rt, params)
         }
     }
 }
@@ -1075,6 +1102,338 @@ fn run_saksi_shadow(
     Ok(output_for(report, output_json))
 }
 
+fn step_duration_for_timeframe(tf: &str) -> Result<Duration, ExecError> {
+    match tf {
+        "M1" => Ok(Duration::minutes(1)),
+        "M5" => Ok(Duration::minutes(5)),
+        "M15" => Ok(Duration::minutes(15)),
+        "M30" => Ok(Duration::minutes(30)),
+        "H1" => Ok(Duration::hours(1)),
+        "H4" => Ok(Duration::hours(4)),
+        other => Err(ExecError::Failed(format!(
+            "unsupported backfill timeframe '{other}' (expected H1)"
+        ))),
+    }
+}
+
+/// Executes a paginated Exness H1 backfill against any [`ExnessCandleSource`] (live HTTP
+/// client or offline synthetic test fixture) with per-page atomic SQLite persistence and
+/// crash-resume checkpointing.
+pub fn run_backfill_with_source(
+    job: &JobContract,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+    params: &BackfillProviderBarsParams,
+    source: &dyn ExnessCandleSource,
+    origin_class: DataOriginClass,
+    account_id_masked: &str,
+) -> Result<JobRunOutput, JobExecutionError> {
+    let mut rt = JobRuntime {
+        job,
+        store,
+        clock,
+        last_heartbeat_written: job.last_heartbeat_at.unwrap_or_else(|| clock.now()),
+    };
+    match run_backfill_with_source_inner(&mut rt, params, source, origin_class, account_id_masked) {
+        Ok(out) => Ok(out),
+        Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
+        Err(ExecError::Failed(msg)) => Err(classify_failure(msg)),
+    }
+}
+
+fn run_backfill_with_source_inner(
+    rt: &mut JobRuntime<'_>,
+    params: &BackfillProviderBarsParams,
+    source: &dyn ExnessCandleSource,
+    origin_class: DataOriginClass,
+    account_id_masked: &str,
+) -> Result<JobRunOutput, ExecError> {
+    if !params.provider.trim().eq_ignore_ascii_case("exness") {
+        return Err(ExecError::Failed(format!(
+            "unsupported backfill provider '{}'; only 'exness' is implemented in P0-A",
+            params.provider
+        )));
+    }
+    let timeframe = params.timeframe.trim().to_ascii_uppercase();
+    let step_dur = step_duration_for_timeframe(&timeframe)?;
+    let from_utc = utc_from_text(&params.from)?;
+    let to_utc = utc_from_text(&params.to)?;
+    if to_utc < from_utc {
+        return Err(ExecError::Failed(format!(
+            "invalid backfill range: to ({to_utc}) < from ({from_utc})"
+        )));
+    }
+    let count_per_page = params.count_per_page.clamp(1, 1000);
+    let registration = exness_forex_registration(&params.instrument)?;
+    let symbol = registration.listing.symbol.as_str().to_string();
+    let run_id = format!("backfill-{}", rt.job.job_id.as_str());
+    let started_at = rt.clock.now();
+    let wall_start = Instant::now();
+
+    // Load prior checkpoint if resuming after crash / retry on the same job_id.
+    let existing_cp = rt.store.load_backfill_checkpoint(&rt.job.job_id)?;
+    let resumed_from_checkpoint = existing_cp.is_some();
+    let mut cursor_utc = existing_cp
+        .as_ref()
+        .map(|c| c.next_cursor_utc)
+        .unwrap_or(from_utc);
+    let mut last_valid_ts = existing_cp.as_ref().and_then(|c| c.last_bar_utc);
+    let mut pages_fetched = existing_cp.as_ref().map(|c| c.pages_fetched).unwrap_or(0);
+    let mut requests_made = existing_cp.as_ref().map(|c| c.requests_made).unwrap_or(0);
+    let mut rate_limit_429_count = existing_cp
+        .as_ref()
+        .map(|c| c.rate_limit_429_count)
+        .unwrap_or(0);
+    let mut bars_inserted_total = existing_cp.as_ref().map(|c| c.bars_inserted).unwrap_or(0);
+    let mut quarantine_total = existing_cp
+        .as_ref()
+        .map(|c| c.quarantine_count)
+        .unwrap_or(0);
+    let mut weekday_gap_total = existing_cp
+        .as_ref()
+        .map(|c| c.weekday_gap_count)
+        .unwrap_or(0);
+    let mut weekend_gap_total = existing_cp
+        .as_ref()
+        .map(|c| c.weekend_gap_count)
+        .unwrap_or(0);
+
+    let mut seen_timestamps: HashSet<DateTime<Utc>> = HashSet::new();
+    if let Some(prev) = last_valid_ts {
+        seen_timestamps.insert(prev);
+    }
+    let mut quarantine_by_reason: BTreeMap<String, usize> = BTreeMap::new();
+    let mut duplicate_ignored_total = 0usize;
+
+    while cursor_utc <= to_utc {
+        rt.checkpoint()?;
+        let cursor_iso = cursor_utc.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let page = source
+            .fetch_candles_page(&symbol, &timeframe, &cursor_iso, count_per_page)
+            .map_err(|e| ExecError::Failed(e.to_string()))?;
+        requests_made += page.requests_made;
+        rate_limit_429_count += page.rate_limit_429_count;
+        pages_fetched += 1;
+
+        // Filter raw candles strictly to `<= to_utc` while keeping original payload hash
+        // in `RawArtifact`.
+        let mut filtered_json = page.json.clone();
+        let mut hit_upper_bound = false;
+        if let Some(arr) = filtered_json
+            .get_mut("candles")
+            .and_then(|v| v.as_array_mut())
+        {
+            let before = arr.len();
+            arr.retain(|item| {
+                item.get("time")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                    .map(|dt| dt.with_timezone(&Utc) <= to_utc)
+                    .unwrap_or(true)
+            });
+            if arr.len() < before {
+                hit_upper_bound = true;
+            }
+        }
+
+        let prev_last = last_valid_ts;
+        let received_at = rt.clock.now();
+        let norm = normalize_and_validate_exness_page(
+            &registration,
+            &timeframe,
+            &page.path_and_query,
+            &page.raw_bytes,
+            &filtered_json,
+            origin_class,
+            received_at,
+            &mut seen_timestamps,
+            &mut last_valid_ts,
+        )?;
+
+        for q in &norm.quarantine {
+            *quarantine_by_reason
+                .entry(q.reason.as_str().to_string())
+                .or_insert(0) += 1;
+        }
+
+        let next_cursor = match norm.last_valid_timestamp {
+            Some(ts) if prev_last.map(|p| ts > p).unwrap_or(true) => ts + step_dur,
+            _ => to_utc + step_dur,
+        };
+
+        quarantine_total += norm.quarantine.len() as u64;
+        weekday_gap_total += norm.weekday_gap_count as u64;
+        weekend_gap_total += norm.weekend_or_holiday_gap_count as u64;
+
+        let cp = BackfillCheckpoint {
+            job_id: rt.job.job_id.clone(),
+            provider: "exness".to_string(),
+            instrument: symbol.clone(),
+            timeframe: timeframe.clone(),
+            next_cursor_utc: next_cursor,
+            last_bar_utc: last_valid_ts,
+            pages_fetched,
+            requests_made,
+            rate_limit_429_count,
+            bars_inserted: bars_inserted_total + norm.bars.len() as u64,
+            quarantine_count: quarantine_total,
+            weekday_gap_count: weekday_gap_total,
+            weekend_gap_count: weekend_gap_total,
+            updated_at: received_at,
+        };
+
+        let persist = rt.store.persist_intraday_page(
+            &run_id,
+            EXNESS_PIPELINE_VERSION,
+            origin_class,
+            started_at,
+            &norm.artifact,
+            &registration,
+            &timeframe,
+            &norm.bars,
+            &norm.quarantine,
+            Some(&cp),
+        )?;
+        bars_inserted_total += persist.observations_inserted as u64;
+        duplicate_ignored_total += persist.observations_duplicate_ignored;
+
+        if norm.raw_candles_seen == 0
+            || hit_upper_bound
+            || norm.last_valid_timestamp.is_none()
+            || next_cursor <= cursor_utc
+        {
+            break;
+        }
+        cursor_utc = next_cursor;
+    }
+
+    let summary =
+        rt.store
+            .intraday_bars_summary(&registration.listing.listing_id, &symbol, &timeframe)?;
+    let duration_secs = wall_start.elapsed().as_secs_f64();
+
+    let output_json = serde_json::to_string_pretty(&serde_json::json!({
+        "provider": "exness",
+        "account_id_masked": account_id_masked,
+        "instrument": symbol,
+        "listing_id": registration.listing.listing_id.as_str(),
+        "timeframe": timeframe,
+        "from_utc": utc_to_text(&from_utc),
+        "to_utc": utc_to_text(&to_utc),
+        "resumed_from_checkpoint": resumed_from_checkpoint,
+        "pages_fetched": pages_fetched,
+        "requests_made": requests_made,
+        "rate_limit_429_count": rate_limit_429_count,
+        "duration_seconds": (duration_secs * 100.0).round() / 100.0,
+        "observations_inserted_this_job": bars_inserted_total,
+        "observations_duplicate_ignored": duplicate_ignored_total,
+        "quarantine_total": quarantine_total,
+        "quarantine_by_reason": quarantine_by_reason,
+        "weekday_gap_count": weekday_gap_total,
+        "weekend_or_holiday_gap_count": weekend_gap_total,
+        "storage_summary": summary,
+    }))?;
+
+    let findings = vec![
+        format!("provider=exness instrument={symbol} timeframe={timeframe}"),
+        format!("paired_h1_bars_total={}", summary.paired_timestamps_total),
+        format!("observation_rows_total={}", summary.observation_rows_total),
+        format!(
+            "first_bar_utc={}",
+            summary.first_bar_utc.as_deref().unwrap_or("none")
+        ),
+        format!(
+            "last_bar_utc={}",
+            summary.last_bar_utc.as_deref().unwrap_or("none")
+        ),
+        format!("quarantine_total={quarantine_total}"),
+        format!("weekday_gap_count={weekday_gap_total}"),
+        format!("weekend_or_holiday_gap_count={weekend_gap_total}"),
+        format!(
+            "spread_close_pips_median={:?} p90={:?} p99={:?} max={:?}",
+            summary.spread_close_pips.median,
+            summary.spread_close_pips.p90,
+            summary.spread_close_pips.p99,
+            summary.spread_close_pips.max
+        ),
+        format!("requests_made={requests_made} rate_limit_429_count={rate_limit_429_count}"),
+        format!(
+            "canonical_digest_sha256={}",
+            summary.canonical_digest_sha256
+        ),
+    ];
+    let supporting_evidence = vec![
+        format!(
+            "canonical_digest:sha256:{}",
+            summary.canonical_digest_sha256
+        ),
+        format!("listing_id:{}", registration.listing.listing_id),
+        format!("pages_fetched:{pages_fetched}"),
+    ];
+    let opposing_evidence = vec![
+        "demo_feed_unverified_vs_real: Exness demo H1 feed parity with live account is unverified"
+            .to_string(),
+        "historical_swap_absent_from_candles: swap costs are estimated via OD-22 stress band"
+            .to_string(),
+    ];
+    let limitations = vec![
+        "license=research_personal_no_redistribution (owner decision 2026-12-20; Exness ToS confirmation required before P2 distribution)".to_string(),
+        "Sunday session H1 bars preserved as-is; D1 aggregation owned by B-11".to_string(),
+    ];
+    let source_refs = vec![format!(
+        "provider:exness:account:{account_id_masked}:instrument:{symbol}:tf:{timeframe}"
+    )];
+    let report = build_report(
+        rt.job,
+        rt.clock,
+        to_utc,
+        findings,
+        supporting_evidence,
+        opposing_evidence,
+        limitations,
+        source_refs,
+    )?;
+    Ok(output_for(report, output_json))
+}
+
+fn run_backfill_provider_bars(
+    rt: &mut JobRuntime<'_>,
+    params: BackfillProviderBarsParams,
+) -> Result<JobRunOutput, ExecError> {
+    if !params.provider.trim().eq_ignore_ascii_case("exness") {
+        return Err(ExecError::Failed(format!(
+            "unsupported backfill provider '{}'; only 'exness' is implemented in P0-A",
+            params.provider
+        )));
+    }
+    let creds =
+        crate::exness_credentials::load_exness_demo_credentials().map_err(ExecError::Failed)?;
+    let account_masked = creds.masked_account_id();
+    let mut client =
+        ExnessBlockingClient::new(creds).map_err(|e| ExecError::Failed(e.to_string()))?;
+    client
+        .discover_access_point()
+        .map_err(|e| ExecError::Failed(e.to_string()))?;
+    // Fail-closed demo guard before any market data request.
+    client
+        .verify_demo_account()
+        .map_err(|e| ExecError::Failed(e.to_string()))?;
+    client
+        .get_and_apply_limits()
+        .map_err(|e| ExecError::Failed(e.to_string()))?;
+    let _ = client
+        .get_instrument_condition(&params.instrument.trim().to_ascii_uppercase())
+        .map_err(|e| ExecError::Failed(e.to_string()))?;
+
+    run_backfill_with_source_inner(
+        rt,
+        &params,
+        &client,
+        DataOriginClass::ReconstructedHistorical,
+        &account_masked,
+    )
+}
+
 /// Records the result of a job execution in storage. Used by both the CLI and the daemon.
 pub fn finish_job_result(
     store: &mut SqliteMarketStore,
@@ -1185,6 +1544,7 @@ fn cli_scope(job_type: JobType) -> aiges_domain::JobScope {
         JobType::VerifyReproducibility => "verify-reproducibility",
         JobType::RunResearchBaseline => "research-baseline",
         JobType::RunSaksiShadow => "saksi-shadow",
+        JobType::BackfillProviderBars => "backfill-provider-bars",
     };
     aiges_domain::JobScope {
         market: "idx_equity".to_string(),

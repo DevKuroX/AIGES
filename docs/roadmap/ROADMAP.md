@@ -4,10 +4,10 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.13 |
-| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026; tanpa requirement, task, atau keputusan baru. Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
+| Versi | 1.14 |
+| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 20 Desember 2026 |
-| Mengikuti | [`PRD.md`](../PRD.md) v0.15, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.15 |
+| Mengikuti | [`PRD.md`](../PRD.md) v0.16, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.16 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
 
 ### Porsi dokumen
@@ -121,12 +121,12 @@ Menyelaraskan kode IDX yang ada dengan kontrak universal sebelum P0-A, agar P0-A
 
 | ID | Task | Prioritas | Ukuran | Dependensi | Rujukan | Status |
 |---|---|---|---|---|---|---|
-| A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) terhadap empat syarat penutupan `OD-01`: histori bid/ask, lisensi, metadata dan kalender, biaya historis terobservasi/estimasi | Critical | M | Tahap 0 | `OD-05`, `OD-01`, `FR-DATA-01` | Belum mulai |
+| A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) terhadap empat syarat penutupan `OD-01`: histori bid/ask, lisensi, metadata dan kalender, biaya historis terobservasi/estimasi | Critical | M | Tahap 0 | `OD-05`, `OD-01`, `FR-DATA-01` | Selesai (dengan keterbatasan berlabel, 20 Des 2026) — PoC-05 ([`research/poc/exness-api/README.md`](../../research/poc/exness-api/README.md)) + revision-check >1 jam (0 bar direvisi di 6 pasangan/TF) + live action 7 major H1 ([`research/p0-a/exness-h1-backfill/summary.json`](../../research/p0-a/exness-h1-backfill/summary.json)); `OD-01` ditutup dengan keterbatasan berlabel oleh owner |
 | A-02 | Validasi venue/provider crypto | Critical | M | Tahap 0 | `OD-05` | Belum mulai |
 | A-03 | Validasi provider saham, termasuk lisensi BEI/TICMI | Critical | M | Tahap 0 | `OD-05` | Belum mulai |
-| A-04 | PoC-05 kapabilitas data dan eksekusi Exness Trader API | High | M | — | PoC-05, `OD-05` | Sebagian — REST read-only, 7 major FX, kedalaman D1/H1 (2019–2026) & M15/M1, kualitas, pembanding Dukascopy, dan WS handshake/reconnect terukur di akun demo; uji revisi ≥1 jam dan WS ticks ≥30 mnt jam pasar aktif menunggu sesi pasar buka ([`research/poc/exness-api/README.md`](../../research/poc/exness-api/README.md)) |
-| A-05 | Pilih instrumen contoh dan adapter jalur mendalam (arah owner: forex major sebagai kandidat; ditutup setelah A-01 membuktikan empat syarat) | Critical | S | A-01 s.d. A-04 | `OD-01`, `FR-EVIDENCE-03` | Menunggu keputusan |
-| A-06 | Adapter forex | High | L | A-01, T0-12 | `FR-EVIDENCE-01`, `FR-DATA-01` | Belum mulai |
+| A-04 | PoC-05 kapabilitas data dan eksekusi Exness Trader API | High | M | — | PoC-05, `OD-05` | Sebagian — REST read-only, 7 major FX, kedalaman D1/H1 (2019–2026) & M15/M1, kualitas, pembanding Dukascopy, dan WS handshake/reconnect terukur di akun demo; uji revisi ≥1 jam lulus (0 bar direvisi, 20 Des 2026); WS ticks ≥30 mnt jam pasar aktif menunggu sesi pasar buka ([`research/poc/exness-api/README.md`](../../research/poc/exness-api/README.md)) |
+| A-05 | Pilih instrumen contoh dan adapter jalur mendalam (arah owner: forex major sebagai kandidat; ditutup setelah A-01 membuktikan empat syarat) | Critical | S | A-01 s.d. A-04 | `OD-01`, `FR-EVIDENCE-03` | Selesai (20 Des 2026) — keputusan owner (PRD Bab 15.4): 7 forex major via H1 bid/ask Exness Trader API (demo, mulai 2019-03-25); D1 diagregasi AIGES (B-11) |
+| A-06 | Adapter forex | High | L | A-01, T0-12 | `FR-EVIDENCE-01`, `FR-DATA-01` | Selesai (20 Des 2026, PR `feat/a06-exness-forex-adapter`) — `crates/data/src/providers/exness/` (klien HTTP blocking GET-only, Ed25519, rate limiter headroom ≤0,75, demo guard fail-closed, `ExnessMarketDataAdapter` + `CapabilityDeclaration`, validasi forex & Decimal teks), migrasi `0004_intraday_bars.sql`, `apps/worker` Windows Credential Manager (`AIGES/exness-demo`) + job `backfill_provider_bars` idempoten & crash-resumable; live action 7 major 337.413 bar H1 (674.826 observasi Bid/Ask), 0 karantina, DB1==DB2 digest identik (`2e06cd37...`), crash-resume lulus 0 duplikat ([`summary.json`](../../research/p0-a/exness-h1-backfill/summary.json)) |
 | A-07 | Adapter crypto | High | L | A-02, T0-12 | `FR-EVIDENCE-01` | Belum mulai |
 | A-08 | Adapter saham divalidasi ulang di kontrak universal | High | M | A-03, T0-12 | `FR-EVIDENCE-01` | Belum mulai |
 | A-09 | Registry dan Market Profile berversi tiga kelas | High | M | A-06 s.d. A-08 | `FR-RESEARCH-01`, `FR-EVIDENCE-02` | Belum mulai |
