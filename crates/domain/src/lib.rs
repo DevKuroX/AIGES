@@ -14,6 +14,7 @@ pub mod provenance;
 pub mod quality;
 pub mod quarantine;
 pub mod saksi;
+pub mod team;
 
 pub use calendar::{
     evaluate_all_registered_venues, evaluate_market_clock, evaluate_market_clock_at,
@@ -98,4 +99,12 @@ pub use saksi::{
     CandidateLifecycle, CohortSummary, PreSignalSnapshot, SaksiCohort, SaksiOutcome, SaksiReport,
     SaksiTradeResult, SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,
     Tier2SkipReason,
+};
+pub use team::{
+    schedule_team_work, validate_job_admission, InvocationMode, JobAdmissionDecision,
+    ResearchJobAdmissionRequest, ScheduleDecision, SharedTeamReport, TeamLifecycle, TeamPermission,
+    TeamRecord, TeamRole, ADMISSION_REJECT_BYPASS_FORBIDDEN, ADMISSION_REJECT_CONCURRENCY_LIMIT,
+    ADMISSION_REJECT_INSTRUMENT, ADMISSION_REJECT_MARKET_CLASS, ADMISSION_REJECT_PERMISSION,
+    ADMISSION_REJECT_TEAM_INACTIVE, ADMISSION_REJECT_TEAM_UNREGISTERED, ADMISSION_REJECT_VENUE,
+    MAX_TEAM_ID_CHARS, SHARED_TEAM_REPORT_VERSION,
 };
