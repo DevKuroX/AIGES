@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-01 |
-| Status | Berjalan |
+| Status | Review |
 | Task | A-11 |
 | Risiko | Critical |
 | Mode | Single |
@@ -74,10 +74,10 @@ Tidak ada perubahan kode (keputusan 3), jadi tidak ada uji mutasi. Verifikasi be
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | FR-DATA-02 (event/receive ts, state pasar), FR-DATA-10, FR-DATA-11, NFR-07 dipetakan ke angka | NOT RUN |
-| C — PoC lapangan | Bab 4 butir 2–6 | NOT RUN |
-| E — System | Segmen v1 akhir pekan (`recorder-weekend`) tetap terbaca | NOT RUN |
-| F — Evidence | Angka dari program, bukan ketikan; diff tanpa tick mentah/nomor akun | NOT RUN |
+| A — Requirement | FR-DATA-02 (event/receive ts, state pasar), FR-DATA-10, FR-DATA-11, NFR-07 dipetakan ke angka | PASS |
+| C — PoC lapangan | Bab 4 butir 2–6 | FAIL (K-P10 #3: 13,26–15,16 GB/thn > 6 GB/thn karena 84,35 B/tick / 1,15 tick/frame, `P0A-01-F2`; plus 53,5% tick ditolak `P0A-01-F1`) |
+| E — System | Segmen v1 akhir pekan (`recorder-weekend`) tetap terbaca | PASS |
+| F — Evidence | Angka dari program, bukan ketikan; diff tanpa tick mentah/nomor akun | PASS |
 
 ## 7. Selesai bila
 

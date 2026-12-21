@@ -18,7 +18,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | Fase | Selesai | Sebagian | Berjalan | Belum mulai | Menunggu keputusan | Terhalang | Tidak diperlukan |
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 4 | 3 | 1 | 5 | 0 | 0 | 0 |
+| P0-A — Data Foundation | 4 | 4 | 0 | 5 | 0 | 0 | 0 |
 | P0-B — Research Baseline | 2 | 2 | 0 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 8 | 0 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
@@ -43,7 +43,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01**, **P0A-02 ‖ P
 
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
-| [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Berjalan | A-06, PoC-10 |
+| [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Review | A-06, PoC-10 |
 | [P0A-02](batches/P0A-02-a02-binance-poc.md) | A-02 PoC Binance read-only | A-02 | High | Review | Tahap 0 |
 | [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto (Binance) | A-07 | High | Draft | A-02 (hasil P0A-02), T0-12; keputusan: Konfirmasi owner atas hasil PoC P0A-02 (provider dan ToS) |
 | [P0A-04](batches/P0A-04-a03-idx-data-validation.md) | A-03 validasi provider saham BEI/TICMI | A-03 | High | Draft | Tahap 0 (Selesai); keputusan: OD-05 saham: konfirmasi tertulis lisensi non-display, kedalaman histori, saham delisted (owner menghubungi TICMI/BEI) |
@@ -232,7 +232,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | A-08 | Adapter saham divalidasi ulang di kontrak universal | High · Paralel · B | Belum mulai | P0A-05 | — | Belum bisa mulai: menunggu A-03 |
 | A-09 | Registry dan Market Profile berversi tiga kelas | Critical · Single · A | Belum mulai | P0A-07 | — | Belum bisa mulai: menunggu A-07 dan A-08 |
 | A-10 | Kalender/availability per venue atau deferred_no_provider | High · Paralel · B | Sebagian | P0A-06 | PR #55, #56 | Venue crypto belum ada (A-02) dan kalender ekonomi menunggu OD-06 |
-| A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingka… | Critical · Single · A | Berjalan | P0A-01, P0A-08 | PR #54, #55, #56 | Dikerjakan di batch P0A-01 (`evidence/p0a-01-a11-live-forex`) |
+| A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingka… | Critical · Single · A | Sebagian | P0A-01, P0A-08 | PR #54, #55, #56; `docs/reports/P0A-01.md`; `research/p0-a/price-recorder-live/summary.json` | Rekaman live 61 mnt 7 major OPEN (`9.142` tick, `0%` `missing_event_ts`, 2× disconnect, crash/restart F-37) lulus, tetapi Gate C FAIL: `P0A-01-F1` (`10.524` tick = 53,5% ditolak `invalid_or_lossy_bid/ask`) dan `P0A-01-F2` (K-P10 #3 FAIL `13,26–15,16 GB/thn > 6 GB/thn` akibat flush ~`1,15` tick/frame = `84,35 B/tick`); butuh batch perbaikan kode sebelum A-11 Selesai + lanjut P0A-08 (crypto/saham) |
 | A-12 | Audit secret dan packaging | High · Paralel · B | Selesai | — | PR #57 | — |
 | A-13 | Metadata berita (opsional) | Low · Paralel · C | Belum mulai | P0A-09 | — | Belum bisa mulai: menunggu A-09; opsional (OD-14) |
 
@@ -304,7 +304,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | PoC-02 | Apakah engine dapat di-build dan berjalan sebagai Windows Service? | — | Sebagian | T0X-01 | PoC-02 README | Sama dengan T0-18: langkah a–e butuh admin dan restart OS oleh owner |
 | PoC-03 | Apakah core dapat di-build untuk Android? | — | Tidak diperlukan | — | K-1 | Android hanya client (K-1) |
 | PoC-04 | Apakah client Tauri 2 Android dapat terhubung ke engine dan menerima… | — | Belum mulai | P14-01 | — | Belum waktunya: dibutuhkan sebelum P1-E4 |
-| PoC-05 | Apa kapabilitas nyata Exness Trader API? | — | Sebagian | P0A-01 | PoC-05 README | #8 WS ticks ≥ 30 menit saat pasar buka (batch P0A-01), #6 uji revisi, ToS Exness (F-14) |
+| PoC-05 | Apa kapabilitas nyata Exness Trader API? | — | Sebagian | — | PoC-05 README; `docs/reports/P0A-01.md` | #8 WS ticks ≥ 30 menit saat pasar buka terpenuhi (`61 menit` 7 major di P0A-01); tersisa #6 uji revisi di README PoC-05 dan konfirmasi ToS Exness oleh owner (F-14) |
 | PoC-06 | Berapa latensi bridge MT5 di Windows? | — | Belum mulai | P22-01 | — | Belum waktunya: dibutuhkan sebelum P2-E2 |
 | PoC-07 | Berapa latensi bridge MT5 di Linux lewat Wine? | — | Belum mulai | P22-01 | — | Belum waktunya: dibutuhkan sebelum P2-E2 |
 | PoC-08 | Apakah pembacaan bersamaan mengganggu perekaman? | — | Selesai | — | ROADMAP Bab 6 | — |
