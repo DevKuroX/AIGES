@@ -1214,6 +1214,14 @@ mod tests {
                 &[t(300), t(400)],
             )
             .unwrap();
+        // Before truncation, two intact EURUSD segments must yield the NEWEST verified tick (400),
+        // not the oldest (200) (P0A-10-A1).
+        assert_eq!(
+            store
+                .latest_verified_tick_receive_ts_us("EURUSD", &seg_dir)
+                .unwrap(),
+            Some(400)
+        );
         let p = seg_dir.join("EURUSD-B.atks");
         let len = fs::metadata(&p).unwrap().len();
         let f = OpenOptions::new().write(true).open(&p).unwrap();

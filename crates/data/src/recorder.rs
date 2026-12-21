@@ -525,7 +525,7 @@ pub fn parse_price_text_to_points(text: &str, digits: u8) -> Option<i64> {
     } else {
         frac_norm.parse().ok()?
     };
-    let scale = 10i64.pow(u32::from(digits));
+    let scale = 10i64.checked_pow(u32::from(digits))?;
     let mut pts = whole.checked_mul(scale)?.checked_add(frac)?;
     if round_up {
         pts = pts.checked_add(1)?;
@@ -868,6 +868,8 @@ mod tests {
             ("abc", 5),
             ("", 5),
             (".5", 5),
+            ("1.23", 19), // digits >= 19 overflows i64 scale -> fail-closed None, never panic
+            ("1.23", 255),
         ];
         for &(literal, digits) in cases {
             assert_eq!(
