@@ -333,6 +333,15 @@ pub fn validate_job_admission(
         };
     }
 
+    // A job must name what it researches; an empty list would otherwise skip the instrument
+    // scope check below entirely (fail-open, auditor PR #64).
+    if req.instruments.is_empty() {
+        return JobAdmissionDecision::Rejected {
+            reason_code: ADMISSION_REJECT_INSTRUMENT.to_string(),
+            detail: format!("job for team '{}' names no instrument", team.team_id),
+        };
+    }
+
     let allows_all_instruments = team.allowed_instruments.iter().any(|i| i == "*");
     if !allows_all_instruments {
         for inst in &req.instruments {
@@ -578,6 +587,18 @@ mod tests {
             bypass_event_or_risk: false,
             invocation_mode: InvocationMode::Controller,
             requester: "controller:main".to_string(),
+        }
+    }
+
+    #[test]
+    fn job_without_instruments_is_rejected_even_for_scoped_team() {
+        let mut req = base_req();
+        req.instruments.clear();
+        match validate_job_admission(Some(&fx_team()), 0, &req) {
+            JobAdmissionDecision::Rejected { reason_code, .. } => {
+                assert_eq!(reason_code, ADMISSION_REJECT_INSTRUMENT)
+            }
+            other => panic!("expected rejection, got {other:?}"),
         }
     }
 
