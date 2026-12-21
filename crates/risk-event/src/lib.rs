@@ -6,9 +6,30 @@ use aiges_domain::{
 use chrono::NaiveDate;
 use rust_decimal_macros::dec;
 
+pub mod gapcal;
+pub mod portfolio;
 pub mod tier1;
 
 pub use aiges_domain::{evaluate_market_clock, MarketClockAssessment, DEFERRED_NO_PROVIDER};
+pub use gapcal::{
+    calibrate_instrument, nearest_rank_quantile, render_gap_profile_v2_toml, CalibrationBar,
+    CalibrationInput, CalibrationOutcome, CROSS_CLOSE_MIN_GAP_SECONDS,
+    GAP_CALIBRATION_MIN_OBSERVATIONS,
+};
+pub use portfolio::{
+    cluster_keys_for, evaluate_daily_loss, evaluate_open_position, evaluate_portfolio_risk,
+    horizon_crosses_market_closure, nights_over_horizon, roll_daily_anchor, select_effective_gap,
+    swap_debit_per_lot_per_night, swap_stress_per_lot, trading_day_for, AccountPortfolioSnapshot,
+    DailyLossAssessment, DailyLossStatus, EffectiveGap, GapCondition, GapProfileRef,
+    OpenPositionRisk, PortfolioProposal, PortfolioRiskAssessment, PortfolioRiskRequest,
+    PositionRiskBreakdown, REASON_AGGREGATE_RISK_CAPACITY_EXHAUSTED,
+    REASON_ALLOW_PASSED_ALL_PORTFOLIO_LIMITS, REASON_CLUSTER_LIMIT_EXCEEDED,
+    REASON_DAILY_LOSS_HARD_STOP, REASON_DAILY_LOSS_SOFT_STOP,
+    REASON_GAP_PROFILE_UNAVAILABLE_OPEN_POSITION, REASON_OPEN_POSITION_SL_MISSING,
+    REASON_REDUCED_BY_AGGREGATE_RISK, REASON_REDUCED_BY_CLUSTER_LIMIT,
+    REASON_REDUCED_BY_STRESSED_AGGREGATE, REASON_SOFT_STOP_REOPENED_BY_OWNER,
+    REASON_STRESSED_AGGREGATE_BUDGET_EXHAUSTED,
+};
 pub use tier1::{
     compute_net_rr_and_breakeven, evaluate_tier1_risk, floor_lot_to_step, resolve_fx_rate,
     AccountRiskSnapshot, ExposureBreakdown, InstrumentRiskSpec, OpenPositionExposure,
