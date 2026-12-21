@@ -377,4 +377,46 @@ mod tests {
             WsTickParseOutcome::IgnoredNonTick
         );
     }
+
+    /// P0A-10 F1: real Exness WS ticks carry `bid`/`ask` as JSON numbers printed with ~17
+    /// significant digits from `points × 10^-digits` (float noise tail). These are valid quotes
+    /// and must be accepted losslessly. Literals below are synthetic shapes (same digit length
+    /// as live payloads), not copied live prices.
+    #[test]
+    fn accepts_json_number_ticks_with_float_noise_tail_and_preserves_wire_text() {
+        let rx_us = 1_766_300_000_500_000i64;
+        let msg = r#"{"tick":{"instrument":"EURUSD","timestamp":"2026-12-21T08:00:01.250000Z","bid":2.4681300000000004,"ask":2.4681400000000003}}"#;
+        let val: serde_json::Value = serde_json::from_str(msg).unwrap();
+        match parse_exness_ws_tick(&val, rx_us, |_| Some(5)) {
+            WsTickParseOutcome::Accepted { instrument, tick } => {
+                assert_eq!(instrument, "EURUSD");
+                assert_eq!(tick.bid_pts, 246_813);
+                assert_eq!(tick.ask_pts, 246_814);
+            }
+            other => panic!("expected Accepted for float-noise JSON numbers, got {other:?}"),
+        }
+
+        // JPY pair shape: 3 digits, 14 fractional digits of float noise -> exact 3-decimal points.
+        let jpy = r#"{"tick":{"instrument":"USDJPY","timestamp":"2026-12-21T08:00:01.250000Z","bid":123.45700000000001,"ask":123.45800000000001}}"#;
+        let val: serde_json::Value = serde_json::from_str(jpy).unwrap();
+        match parse_exness_ws_tick(&val, rx_us, |_| Some(3)) {
+            WsTickParseOutcome::Accepted { tick, .. } => {
+                assert_eq!(tick.bid_pts, 123_457);
+                assert_eq!(tick.ask_pts, 123_458);
+            }
+            other => panic!("expected Accepted for JPY float-noise JSON numbers, got {other:?}"),
+        }
+
+        // Genuine extra precision (a real 6th decimal) is still rejected, with exact wire text
+        // preserved in the audit record (arbitrary_precision).
+        let real_extra = r#"{"tick":{"instrument":"EURUSD","timestamp":"2026-12-21T08:00:01.250000Z","bid":2.468135,"ask":2.46814}}"#;
+        let val: serde_json::Value = serde_json::from_str(real_extra).unwrap();
+        match parse_exness_ws_tick(&val, rx_us, |_| Some(5)) {
+            WsTickParseOutcome::Rejected(rej) => {
+                assert_eq!(rej.reason, "invalid_or_lossy_bid");
+                assert_eq!(rej.raw_bid.as_deref(), Some("2.468135"));
+            }
+            other => panic!("expected Rejected(invalid_or_lossy_bid), got {other:?}"),
+        }
+    }
 }

@@ -332,6 +332,13 @@ pub fn holiday_reason_label() -> &'static str {
     HOLIDAY_OWNER_CONFIG_REASON
 }
 
+/// Default tick-batching thresholds (owner decision P0A-10 Bab 3.3): an instrument's pending
+/// buffer is flushed when it reaches [`DEFAULT_FLUSH_BATCH_SIZE`] ticks OR
+/// [`DEFAULT_FLUSH_INTERVAL_MS`] milliseconds after its first buffered tick, whichever comes
+/// first (plus disconnect, shutdown, and segment change). Owner-editable constants.
+pub const DEFAULT_FLUSH_BATCH_SIZE: usize = 256;
+pub const DEFAULT_FLUSH_INTERVAL_MS: u64 = 5_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecorderConfig {
     pub max_active_instruments: usize,
@@ -348,8 +355,8 @@ impl Default for RecorderConfig {
             max_active_instruments: 7,
             max_discovery_instruments: 3,
             pre_signal_buffer_seconds: 300,
-            flush_batch_size: 500,
-            flush_interval_ms: 1_000,
+            flush_batch_size: DEFAULT_FLUSH_BATCH_SIZE,
+            flush_interval_ms: DEFAULT_FLUSH_INTERVAL_MS,
             gap_threshold_seconds: 15,
         }
     }
@@ -453,31 +460,64 @@ pub struct LiveTick {
     pub ask_pts: i64,
 }
 
+/// Maximum distance from a `digits`-decimal tick, expressed as `1 / N` tick, that is treated
+/// as IEEE-754 double serialization noise from the provider. Live P0A-01 data (`P0A-01-F1`):
+/// prices arrive as JSON numbers printed with ~17 significant digits from `points × 10^-digits`
+/// (e.g. a 5-decimal price rendered with 16 fractional digits ending in `...0002`), max observed
+/// deviation `5e-11` tick. Anything farther from a tick boundary than `1e-9` tick is real extra
+/// precision and is REJECTED — never rounded silently (owner decision P0A-10 Bab 3.2).
+pub const PRICE_FLOAT_NOISE_MAX_TICKS_DENOM: u128 = 1_000_000_000;
+
 /// Parses exact decimal price string/number into integer points (never `f64`).
+/// JSON numbers keep their exact wire text via serde_json `arbitrary_precision`.
 pub fn parse_price_json_to_points(val: &serde_json::Value, digits: u8) -> Option<i64> {
-    let text = match val {
+    let text: String = match val {
         serde_json::Value::String(s) => s.trim().to_string(),
         serde_json::Value::Number(n) => n.to_string(),
         _ => return None,
     };
+    parse_price_text_to_points(&text, digits)
+}
+
+/// Lossless decimal text -> integer points. Digits beyond `digits` are:
+/// - trailing zeros -> truncated (no information);
+/// - binary-float serialization noise within `1 / PRICE_FLOAT_NOISE_MAX_TICKS_DENOM` tick of a
+///   `digits`-decimal value -> recovered to the nearest tick (exact decimal arithmetic);
+/// - anything else (real extra precision) -> `None` (rejected, never rounded silently).
+pub fn parse_price_text_to_points(text: &str, digits: u8) -> Option<i64> {
+    let text = text.trim();
     let (neg, body) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
-        None => (false, text.as_str()),
+        None => (false, text),
     };
     let (whole_s, frac_s) = match body.split_once('.') {
         Some((w, f)) => (w, f),
         None => (body, ""),
     };
-    let whole: i64 = whole_s.parse().ok()?;
-    let mut frac_norm = frac_s.to_string();
-    if frac_norm.len() > usize::from(digits) {
-        // Truncate only trailing zeros; reject lossy truncation of non-zero digits
-        if frac_norm[usize::from(digits)..].bytes().any(|b| b != b'0') {
-            return None;
-        }
-        frac_norm.truncate(usize::from(digits));
+    if whole_s.is_empty() || !whole_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    while frac_norm.len() < usize::from(digits) {
+    if !frac_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole: i64 = whole_s.parse().ok()?;
+    let d = usize::from(digits);
+    let mut frac_norm = frac_s.to_string();
+    let mut round_up = false;
+    if frac_norm.len() > d {
+        let excess = &frac_norm[d..];
+        if excess.bytes().any(|b| b != b'0') {
+            let r: u128 = excess.parse().ok()?;
+            let pow: u128 = 10u128.checked_pow(u32::try_from(excess.len()).ok()?)?;
+            let dist = r.min(pow - r);
+            if dist.checked_mul(PRICE_FLOAT_NOISE_MAX_TICKS_DENOM)? > pow {
+                return None;
+            }
+            round_up = r > pow - r;
+        }
+        frac_norm.truncate(d);
+    }
+    while frac_norm.len() < d {
         frac_norm.push('0');
     }
     let frac: i64 = if frac_norm.is_empty() {
@@ -485,8 +525,11 @@ pub fn parse_price_json_to_points(val: &serde_json::Value, digits: u8) -> Option
     } else {
         frac_norm.parse().ok()?
     };
-    let scale = 10i64.pow(u32::from(digits));
-    let pts = whole.checked_mul(scale)?.checked_add(frac)?;
+    let scale = 10i64.checked_pow(u32::from(digits))?;
+    let mut pts = whole.checked_mul(scale)?.checked_add(frac)?;
+    if round_up {
+        pts = pts.checked_add(1)?;
+    }
     Some(if neg { -pts } else { pts })
 }
 
@@ -761,5 +804,79 @@ mod tests {
         assert!(frozen.ticks.iter().all(|t| t.receive_ts_us <= t_base));
         assert_eq!(frozen.ticks[0].receive_ts_us, t_base - 10_000_000);
         assert_eq!(frozen.ticks[1].event_ts_us, None);
+    }
+
+    #[test]
+    fn flush_config_defaults_are_named_256_ticks_and_5_seconds() {
+        let cfg = RecorderConfig::default();
+        assert_eq!(cfg.flush_batch_size, 256);
+        assert_eq!(cfg.flush_interval_ms, 5_000);
+        assert_eq!(cfg.flush_batch_size, DEFAULT_FLUSH_BATCH_SIZE);
+        assert_eq!(cfg.flush_interval_ms, DEFAULT_FLUSH_INTERVAL_MS);
+    }
+
+    /// P0A-10 F1: provider JSON numbers are floats printed with ~17 significant digits
+    /// (`points × 10^-digits`), e.g. a synthetic 5-decimal price arrives as
+    /// `2.4681300000000004` or `0.8765400000000001`. These are valid quotes and must parse to
+    /// exact points without loss. Literals are synthetic shapes, not live prices.
+    #[test]
+    fn accepts_provider_float_serialization_noise_without_loss() {
+        let cases: &[(&str, u8, i64)] = &[
+            ("2.4681300000000004", 5, 246_813),
+            ("0.8765400000000001", 5, 87_654),
+            ("123.45700000000001", 3, 123_457),
+            // Below the tick by float noise (same 16-digit shape) -> recovers to nearest tick.
+            ("2.4681299999999999", 5, 246_813),
+            ("2.4681300000000005", 5, 246_813),
+            // Exact trailing zeros / clean decimals keep working.
+            ("2.46813", 5, 246_813),
+            ("2.4681300", 5, 246_813),
+            ("123.457", 3, 123_457),
+            ("123.4", 3, 123_400),
+        ];
+        for &(literal, digits, expected_pts) in cases {
+            let val: serde_json::Value = serde_json::from_str(literal).unwrap();
+            assert_eq!(
+                val.to_string(),
+                literal,
+                "serde_json arbitrary_precision must keep exact wire text"
+            );
+            assert_eq!(
+                parse_price_json_to_points(&val, digits),
+                Some(expected_pts),
+                "literal {literal} digits {digits}"
+            );
+            assert_eq!(
+                parse_price_text_to_points(literal, digits),
+                Some(expected_pts),
+                "literal {literal} digits {digits}"
+            );
+        }
+    }
+
+    /// P0A-10 F1/M2: real extra precision beyond `digits` is NEVER rounded or truncated
+    /// silently — it is rejected so the caller counts it in `tick_rejections`.
+    #[test]
+    fn rejects_real_extra_precision_without_silent_rounding() {
+        let cases: &[(&str, u8)] = &[
+            ("2.468135", 5),       // genuine 6th decimal (0.5 tick)
+            ("2.468130001", 5),    // genuine sub-tick extra precision (0.1 tick)
+            ("2.4681300001", 5),   // 1e-4 tick beyond digits
+            ("123.4575", 3),       // genuine 4th decimal on JPY pair
+            ("123.4570000001", 3), // 1e-7 tick beyond digits
+            ("2.46813e0", 5),      // exponent form is not a plain decimal -> fail closed
+            ("abc", 5),
+            ("", 5),
+            (".5", 5),
+            ("1.23", 19), // digits >= 19 overflows i64 scale -> fail-closed None, never panic
+            ("1.23", 255),
+        ];
+        for &(literal, digits) in cases {
+            assert_eq!(
+                parse_price_text_to_points(literal, digits),
+                None,
+                "literal {literal} digits {digits} must be rejected, never rounded"
+            );
+        }
     }
 }

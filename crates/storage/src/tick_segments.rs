@@ -711,6 +711,40 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         Ok(rows)
     }
+
+    /// Returns the `receive_ts_us` of the last VERIFIED tick persisted for `instrument` across
+    /// non-archived `.atks` segments (newest segment first), or `None` when none exist.
+    /// Segment files are re-verified (`verify_atks_bytes`) so a torn tail from a crash yields
+    /// the last intact tick of the valid prefix, never an unverified SQLite index value.
+    pub fn latest_verified_tick_receive_ts_us(
+        &self,
+        instrument: &str,
+        segments_dir: &Path,
+    ) -> DomainResult<Option<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT file_name FROM tick_segments
+                 WHERE instrument = ?1 AND status != 'ARCHIVED'
+                 ORDER BY max_ts_us DESC, segment_id DESC",
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let files = stmt
+            .query_map(params![instrument], |r| r.get::<_, String>(0))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        for file_name in files {
+            let Ok(bytes) = fs::read(segments_dir.join(&file_name)) else {
+                continue;
+            };
+            let (ticks, _frames, _corrupt) = verify_atks_bytes(&bytes);
+            if let Some(last) = ticks.last() {
+                return Ok(Some(last.receive_ts_us));
+            }
+        }
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
@@ -971,6 +1005,236 @@ mod tests {
         let (ticks, frames, corrupt) = verify_atks_bytes(&bytes);
         assert!(!corrupt);
         assert_eq!((frames, ticks.len()), (1, 2));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// P0A-10 investigation helper: reads the local `tick_rejections` audit table READ-ONLY
+    /// (`SQLITE_OPEN_READ_ONLY`, never migrates or writes) and prints per-instrument digit-shape
+    /// statistics (excess-digit counts, exact-decimal distance in ticks from the nearest
+    /// `digits`-decimal value). Raw price text is printed only when `AIGES_P0A10_SHOW_RAW` is
+    /// set (local inspection; never committed). Ignored unless `AIGES_P0A10_REJECTION_DB` is set.
+    #[test]
+    #[ignore]
+    fn p0a10_local_rejection_diagnostic() {
+        let Ok(db) = std::env::var("AIGES_P0A10_REJECTION_DB") else {
+            return;
+        };
+        let conn = rusqlite::Connection::open_with_flags(
+            &db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare("SELECT instrument, reason, raw_bid, raw_ask FROM tick_rejections ORDER BY id")
+            .unwrap();
+        #[derive(Default)]
+        struct Agg {
+            total: u64,
+            bid_excess: u64,
+            ask_excess: u64,
+            bid_within_noise: u64,
+            ask_within_noise: u64,
+            bid_real_extra: u64,
+            ask_real_extra: u64,
+            sig_digits: std::collections::BTreeMap<usize, u64>,
+            frac_lens: std::collections::BTreeMap<usize, u64>,
+            max_noise_ticks: f64,
+            samples: Vec<(String, String, String)>,
+        }
+        let mut by_inst: std::collections::BTreeMap<String, Agg> = Default::default();
+        fn digits_for(inst: &str) -> usize {
+            if inst == "USDJPY" {
+                3
+            } else {
+                5
+            }
+        }
+        fn sig_digits(s: &str) -> usize {
+            let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+            digits.trim_start_matches('0').trim_end_matches('0').len()
+        }
+        fn frac_len(s: &str) -> usize {
+            s.split_once('.').map(|(_, f)| f.len()).unwrap_or(0)
+        }
+        // Exact-decimal distance (in ticks) from the nearest `digits`-decimal value.
+        fn noise_ticks(s: &str, digits: usize) -> Option<f64> {
+            let fl = frac_len(s);
+            if fl <= digits {
+                return Some(0.0);
+            }
+            let excess = &s.split_once('.').unwrap().1[digits..];
+            let r: u128 = excess.parse().ok()?;
+            let pow: u128 = 10u128.checked_pow(excess.len() as u32)?;
+            Some(r.min(pow - r) as f64 / pow as f64)
+        }
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .unwrap();
+        for row in rows {
+            let (inst, reason, bid, ask) = row.unwrap();
+            let digits = digits_for(&inst);
+            let e = by_inst.entry(inst).or_default();
+            e.total += 1;
+            for (raw, is_bid) in [(&bid, true), (&ask, false)] {
+                if let Some(s) = raw {
+                    *e.frac_lens.entry(frac_len(s)).or_insert(0) += 1;
+                    *e.sig_digits.entry(sig_digits(s)).or_insert(0) += 1;
+                    if frac_len(s) > digits {
+                        if is_bid {
+                            e.bid_excess += 1;
+                        } else {
+                            e.ask_excess += 1;
+                        }
+                        let t = noise_ticks(s, digits).unwrap_or(f64::INFINITY);
+                        if t > e.max_noise_ticks {
+                            e.max_noise_ticks = t;
+                        }
+                        if t <= 1e-9 {
+                            if is_bid {
+                                e.bid_within_noise += 1;
+                            } else {
+                                e.ask_within_noise += 1;
+                            }
+                        } else if is_bid {
+                            e.bid_real_extra += 1;
+                        } else {
+                            e.ask_real_extra += 1;
+                        }
+                    }
+                    if e.samples.len() < 4 {
+                        e.samples.push((
+                            reason.clone(),
+                            if is_bid { "bid".into() } else { "ask".into() },
+                            s.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        for (inst, a) in by_inst {
+            println!(
+                "AGG {inst} digits={} total={} bid_excess={} bid_within_1e-9_tick={} bid_real_extra={} ask_excess={} ask_within_1e-9_tick={} ask_real_extra={} max_noise_ticks={:.3e} sig_digits={:?} frac_lens={:?}",
+                digits_for(&inst),
+                a.total,
+                a.bid_excess,
+                a.bid_within_noise,
+                a.bid_real_extra,
+                a.ask_excess,
+                a.ask_within_noise,
+                a.ask_real_extra,
+                a.max_noise_ticks,
+                a.sig_digits,
+                a.frac_lens
+            );
+            if std::env::var("AIGES_P0A10_SHOW_RAW").is_ok() {
+                for (reason, side, s) in a.samples {
+                    println!("  RAW {inst} {reason} {side}={s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn latest_verified_tick_receive_ts_uses_valid_prefix_and_ignores_other_instruments() {
+        let dir = std::env::temp_dir().join(format!(
+            "aiges-storage-latest-tick-{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("aiges.sqlite");
+        let seg_dir = dir.join("ticks");
+        let mut store = SqliteMarketStore::open(&db_path).unwrap();
+        let t = |ts: i64| StoredTick {
+            receive_ts_us: ts,
+            event_ts_us: Some(ts - 10),
+            bid_pts: 108_000,
+            ask_pts: 108_010,
+        };
+
+        // No ticks yet -> None (fresh data dir must not fabricate a restart gap).
+        assert_eq!(
+            store
+                .latest_verified_tick_receive_ts_us("EURUSD", &seg_dir)
+                .unwrap(),
+            None
+        );
+
+        store
+            .append_tick_frame(
+                &seg_dir,
+                "EURUSD-A",
+                "EURUSD",
+                "active",
+                "live_forex_major",
+                5,
+                &[t(100), t(200)],
+            )
+            .unwrap();
+        store
+            .append_tick_frame(
+                &seg_dir,
+                "GBPUSD-A",
+                "GBPUSD",
+                "active",
+                "live_forex_major",
+                5,
+                &[t(900)],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .latest_verified_tick_receive_ts_us("EURUSD", &seg_dir)
+                .unwrap(),
+            Some(200)
+        );
+        assert_eq!(
+            store
+                .latest_verified_tick_receive_ts_us("GBPUSD", &seg_dir)
+                .unwrap(),
+            Some(900)
+        );
+
+        // Truncate the tail of a newer EURUSD frame (torn write): the last VERIFIED tick is the
+        // last intact tick of the prefix, never the unverified index value (300).
+        store
+            .append_tick_frame(
+                &seg_dir,
+                "EURUSD-B",
+                "EURUSD",
+                "active",
+                "live_forex_major",
+                5,
+                &[t(300), t(400)],
+            )
+            .unwrap();
+        // Before truncation, two intact EURUSD segments must yield the NEWEST verified tick (400),
+        // not the oldest (200) (P0A-10-A1).
+        assert_eq!(
+            store
+                .latest_verified_tick_receive_ts_us("EURUSD", &seg_dir)
+                .unwrap(),
+            Some(400)
+        );
+        let p = seg_dir.join("EURUSD-B.atks");
+        let len = fs::metadata(&p).unwrap().len();
+        let f = OpenOptions::new().write(true).open(&p).unwrap();
+        f.set_len(len - 3).unwrap();
+        drop(f);
+        let latest = store
+            .latest_verified_tick_receive_ts_us("EURUSD", &seg_dir)
+            .unwrap()
+            .unwrap();
+        assert!(
+            latest == 200 || latest == 300,
+            "torn frame tail must not yield the unverified tick 400; got {latest}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -52,7 +52,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-10 ‖ P0A-04**, **P0B-03 ‖ P
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, A-07, A-08 |
 | [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, A-07, A-08 |
 | [P0A-09](batches/P0A-09-a13-news-metadata.md) | A-13 metadata berita (opsional) | A-13 | Low | Draft | A-09; keputusan: OD-14 (blocker wajib Technical PASS atau opsional) |
-| [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Siap | — |
+| [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Review | — |
 
 **P0-B Research Baseline**
 
@@ -233,7 +233,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | A-08 | Adapter saham (CFD saham US Exness) | High · Paralel · B | Belum mulai | P0A-05 | — | Belum bisa mulai: menunggu A-03 (P0A-04) |
 | A-09 | Registry dan Market Profile berversi tiga kelas | Critical · Single · A | Belum mulai | P0A-07 | — | Belum bisa mulai: menunggu A-07 dan A-08 |
 | A-10 | Kalender/availability per venue atau deferred_no_provider | High · Paralel · B | Sebagian | P0A-06 | PR #55, #56 | Venue crypto belum ada (A-02) dan kalender ekonomi menunggu OD-06 |
-| A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingka… | Critical · Single · A | Sebagian | P0A-01, P0A-10, P0A-08 | PR #54, #55, #56; `docs/reports/P0A-01.md`; `research/p0-a/price-recorder-live/summary.json` | Rekaman live 61 mnt 7 major OPEN (`9.142` tick, `0%` `missing_event_ts`, 2× disconnect, crash/restart F-37) lulus, tetapi Gate C FAIL: `P0A-01-F1` (`10.524` tick = 53,5% ditolak `invalid_or_lossy_bid/ask`) dan `P0A-01-F2` (K-P10 #3 FAIL `13,26–15,16 GB/thn > 6 GB/thn` akibat flush ~`1,15` tick/frame = `84,35 B/tick`); butuh batch perbaikan kode sebelum A-11 Selesai + lanjut P0A-08 (crypto/saham) |
+| A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingkat, buffer sebelum sinyal, kapasitas watchlist, format lossless dan retensi sesuai hasil PoC-10; ulang PoC-01 dan PoC-08 di perangkat target | Critical · Single · A | Sebagian | P0A-01, P0A-10, P0A-08 | PR #54, #55, #56; `docs/reports/P0A-01.md`; `docs/reports/P0A-10.md`; `research/p0-a/price-recorder-live/summary.json` | Batch P0A-10 (Review): perbaikan `P0A-01-F1` (noise serialisasi float provider dipulihkan lossless ≤1e-9 tick, presisi ekstra nyata tetap ditolak) dan `P0A-01-F2` (batching 256 tick / 5 dtk per instrumen, flush saat disconnect/shutdown, gap restart tercatat) lulus test + mutasi M1–M5; **Gate C live sesi London 15:00–17:00 WIB NOT RUN** di sesi ini (di luar jendela) sehingga K-P10 #3 belum diukur ulang |
 | A-12 | Audit secret dan packaging | High · Paralel · B | Selesai | — | PR #57 | — |
 | A-13 | Metadata berita (opsional) | Low · Paralel · C | Belum mulai | P0A-09 | — | Belum bisa mulai: menunggu A-09; opsional (OD-14) |
 
