@@ -1,66 +1,190 @@
 {
-  "run_mode": "weekend_mechanics_crypto_cfd_plus_forex_closed",
-  "recorded_at_utc": "2026-12-20T07:48:07Z",
-  "note": "FX market closed (Sunday < 22:05 UTC). Live action 60-minute forex OPEN run is pending market open; A-11 status remains Sebagian until completed. Crypto CFD ticks are labeled test_only_mechanics and excluded from research/Discovery/SAKSI.",
-  "main_run": {
-    "started_utc": "2026-12-20T07:48:07.687438400+00:00",
-    "finished_utc": "2026-12-20T07:49:37.764969900+00:00",
-    "duration_seconds": 90.08,
-    "account_id_masked": "***8261",
-    "negotiated_subprotocol": "exness-ws-protocol",
-    "ws_strike_threshold": 10,
-    "registered_instruments": [
-      { "symbol": "EURUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
-      { "symbol": "GBPUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
-      { "symbol": "USDJPY", "tier": "active", "data_label": "live_forex_major", "point_digits": 3 },
-      { "symbol": "AUDUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
-      { "symbol": "USDCAD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
-      { "symbol": "USDCHF", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
-      { "symbol": "NZDUSD", "tier": "active", "data_label": "live_forex_major", "point_digits": 5 },
-      { "symbol": "BTCUSD", "tier": "discovery_calibration", "data_label": "test_only_mechanics", "point_digits": 2 },
-      { "symbol": "ETHUSD", "tier": "discovery_calibration", "data_label": "test_only_mechanics", "point_digits": 2 }
+  "started_utc": "2026-12-21T04:48:15.741269400+00:00",
+  "finished_utc": "2026-12-21T05:49:15.836011700+00:00",
+  "duration_seconds": 3660.09,
+  "account_id_masked": "***8261",
+  "negotiated_subprotocol": "exness-ws-protocol",
+  "ws_strike_threshold": 10,
+  "holiday_config_version": "exness_fx_holidays_v0.1",
+  "holiday_config_sha256": "58c15ab98e366a637b5381c509fb23826309f1d8dde7f174dbdab2a41adef22b",
+  "provider_calendars_persisted": 7,
+  "provider_calendar_errors": [],
+  "startup_scan": {
+    "segments_scanned": 0,
+    "intact_segments": 0,
+    "truncated_or_corrupt_segments": [],
+    "total_verified_frames": 0,
+    "total_verified_ticks": 0
+  },
+  "registered_instruments": [
+    [
+      "EURUSD",
+      "active",
+      "live_forex_major",
+      5
     ],
-    "rejected_instruments": [
-      { "symbol": "XAUUSD", "tier": "discovery_calibration", "reason": "watchlist capacity exceeded (max 2)" },
-      { "symbol": "EURGBP", "tier": "discovery_calibration", "reason": "watchlist capacity exceeded (max 2)" }
+    [
+      "GBPUSD",
+      "active",
+      "live_forex_major",
+      5
     ],
-    "disconnects_total": 2,
-    "reconnects_succeeded": 2,
-    "frames_flushed_total": 77,
-    "gap_events_recorded_crypto": 4,
-    "closed_events_recorded_forex": 21,
-    "forex_ticks_recorded_during_closed": 0,
-    "crypto_tick_rates": {
-      "BTCUSD": { "total_ticks": 66, "active_seconds_observed": 62, "median_per_sec": 1.0, "p95_per_sec": 2.0, "max_per_sec": 2 },
-      "ETHUSD": { "total_ticks": 39, "active_seconds_observed": 33, "median_per_sec": 1.0, "p95_per_sec": 2.0, "max_per_sec": 2 }
+    [
+      "USDJPY",
+      "active",
+      "live_forex_major",
+      3
+    ],
+    [
+      "USDCHF",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "AUDUSD",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "USDCAD",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "NZDUSD",
+      "active",
+      "live_forex_major",
+      5
+    ]
+  ],
+  "rejected_instruments": [],
+  "disconnects_total": 2,
+  "reconnects_succeeded": 2,
+  "frames_flushed_total": 7982,
+  "ticks_recorded_per_instrument": {
+    "AUDUSD": {
+      "total_ticks": 593,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 581,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 1.0,
+      "max_per_sec": 3,
+      "interval_ms_median": 1501.0,
+      "interval_ms_p95": 31593.0,
+      "interval_ms_max": 121503.0,
+      "spread_pts_median": 9,
+      "spread_pts_p99": 9,
+      "spread_pts_max": 9
+    },
+    "EURUSD": {
+      "total_ticks": 2017,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 1913,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 2.0,
+      "max_per_sec": 4,
+      "interval_ms_median": 1492.0,
+      "interval_ms_p95": 4477.0,
+      "interval_ms_max": 26483.0,
+      "spread_pts_median": 6,
+      "spread_pts_p99": 6,
+      "spread_pts_max": 6
+    },
+    "GBPUSD": {
+      "total_ticks": 976,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 946,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 1.0,
+      "max_per_sec": 3,
+      "interval_ms_median": 1541.0,
+      "interval_ms_p95": 13492.0,
+      "interval_ms_max": 51407.0,
+      "spread_pts_median": 8,
+      "spread_pts_p99": 8,
+      "spread_pts_max": 8
+    },
+    "NZDUSD": {
+      "total_ticks": 988,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 971,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 1.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 1501.0,
+      "interval_ms_p95": 14382.0,
+      "interval_ms_max": 81503.0,
+      "spread_pts_median": 14,
+      "spread_pts_p99": 14,
+      "spread_pts_max": 14
+    },
+    "USDCAD": {
+      "total_ticks": 1697,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 1638,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 1.0,
+      "max_per_sec": 5,
+      "interval_ms_median": 1490.0,
+      "interval_ms_p95": 5699.0,
+      "interval_ms_max": 64010.0,
+      "spread_pts_median": 16,
+      "spread_pts_p99": 16,
+      "spread_pts_max": 16
+    },
+    "USDCHF": {
+      "total_ticks": 991,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 953,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 1.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 1501.0,
+      "interval_ms_p95": 14158.0,
+      "interval_ms_max": 63009.0,
+      "spread_pts_median": 13,
+      "spread_pts_p99": 13,
+      "spread_pts_max": 13
+    },
+    "USDJPY": {
+      "total_ticks": 1880,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 1793,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 1.0,
+      "max_per_sec": 6,
+      "interval_ms_median": 1394.0,
+      "interval_ms_p95": 5476.0,
+      "interval_ms_max": 63517.0,
+      "spread_pts_median": 10,
+      "spread_pts_p99": 10,
+      "spread_pts_max": 10
     }
   },
-  "crash_recovery_run": {
-    "killed_pid": 6568,
-    "truncated_segment": "BTCUSD-2026-W51",
-    "old_bytes": 182,
-    "truncated_bytes": 172,
-    "startup_scan": {
-      "segments_scanned": 2,
-      "intact_segments": 1,
-      "truncated_or_corrupt_segments": ["BTCUSD-2026-W51"],
-      "total_verified_frames": 3,
-      "total_verified_ticks": 3
-    },
-    "post_restart_frames_flushed": 13,
-    "post_restart_ticks": { "BTCUSD": 12, "ETHUSD": 6 }
+  "ticks_rejected_total": 10524,
+  "ticks_rejected_by_reason": {
+    "invalid_or_lossy_ask": 3134,
+    "invalid_or_lossy_bid": 7390
   },
-  "poc01_poc08_chosen_format_atks": {
-    "format": "atks_binary_delta_varint_zlib_plus_sqlite_index",
-    "dataset_ticks": 3024000,
-    "sustained_write_ticks_per_sec": 728676.5,
-    "concurrent_read_p50_ms": 0.76,
-    "concurrent_read_p95_ms": 1.83,
-    "projected_size_gb_per_year_7_majors": 1.000,
-    "replay_1_week_7_majors_sec": 0.633
+  "gap_events_recorded": 14,
+  "closed_events_recorded": 0,
+  "deferred_events_recorded": 0,
+  "pre_signal_buffer_counts": {
+    "AUDUSD": 49,
+    "EURUSD": 181,
+    "GBPUSD": 93,
+    "NZDUSD": 75,
+    "USDCAD": 126,
+    "USDCHF": 85,
+    "USDJPY": 163
   },
-  "live_forex_60min_open_run": {
-    "status": "NOT RUN",
-    "reason": "FX market closed on Sunday 2026-12-20 07:48 UTC (opens Sunday 22:05 UTC)"
+  "sample_tick_field_structure": {
+    "ask": "number",
+    "bid": "number",
+    "instrument": "string",
+    "timestamp": "string"
   }
 }
