@@ -19,7 +19,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
 | P0-A — Data Foundation | 5 | 3 | 0 | 5 | 0 | 0 | 0 |
-| P0-B — Research Baseline | 2 | 2 | 0 | 6 | 1 | 0 | 0 |
+| P0-B — Research Baseline | 2 | 1 | 1 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 8 | 0 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
 | P1 — Expansion | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
@@ -60,7 +60,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-10 ‖ P0A-04**, **P0B-03 ‖ P
 |---|---|---|---|---|---|
 | [P0B-01](batches/P0B-01-b09-forecast-contract.md) | B-09 kontrak forecast/gerbang | B-09 | Critical | Review | T0-13 |
 | [P0B-02](batches/P0B-02-b07-research-jobs.md) | B-07 job research + registry tim | B-07 | High | Review | T0-16 |
-| [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian, kalibrasi G | B-04 | Critical | Siap | — |
+| [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian, kalibrasi G | B-04 | Critical | Berjalan | — |
 | [P0B-04](batches/P0B-04-b01-strategy-spec.md) | B-01 spesifikasi tertulis strategi awal | B-01 | Critical | Draft | M-P0-A; keputusan: OD-17 (spesifikasi final; arah EWMAC 16/64), OD-21 |
 | [P0B-05](batches/P0B-05-b11-preregistration.md) | B-11 dokumen pra-registrasi baseline (di-hash sebelum histori dibuka) | B-11 | Critical | Draft | B-01, A-01 |
 | [P0B-06](batches/P0B-06-b02-strategy-impl.md) | B-02 implementasi strategi awal di registry | B-02 | Critical | Draft | B-01, T0-13 |
@@ -244,7 +244,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-01 | Spesifikasi tertulis 1–2 strategi awal, dikunci versinya | Critical · Single · A | Menunggu keputusan | P0B-04 | — | OD-17 (spesifikasi strategi final; arah EWMAC 16/64 sudah ada) dan M-P0-A belum lulus |
 | B-02 | Implementasi strategi awal di registry | Critical · Single · A | Belum mulai | P0B-06 | — | Belum bisa mulai: menunggu B-01 |
 | B-03 | Market Discovery: snapshot prioritas/non-prioritas, Top Mover, evalua… | High · Paralel · B | Belum mulai | P0B-08 | — | Belum bisa mulai: menunggu A-09 |
-| B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net… | Critical · Single · A | Sebagian | P0B-03 | PR #58 | B-04a selesai (PR #58); B-04b siap dikerjakan di batch P0B-03 (OD-22/OD-23 diputuskan 21 Des 2026, ROADMAP 3.5) |
+| B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical · Single · A | Berjalan | P0B-03 | PR #58 | Batch P0B-03 berjalan: B-04b (FR-RISK-04 rugi harian, FR-RISK-16 risiko gabungan, FR-RISK-19 stres agregat + swap, cluster OD-23d, kalibrasi G OD-22e, F-73/F-75) |
 | B-05 | Event Gate per profile | High · Paralel · B | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu A-10 Selesai |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Belum mulai | P0B-10 | — | Belum bisa mulai: menunggu B-04 Selesai |
 | B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Sebagian | P0B-02, P0B-11 | `docs/reports/P0B-02.md` | Registry, validasi penerimaan, penjadwalan, dan kontrak laporan sudah ada dan teruji, tetapi gerbang penerimaan belum dipanggil di jalur `submit-job`/daemon dan jumlah job aktif per tim belum dihitung dari tabel `jobs` (belum ada `team_id`). Disambung di batch P0B-11 |
