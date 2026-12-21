@@ -18,7 +18,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | Fase | Selesai | Sebagian | Berjalan | Belum mulai | Menunggu keputusan | Terhalang | Tidak diperlukan |
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 4 | 4 | 0 | 5 | 0 | 0 | 0 |
+| P0-A — Data Foundation | 4 | 3 | 1 | 5 | 0 | 0 | 0 |
 | P0-B — Research Baseline | 2 | 2 | 0 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 8 | 0 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
@@ -43,7 +43,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01**, **P0A-02 ‖ P
 
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
-| [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Siap | A-06, PoC-10 |
+| [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Berjalan | A-06, PoC-10 |
 | [P0A-02](batches/P0A-02-a02-binance-poc.md) | A-02 PoC Binance read-only | A-02 | High | Review | Tahap 0 |
 | [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto (Binance) | A-07 | High | Draft | A-02 (hasil P0A-02), T0-12; keputusan: Konfirmasi owner atas hasil PoC P0A-02 (provider dan ToS) |
 | [P0A-04](batches/P0A-04-a03-idx-data-validation.md) | A-03 validasi provider saham BEI/TICMI | A-03 | High | Draft | Tahap 0 (Selesai); keputusan: OD-05 saham: konfirmasi tertulis lisensi non-display, kedalaman histori, saham delisted (owner menghubungi TICMI/BEI) |
@@ -232,7 +232,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | A-08 | Adapter saham divalidasi ulang di kontrak universal | High · Paralel · B | Belum mulai | P0A-05 | — | Belum bisa mulai: menunggu A-03 |
 | A-09 | Registry dan Market Profile berversi tiga kelas | Critical · Single · A | Belum mulai | P0A-07 | — | Belum bisa mulai: menunggu A-07 dan A-08 |
 | A-10 | Kalender/availability per venue atau deferred_no_provider | High · Paralel · B | Sebagian | P0A-06 | PR #55, #56 | Venue crypto belum ada (A-02) dan kalender ekonomi menunggu OD-06 |
-| A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingka… | Critical · Single · A | Sebagian | P0A-01, P0A-08 | PR #54, #55, #56 | Bukti live forex 7 major ≥ 60 menit saat pasar buka belum ada (batch P0A-01) |
+| A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingka… | Critical · Single · A | Berjalan | P0A-01, P0A-08 | PR #54, #55, #56 | Dikerjakan di batch P0A-01 (`evidence/p0a-01-a11-live-forex`) |
 | A-12 | Audit secret dan packaging | High · Paralel · B | Selesai | — | PR #57 | — |
 | A-13 | Metadata berita (opsional) | Low · Paralel · C | Belum mulai | P0A-09 | — | Belum bisa mulai: menunggu A-09; opsional (OD-14) |
 
