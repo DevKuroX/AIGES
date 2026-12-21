@@ -3,14 +3,14 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-03 |
-| Status | Review |
+| Status | Selesai |
 | Task | B-04 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
 | Touches | crates/risk-event/, crates/domain/src/config.rs, config/master_rules.tier1_exploratory_v0_2.toml, config/gap_profile.exness_fx_h1_v0_1.toml, apps/worker/src/bin/aiges-gapcal.rs, docs/reports/P0B-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-03, P0A-04 |
+| Paralel dengan | — |
 | Branch | feat/p0b-03-b04b-risk-aggregate |
 | Laporan | docs/reports/P0B-03.md |
 

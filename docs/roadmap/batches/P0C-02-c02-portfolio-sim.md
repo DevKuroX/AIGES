@@ -22,6 +22,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 - **Masalah / tujuan:** C-02 portfolio simulation minimum. Isi task dan acceptance ada di ROADMAP (C-02) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** C-01
+- **Catatan audit PR #70:** `evaluate_portfolio_risk` belum punya pemanggil. Batch ini pemanggil pertamanya: simulator menggulir anchor harian sekali di 00:00 UTC dengan `roll_daily_anchor` dan menyimpannya; anchor basi menghasilkan `HALT` (`daily_anchor_stale`).
 - **Keputusan owner yang dibutuhkan:** OD-23
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 

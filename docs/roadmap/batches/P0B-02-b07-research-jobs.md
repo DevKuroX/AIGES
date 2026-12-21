@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-02 |
-| Status | Review |
+| Status | Selesai |
 | Task | B-07 |
 | Risiko | High |
 | Mode | Paralel |

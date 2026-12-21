@@ -8,9 +8,9 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | A |
-| Touches | crates/data/src/providers/binance/, crates/data/src/providers/mod.rs, crates/data/src/lib.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, crates/data/Cargo.toml, Cargo.lock, docs/reports/P0A-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/data/src/providers/binance/, crates/data/src/providers/mod.rs, crates/data/src/lib.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/src/runner.rs, apps/worker/src/recorder_runner.rs, crates/data/src/recorder.rs, crates/data/src/providers/exness/, crates/data/Cargo.toml, Cargo.lock, docs/reports/P0A-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0B-03 |
+| Paralel dengan | P0A-04 |
 | Branch | feat/p0a-03-a07-crypto-adapter |
 | Laporan | docs/reports/P0A-03.md |
 
@@ -18,7 +18,9 @@ Prioritas: P0-A (kelas crypto, pendamping akhir pekan) · Kesulitan: Sedang · M
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
-**Tidak paralel dengan P0A-10:** keduanya bisa mengubah `Cargo.lock` (P0A-10 mungkin butuh fitur `serde_json`). Jalankan setelah P0A-10 merge, atau bersamaan dengan P0B-03. CFD crypto Exness memakai adapter Exness yang **sudah ada**, cukup lewat perintah backfill A-06 dengan daftar simbol, tanpa mengubah kode Exness.
+**Koreksi auditor 22 Des 2026 (dicek ke kode):** versi awal batch ini menyebut CFD crypto Exness bisa di-backfill "tanpa mengubah kode Exness". Itu **salah**. `exness_forex_registration` menerima 6 huruf apa pun, sehingga `BTCUSD`/`ETHUSD` lolos tetapi tercatat sebagai `MarketClass::Forex` (bug `AUD-2212-1`), dan `exness_capability_declaration` hanya menyatakan Forex. Adapter wajib diperbaiki dulu (§4.4).
+
+**Paralel dengan P0A-04:** path tidak bertumpuk, tetapi akun Exness sama. Jangan menjalankan backfill Exness bersamaan dengan probe REST P0A-04.
 
 ## 1. MVP
 
@@ -64,7 +66,11 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 1. **Klien Binance** (`providers/binance/`): klines REST + arsip bulanan/harian. Limiter berbasis weight dibaca dari `exchangeInfo` (headroom ≤ 0,75). Retry body/transport seperti F-45.
 2. **Normalisasi ke kontrak universal:** OHLC, volume, `open_time` UTC, sumber (REST/arsip + checksum), dan `available_at`. Bar tidak lengkap (bar yang masih berjalan) tidak disimpan.
 3. **Job backfill + CLI:** `backfill-binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2017-08-17`, resumable dari checkpoint, idempoten. Digest per simbol seperti `intraday-summary` A-06.
-4. **CFD crypto Exness:** jalankan backfill A-06 untuk `BTCUSD` dan `ETHUSD` (H1, sejauh tersedia). Catat kedalaman histori, apakah bid/ask tersedia, spread median, dan jam sesi (`trade_sessions`).
+4. **CFD crypto Exness:**
+   - registrasi instrumen berdasarkan **kategori provider**, bukan panjang simbol: forex, crypto, dan (disiapkan untuk P0A-05) saham masing-masing dengan `MarketClass` yang benar; kategori tidak dikenal → ditolak. `exness_forex_registration` menolak simbol non-forex;
+   - `exness_capability_declaration` menyatakan kelas yang benar-benar didukung;
+   - label recorder `CryptoCfdTestOnly` / `test_only_mechanics` di `crates/data/src/recorder.rs` dan `recorder_runner.rs` diganti menjadi label venue resmi (K-8). Segmen lama yang berlabel `test_only_mechanics` **tidak** diubah labelnya;
+   - lalu backfill H1 `BTCUSD` dan `ETHUSD`. Catat kedalaman histori, bid/ask, spread median, dan jam sesi (`trade_sessions`).
 5. **Perbandingan venue:** pada rentang yang sama, bandingkan close H1 Binance vs mid CFD Exness: selisih median dan p99 dalam bps, serta bar yang hilang di salah satu sisi. Hanya angka ringkasan.
 6. **Bukti live:** backfill penuh dua kali di data dir berbeda → digest identik; jalankan ulang (resume) → tidak ada duplikasi; 0× HTTP 429/418.
 
@@ -78,6 +84,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 | M4 | Bar yang masih berjalan ikut disimpan | Test bar tidak lengkap |
 | M5 | Limiter mengabaikan weight | Test limiter |
 | M6 | Data Binance diberi label venue Exness | Test label provider/venue |
+| M7 | `BTCUSD` Exness didaftarkan sebagai Forex | Test registrasi per kategori (menutup `AUD-2212-1`) |
+| M8 | Kategori tidak dikenal diterima | Test fail-closed |
 
 ## 6. Validation gates
 
@@ -86,12 +94,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 | A — Requirement | FR-EVIDENCE-01 / FR-DATA-01/02/11 untuk crypto dipetakan ke test dan bukti | NOT RUN |
 | B — Design | TO-06 interim, ADR-030, kontrak universal tidak berubah untuk forex | NOT RUN |
 | C — PoC | Bukti live §4.4–4.6 | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M6 tertangkap | NOT RUN |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M8 tertangkap | NOT RUN |
 | E — System | Regresi A-06 (digest EURUSD identik), BEI, sintetis, recorder | NOT RUN |
 | F — Evidence | Tanpa data mentah di repo; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
 
 ## 7. Selesai bila
 
-- Semua gate PASS dan M1–M6 tertangkap.
+- Semua gate PASS dan M1–M8 tertangkap.
 - A-07 di STATUS dan ROADMAP menjadi `Selesai`.
 - Perbandingan Binance vs CFD Exness ada di laporan sebagai masukan SAKSI (biaya dan fill memakai venue Exness).

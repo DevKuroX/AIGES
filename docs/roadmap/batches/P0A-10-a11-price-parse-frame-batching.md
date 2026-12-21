@@ -3,14 +3,14 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-10 |
-| Status | Review |
+| Status | Selesai |
 | Task | A-11 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
 | Touches | Cargo.toml, Cargo.lock, crates/data/Cargo.toml, crates/data/src/recorder.rs, apps/worker/src/exness_ws.rs, apps/worker/src/recorder_runner.rs, crates/storage/src/tick_segments.rs, research/p0-a/price-recorder-live/, docs/reports/P0A-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-04 |
+| Paralel dengan | — |
 | Branch | fix/p0a-10-a11-price-parse-frame-batching |
 | Laporan | docs/reports/P0A-10.md |
 
