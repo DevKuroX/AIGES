@@ -317,6 +317,31 @@ mod tests {
         bars
     }
 
+    /// The gap is the larger of the bid and ask gap (spread widening at the open counts).
+    #[test]
+    fn gap_uses_the_larger_of_bid_and_ask() {
+        let first = bar(base_time(), dec!(1.00000), dec!(1.00000));
+        let mut wide_ask = bar(
+            base_time() + Duration::hours(1),
+            dec!(1.00001),
+            dec!(1.00001),
+        );
+        wide_ask.open_ask += dec!(0.00050);
+        let out = calibrate_instrument(
+            &CalibrationInput {
+                canonical_instrument: "TESTUSD".to_string(),
+                point_digits: 5,
+                bars: vec![first, wide_ask],
+            },
+            gap_calibration_quantile(),
+            1,
+        );
+        assert_eq!(
+            out.instrument.intra_session.unwrap().max_price,
+            dec!(0.00051)
+        );
+    }
+
     #[test]
     fn calibration_on_synthetic_data_matches_known_nearest_rank_quantiles() {
         let bars = synthetic_bars(101);

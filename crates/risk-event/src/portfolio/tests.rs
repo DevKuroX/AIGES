@@ -644,13 +644,15 @@ fn daily_loss_soft_and_hard_stop_reset_at_utc_midnight() {
     let t_after_midnight = utc_from_text("2026-12-22T00:00:01Z").unwrap();
 
     let mk_req = |equity_now: Decimal, at: DateTime<Utc>, reopen: bool| {
+        // The caller rolls (and persists) the anchor; the evaluator never does it silently.
+        let (day, start) = roll_daily_anchor(day21, dec!(10_000), at, equity_now);
         let mut acct = usd_account(dec!(10_000));
-        acct.equity_day_start = dec!(10_000);
+        acct.equity_day_start = start;
         acct.equity_now = equity_now;
         let mut req = request_with(
             proposal_with(long_proposal_at("EURUSD", at), eurusd_spec(), 0),
             acct,
-            day21,
+            day,
         );
         req.soft_stop_reopened_by_owner = reopen;
         req
@@ -805,8 +807,8 @@ fn two_usd_pairs_share_cluster_and_cluster_limit_reduces_lot() {
     assert_eq!(out.aggregate_risk_used, dec!(203.958) + dec!(43.93805));
 }
 
-/// OD-22a swap band: an overnight long position (36h -> 2 nights, swap -7/lot/night, band
-/// 0.5) adds 7 * 2 * 1.5 = 21.00 per lot to stressed risk. Mutation M10 (swap not in
+/// OD-22a swap band: an overnight long position (36h -> 2 nights, worst case
+/// Wednesday triple + one = 4 charges, swap -7/lot, band 0.5) adds 7 * 4 * 1.5 = 42.00 per lot to stressed risk. Mutation M10 (swap not in
 /// stressed risk) changes both asserted values.
 #[test]
 fn swap_uncertainty_band_adds_to_stressed_risk_for_overnight_positions() {
@@ -833,21 +835,21 @@ fn swap_uncertainty_band_adds_to_stressed_risk_for_overnight_positions() {
     let out = eval(&req, &r, &cm, &profiles, &[]);
 
     // Open GBPUSD 0.04 lot: forward 12.793 (no swap in forward exposure);
-    // stressed price+exit = 24 + 0.7924 = 24.7924; swap stress = 21 * 0.04 = 0.84;
-    // stressed exposure = 25.6324.
+    // stressed price+exit = 24 + 0.7924 = 24.7924; swap stress = 42 * 0.04 = 1.68;
+    // stressed exposure = 26.4724.
     assert_eq!(out.open_positions[0].forward_exposure, dec!(12.793));
-    assert_eq!(out.open_positions[0].swap_stress, dec!(0.84));
-    assert_eq!(out.open_positions[0].stressed_exposure, dec!(25.6324));
-    assert_eq!(out.swap_stress_open_total, dec!(0.84));
-    assert_eq!(out.stressed_exposure_open_total, dec!(25.6324));
+    assert_eq!(out.open_positions[0].swap_stress, dec!(1.68));
+    assert_eq!(out.open_positions[0].stressed_exposure, dec!(26.4724));
+    assert_eq!(out.swap_stress_open_total, dec!(1.68));
+    assert_eq!(out.stressed_exposure_open_total, dec!(26.4724));
 
-    // Proposal 0.29 lot: swap stress per lot = 21.00 -> total 6.09;
-    // stressed risk = 156.01275 + 6.09 = 162.10275.
-    assert_eq!(out.swap_stress_proposal, dec!(6.09));
-    assert_eq!(out.stressed_risk, dec!(162.10275));
+    // Proposal 0.29 lot: swap stress per lot = 42.00 -> total 12.18;
+    // stressed risk = 156.01275 + 12.18 = 168.19275.
+    assert_eq!(out.swap_stress_proposal, dec!(12.18));
+    assert_eq!(out.stressed_risk, dec!(168.19275));
     assert_eq!(out.decision, RiskDecision::Allow, "{:?}", out.reason_codes);
     assert_eq!(out.lot_size, dec!(0.29));
-    assert_eq!(out.aggregate_stress_used, dec!(187.73515));
+    assert_eq!(out.aggregate_stress_used, dec!(194.66515));
 }
 
 #[test]
@@ -875,8 +877,14 @@ fn swap_nights_clusters_and_horizon_helpers() {
     assert_eq!(swap_debit_per_lot_per_night(&cm, Direction::Short), dec!(0));
     assert_eq!(
         swap_stress_per_lot(&cm, Direction::Long, 36 * 3_600, dec!(0.5), dec!(1)),
-        dec!(21)
+        dec!(42)
     );
+    // Config multipliers: Wed = 3, Sat = Sun = 0, other days 1 -> 7 charges per week.
+    assert_eq!(worst_case_swap_charges(&cm, 0), dec!(0));
+    assert_eq!(worst_case_swap_charges(&cm, 1), dec!(3));
+    assert_eq!(worst_case_swap_charges(&cm, 2), dec!(4));
+    assert_eq!(worst_case_swap_charges(&cm, 7), dec!(7));
+    assert_eq!(worst_case_swap_charges(&cm, 8), dec!(10));
 }
 
 /// Gap profile loader / mode validation (F-75, OD-22e) at the config boundary.
@@ -980,7 +988,8 @@ fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_
     let cm = cost_model();
     let at = profile.recorded_at + Duration::hours(1);
     let req = request_with(
-        proposal_with(long_proposal_at("EURUSD", at), eurusd_spec(), 0),
+        // 15 minutes at 23:31 UTC on 21 Dec stays inside the calendar session.
+        proposal_with(long_proposal_at("EURUSD", at), eurusd_spec(), 900),
         usd_account(dec!(10_000)),
         at.date_naive(),
     );
@@ -989,15 +998,201 @@ fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_
         &r,
         &cm,
         std::slice::from_ref(&profile),
-        &[],
+        &[fx_calendar()],
         &[],
         GapProfileAccessMode::Production,
     )
     .expect("calibrated profile must be accepted on production path");
-    // EURUSD intra-session G = p99 0.00023; stressed per lot = 323 + 19 + 18.9735 = 360.9735
-    // -> lot_stressed = floor(200 / 360.9735, 0.01) = 0.55 > planned 0.29 -> 0.29 lot.
+    // EURUSD intra-session G = p99 0.00023; stressed per lot = 323 + 19 + 18.9735 = 360.9735,
+    // plus swap 7 * 3 * 1.5 = 31.50 -> lot_stressed = floor(200 / 392.4735, 0.01) = 0.50 > planned 0.29 -> 0.29 lot.
     assert_eq!(out.proposal_gap_condition, Some(GapCondition::IntraSession));
     assert_eq!(out.proposal_gap_price, Some(dec!(0.00023)));
     assert_eq!(out.decision, RiskDecision::Allow, "{:?}", out.reason_codes);
     assert_eq!(out.lot_size, dec!(0.29));
+}
+
+// ---------------------------------------------------------------------------
+// Auditor PR #70: fail-open paths on open positions and the daily anchor.
+// ---------------------------------------------------------------------------
+
+fn audit_request(pos: OpenPositionRisk) -> PortfolioRiskRequest {
+    let mut acct = usd_account(dec!(10_000));
+    acct.open_positions = vec![pos];
+    request_with(
+        proposal_with(eurusd_proposal(), eurusd_spec(), 3_600),
+        acct,
+        NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
+    )
+}
+
+fn audit_position(sl: Option<Decimal>, horizon: i64) -> OpenPositionRisk {
+    open_long(
+        "AUDUSD",
+        "AUD",
+        "USD",
+        dec!(0.10),
+        dec!(0.6600),
+        dec!(0.6599),
+        dec!(0.6601),
+        sl,
+        horizon,
+    )
+}
+
+/// An SL that is zero (MT5 "no SL") or already on the winning side of the current price
+/// cannot protect the position: it is unconfirmed (OD-23c), never "zero exposure".
+#[test]
+fn audit_invalid_or_breached_sl_is_treated_as_unconfirmed() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    let mut short_zero_sl = audit_position(Some(Decimal::ZERO), 3_600);
+    short_zero_sl.direction = Direction::Short;
+    let mut short_breached = audit_position(Some(dec!(0.6500)), 3_600);
+    short_breached.direction = Direction::Short;
+    let cases = [
+        ("long sl=0", audit_position(Some(Decimal::ZERO), 3_600)),
+        ("short sl=0", short_zero_sl),
+        ("long breached", audit_position(Some(dec!(0.6700)), 3_600)),
+        ("short breached", short_breached),
+    ];
+    for (label, pos) in cases {
+        let out = eval(&audit_request(pos), &r, &cm, &profiles, &[]);
+        assert_eq!(out.decision, RiskDecision::Halt, "{label}");
+        assert_eq!(
+            out.reason_codes,
+            vec![REASON_OPEN_POSITION_SL_MISSING.to_string()],
+            "{label}"
+        );
+        assert!(out.open_positions[0].sl_missing, "{label}");
+        assert_eq!(
+            out.open_positions[0].forward_exposure,
+            out.open_positions[0].notional_now * r.missing_sl_exposure_stress_factor,
+            "{label}"
+        );
+    }
+    // Control: a valid SL on the losing side still lets the account trade.
+    let ok = eval(
+        &audit_request(audit_position(Some(dec!(0.6590)), 3_600)),
+        &r,
+        &cm,
+        &profiles,
+        &[],
+    );
+    assert_ne!(ok.decision, RiskDecision::Halt);
+}
+
+/// Invalid lot/contract/price on an open position must block the account, not count as 0.
+#[test]
+fn audit_invalid_open_position_inputs_halt_the_account() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    let valid = audit_position(Some(dec!(0.6590)), 3_600);
+    let mut zero_lot = valid.clone();
+    zero_lot.lot_size = Decimal::ZERO;
+    let mut negative_lot = valid.clone();
+    negative_lot.lot_size = dec!(-0.10);
+    let mut zero_contract = valid.clone();
+    zero_contract.contract_size = Decimal::ZERO;
+    let mut no_price = valid;
+    no_price.current_bid = Decimal::ZERO;
+    for (label, pos) in [
+        ("zero lot", zero_lot),
+        ("negative lot", negative_lot),
+        ("zero contract", zero_contract),
+        ("no price", no_price),
+    ] {
+        let out = eval(&audit_request(pos), &r, &cm, &profiles, &[]);
+        assert_eq!(out.decision, RiskDecision::Halt, "{label}");
+        assert_eq!(out.lot_size, Decimal::ZERO, "{label}");
+    }
+}
+
+/// A non-positive horizon is unknown/overdue: use the conservative cross-close G.
+#[test]
+fn audit_non_positive_horizon_uses_cross_close_gap() {
+    let t = utc_from_text("2026-12-17T10:00:00Z").unwrap();
+    let cals = [fx_calendar()];
+    assert!(!horizon_crosses_market_closure(t, 3_600, &cals));
+    assert!(horizon_crosses_market_closure(t, 0, &cals));
+    assert!(horizon_crosses_market_closure(t, -60, &cals));
+}
+
+/// A stale (or future) day-start anchor must not silently forgive today's loss.
+#[test]
+fn audit_stale_daily_anchor_halts_until_the_caller_rolls_it() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    for day in [19, 21] {
+        let mut acct = usd_account(dec!(9_000));
+        acct.equity_day_start = dec!(10_000);
+        let req = request_with(
+            proposal_with(eurusd_proposal(), eurusd_spec(), 3_600),
+            acct,
+            NaiveDate::from_ymd_opt(2026, 12, day).unwrap(),
+        );
+        let out = eval(&req, &r, &cm, &profiles, &[]);
+        assert_eq!(out.decision, RiskDecision::Halt, "anchor day {day}");
+        assert_eq!(
+            out.reason_codes,
+            vec![REASON_DAILY_ANCHOR_STALE.to_string()],
+            "anchor day {day}"
+        );
+    }
+}
+
+/// Short side by hand. Open short AUDUSD 0.10 lot, ask 0.6601, SL 0.6620, G 0.0025:
+/// forward 0.0019 * 10,000 = 19 + exit cost (3.31 + 3.50 + 10.00) * 0.1 = 20.681;
+/// stressed exit 0.6645: 0.0044 * 10,000 = 44 + (3.3225 + 3.50 + 10.00) * 0.1 = 45.68225.
+/// Short proposal: SL 1.1030, G 0.0020 -> 500 + 19 + 19.025 = 538.025 per lot * 0.29.
+/// Short swap is a credit (+2), so it never reduces or adds stressed risk.
+#[test]
+fn audit_short_side_open_position_and_proposal_match_hand_calculation() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    let mut pos = audit_position(Some(dec!(0.6620)), 3_600);
+    pos.direction = Direction::Short;
+    let mut req = audit_request(pos);
+    let p = &mut req.proposal.tier1;
+    p.direction = Direction::Short;
+    p.stop_loss = dec!(1.1030);
+    p.take_profit = Some(dec!(1.0940));
+    let out = eval(&req, &r, &cm, &profiles, &[]);
+    assert_eq!(out.decision, RiskDecision::Allow, "{:?}", out.reasons);
+    assert_eq!(out.open_positions[0].forward_exposure, dec!(20.681));
+    assert_eq!(out.open_positions[0].stressed_exposure, dec!(45.68225));
+    assert_eq!(out.lot_size, dec!(0.29));
+    assert_eq!(out.stressed_risk, dec!(156.02725));
+}
+
+/// An open position that cannot be converted to the account currency blocks the account.
+#[test]
+fn audit_open_position_without_fx_rate_halts() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    let mut pos = audit_position(Some(dec!(0.6590)), 3_600);
+    pos.quote_currency = "CAD".to_string();
+    let out = eval(&audit_request(pos), &r, &cm, &profiles, &[]);
+    assert_eq!(out.decision, RiskDecision::Halt);
+    assert_eq!(
+        out.reason_codes,
+        vec![REASON_FX_CONVERSION_UNAVAILABLE.to_string()]
+    );
+}
+
+/// Open stressed exposure consumes the 6% portfolio budget (600): AUDUSD with G 0.045 uses
+/// 459 + 1.67 + 3.15 swap ~ 463.8, leaving ~136.2 / 569.475 per lot -> 0.23 lot.
+#[test]
+fn audit_open_stress_reduces_the_new_proposal() {
+    let (r, cm) = (rules(), cost_model());
+    let profiles = vec![profile_with(
+        aiges_domain::config::GAP_PROFILE_STATUS_CALIBRATED_OD22,
+        vec![
+            inst("EURUSD", Some(dec!(0.0020)), Some(dec!(0.0020))),
+            inst("AUDUSD", Some(dec!(0.045)), Some(dec!(0.045))),
+        ],
+    )];
+    let req = audit_request(audit_position(Some(dec!(0.6590)), 3_600));
+    let out = eval(&req, &r, &cm, &profiles, &[]);
+    assert_eq!(out.decision, RiskDecision::Reduce, "{:?}", out.reasons);
+    assert_eq!(out.lot_size, dec!(0.23));
+    assert_eq!(
+        out.reason_codes,
+        vec![REASON_REDUCED_BY_STRESSED_AGGREGATE.to_string()]
+    );
+    assert!(out.aggregate_stress_used <= dec!(600));
 }

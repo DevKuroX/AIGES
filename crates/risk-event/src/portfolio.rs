@@ -37,6 +37,10 @@ pub const REASON_SOFT_STOP_REOPENED_BY_OWNER: &str = "soft_stop_reopened_by_owne
 pub const REASON_OPEN_POSITION_SL_MISSING: &str = "open_position_sl_missing";
 pub const REASON_GAP_PROFILE_UNAVAILABLE_OPEN_POSITION: &str =
     "gap_profile_unavailable_open_position";
+/// An open position carries a non-positive lot, contract size, or exit price.
+pub const REASON_INVALID_OPEN_POSITION_INPUTS: &str = "invalid_position_inputs";
+/// The day-start equity anchor does not belong to the current UTC trading day.
+pub const REASON_DAILY_ANCHOR_STALE: &str = "daily_anchor_stale";
 pub const REASON_AGGREGATE_RISK_CAPACITY_EXHAUSTED: &str = "aggregate_risk_capacity_exhausted";
 pub const REASON_STRESSED_AGGREGATE_BUDGET_EXHAUSTED: &str = "stressed_aggregate_budget_exhausted";
 pub const REASON_CLUSTER_LIMIT_EXCEEDED: &str = "cluster_exposure_limit_exceeded";
@@ -411,8 +415,9 @@ fn horizon_crosses_market_closure_refs(
     horizon_seconds: i64,
     calendars: &[&VenueCalendar],
 ) -> bool {
+    // A non-positive horizon is unknown or overdue, not "closes immediately" (fail-closed).
     if horizon_seconds <= 0 {
-        return false;
+        return true;
     }
     // Without a calendar we cannot prove the market stays open through the horizon, so the
     // conservative cross-close G is used (fail-closed, OD-22d).
@@ -631,8 +636,26 @@ pub fn swap_debit_per_lot_per_night(cost_model: &CostModel, direction: Direction
     }
 }
 
+/// Worst-case number of swap charges over `nights` consecutive rollovers, using the cost
+/// model's `day_multipliers` (e.g. triple swap on Wednesday). The rollover weekday depends on
+/// a DST timezone (F-27), so the maximum over every possible start weekday is used.
+pub fn worst_case_swap_charges(cost_model: &CostModel, nights: u32) -> Decimal {
+    let SwapCostModel::PerNight { rollover, .. } = &cost_model.swap else {
+        return Decimal::ZERO;
+    };
+    let m = &rollover.day_multipliers;
+    let week: Decimal = m.iter().copied().sum();
+    let rem = (nights % 7) as usize;
+    let worst_partial = (0..7)
+        .map(|start| (0..rem).map(|i| m[(start + i) % 7]).sum::<Decimal>())
+        .max()
+        .unwrap_or(Decimal::ZERO);
+    Decimal::from(nights / 7) * week + worst_partial
+}
+
 /// Swap uncertainty band added to stressed risk per lot (OD-22a):
-/// `debit swap per night * nights * (1 + band)` converted to account currency.
+/// `debit swap per night * worst-case charges over the nights * (1 + band)` converted to
+/// account currency.
 pub fn swap_stress_per_lot(
     cost_model: &CostModel,
     direction: Direction,
@@ -640,9 +663,8 @@ pub fn swap_stress_per_lot(
     band: Decimal,
     fx_cm_to_account: Decimal,
 ) -> Decimal {
-    let nights = Decimal::from(nights_over_horizon(horizon_seconds));
     swap_debit_per_lot_per_night(cost_model, direction)
-        * nights
+        * worst_case_swap_charges(cost_model, nights_over_horizon(horizon_seconds))
         * (Decimal::ONE + band)
         * fx_cm_to_account
 }
@@ -693,7 +715,12 @@ pub fn evaluate_open_position(
     let reason_codes = Vec::new();
     let reasons = Vec::new();
     let current_exit = position.current_exit_price();
-    let sl_missing = position.stop_loss.is_none();
+    // An SL of zero (MT5 "no SL") or one the current price has already reached/passed does not
+    // protect the position any more: unconfirmed, never "zero exposure" (OD-23c).
+    let confirmed_sl = position.stop_loss.filter(|sl| {
+        *sl > Decimal::ZERO && position.direction.risk_per_unit(current_exit, *sl) > Decimal::ZERO
+    });
+    let sl_missing = confirmed_sl.is_none();
 
     let fx_q2a = resolve_fx_rate(
         &position.quote_currency,
@@ -753,7 +780,8 @@ pub fn evaluate_open_position(
         || position.contract_size <= Decimal::ZERO
         || current_exit <= Decimal::ZERO
     {
-        out.reason_codes.push("invalid_position_inputs".to_string());
+        out.reason_codes
+            .push(REASON_INVALID_OPEN_POSITION_INPUTS.to_string());
         out.reasons.push(format!(
             "invalid non-positive lot/contract/current price for open position {}",
             position.canonical_instrument
@@ -784,7 +812,7 @@ pub fn evaluate_open_position(
         )
     };
 
-    match position.stop_loss {
+    match confirmed_sl {
         Some(sl) => {
             let dist_now = position
                 .direction
@@ -838,7 +866,7 @@ pub fn evaluate_open_position(
             out.reason_codes
                 .push(REASON_OPEN_POSITION_SL_MISSING.to_string());
             out.reasons.push(format!(
-                "open position {} has no confirmed SL: forward exposure = full notional {} * stress factor {} = {}; account refuses new entries (OD-23c)",
+                "open position {} has no confirmed SL (missing, zero, or already passed by the current price): forward exposure = full notional {} * stress factor {} = {}; account refuses new entries (OD-23c)",
                 position.canonical_instrument,
                 out.notional_now,
                 rules.missing_sl_exposure_stress_factor,
@@ -905,6 +933,7 @@ pub fn evaluate_portfolio_risk(
     let mut open_fx_missing = false;
     let mut open_profile_missing = false;
     let mut open_sl_missing = false;
+    let mut open_inputs_invalid = false;
     let mut cluster_open: BTreeMap<String, Decimal> = BTreeMap::new();
     for pos in &account.open_positions {
         let bd = evaluate_open_position(
@@ -929,6 +958,13 @@ pub fn evaluate_portfolio_risk(
         }
         if bd.sl_missing {
             open_sl_missing = true;
+        }
+        if bd
+            .reason_codes
+            .iter()
+            .any(|c| c == REASON_INVALID_OPEN_POSITION_INPUTS)
+        {
+            open_inputs_invalid = true;
         }
         forward_open_total += bd.forward_exposure;
         stressed_open_total += bd.stressed_exposure;
@@ -1080,8 +1116,24 @@ pub fn evaluate_portfolio_risk(
         reasons: Vec::new(),
     };
 
-    // 5. Account-wide fail-closed precedence: daily circuit breaker, unvalidated open
-    //    position state (FX / gap profile / missing SL).
+    // 5. Account-wide fail-closed precedence: stale daily anchor, daily circuit breaker,
+    //    unvalidated open position state (inputs / FX / gap profile / missing SL).
+    let today = trading_day_for(decision_time);
+    if request.trading_day != today {
+        // Rolling here would silently set today's loss to zero on every call. The caller must
+        // roll once with `roll_daily_anchor` at 00:00 UTC and persist the result.
+        out.decision = RiskDecision::Halt;
+        dedup_push(
+            &mut out.reason_codes,
+            &mut out.reasons,
+            REASON_DAILY_ANCHOR_STALE,
+            format!(
+                "day-start equity belongs to trading day {}, not {today}; today's loss is unknown (fail-closed HALT)",
+                request.trading_day
+            ),
+        );
+        return Ok(out);
+    }
     if daily_loss.status == DailyLossStatus::HardStop {
         out.decision = RiskDecision::Halt;
         out.reason_codes = daily_loss.reason_codes.clone();
@@ -1092,6 +1144,16 @@ pub fn evaluate_portfolio_risk(
         out.decision = RiskDecision::Halt;
         out.reason_codes = daily_loss.reason_codes.clone();
         out.reasons = daily_loss.reasons.clone();
+        return Ok(out);
+    }
+    if open_inputs_invalid {
+        out.decision = RiskDecision::Halt;
+        dedup_push(
+            &mut out.reason_codes,
+            &mut out.reasons,
+            REASON_INVALID_OPEN_POSITION_INPUTS,
+            "an open position has a non-positive lot, contract size, or price; its exposure is unknown (fail-closed HALT)".to_string(),
+        );
         return Ok(out);
     }
     if open_fx_missing {
