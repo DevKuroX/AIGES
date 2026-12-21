@@ -15,9 +15,9 @@ Penjelasan lengkap tentang masalah, fitur, dan cara kerja ada di [`docs/PRD.md`]
 
 | | |
 |---|---|
-| Dokumentasi | Baseline dokumen v1 terkunci (PRD v0.13 · ARCHITECTURE v0.13 · ROADMAP v1.10); kandidat baseline v2 menunggu review owner (PRD v0.14 · ARCHITECTURE v0.14 · ROADMAP v1.11) |
-| Fase | Tahap 0 (penyelarasan kode) berjalan sejak 18 Des 2026. P0-A belum dimulai |
-| Kode saat ini | Legacy pra-penyelarasan (vertical slice eksploratif IDX). Bila berbeda dengan dokumen, dokumen yang berlaku |
+| Dokumentasi | Baseline v2 terkunci; perubahan lewat keputusan owner (versi berlaku tertulis di header tiap dokumen). Dokumen adalah referensi, kondisi aktual ditentukan kode dan test di `main` |
+| Fase | P0-A (data) dan awal P0-B (research) berjalan. Posisi tiap task: [`docs/roadmap/STATUS.md`](docs/roadmap/STATUS.md) |
+| Kode saat ini | Data H1 dan recorder tick forex Exness, kontrak forecast, Risk Tier 1 (proposal + portfolio), registry tim, ledger. Slice IDX lama hanya test regresi. Belum ada: strategi final, simulator SAKSI penuh, eksekusi order, UI |
 | Kondisi kode | Lihat audit terbaru di [`docs/dev-notes/`](docs/dev-notes/) |
 | Aplikasi client | Belum dibangun (P1) |
 
@@ -32,7 +32,7 @@ Posisi rinci dan urutan kerja ada di [`docs/roadmap/ROADMAP.md`](docs/roadmap/RO
 │   └── worker/         # engine host (saat ini CLI headless)
 ├── crates/
 │   ├── domain/         # tipe dan kontrak bersama
-│   ├── data/           # adapter data, validasi, karantina (saat ini parser BEI)
+│   ├── data/           # adapter data, validasi, karantina (Exness; parser BEI sebagai regresi)
 │   ├── research/       # Discovery dan Research Engine
 │   ├── risk-event/     # Event Gate dan Risk Engine
 │   ├── saksi-stats/    # simulator SAKSI dan statistik

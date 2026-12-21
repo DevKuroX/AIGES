@@ -10,7 +10,7 @@
 | Kelas agen | B |
 | Touches | research/poc/exness-api/, research/p0-a/exness-stock-cfd/, docs/reports/P0A-04.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-10, P0B-03 |
+| Paralel dengan | P0A-03 |
 | Branch | poc/p0a-04-exness-stock-cfd |
 | Laporan | docs/reports/P0A-04.md |
 
@@ -18,7 +18,7 @@ Prioritas: P0-A (kelas saham P0) · Kesulitan: Rendah–sedang · Model kelas B
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
-**Kalau berjalan paralel dengan P0A-10:** semua memakai akun Exness yang sama, dan batas request Exness berlaku per akun. Jangan menjalankan probe REST batch ini bersamaan dengan backfill. Rekaman WS P0A-10 boleh tetap jalan.
+**Kalau berjalan paralel dengan P0A-03:** keduanya memakai akun Exness yang sama, dan batas request berlaku per akun. Jangan menjalankan probe REST batch ini bersamaan dengan backfill Exness P0A-03.
 
 ## 1. MVP
 

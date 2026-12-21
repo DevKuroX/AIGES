@@ -242,7 +242,7 @@ fn bps_or_zero(rate: ComponentRate) -> Decimal {
 }
 
 /// Computes entry-side cost per 1.0 lot in account currency (half-spread + entry commission + entry slippage).
-fn entry_cost_per_lot_account(
+pub(crate) fn entry_cost_per_lot_account(
     cost_model: &CostModel,
     spec: &InstrumentRiskSpec,
     proposal: &Tier1Proposal,
@@ -272,17 +272,20 @@ fn entry_cost_per_lot_account(
 }
 
 /// Computes exit-side cost per 1.0 lot in account currency at `exit_price`
-/// (half-spread + exit commission + exit slippage).
-fn exit_cost_per_lot_account(
+/// (half-spread + exit commission + exit slippage) for any contract size/direction/quote.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exit_cost_per_lot_with_quotes(
     cost_model: &CostModel,
-    spec: &InstrumentRiskSpec,
-    proposal: &Tier1Proposal,
+    contract_size: Decimal,
+    direction: Direction,
     exit_price: Decimal,
+    bid: Option<Decimal>,
+    ask: Option<Decimal>,
     fx_quote_to_account: Decimal,
     fx_cm_to_account: Decimal,
 ) -> Result<Decimal, String> {
-    let notional_quote = exit_price * spec.contract_size;
-    let side_bps = match proposal.direction {
+    let notional_quote = exit_price * contract_size;
+    let side_bps = match direction {
         Direction::Long => bps_or_zero(cost_model.commission.sell_bps),
         Direction::Short => bps_or_zero(cost_model.commission.buy_bps),
     } + cost_model.slippage_bps_per_side;
@@ -295,12 +298,34 @@ fn exit_cost_per_lot_account(
 
     if cost_model.spread == SpreadCostModel::BidAsk {
         let half_spread_quote = cost_model
-            .spread_cost_per_side(spec.contract_size, proposal.bid, proposal.ask)
+            .spread_cost_per_side(contract_size, bid, ask)
             .map_err(|e| e.to_string())?;
         cost += half_spread_quote * fx_quote_to_account;
     }
 
     Ok(cost)
+}
+
+/// Computes exit-side cost per 1.0 lot in account currency at `exit_price`
+/// (half-spread + exit commission + exit slippage).
+pub(crate) fn exit_cost_per_lot_account(
+    cost_model: &CostModel,
+    spec: &InstrumentRiskSpec,
+    proposal: &Tier1Proposal,
+    exit_price: Decimal,
+    fx_quote_to_account: Decimal,
+    fx_cm_to_account: Decimal,
+) -> Result<Decimal, String> {
+    exit_cost_per_lot_with_quotes(
+        cost_model,
+        spec.contract_size,
+        proposal.direction,
+        exit_price,
+        proposal.bid,
+        proposal.ask,
+        fx_quote_to_account,
+        fx_cm_to_account,
+    )
 }
 
 fn proposal_currencies(spec: &InstrumentRiskSpec) -> Vec<String> {
@@ -318,7 +343,7 @@ fn proposal_currencies(spec: &InstrumentRiskSpec) -> Vec<String> {
     out
 }
 
-fn compute_exposure_breakdown(
+pub(crate) fn compute_exposure_breakdown(
     account: &AccountRiskSnapshot,
     spec: &InstrumentRiskSpec,
     direction: Direction,
@@ -452,7 +477,7 @@ fn build_reject(
 /// Verifies ALL Tier-1 limits simultaneously at `lot_final` (FR-RISK-06).
 /// Used for both `Allow` and `Reduce` so a reduced lot can never bypass any constraint.
 #[allow(clippy::too_many_arguments)]
-fn verify_all_limits_at_lot(
+pub(crate) fn verify_all_limits_at_lot(
     lot_final: Decimal,
     spec: &InstrumentRiskSpec,
     account: &AccountRiskSnapshot,

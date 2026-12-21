@@ -214,6 +214,7 @@ Ditetapkan atas perintah owner, 18 Desember 2026. Baseline ini adalah titik awal
 3. Semua perbedaan yang diketahui tercatat sebagai `G-01` s.d. `G-19` di [`dev-notes/2026-12-18-codebase-audit.md`](dev-notes/2026-12-18-codebase-audit.md), dan setiap `G-*` dirujuk oleh satu task backlog di ROADMAP Bab 4: Tahap 0, kecuali G-12 (`C-01`; `OD-15` sebagian diputuskan 18 Des 2026) dan G-17 (`D-03`, sesuai fase P0-D). Perbedaan baru yang ditemukan ditambahkan ke dev note dan dilaporkan ke owner.
 4. Tidak ada fitur baru yang ditambahkan di atas bentuk kode lama. Kode diubah hanya lewat task Tahap 0 dan hanya setelah perintah coding eksplisit owner.
 5. Komentar kode yang merujuk versi atau penomoran PRD lama (mis. "PRD v0.5", "Bab 7.3.1") tidak berlaku. Padanannya ada di PRD Lampiran A.
+6. **Keputusan owner K-13 (22 Des 2026, ROADMAP 3.5):** penyelarasan kode Tahap 0 sudah merge (sisa `T0-02` dan `T0-18` hanya bukti), sehingga butir 1, 2, dan 4 hanya berlaku untuk sisa kode IDX lama. Kondisi aktual ditentukan kode dan test di `main`; dokumen adalah referensi perilaku yang dituju. Selisih dicatat sebagai temuan.
 
 ### 9.4 Baseline dokumen v2 (terkunci 20 Des 2026)
 

@@ -6,15 +6,15 @@ File ini adalah titik masuk wajib bagi coding agent. Isinya navigasi, bukan sali
 
 ## Aturan pertama
 
-- Source of truth produk: [`docs/PRD.md`](docs/PRD.md) v0.15 (baseline v2).
-- Source of truth teknis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) v0.15 (baseline v2). Hanya ADR berstatus `ACCEPTED` yang mengikat; ADR `PROPOSED` belum boleh menjadi dasar implementasi tanpa keputusan owner.
+- Source of truth produk: [`docs/PRD.md`](docs/PRD.md) (versi berlaku di header dokumen).
+- Source of truth teknis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (versi berlaku di header dokumen). Hanya ADR berstatus `ACCEPTED` yang mengikat; ADR `PROPOSED` belum boleh menjadi dasar implementasi tanpa keputusan owner.
 - Aturan kerja: [`docs/RULES.md`](docs/RULES.md).
 - Posisi proyek, urutan kerja, dan traceability: [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md).
 - **Kondisi aktual setiap task:** [`docs/roadmap/STATUS.md`](docs/roadmap/STATUS.md). **Unit kerja:** batch di [`docs/roadmap/batches/`](docs/roadmap/batches/README.md); kalau diminta mengerjakan sebuah batch, ikuti file batch itu dan README-nya. Laporan ke [`docs/reports/`](docs/reports/README.md).
 - Dokumen pendukung, dev note, dan arsip bukan penentu keputusan.
 - Persetujuan dokumentasi bukan izin coding. Implementasi hanya atas perintah eksplisit owner.
 - Dokumen terkunci sebagai baseline dokumen v2 ([`docs/RULES.md`](docs/RULES.md) Bab 9). Jangan mengubah isinya tanpa keputusan owner.
-- Kode di repository adalah **legacy pra-penyelarasan**. Bila kode dan dokumen berbeda, dokumen yang berlaku. Kode lama bukan acuan desain; perubahannya hanya lewat task Tahap 0 ([`ROADMAP.md`](docs/roadmap/ROADMAP.md) Bab 4.1).
+- **Kondisi aktual = kode dan test di `main`** (keputusan owner K-13, 22 Des 2026). Dokumen adalah referensi: PRD/ARCHITECTURE menyatakan perilaku yang dituju, bukan bukti bahwa sesuatu sudah ada. Kalau kode dan dokumen berbeda, catat selisihnya sebagai temuan dan laporkan; jangan mengasumsikan salah satunya benar. Slice IDX lama dari sebelum Tahap 0 hanya test regresi, bukan acuan desain.
 - **Keputusan owner adalah otoritas arah dan aturan repo.** Periksa konflik atau duplikasi, lalu selaraskan secara sederhana; jangan menambah gerbang baru tanpa izin owner.
 - AIGES adalah perangkat lunak proprietary (`LICENSE`). Data mentah atau berlisensi dari provider tidak di-commit.
 

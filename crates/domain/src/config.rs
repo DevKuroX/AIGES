@@ -10,8 +10,9 @@
 use std::path::Path;
 use std::str::FromStr;
 
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::calendar::{VenueHolidayConfig, VenueHolidayEntry, HOLIDAY_OWNER_CONFIG_REASON};
@@ -26,9 +27,15 @@ use crate::profile::{MarketProfileSpec, TickSizeTier};
 
 pub const MASTER_RULES_EXPLORATORY_P0_VERSION: &str = "master-rules-exploratory-p0-v0.1";
 pub const MASTER_RULES_TIER1_EXPLORATORY_VERSION: &str = "master-rules-tier1-exploratory-v0.1";
+pub const MASTER_RULES_TIER1_EXPLORATORY_V0_2_VERSION: &str = "master-rules-tier1-exploratory-v0.2";
 pub const GAP_PROFILE_SYNTHETIC_TEST_VERSION: &str = "gap-profile-synthetic-test-v0.1";
 pub const GAP_PROFILE_STATUS_SYNTHETIC_TEST: &str = "synthetic_test_only";
 pub const GAP_PROFILE_STATUS_EXPLORATORY_OD22: &str = "exploratory_assumption_od22_open";
+/// Calibrated, production-eligible gap profile status (OD-22e, B-04b). `synthetic_test_only`
+/// remains accepted by the loader for fixtures but is rejected on the production path (F-75).
+pub const GAP_PROFILE_STATUS_CALIBRATED_OD22: &str = "calibrated_exploratory_od22";
+/// Version of the conditional gap profile schema calibrated from provider H1 bid/ask bars (OD-22e).
+pub const GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION: &str = "gap-profile-exness-fx-h1-v0.1";
 pub const COST_MODEL_IDX_EXPLORATORY_VERSION: &str = "idx-cost-exploratory-v0.2";
 /// Synthetic non-IDX universal-model instance used in unit tests to prove
 /// per-lot commission, bid/ask spread, swap/rollover, and leverage components.
@@ -1070,6 +1077,602 @@ pub fn load_gap_profile_config(path: &Path) -> DomainResult<GapProfileConfig> {
     load_gap_profile_config_from_str(&read_config_file(path)?)
 }
 
+// ---------------------------------------------------------------------------
+// B-04b (P0B-03): master rules v0.2 (daily loss / portfolio stress / cluster /
+// swap band) and conditional gap profile v0.1 (intra-session vs cross-close).
+// ---------------------------------------------------------------------------
+
+/// Proof token that gap-profile evaluation is running in test-only mode (F-75).
+/// It has a private field and its constructor only exists under `#[cfg(test)]`, so
+/// `GapProfileAccessMode::TestOnly` can only be constructed from `#[cfg(test)]` code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestOnlyGapProfileToken(());
+
+impl TestOnlyGapProfileToken {
+    #[cfg(test)]
+    pub fn new_for_test() -> Self {
+        Self(())
+    }
+}
+
+/// Evaluation mode passed to the production risk path (F-75): production rejects
+/// `synthetic_test_only` gap profiles; test mode is only constructible from `#[cfg(test)]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GapProfileAccessMode {
+    Production,
+    TestOnly(TestOnlyGapProfileToken),
+}
+
+/// Fail-closed mode check for a gap profile status (F-75).
+pub fn validate_gap_profile_mode(
+    profile_status: &str,
+    mode: GapProfileAccessMode,
+) -> DomainResult<()> {
+    if profile_status == GAP_PROFILE_STATUS_SYNTHETIC_TEST
+        && matches!(mode, GapProfileAccessMode::Production)
+    {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile status '{GAP_PROFILE_STATUS_SYNTHETIC_TEST}' is rejected on the production path (F-75)"
+        )));
+    }
+    Ok(())
+}
+
+/// Universal Risk Tier-1 master rules v0.2 (B-04b, ADR-032): extends B-04a with
+/// daily loss soft/hard limits (FR-RISK-04), portfolio stress budget and swap
+/// stress band (FR-RISK-19 / OD-22a), cluster limit (OD-23d), and the missing-SL
+/// stress factor (OD-23c). All numeric thresholds live in config, never in code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tier1MasterRulesV2 {
+    pub version: String,
+    pub sha256: String,
+    pub status: String,
+    pub max_trade_risk_pct: Decimal,
+    pub max_margin_utilization_pct: Decimal,
+    pub min_net_rr: Decimal,
+    pub max_effective_leverage: Decimal,
+    pub stressed_budget_multiplier_m: Decimal,
+    pub max_gross_exposure_pct: Decimal,
+    pub max_instrument_exposure_pct: Decimal,
+    pub max_currency_exposure_pct: Decimal,
+    pub max_asset_class_exposure_pct: Decimal,
+    /// Soft daily loss limit as a fraction of the day-start equity (blocks new entries,
+    /// reopenable by owner; OD-23b).
+    pub soft_daily_loss_pct: Decimal,
+    /// Hard daily loss limit as a fraction of the day-start equity (blocks new entries until
+    /// the next 00:00 UTC boundary; OD-23b).
+    pub hard_daily_loss_pct: Decimal,
+    /// Portfolio stress budget as a fraction of current equity (FR-RISK-19).
+    pub portfolio_stress_budget_pct: Decimal,
+    /// Multiplicative uncertainty band on estimated overnight swap in stressed risk (OD-22a).
+    pub swap_stress_band: Decimal,
+    /// Maximum exposure per cluster as a multiple of equity (OD-23d; FX per currency,
+    /// crypto one cluster).
+    pub max_cluster_exposure_pct: Decimal,
+    /// Stress factor applied to full notional when an open position's SL is missing (OD-23c).
+    pub missing_sl_exposure_stress_factor: Decimal,
+}
+
+impl Tier1MasterRulesV2 {
+    /// B-04a view (same shared numeric thresholds) used to reuse B-04a primitives and
+    /// prove the B-04a regression stays identical.
+    pub fn to_v1(&self) -> Tier1MasterRules {
+        Tier1MasterRules {
+            version: self.version.clone(),
+            sha256: self.sha256.clone(),
+            status: self.status.clone(),
+            max_trade_risk_pct: self.max_trade_risk_pct,
+            max_margin_utilization_pct: self.max_margin_utilization_pct,
+            min_net_rr: self.min_net_rr,
+            max_effective_leverage: self.max_effective_leverage,
+            stressed_budget_multiplier_m: self.stressed_budget_multiplier_m,
+            max_gross_exposure_pct: self.max_gross_exposure_pct,
+            max_instrument_exposure_pct: self.max_instrument_exposure_pct,
+            max_currency_exposure_pct: self.max_currency_exposure_pct,
+            max_asset_class_exposure_pct: self.max_asset_class_exposure_pct,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTier1MasterRulesV2 {
+    version: Option<String>,
+    status: Option<String>,
+    max_trade_risk_pct: Option<String>,
+    max_margin_utilization_pct: Option<String>,
+    min_net_rr: Option<String>,
+    max_effective_leverage: Option<String>,
+    stressed_budget_multiplier_m: Option<String>,
+    max_gross_exposure_pct: Option<String>,
+    max_instrument_exposure_pct: Option<String>,
+    max_currency_exposure_pct: Option<String>,
+    max_asset_class_exposure_pct: Option<String>,
+    soft_daily_loss_pct: Option<String>,
+    hard_daily_loss_pct: Option<String>,
+    portfolio_stress_budget_pct: Option<String>,
+    swap_stress_band: Option<String>,
+    max_cluster_exposure_pct: Option<String>,
+    missing_sl_exposure_stress_factor: Option<String>,
+}
+
+/// Parses and validates master rules v0.2 TOML fail-closed (B-04b, ADR-032).
+pub fn load_tier1_master_rules_v2_from_str(content: &str) -> DomainResult<Tier1MasterRulesV2> {
+    let raw: RawTier1MasterRulesV2 = toml::from_str(content).map_err(|err| {
+        DomainError::ValidationError(format!("invalid tier1 master rules v0.2 TOML: {err}"))
+    })?;
+
+    let version = required(raw.version, "version")?;
+    if version != MASTER_RULES_TIER1_EXPLORATORY_V0_2_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown tier1 master rules v0.2 config version '{version}' (known: {MASTER_RULES_TIER1_EXPLORATORY_V0_2_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != CONFIG_STATUS_EXPLORATORY_OD03 {
+        return Err(DomainError::ValidationError(format!(
+            "tier1 master rules v0.2 config status must be '{CONFIG_STATUS_EXPLORATORY_OD03}', got '{status}'"
+        )));
+    }
+
+    let max_trade_risk_pct = parse_decimal(
+        "max_trade_risk_pct",
+        &required(raw.max_trade_risk_pct, "max_trade_risk_pct")?,
+    )?;
+    require_fraction("max_trade_risk_pct", max_trade_risk_pct)?;
+
+    let max_margin_utilization_pct = parse_decimal(
+        "max_margin_utilization_pct",
+        &required(raw.max_margin_utilization_pct, "max_margin_utilization_pct")?,
+    )?;
+    require_fraction("max_margin_utilization_pct", max_margin_utilization_pct)?;
+
+    let min_net_rr = parse_decimal("min_net_rr", &required(raw.min_net_rr, "min_net_rr")?)?;
+    require_positive("min_net_rr", min_net_rr)?;
+
+    let max_effective_leverage = parse_decimal(
+        "max_effective_leverage",
+        &required(raw.max_effective_leverage, "max_effective_leverage")?,
+    )?;
+    require_positive("max_effective_leverage", max_effective_leverage)?;
+
+    let stressed_budget_multiplier_m = parse_decimal(
+        "stressed_budget_multiplier_m",
+        &required(
+            raw.stressed_budget_multiplier_m,
+            "stressed_budget_multiplier_m",
+        )?,
+    )?;
+    if stressed_budget_multiplier_m < Decimal::ONE {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'stressed_budget_multiplier_m' must be >= 1, got {stressed_budget_multiplier_m}"
+        )));
+    }
+
+    let max_gross_exposure_pct = parse_decimal(
+        "max_gross_exposure_pct",
+        &required(raw.max_gross_exposure_pct, "max_gross_exposure_pct")?,
+    )?;
+    require_positive("max_gross_exposure_pct", max_gross_exposure_pct)?;
+
+    let max_instrument_exposure_pct = parse_decimal(
+        "max_instrument_exposure_pct",
+        &required(
+            raw.max_instrument_exposure_pct,
+            "max_instrument_exposure_pct",
+        )?,
+    )?;
+    require_positive("max_instrument_exposure_pct", max_instrument_exposure_pct)?;
+
+    let max_currency_exposure_pct = parse_decimal(
+        "max_currency_exposure_pct",
+        &required(raw.max_currency_exposure_pct, "max_currency_exposure_pct")?,
+    )?;
+    require_positive("max_currency_exposure_pct", max_currency_exposure_pct)?;
+
+    let max_asset_class_exposure_pct = parse_decimal(
+        "max_asset_class_exposure_pct",
+        &required(
+            raw.max_asset_class_exposure_pct,
+            "max_asset_class_exposure_pct",
+        )?,
+    )?;
+    require_positive("max_asset_class_exposure_pct", max_asset_class_exposure_pct)?;
+
+    let soft_daily_loss_pct = parse_decimal(
+        "soft_daily_loss_pct",
+        &required(raw.soft_daily_loss_pct, "soft_daily_loss_pct")?,
+    )?;
+    require_fraction("soft_daily_loss_pct", soft_daily_loss_pct)?;
+
+    let hard_daily_loss_pct = parse_decimal(
+        "hard_daily_loss_pct",
+        &required(raw.hard_daily_loss_pct, "hard_daily_loss_pct")?,
+    )?;
+    require_fraction("hard_daily_loss_pct", hard_daily_loss_pct)?;
+    if soft_daily_loss_pct >= hard_daily_loss_pct {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'soft_daily_loss_pct' ({soft_daily_loss_pct}) must be < 'hard_daily_loss_pct' ({hard_daily_loss_pct})"
+        )));
+    }
+
+    let portfolio_stress_budget_pct = parse_decimal(
+        "portfolio_stress_budget_pct",
+        &required(
+            raw.portfolio_stress_budget_pct,
+            "portfolio_stress_budget_pct",
+        )?,
+    )?;
+    require_fraction("portfolio_stress_budget_pct", portfolio_stress_budget_pct)?;
+
+    let swap_stress_band = parse_decimal(
+        "swap_stress_band",
+        &required(raw.swap_stress_band, "swap_stress_band")?,
+    )?;
+    if swap_stress_band < Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'swap_stress_band' must be >= 0, got {swap_stress_band}"
+        )));
+    }
+
+    let max_cluster_exposure_pct = parse_decimal(
+        "max_cluster_exposure_pct",
+        &required(raw.max_cluster_exposure_pct, "max_cluster_exposure_pct")?,
+    )?;
+    require_positive("max_cluster_exposure_pct", max_cluster_exposure_pct)?;
+
+    let missing_sl_exposure_stress_factor = parse_decimal(
+        "missing_sl_exposure_stress_factor",
+        &required(
+            raw.missing_sl_exposure_stress_factor,
+            "missing_sl_exposure_stress_factor",
+        )?,
+    )?;
+    if missing_sl_exposure_stress_factor < Decimal::ONE {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'missing_sl_exposure_stress_factor' must be >= 1 (full notional), got {missing_sl_exposure_stress_factor}"
+        )));
+    }
+
+    Ok(Tier1MasterRulesV2 {
+        version,
+        sha256: config_sha256(content),
+        status,
+        max_trade_risk_pct,
+        max_margin_utilization_pct,
+        min_net_rr,
+        max_effective_leverage,
+        stressed_budget_multiplier_m,
+        max_gross_exposure_pct,
+        max_instrument_exposure_pct,
+        max_currency_exposure_pct,
+        max_asset_class_exposure_pct,
+        soft_daily_loss_pct,
+        hard_daily_loss_pct,
+        portfolio_stress_budget_pct,
+        swap_stress_band,
+        max_cluster_exposure_pct,
+        missing_sl_exposure_stress_factor,
+    })
+}
+
+/// Loads a master rules v0.2 TOML file fail-closed (B-04b).
+pub fn load_tier1_master_rules_v2(path: &Path) -> DomainResult<Tier1MasterRulesV2> {
+    load_tier1_master_rules_v2_from_str(&read_config_file(path)?)
+}
+
+/// Calibrated gap quantiles for one instrument and one gap group (OD-22e). `G` is `p99_price`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GapQuantiles {
+    pub observations: u64,
+    pub p50_price: Decimal,
+    pub p95_price: Decimal,
+    pub p99_price: Decimal,
+    pub max_price: Decimal,
+}
+
+impl GapQuantiles {
+    /// `G` used by the risk engine: the 99% quantile (OD-22e).
+    pub fn gap(&self) -> Decimal {
+        self.p99_price
+    }
+}
+
+/// One instrument's conditional gap profile (OD-22d): intra-session and cross-close groups.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GapProfileInstrumentV2 {
+    pub canonical_instrument: String,
+    pub point_digits: u32,
+    pub bars_used: u64,
+    pub data_period_start: DateTime<Utc>,
+    pub data_period_end: DateTime<Utc>,
+    pub intra_session: Option<GapQuantiles>,
+    pub cross_close: Option<GapQuantiles>,
+}
+
+/// Versioned, hashed, conditional gap profile calibrated from provider H1 bars (OD-22e).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GapProfileConfigV2 {
+    pub version: String,
+    pub sha256: String,
+    pub status: String,
+    pub source: String,
+    pub data_version: String,
+    pub quantile: Decimal,
+    pub min_observations: u64,
+    pub methodology: String,
+    pub valid_from: DateTime<Utc>,
+    pub valid_to: DateTime<Utc>,
+    pub recorded_at: DateTime<Utc>,
+    pub instruments: Vec<GapProfileInstrumentV2>,
+}
+
+impl GapProfileConfigV2 {
+    /// Profile entry for `canonical_instrument` iff this profile is recorded at or before
+    /// `decision_time` and `decision_time` is inside `[valid_from, valid_to]` (fail-closed).
+    pub fn entry_for(
+        &self,
+        canonical_instrument: &str,
+        decision_time: DateTime<Utc>,
+    ) -> Option<&GapProfileInstrumentV2> {
+        if self.recorded_at > decision_time
+            || decision_time < self.valid_from
+            || decision_time > self.valid_to
+        {
+            return None;
+        }
+        self.instruments.iter().find(|e| {
+            e.canonical_instrument
+                .eq_ignore_ascii_case(canonical_instrument)
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGapQuantiles {
+    observations: Option<u64>,
+    p50_price: Option<String>,
+    p95_price: Option<String>,
+    p99_price: Option<String>,
+    max_price: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGapProfileInstrumentV2 {
+    canonical_instrument: Option<String>,
+    point_digits: Option<i64>,
+    bars_used: Option<u64>,
+    data_period_start: Option<String>,
+    data_period_end: Option<String>,
+    intra_session: Option<RawGapQuantiles>,
+    cross_close: Option<RawGapQuantiles>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGapProfileConfigV2 {
+    version: Option<String>,
+    status: Option<String>,
+    source: Option<String>,
+    data_version: Option<String>,
+    quantile: Option<String>,
+    min_observations: Option<u64>,
+    methodology: Option<String>,
+    valid_from: Option<String>,
+    valid_to: Option<String>,
+    recorded_at: Option<String>,
+    instruments: Option<Vec<RawGapProfileInstrumentV2>>,
+}
+
+fn parse_gap_quantiles(
+    label: &str,
+    raw: Option<RawGapQuantiles>,
+    min_observations: u64,
+) -> DomainResult<Option<GapQuantiles>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let observations = required(raw.observations, &format!("{label}.observations"))?;
+    if observations < min_observations {
+        return Err(DomainError::ValidationError(format!(
+            "{label}.observations ({observations}) is below min_observations ({min_observations}); insufficient observations must be omitted from the profile"
+        )));
+    }
+    let p50_price = parse_decimal(
+        &format!("{label}.p50_price"),
+        &required(raw.p50_price, &format!("{label}.p50_price"))?,
+    )?;
+    let p95_price = parse_decimal(
+        &format!("{label}.p95_price"),
+        &required(raw.p95_price, &format!("{label}.p95_price"))?,
+    )?;
+    let p99_price = parse_decimal(
+        &format!("{label}.p99_price"),
+        &required(raw.p99_price, &format!("{label}.p99_price"))?,
+    )?;
+    let max_price = parse_decimal(
+        &format!("{label}.max_price"),
+        &required(raw.max_price, &format!("{label}.max_price"))?,
+    )?;
+    for (name, value) in [
+        ("p50_price", p50_price),
+        ("p95_price", p95_price),
+        ("p99_price", p99_price),
+        ("max_price", max_price),
+    ] {
+        require_non_negative(&format!("{label}.{name}"), value)?;
+    }
+    if !(p50_price <= p95_price && p95_price <= p99_price && p99_price <= max_price) {
+        return Err(DomainError::ValidationError(format!(
+            "{label}: quantiles must be monotonic p50 <= p95 <= p99 <= max"
+        )));
+    }
+    Ok(Some(GapQuantiles {
+        observations,
+        p50_price,
+        p95_price,
+        p99_price,
+        max_price,
+    }))
+}
+
+/// Parses and validates a conditional gap profile v0.1 TOML fail-closed (OD-22e, ADR-032).
+pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileConfigV2> {
+    let raw: RawGapProfileConfigV2 = toml::from_str(content).map_err(|err| {
+        DomainError::ValidationError(format!("invalid gap profile v2 TOML: {err}"))
+    })?;
+
+    let version = required(raw.version, "version")?;
+    if version != GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown gap profile v2 config version '{version}' (known: {GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != GAP_PROFILE_STATUS_SYNTHETIC_TEST && status != GAP_PROFILE_STATUS_CALIBRATED_OD22 {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile v2 status must be '{GAP_PROFILE_STATUS_SYNTHETIC_TEST}' or '{GAP_PROFILE_STATUS_CALIBRATED_OD22}', got '{status}'"
+        )));
+    }
+    let source = required(raw.source, "source")?;
+    if source.trim().is_empty() {
+        return Err(DomainError::ValidationError(
+            "gap profile v2 'source' must be non-empty".to_string(),
+        ));
+    }
+    let data_version = required(raw.data_version, "data_version")?;
+    if data_version.trim().is_empty() {
+        return Err(DomainError::ValidationError(
+            "gap profile v2 'data_version' must be non-empty".to_string(),
+        ));
+    }
+    let quantile = parse_decimal("quantile", &required(raw.quantile, "quantile")?)?;
+    if quantile <= Decimal::ZERO || quantile >= Decimal::ONE {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile v2 'quantile' must be in (0, 1), got {quantile}"
+        )));
+    }
+    let min_observations = required(raw.min_observations, "min_observations")?;
+    if min_observations < 1 {
+        return Err(DomainError::ValidationError(
+            "gap profile v2 'min_observations' must be >= 1".to_string(),
+        ));
+    }
+    let methodology = required(raw.methodology, "methodology")?;
+    if methodology.trim().is_empty() {
+        return Err(DomainError::ValidationError(
+            "gap profile v2 'methodology' must be non-empty".to_string(),
+        ));
+    }
+    let valid_from = crate::provenance::utc_from_text(&required(raw.valid_from, "valid_from")?)?;
+    let valid_to = crate::provenance::utc_from_text(&required(raw.valid_to, "valid_to")?)?;
+    if valid_to < valid_from {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile v2 valid_to ({valid_to}) must be >= valid_from ({valid_from})"
+        )));
+    }
+    let recorded_at = crate::provenance::utc_from_text(&required(raw.recorded_at, "recorded_at")?)?;
+
+    let raw_entries = required(raw.instruments, "instruments")?;
+    if raw_entries.is_empty() {
+        return Err(DomainError::ValidationError(
+            "gap profile v2 must list at least one instrument".to_string(),
+        ));
+    }
+    let mut instruments = Vec::with_capacity(raw_entries.len());
+    for (idx, item) in raw_entries.into_iter().enumerate() {
+        let label = format!("instruments[{idx}]");
+        let canonical_instrument = required(
+            item.canonical_instrument,
+            &format!("{label}.canonical_instrument"),
+        )?;
+        if canonical_instrument.trim().is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "{label}.canonical_instrument must be non-empty"
+            )));
+        }
+        let point_digits_raw = required(item.point_digits, &format!("{label}.point_digits"))?;
+        if !(0..=10).contains(&point_digits_raw) {
+            return Err(DomainError::ValidationError(format!(
+                "{label}.point_digits must be in 0..=10, got {point_digits_raw}"
+            )));
+        }
+        let bars_used = required(item.bars_used, &format!("{label}.bars_used"))?;
+        if bars_used == 0 {
+            return Err(DomainError::ValidationError(format!(
+                "{label}.bars_used must be > 0"
+            )));
+        }
+        let data_period_start = crate::provenance::utc_from_text(&required(
+            item.data_period_start,
+            &format!("{label}.data_period_start"),
+        )?)?;
+        let data_period_end = crate::provenance::utc_from_text(&required(
+            item.data_period_end,
+            &format!("{label}.data_period_end"),
+        )?)?;
+        if data_period_end < data_period_start {
+            return Err(DomainError::ValidationError(format!(
+                "{label}: data_period_end must be >= data_period_start"
+            )));
+        }
+        let intra_session = parse_gap_quantiles(
+            &format!("{label}.intra_session"),
+            item.intra_session,
+            min_observations,
+        )?;
+        let cross_close = parse_gap_quantiles(
+            &format!("{label}.cross_close"),
+            item.cross_close,
+            min_observations,
+        )?;
+        if intra_session.is_none() && cross_close.is_none() {
+            return Err(DomainError::ValidationError(format!(
+                "{label} ({canonical_instrument}) has neither intra_session nor cross_close group with >= {min_observations} observations"
+            )));
+        }
+        if instruments.iter().any(|e: &GapProfileInstrumentV2| {
+            e.canonical_instrument
+                .eq_ignore_ascii_case(canonical_instrument.trim())
+        }) {
+            return Err(DomainError::ValidationError(format!(
+                "gap profile v2 lists instrument '{canonical_instrument}' more than once"
+            )));
+        }
+        instruments.push(GapProfileInstrumentV2 {
+            canonical_instrument: canonical_instrument.trim().to_string(),
+            point_digits: point_digits_raw as u32,
+            bars_used,
+            data_period_start,
+            data_period_end,
+            intra_session,
+            cross_close,
+        });
+    }
+
+    Ok(GapProfileConfigV2 {
+        version,
+        sha256: config_sha256(content),
+        status,
+        source,
+        data_version,
+        quantile,
+        min_observations,
+        methodology,
+        valid_from,
+        valid_to,
+        recorded_at,
+        instruments,
+    })
+}
+
+/// Loads a conditional gap profile v0.1 TOML file fail-closed (OD-22e).
+pub fn load_gap_profile_v2(path: &Path) -> DomainResult<GapProfileConfigV2> {
+    load_gap_profile_v2_from_str(&read_config_file(path)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1676,5 +2279,143 @@ leverage = "100"
             load_cost_model_from_str(FX_COST_TOML).expect("repo fx cost model config must load");
         assert_eq!(fx_cost.version, COST_MODEL_SYNTHETIC_FOREX_VERSION);
         assert_eq!(fx_cost.account_currency, "USD");
+    }
+
+    const RULES_V2_TOML: &str =
+        include_str!("../../../config/master_rules.tier1_exploratory_v0_2.toml");
+    const GAP_V2_SYNTHETIC_TOML: &str = r#"
+version = "gap-profile-exness-fx-h1-v0.1"
+status = "synthetic_test_only"
+source = "test_fixture"
+data_version = "test-h1-v1"
+quantile = "0.99"
+min_observations = 100
+methodology = "synthetic test fixture"
+valid_from = "2026-12-01T00:00:00Z"
+valid_to = "2027-12-01T00:00:00Z"
+recorded_at = "2026-12-01T00:00:00Z"
+
+[[instruments]]
+canonical_instrument = "EURUSD"
+point_digits = 5
+bars_used = 1000
+data_period_start = "2019-03-25T09:00:00Z"
+data_period_end = "2026-12-18T21:00:00Z"
+
+[instruments.intra_session]
+observations = 900
+p50_price = "0.00020"
+p95_price = "0.00080"
+p99_price = "0.00200"
+max_price = "0.00400"
+
+[instruments.cross_close]
+observations = 100
+p50_price = "0.00050"
+p95_price = "0.00150"
+p99_price = "0.00300"
+max_price = "0.00600"
+"#;
+
+    #[test]
+    fn tier1_master_rules_v2_loads_and_rejects_invalid_daily_or_stress_config() {
+        let rules = load_tier1_master_rules_v2_from_str(RULES_V2_TOML)
+            .expect("repo v0.2 master rules must load");
+        assert_eq!(rules.version, MASTER_RULES_TIER1_EXPLORATORY_V0_2_VERSION);
+        assert_eq!(rules.status, CONFIG_STATUS_EXPLORATORY_OD03);
+        assert_eq!(rules.sha256.len(), 64);
+        assert_eq!(rules.soft_daily_loss_pct, dec!(0.03));
+        assert_eq!(rules.hard_daily_loss_pct, dec!(0.05));
+        assert_eq!(rules.portfolio_stress_budget_pct, dec!(0.06));
+        assert_eq!(rules.swap_stress_band, dec!(0.50));
+        assert_eq!(rules.max_cluster_exposure_pct, dec!(4.0));
+        assert_eq!(rules.missing_sl_exposure_stress_factor, dec!(1.0));
+        // B-04a view keeps the shared thresholds identical.
+        let v1 = rules.to_v1();
+        assert_eq!(v1.max_trade_risk_pct, rules.max_trade_risk_pct);
+        assert_eq!(v1.stressed_budget_multiplier_m, dec!(2.0));
+
+        assert!(
+            load_tier1_master_rules_v2_from_str(&format!("{RULES_V2_TOML}\nextra = \"1\"\n"))
+                .is_err()
+        );
+        assert!(load_tier1_master_rules_v2_from_str(
+            &RULES_V2_TOML.replace(CONFIG_STATUS_EXPLORATORY_OD03, "final")
+        )
+        .is_err());
+        // soft must be < hard
+        assert!(load_tier1_master_rules_v2_from_str(&RULES_V2_TOML.replace(
+            "soft_daily_loss_pct = \"0.03\"",
+            "soft_daily_loss_pct = \"0.06\""
+        ))
+        .is_err());
+        // missing-SL stress factor must be >= 1 (full notional)
+        assert!(load_tier1_master_rules_v2_from_str(&RULES_V2_TOML.replace(
+            "missing_sl_exposure_stress_factor = \"1.0\"",
+            "missing_sl_exposure_stress_factor = \"0.5\""
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn gap_profile_v2_loads_conditional_groups_and_validates_fail_closed() {
+        let gap = load_gap_profile_v2_from_str(GAP_V2_SYNTHETIC_TOML).unwrap();
+        assert_eq!(gap.version, GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION);
+        assert_eq!(gap.status, GAP_PROFILE_STATUS_SYNTHETIC_TEST);
+        assert_eq!(gap.quantile, dec!(0.99));
+        assert_eq!(gap.min_observations, 100);
+        assert_eq!(gap.instruments.len(), 1);
+        let inst = &gap.instruments[0];
+        assert_eq!(inst.intra_session.as_ref().unwrap().gap(), dec!(0.00200));
+        assert_eq!(inst.cross_close.as_ref().unwrap().gap(), dec!(0.00300));
+        let t_ok = crate::provenance::utc_from_text("2026-12-20T12:00:00Z").unwrap();
+        assert!(gap.entry_for("EURUSD", t_ok).is_some());
+        // before recorded_at (no lookahead) and expired -> None
+        let t_early = crate::provenance::utc_from_text("2026-11-30T00:00:00Z").unwrap();
+        assert!(gap.entry_for("EURUSD", t_early).is_none());
+        let t_late = crate::provenance::utc_from_text("2027-12-02T00:00:00Z").unwrap();
+        assert!(gap.entry_for("EURUSD", t_late).is_none());
+
+        // Group below min_observations -> loader rejects fail-closed.
+        assert!(load_gap_profile_v2_from_str(&GAP_V2_SYNTHETIC_TOML.replace(
+            "[instruments.cross_close]\nobservations = 100",
+            "[instruments.cross_close]\nobservations = 99"
+        ))
+        .is_err());
+        // Non-monotonic quantiles -> reject.
+        assert!(load_gap_profile_v2_from_str(
+            &GAP_V2_SYNTHETIC_TOML.replace("p99_price = \"0.00200\"", "p99_price = \"0.00010\"")
+        )
+        .is_err());
+        // Unknown status -> reject.
+        assert!(load_gap_profile_v2_from_str(
+            &GAP_V2_SYNTHETIC_TOML.replace(GAP_PROFILE_STATUS_SYNTHETIC_TEST, "production")
+        )
+        .is_err());
+    }
+
+    /// F-75: production rejects `synthetic_test_only`; test mode is only constructible from
+    /// `#[cfg(test)]` code via `TestOnlyGapProfileToken::new_for_test()`.
+    #[test]
+    fn f75_synthetic_gap_profile_mode_is_production_rejected_and_test_token_is_cfg_test_only() {
+        let synthetic = load_gap_profile_v2_from_str(GAP_V2_SYNTHETIC_TOML).unwrap();
+        assert!(
+            validate_gap_profile_mode(&synthetic.status, GapProfileAccessMode::Production).is_err()
+        );
+        let token = TestOnlyGapProfileToken::new_for_test();
+        assert!(validate_gap_profile_mode(
+            &synthetic.status,
+            GapProfileAccessMode::TestOnly(token)
+        )
+        .is_ok());
+
+        let calibrated_toml = GAP_V2_SYNTHETIC_TOML.replace(
+            GAP_PROFILE_STATUS_SYNTHETIC_TEST,
+            GAP_PROFILE_STATUS_CALIBRATED_OD22,
+        );
+        let calibrated = load_gap_profile_v2_from_str(&calibrated_toml).unwrap();
+        assert!(
+            validate_gap_profile_mode(&calibrated.status, GapProfileAccessMode::Production).is_ok()
+        );
     }
 }

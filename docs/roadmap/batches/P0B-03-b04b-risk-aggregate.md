@@ -3,14 +3,14 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-03 |
-| Status | Siap |
+| Status | Selesai |
 | Task | B-04 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
 | Touches | crates/risk-event/, crates/domain/src/config.rs, config/master_rules.tier1_exploratory_v0_2.toml, config/gap_profile.exness_fx_h1_v0_1.toml, apps/worker/src/bin/aiges-gapcal.rs, docs/reports/P0B-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-03, P0A-04 |
+| Paralel dengan | — |
 | Branch | feat/p0b-03-b04b-risk-aggregate |
 | Laporan | docs/reports/P0B-03.md |
 
@@ -122,12 +122,12 @@ Test wajib (angka dihitung manual di laporan):
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | FR-RISK-04/16/19 dan setiap butir §3 dipetakan ke test | NOT RUN |
-| B — Design | Fungsi murni; ADR-031 (desimal, tanpa `f64` di jalur uang), ADR-032 (config berversi); batas crate | NOT RUN |
-| C — PoC | Kalibrasi G pada data A-06 nyata: angka per instrumen masuk akal (G akhir pekan > intra-sesi) | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M11 tertangkap saat runtime | NOT RUN |
-| E — System | Regresi B-04a, BEI, sintetis, SAKSI suite Python, forecast B-09 | NOT RUN |
-| F — Evidence | Tabel hitung manual; profil gap ber-hash tanpa data mentah; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | FR-RISK-04/16/19 dan setiap butir §3 dipetakan ke test | PASS (tabel hitung manual §6.1 laporan; 22 test baru) |
+| B — Design | Fungsi murni; ADR-031 (desimal, tanpa `f64` di jalur uang), ADR-032 (config berversi); batas crate | PASS (0 `f64`; config ber-hash; `tier1.rs` perilaku tidak berubah) |
+| C — PoC | Kalibrasi G pada data A-06 nyata: angka per instrumen masuk akal (G akhir pekan > intra-sesi) | PASS (7 major; 48.200 bar berpasangan; cross p99 > intra p99 7/7; `profile_sha256=4dbdaa6b…`) |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M11 tertangkap saat runtime | PASS (279→301 passed, 1 ignored; M1–M11 11/11 KILLED RC=101) |
+| E — System | Regresi B-04a, BEI, sintetis, SAKSI suite Python, forecast B-09 | PASS (workspace 301 passed/1 ignored + CI 4/4 — lihat laporan) |
+| F — Evidence | Tabel hitung manual; profil gap ber-hash tanpa data mentah; `roadmap-status` dan `secret-scan` lulus | PASS (`ROADMAP_STATUS_OK`; `secret-scan` 0 temuan) |
 
 ## 7. Selesai bila
 
