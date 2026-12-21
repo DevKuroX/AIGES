@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-10 |
-| Status | Berjalan |
+| Status | Review |
 | Task | A-11 |
 | Risiko | Critical |
 | Mode | Single |
@@ -70,12 +70,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Dibuat dari audit PR #65 ([`d
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | FR-DATA-02/10/11, NFR-07 dipetakan ke test dan angka live | NOT RUN |
-| B — Design | Batas crate; header `ATK2` dan migrasi tidak berubah | NOT RUN |
-| C — PoC lapangan | Bab 4 butir 4–5 di sesi London | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M5 tertangkap | NOT RUN |
-| E — System | Segmen v1 (`recorder-weekend`) dan v2 sesi Asia (`recorder-live-fx`) tetap terbaca; regresi lain lulus | NOT RUN |
-| F — Evidence | Angka dari program; tanpa harga mentah atau nomor akun di repo | NOT RUN |
+| A — Requirement | FR-DATA-02/10/11, NFR-07 dipetakan ke test dan angka live | PASS (test F1/F2; angka live di Gate C) |
+| B — Design | Batas crate; header `ATK2` dan migrasi tidak berubah | PASS |
+| C — PoC lapangan | Bab 4 butir 4–5 di sesi London | NOT RUN (di luar jendela 15:00–17:00 WIB) |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M5 tertangkap | PASS (279 passed / 1 ignored; baseline 270; M1–M5 KILLED) |
+| E — System | Segmen v1 (`recorder-weekend`) dan v2 sesi Asia (`recorder-live-fx`) tetap terbaca; regresi lain lulus | PASS (test unit v1/v2 + regresi Gate E 15/15) |
+| F — Evidence | Angka dari program; tanpa harga mentah atau nomor akun di repo | PASS (`ROADMAP_STATUS_OK`, `secret-scan` 0 temuan) |
 
 ## 7. Selesai bila
 
