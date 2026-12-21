@@ -1,0 +1,61 @@
+{
+  "batch": "P0A-10",
+  "source_summary": "research/p0-a/price-recorder-live/summary-london.json",
+  "run_period_tag": "r20261221T144942Z",
+  "segments_files": 7,
+  "total_bytes": 603896,
+  "total_ticks": 23707,
+  "frames_flushed_total": 4457,
+  "ticks_per_frame": 5.319,
+  "bytes_per_tick": 25.4733,
+  "seconds_per_year_7_major": 22464000,
+  "median_rate_total_per_sec": 7.0,
+  "p95_rate_total_per_sec": 12.0,
+  "projection_bytes_per_year_at_median_rate": 4005628642.0,
+  "projection_gb_per_year_at_median_rate": 4.006,
+  "projection_bytes_per_year_at_p95_rate": 6866791957.0,
+  "projection_gb_per_year_at_p95_rate": 6.867,
+  "threshold_gb_per_year": 6.0,
+  "k_p10_3_pass_median": true,
+  "k_p10_3_pass_p95": false,
+  "per_pair": {
+    "AUDUSD": {
+      "bytes": 85273,
+      "ticks": 3236,
+      "bytes_per_tick": 26.3514
+    },
+    "EURUSD": {
+      "bytes": 86935,
+      "ticks": 3491,
+      "bytes_per_tick": 24.9026
+    },
+    "GBPUSD": {
+      "bytes": 88562,
+      "ticks": 3686,
+      "bytes_per_tick": 24.0266
+    },
+    "NZDUSD": {
+      "bytes": 83710,
+      "ticks": 3053,
+      "bytes_per_tick": 27.4189
+    },
+    "USDCAD": {
+      "bytes": 85571,
+      "ticks": 3334,
+      "bytes_per_tick": 25.6662
+    },
+    "USDCHF": {
+      "bytes": 88199,
+      "ticks": 3587,
+      "bytes_per_tick": 24.5885
+    },
+    "USDJPY": {
+      "bytes": 85646,
+      "ticks": 3320,
+      "bytes_per_tick": 25.797
+    }
+  },
+  "ticks_rejected_total": 0,
+  "ticks_recorded_total": 23707,
+  "note": "All figures computed from program-written summary-london.json and .atks file sizes; no raw prices."
+}

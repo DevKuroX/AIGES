@@ -1,0 +1,188 @@
+{
+  "started_utc": "2026-12-21T15:52:18.939937800+00:00",
+  "finished_utc": "2026-12-21T15:52:49.200569500+00:00",
+  "duration_seconds": 30.26,
+  "account_id_masked": "***8261",
+  "negotiated_subprotocol": "exness-ws-protocol",
+  "ws_strike_threshold": 10,
+  "holiday_config_version": "exness_fx_holidays_v0.1",
+  "holiday_config_sha256": "58c15ab98e366a637b5381c509fb23826309f1d8dde7f174dbdab2a41adef22b",
+  "provider_calendars_persisted": 7,
+  "provider_calendar_errors": [],
+  "startup_scan": {
+    "segments_scanned": 14,
+    "intact_segments": 14,
+    "truncated_or_corrupt_segments": [],
+    "total_verified_frames": 4478,
+    "total_verified_ticks": 23817
+  },
+  "registered_instruments": [
+    [
+      "EURUSD",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "GBPUSD",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "USDJPY",
+      "active",
+      "live_forex_major",
+      3
+    ],
+    [
+      "AUDUSD",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "USDCAD",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "USDCHF",
+      "active",
+      "live_forex_major",
+      5
+    ],
+    [
+      "NZDUSD",
+      "active",
+      "live_forex_major",
+      5
+    ]
+  ],
+  "rejected_instruments": [],
+  "disconnects_total": 0,
+  "reconnects_succeeded": 0,
+  "frames_flushed_total": 37,
+  "ticks_recorded_per_instrument": {
+    "AUDUSD": {
+      "total_ticks": 25,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 22,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 2.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 1002.0,
+      "interval_ms_p95": 1521.0,
+      "interval_ms_max": 1998.0,
+      "spread_pts_median": 9,
+      "spread_pts_p99": 9,
+      "spread_pts_max": 9
+    },
+    "EURUSD": {
+      "total_ticks": 29,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 23,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 2.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 1000.0,
+      "interval_ms_p95": 1512.0,
+      "interval_ms_max": 1525.0,
+      "spread_pts_median": 6,
+      "spread_pts_p99": 6,
+      "spread_pts_max": 6
+    },
+    "GBPUSD": {
+      "total_ticks": 30,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 28,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 2.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 1001.0,
+      "interval_ms_p95": 1513.0,
+      "interval_ms_max": 1520.0,
+      "spread_pts_median": 8,
+      "spread_pts_p99": 8,
+      "spread_pts_max": 8
+    },
+    "NZDUSD": {
+      "total_ticks": 23,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 22,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 1.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 1000.0,
+      "interval_ms_p95": 2000.0,
+      "interval_ms_max": 2004.0,
+      "spread_pts_median": 14,
+      "spread_pts_p99": 14,
+      "spread_pts_max": 14
+    },
+    "USDCAD": {
+      "total_ticks": 32,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 27,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 2.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 999.0,
+      "interval_ms_p95": 1500.0,
+      "interval_ms_max": 1501.0,
+      "spread_pts_median": 16,
+      "spread_pts_p99": 16,
+      "spread_pts_max": 16
+    },
+    "USDCHF": {
+      "total_ticks": 34,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 27,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 2.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 998.0,
+      "interval_ms_p95": 1492.0,
+      "interval_ms_max": 1509.0,
+      "spread_pts_median": 13,
+      "spread_pts_p99": 13,
+      "spread_pts_max": 13
+    },
+    "USDJPY": {
+      "total_ticks": 30,
+      "missing_event_ts": 0,
+      "active_seconds_observed": 28,
+      "median_per_sec": 1.0,
+      "p95_per_sec": 2.0,
+      "max_per_sec": 2,
+      "interval_ms_median": 999.0,
+      "interval_ms_p95": 1502.0,
+      "interval_ms_max": 1507.0,
+      "spread_pts_median": 10,
+      "spread_pts_p99": 10,
+      "spread_pts_max": 10
+    }
+  },
+  "ticks_rejected_total": 0,
+  "ticks_rejected_by_reason": {},
+  "gap_events_recorded": 7,
+  "restart_gap_events_recorded": 7,
+  "closed_events_recorded": 0,
+  "deferred_events_recorded": 0,
+  "pre_signal_buffer_counts": {
+    "AUDUSD": 25,
+    "EURUSD": 29,
+    "GBPUSD": 30,
+    "NZDUSD": 23,
+    "USDCAD": 32,
+    "USDCHF": 34,
+    "USDJPY": 30
+  },
+  "sample_tick_field_structure": {
+    "ask": "number",
+    "bid": "number",
+    "instrument": "string",
+    "timestamp": "string"
+  }
+}
