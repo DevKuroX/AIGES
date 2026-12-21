@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu.
 
-Terakhir disinkronkan: 20 Des 2026, main `df64e6f` (PR #59).
+Terakhir disinkronkan: 21 Des 2026 (keputusan owner K-7..K-12, ROADMAP 3.5).
 
 ## Ringkasan
 
@@ -18,7 +18,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | Fase | Selesai | Sebagian | Berjalan | Belum mulai | Menunggu keputusan | Terhalang | Tidak diperlukan |
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 4 | 4 | 0 | 5 | 0 | 0 | 0 |
+| P0-A — Data Foundation | 5 | 3 | 0 | 5 | 0 | 0 | 0 |
 | P0-B — Research Baseline | 2 | 2 | 0 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 8 | 0 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
@@ -30,7 +30,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 
 Detail dan aturan di [`batches/README.md`](batches/README.md). **Siap** = boleh dikerjakan sekarang. **Draft** = sudah dipetakan, tapi isinya dilengkapi auditor saat dependensinya hampir selesai. Paralel hanya untuk pasangan yang saling dideklarasikan di header batch (dicek CI).
 
-Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01**, **P0A-02 ‖ P0B-02**, **P0A-01 ‖ P0B-02**. P0B-01 dan P0B-02 tidak boleh bersamaan.
+Rencana paralel yang sudah dideklarasikan: **P0A-10 ‖ P0A-04**, **P0B-03 ‖ P0A-03**, **P0B-03 ‖ P0A-04**. Maksimal 2 sesi bersamaan. P0A-03 tidak bersamaan dengan P0A-10 (sama-sama bisa mengubah `Cargo.lock`).
 
 
 **Tahap 0**
@@ -45,9 +45,9 @@ Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01**, **P0A-02 ‖ P
 |---|---|---|---|---|---|
 | [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Selesai | A-06, PoC-10 |
 | [P0A-02](batches/P0A-02-a02-binance-poc.md) | A-02 PoC Binance read-only | A-02 | High | Review | Tahap 0 |
-| [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto (Binance) | A-07 | High | Draft | A-02 (hasil P0A-02), T0-12; keputusan: Konfirmasi owner atas hasil PoC P0A-02 (provider dan ToS) |
-| [P0A-04](batches/P0A-04-a03-idx-data-validation.md) | A-03 validasi provider saham BEI/TICMI | A-03 | High | Draft | Tahap 0 (Selesai); keputusan: OD-05 saham: konfirmasi tertulis lisensi non-display, kedalaman histori, saham delisted (owner menghubungi TICMI/BEI) |
-| [P0A-05](batches/P0A-05-a08-idx-adapter.md) | A-08 adapter saham di kontrak universal | A-08 | High | Draft | A-03, T0-12 |
+| [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto: Binance (riset) + CFD crypto Exness (venue) | A-07 | High | Siap | — |
+| [P0A-04](batches/P0A-04-a03-exness-stock-cfd-validation.md) | A-03 validasi CFD saham US Exness | A-03 | High | Siap | — |
+| [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | A-03 (P0A-04) |
 | [P0A-06](batches/P0A-06-a10-calendar-closure.md) | A-10 penutup: kalender crypto dan kalender ekonomi | A-10 | High | Draft | A-07 (venue crypto); keputusan: OD-06 (sumber kalender/berita per pasar) |
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, A-07, A-08 |
 | [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, A-07, A-08 |
@@ -60,7 +60,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-02 ‖ P0B-01**, **P0A-02 ‖ P
 |---|---|---|---|---|---|
 | [P0B-01](batches/P0B-01-b09-forecast-contract.md) | B-09 kontrak forecast/gerbang | B-09 | Critical | Review | T0-13 |
 | [P0B-02](batches/P0B-02-b07-research-jobs.md) | B-07 job research + registry tim | B-07 | High | Review | T0-16 |
-| [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian | B-04 | Critical | Draft | B-04a (Selesai); keputusan: OD-22 (gap/swap dalam stres, REJECT vs HALT), OD-23 (batas hari trading per akun dan crypto, kebijakan hard stop) |
+| [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian, kalibrasi G | B-04 | Critical | Siap | — |
 | [P0B-04](batches/P0B-04-b01-strategy-spec.md) | B-01 spesifikasi tertulis strategi awal | B-01 | Critical | Draft | M-P0-A; keputusan: OD-17 (spesifikasi final; arah EWMAC 16/64), OD-21 |
 | [P0B-05](batches/P0B-05-b11-preregistration.md) | B-11 dokumen pra-registrasi baseline (di-hash sebelum histori dibuka) | B-11 | Critical | Draft | B-01, A-01 |
 | [P0B-06](batches/P0B-06-b02-strategy-impl.md) | B-02 implementasi strategi awal di registry | B-02 | Critical | Draft | B-01, T0-13 |
@@ -176,7 +176,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 |---|---|---|
 | OD-01 | Ditutup dengan keterbatasan (20 Des) | — |
 | OD-03 | Terbuka (angka dipakai sebagai asumsi eksplorasi berlabel) | Angka final master rules; validasi SAKSI |
-| OD-05 | Sebagian (Exness ditutup; crypto: Binance kandidat; saham: TICMI/BEI belum) | A-02, A-03 |
+| OD-05 | Ditutup untuk P0 (21 Des, K-7..K-9): forex Exness, crypto CFD Exness + data Binance, saham CFD US Exness; ToS dicek ulang sebelum P2 | — |
 | OD-06 | Terbuka | A-10 (kalender ekonomi), B-05 |
 | OD-08 | Terbuka | D-01 |
 | OD-14 | Terbuka | A-13 |
@@ -185,8 +185,8 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | OD-17 | Terbuka (arah EWMAC 16/64 ada) | B-01, B-02, B-11 |
 | OD-18 | Terbuka | Kebijakan dataset historis per pasar |
 | OD-21 | Terbuka | Strategi signal reversal ditolak fail-closed di Risk Tier 1 |
-| OD-22 | Terbuka | B-04b (stres agregat, swap dalam stres) |
-| OD-23 | Terbuka | B-04b (rugi harian, kebijakan hard stop) |
+| OD-22 | Diputuskan (21 Des, K-10) | — |
+| OD-23 | Diputuskan untuk P0 (21 Des, K-11); 23e ke P1, 23f ke P2 | — |
 | TO-02 | Sebagian (desktop Windows ACCEPTED, headless terbuka) | Secret di VPS headless |
 | TO-06 | Interim | Lokasi klien provider bersama |
 | TO-07 | Ditutup (PoC-10, `.atks`) | — |
@@ -224,13 +224,13 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
 | A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) terhadap… | — | Selesai | — | PoC-05 README | — |
-| A-02 | Validasi venue/provider crypto | Low · Paralel · C | Sebagian | P0A-02 | `docs/reports/P0A-02.md`; `research/poc/binance-api/README.md` | Butir teknis 1–7 & 9 PASS (histori 2017-08-17 UTC, 4/4 REST vs arsip identik, WS bookTicker 31m, revisi 3638s identik); butir 8 (ToS penyimpanan lokal Binance) INCONCLUSIVE — menunggu konfirmasi tertulis owner |
-| A-03 | Validasi provider saham, termasuk lisensi BEI/TICMI | Low · Paralel · C | Belum mulai | P0A-04 | — | Belum bisa mulai: owner perlu konfirmasi tertulis lisensi non-display TICMI/BEI, kedalaman histori, saham delisted (OD-05) |
+| A-02 | Validasi venue/provider crypto | Low · Paralel · C | Selesai | P0A-02 | `docs/reports/P0A-02.md`; `research/poc/binance-api/README.md` | — |
+| A-03 | Validasi provider saham: CFD saham US Exness (K-7) | Low · Paralel · C | Belum mulai | P0A-04 | — | Bisa mulai: batch P0A-04 (BEI/TICMI dicabut dari P0, keputusan owner 21 Des 2026) |
 | A-04 | PoC-05 kapabilitas data dan eksekusi Exness Trader API | — | Sebagian | — | PoC-05 README | Aksi owner, bukan batch coding: ToS Exness Trader API belum dikonfirmasi (F-14); uji revisi data (#6) belum terukur |
 | A-05 | Pilih instrumen contoh dan adapter jalur mendalam (arah owner: forex… | — | Selesai | — | PRD 15.4 | — |
 | A-06 | Adapter forex | Critical · Single · A | Selesai | — | PR #51; bukti limiter `docs/reports/legacy/2026-12-21-a11-live-forex.md` | — |
-| A-07 | Adapter crypto | High · Paralel · B | Belum mulai | P0A-03 | — | Belum bisa mulai: menunggu A-02 |
-| A-08 | Adapter saham divalidasi ulang di kontrak universal | High · Paralel · B | Belum mulai | P0A-05 | — | Belum bisa mulai: menunggu A-03 |
+| A-07 | Adapter crypto: Binance (riset) + CFD crypto Exness (venue) | High · Paralel · B | Belum mulai | P0A-03 | — | Bisa mulai: batch P0A-03 (tidak bersamaan dengan P0A-10) |
+| A-08 | Adapter saham (CFD saham US Exness) | High · Paralel · B | Belum mulai | P0A-05 | — | Belum bisa mulai: menunggu A-03 (P0A-04) |
 | A-09 | Registry dan Market Profile berversi tiga kelas | Critical · Single · A | Belum mulai | P0A-07 | — | Belum bisa mulai: menunggu A-07 dan A-08 |
 | A-10 | Kalender/availability per venue atau deferred_no_provider | High · Paralel · B | Sebagian | P0A-06 | PR #55, #56 | Venue crypto belum ada (A-02) dan kalender ekonomi menunggu OD-06 |
 | A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingkat, buffer sebelum sinyal, kapasitas watchlist, format lossless dan retensi sesuai hasil PoC-10; ulang PoC-01 dan PoC-08 di perangkat target | Critical · Single · A | Sebagian | P0A-01, P0A-10, P0A-08 | PR #54, #55, #56; `docs/reports/P0A-01.md`; `docs/reports/P0A-10.md`; `research/p0-a/price-recorder-live/summary.json` | Batch P0A-10 (Review): perbaikan `P0A-01-F1` (noise serialisasi float provider dipulihkan lossless ≤1e-9 tick, presisi ekstra nyata tetap ditolak) dan `P0A-01-F2` (batching 256 tick / 5 dtk per instrumen, flush saat disconnect/shutdown, gap restart tercatat) lulus test + mutasi M1–M5; **Gate C live sesi London 15:00–17:00 WIB NOT RUN** di sesi ini (di luar jendela) sehingga K-P10 #3 belum diukur ulang |
@@ -244,7 +244,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-01 | Spesifikasi tertulis 1–2 strategi awal, dikunci versinya | Critical · Single · A | Menunggu keputusan | P0B-04 | — | OD-17 (spesifikasi strategi final; arah EWMAC 16/64 sudah ada) dan M-P0-A belum lulus |
 | B-02 | Implementasi strategi awal di registry | Critical · Single · A | Belum mulai | P0B-06 | — | Belum bisa mulai: menunggu B-01 |
 | B-03 | Market Discovery: snapshot prioritas/non-prioritas, Top Mover, evalua… | High · Paralel · B | Belum mulai | P0B-08 | — | Belum bisa mulai: menunggu A-09 |
-| B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net… | Critical · Single · A | Sebagian | P0B-03 | PR #58 | B-04a selesai; B-04b (rugi harian, risiko gabungan, stres agregat) menunggu OD-22 dan OD-23 |
+| B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net… | Critical · Single · A | Sebagian | P0B-03 | PR #58 | B-04a selesai (PR #58); B-04b siap dikerjakan di batch P0B-03 (OD-22/OD-23 diputuskan 21 Des 2026, ROADMAP 3.5) |
 | B-05 | Event Gate per profile | High · Paralel · B | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu A-10 Selesai |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Belum mulai | P0B-10 | — | Belum bisa mulai: menunggu B-04 Selesai |
 | B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Sebagian | P0B-02, P0B-11 | `docs/reports/P0B-02.md` | Registry, validasi penerimaan, penjadwalan, dan kontrak laporan sudah ada dan teruji, tetapi gerbang penerimaan belum dipanggil di jalur `submit-job`/daemon dan jumlah job aktif per tim belum dihitung dari tabel `jobs` (belum ada `team_id`). Disambung di batch P0B-11 |

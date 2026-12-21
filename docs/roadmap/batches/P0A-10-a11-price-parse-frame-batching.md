@@ -8,9 +8,9 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/data/src/recorder.rs, apps/worker/src/exness_ws.rs, apps/worker/src/recorder_runner.rs, crates/storage/src/tick_segments.rs, research/p0-a/price-recorder-live/, docs/reports/P0A-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | Cargo.toml, Cargo.lock, crates/data/Cargo.toml, crates/data/src/recorder.rs, apps/worker/src/exness_ws.rs, apps/worker/src/recorder_runner.rs, crates/storage/src/tick_segments.rs, research/p0-a/price-recorder-live/, docs/reports/P0A-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | — |
+| Paralel dengan | P0A-04 |
 | Branch | fix/p0a-10-a11-price-parse-frame-batching |
 | Laporan | docs/reports/P0A-10.md |
 
