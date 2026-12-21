@@ -73,13 +73,15 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 | Hasil | Tindakan |
 |---|---|
 | Semua cek lulus, CI 4 job hijau | **Langsung merge** (squash), tanpa menunggu owner (keputusan owner 21 Des 2026) |
-| Temuan kecil (test kurang, guard kecil, typo spec) | Auditor memperbaiki di branch PR dengan test + bukti mutasi, tunggu CI hijau, lalu merge |
-| Temuan besar (desain salah, scope keluar `Touches`, risiko uang/order, data karangan) | **Jangan merge.** Tulis temuan dan kembalikan ke batch (status `Berjalan`) |
+| Temuan kecil (test kurang, guard kecil, typo spec) | Auditor memperbaiki di branch PR dengan test + bukti mutasi, tunggu CI hijau, lalu merge. **Kalau temuannya bug**, entri lengkap wajib sudah ada di [`docs/reports/bug_finding.md`](../reports/bug_finding.md) (PR + SHA, bug + bukti, fix, hasil test) sebelum merge |
+| Temuan besar (desain salah, scope keluar `Touches`, risiko uang/order, data karangan) | **Jangan merge.** Tulis temuan (bug juga dicatat di `bug_finding.md` dengan status Open) dan kembalikan ke batch (status `Berjalan`) |
 | PR paralel bentrok di STATUS/ROADMAP | Rebase, isi angka Ringkasan dengan hasil hitung (`roadmap-status` menunjukkan angka yang benar), lalu jalankan ulang cek |
 
 Setelah merge: hapus worktree dan target di `%TEMP%`. Status batch menjadi `Selesai` di commit berikutnya yang menyentuh batch itu.
 
 ## 6. Laporan audit
+
+**Aturan global owner (21 Des 2026):** setiap bug dari hasil kerja agen dicatat di [`docs/reports/bug_finding.md`](../reports/bug_finding.md). PR yang punya bug tidak di-merge sebelum fix selesai, terverifikasi test, dan tercatat di file itu.
 
 Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge:
 
