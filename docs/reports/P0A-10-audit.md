@@ -58,3 +58,17 @@
 - Seluruh temuan (`P0A-10-A1`, `P0A-10-A2`, `P0A-10-A3`) telah diperbaiki, diverifikasi mutasi, dan `P0A-10-A2` tercatat di [`docs/reports/bug_finding.md`](bug_finding.md).
 - `P0A-01-F1` dan `P0A-01-F2` tetap berstatus `Open (menunggu live London)` di `bug_finding.md` dan `A-11` tetap **`Sebagian`** sampai Gate C live sesi London (15:00–17:00 WIB) dijalankan dan membuktikan rasio tolak & K-P10 #3 ≤ 6 GB/tahun.
 - **Keputusan:** **Merge (squash)** setelah 4 job CI pada PR #67 hijau.
+
+---
+
+## 5. Addendum Audit — PR #69 (Bukti Live London–NY Overlap, 22 Des 2026)
+
+| Field | Nilai |
+|---|---|
+| PR / Commit diaudit | [#69](https://github.com/DevKuroX/AIGES/pull/69) (`evidence/p0a-10-live-london` → `main`), commit `658ec42` |
+| Lingkup perubahan | Bukti lapangan & dokumen saja (0 perubahan kode/migrasi/Cargo; 3 JSON di `research/p0-a/price-recorder-live/`, `P0A-10.md`, `bug_finding.md`, `STATUS.md`, `ROADMAP.md`, `P0A-10` batch) |
+| Audit gates | `roadmap-status` = `ROADMAP_STATUS_OK`; `secret-scan --ref HEAD` = `0` temuan (`files_scanned=384`, `commits_scanned=110`); 4/4 CI PR #69 hijau |
+| Verifikasi angka JSON vs laporan | 100% cocok: total `23.707` tick (`0` ditolak = `0,00%`, `0%` `missing_event_ts`), `4.457` frame (`5,319` tick/frame), `603.896 B` (`25,4733 B/tick`), K-P10 #3 median `4,006 GB/thn` (PASS) & p95 `6,867 GB/thn` (FAIL), crash/restart `14/14` segmen utuh + `7` restart gap + `203` tick (`0` ditolak) |
+| Temuan bug baru | **0** (verdict jujur: Gate C `FAIL` pada p95, `A-11` tetap `Sebagian`, `P0A-01-F1` `Fixed`, `P0A-01-F2` `Fixed (median PASS; p95 Open — P0A-10-F4)`) |
+| Catatan auditor untuk keputusan owner (`P0A-10-F4`) | Proyeksi p95 `6,867 GB/thn` memakai asumsi ekstrem (laju p95 London–NY overlap `12/dtk` terus-menerus 24×5×52 dengan `25,47 B/tick` milik laju `6,48/dtk`, padahal pada `12/dtk` ukuran frame membesar sehingga `B/tick` turun). Pada laju aktual London–NY overlap (`6,48/dtk`), proyeksi tahunan hanya `3,706 GB/thn` (≤ 6 GB/thn). Keputusan tetap di tangan owner: terima basis median (`4,006 GB/thn`) atau optimasi flush/frame. |
+| Keputusan PR #69 | **Merge (squash)** setelah CI 4 job hijau. |
