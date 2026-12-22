@@ -1,0 +1,888 @@
+{
+  "generated_at_utc": "2026-12-22T14:40:55.848059100+00:00",
+  "account": {
+    "account_id_masked": "***8261",
+    "is_demo": true,
+    "account_type": "Standard",
+    "stream_id": "sg4.3.trial.std",
+    "create_date": "2026-12-10T23:31:02.296181Z",
+    "currency": "IDR",
+    "leverage": "2000",
+    "execution_mode": "market",
+    "margin_call": null,
+    "stop_out": null,
+    "raw_settings_keys": [
+      "account_status",
+      "currency",
+      "execution_mode",
+      "leverage",
+      "margin_call_level",
+      "stopout_level",
+      "trade_mode"
+    ]
+  },
+  "max_candles_per_request": 1000,
+  "availability": {
+    "category_counts": {
+      "Crypto": 14,
+      "Energies": 3,
+      "Exotic": 155,
+      "Heartbeat": 1,
+      "Indices": 15,
+      "Majors": 7,
+      "Metals": 17,
+      "Minors": 21,
+      "Other": 1,
+      "Stocks": 103
+    },
+    "condition_errors": 0,
+    "conditions_probed": 337,
+    "evidence": "Stock symbols filtered strictly by provider category via is_stock_category (never calc_mode).",
+    "stock_examples": [
+      "AAPL",
+      "ABBV",
+      "ABT",
+      "ADBE",
+      "ADP",
+      "AMC",
+      "AMD",
+      "AMGN",
+      "AMT",
+      "AMZN",
+      "ANT",
+      "ATVI",
+      "AVGO",
+      "BA",
+      "BABA"
+    ],
+    "stock_symbol_count": 103,
+    "stock_trade_mode_counts": {
+      "trading_disabled": 103
+    },
+    "stock_with_enabled_trade_sessions": 0,
+    "stock_with_nonempty_trade_sessions": 103,
+    "total_instruments": 337,
+    "verdict": "PASS"
+  },
+  "selected_symbols": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "TSLA"
+  ],
+  "selection_note": "Preferred liquid US CFD stocks if present, else sorted available stock symbols; category filter uses provider category only.",
+  "conditions": [
+    {
+      "symbol": "AAPL",
+      "category": "Stocks",
+      "calc_mode": "cfd",
+      "trade_mode": "trading_disabled",
+      "point_digits": 2,
+      "contract_size": "100",
+      "volume_min": "0.01",
+      "volume_step": "0.01",
+      "volume_max": "10",
+      "margin_percent": "0.05",
+      "swap_long": "-6.2",
+      "swap_short": "-4.7",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 1
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 3
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "trade_sessions_enabled_utc": [],
+      "session_comparison": [
+        {
+          "date": "2026-03-06",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-03-09",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-10-30",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-11-02",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        }
+      ]
+    },
+    {
+      "symbol": "MSFT",
+      "category": "Stocks",
+      "calc_mode": "cfd",
+      "trade_mode": "trading_disabled",
+      "point_digits": 2,
+      "contract_size": "100",
+      "volume_min": "0.01",
+      "volume_step": "0.01",
+      "volume_max": "10",
+      "margin_percent": "0.05",
+      "swap_long": "-8.3",
+      "swap_short": "-6.9",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 1
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 3
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "trade_sessions_enabled_utc": [],
+      "session_comparison": [
+        {
+          "date": "2026-03-06",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-03-09",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-10-30",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-11-02",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        }
+      ]
+    },
+    {
+      "symbol": "NVDA",
+      "category": "Stocks",
+      "calc_mode": "cfd",
+      "trade_mode": "trading_disabled",
+      "point_digits": 2,
+      "contract_size": "100",
+      "volume_min": "0.01",
+      "volume_step": "0.01",
+      "volume_max": "10",
+      "margin_percent": "0.05",
+      "swap_long": "-2.6",
+      "swap_short": "-3.1",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 1
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 3
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "trade_sessions_enabled_utc": [],
+      "session_comparison": [
+        {
+          "date": "2026-03-06",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-03-09",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-10-30",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-11-02",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        }
+      ]
+    },
+    {
+      "symbol": "AMZN",
+      "category": "Stocks",
+      "calc_mode": "cfd",
+      "trade_mode": "trading_disabled",
+      "point_digits": 2,
+      "contract_size": "100",
+      "volume_min": "0.01",
+      "volume_step": "0.01",
+      "volume_max": "20",
+      "margin_percent": "0.05",
+      "swap_long": "-4.9",
+      "swap_short": "-3.7",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 1
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 3
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "trade_sessions_enabled_utc": [],
+      "session_comparison": [
+        {
+          "date": "2026-03-06",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-03-09",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-10-30",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-11-02",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        }
+      ]
+    },
+    {
+      "symbol": "TSLA",
+      "category": "Stocks",
+      "calc_mode": "cfd",
+      "trade_mode": "trading_disabled",
+      "point_digits": 2,
+      "contract_size": "100",
+      "volume_min": "0.01",
+      "volume_step": "0.01",
+      "volume_max": "10",
+      "margin_percent": "0.05",
+      "swap_long": "-7.2",
+      "swap_short": "-5.4",
+      "swap_multipliers": [
+        {
+          "day": "MON",
+          "multiplier": 1
+        },
+        {
+          "day": "TUE",
+          "multiplier": 1
+        },
+        {
+          "day": "WED",
+          "multiplier": 1
+        },
+        {
+          "day": "THU",
+          "multiplier": 1
+        },
+        {
+          "day": "FRI",
+          "multiplier": 3
+        },
+        {
+          "day": "SAT",
+          "multiplier": 0
+        },
+        {
+          "day": "SUN",
+          "multiplier": 0
+        }
+      ],
+      "trade_sessions_enabled_utc": [],
+      "session_comparison": [
+        {
+          "date": "2026-03-06",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-03-09",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-10-30",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "13:30:00",
+          "us_close_utc": "20:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        },
+        {
+          "date": "2026-11-02",
+          "provider_open_utc": null,
+          "provider_close_utc": null,
+          "us_open_utc": "14:30:00",
+          "us_close_utc": "21:00:00",
+          "open_diff_minutes": null,
+          "close_diff_minutes": null,
+          "matches_us_regular": false
+        }
+      ]
+    }
+  ],
+  "history": [
+    {
+      "symbol": "AAPL",
+      "timeframe": "H1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "API error HTTP 404 on getCandleHistory: {\"code\":4000,\"error_message\":\"MARKET_INSTRUMENT_NOT_FOUND\",\"description\":\"Request available instruments for the account and use an instrument name from that list.\"}"
+    },
+    {
+      "symbol": "AAPL",
+      "timeframe": "D1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "skipped: earlier timeframe returned MARKET_INSTRUMENT_NOT_FOUND; no further candle requests made"
+    },
+    {
+      "symbol": "MSFT",
+      "timeframe": "H1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "API error HTTP 404 on getCandleHistory: {\"code\":4000,\"error_message\":\"MARKET_INSTRUMENT_NOT_FOUND\",\"description\":\"Request available instruments for the account and use an instrument name from that list.\"}"
+    },
+    {
+      "symbol": "MSFT",
+      "timeframe": "D1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "skipped: earlier timeframe returned MARKET_INSTRUMENT_NOT_FOUND; no further candle requests made"
+    },
+    {
+      "symbol": "NVDA",
+      "timeframe": "H1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "API error HTTP 404 on getCandleHistory: {\"code\":4000,\"error_message\":\"MARKET_INSTRUMENT_NOT_FOUND\",\"description\":\"Request available instruments for the account and use an instrument name from that list.\"}"
+    },
+    {
+      "symbol": "NVDA",
+      "timeframe": "D1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "skipped: earlier timeframe returned MARKET_INSTRUMENT_NOT_FOUND; no further candle requests made"
+    },
+    {
+      "symbol": "AMZN",
+      "timeframe": "H1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "API error HTTP 404 on getCandleHistory: {\"code\":4000,\"error_message\":\"MARKET_INSTRUMENT_NOT_FOUND\",\"description\":\"Request available instruments for the account and use an instrument name from that list.\"}"
+    },
+    {
+      "symbol": "AMZN",
+      "timeframe": "D1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "skipped: earlier timeframe returned MARKET_INSTRUMENT_NOT_FOUND; no further candle requests made"
+    },
+    {
+      "symbol": "TSLA",
+      "timeframe": "H1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "API error HTTP 404 on getCandleHistory: {\"code\":4000,\"error_message\":\"MARKET_INSTRUMENT_NOT_FOUND\",\"description\":\"Request available instruments for the account and use an instrument name from that list.\"}"
+    },
+    {
+      "symbol": "TSLA",
+      "timeframe": "D1",
+      "earliest_utc": null,
+      "latest_utc": null,
+      "bar_count": 0,
+      "bid_ask_separate": false,
+      "timezone_all_utc": false,
+      "duplicate_timestamps": 0,
+      "non_monotonic_timestamps": 0,
+      "ask_lt_bid_count": 0,
+      "zero_or_negative_price_count": 0,
+      "ohlc_invalid_count": 0,
+      "gap_outside_session_count": 0,
+      "gap_inside_session_count": 0,
+      "missing_bars_estimate": 0,
+      "bars_outside_session_count": 0,
+      "top_gaps": [],
+      "spread_close": {
+        "sample_count": 0,
+        "median_abs": 0.0,
+        "median_bps": 0.0,
+        "p99_bps": 0.0,
+        "max_bps": 0.0
+      },
+      "max_abs_jump_gt_50bps_count": 0,
+      "probe_note": "skipped: earlier timeframe returned MARKET_INSTRUMENT_NOT_FOUND; no further candle requests made"
+    }
+  ],
+  "corporate_action_checks": [
+    {
+      "symbol": "AAPL",
+      "event_date": "2020-08-31",
+      "split_ratio": 4,
+      "prev_bar_date": null,
+      "prev_close": null,
+      "event_bar_date": null,
+      "event_open": null,
+      "observed_open_ratio": null,
+      "expected_unadjusted_ratio": 0.25,
+      "split_sized_drop_observed": null,
+      "note": "Split date outside fetched D1 history or adjacent bars missing."
+    },
+    {
+      "symbol": "MSFT",
+      "event_date": null,
+      "split_ratio": null,
+      "prev_bar_date": null,
+      "prev_close": null,
+      "event_bar_date": null,
+      "event_open": null,
+      "observed_open_ratio": null,
+      "expected_unadjusted_ratio": null,
+      "split_sized_drop_observed": null,
+      "note": "No known split event in SPLIT_EVENTS for this symbol; dividend/split adjustment not proven from candles alone."
+    },
+    {
+      "symbol": "NVDA",
+      "event_date": "2024-06-10",
+      "split_ratio": 10,
+      "prev_bar_date": null,
+      "prev_close": null,
+      "event_bar_date": null,
+      "event_open": null,
+      "observed_open_ratio": null,
+      "expected_unadjusted_ratio": 0.1,
+      "split_sized_drop_observed": null,
+      "note": "Split date outside fetched D1 history or adjacent bars missing."
+    },
+    {
+      "symbol": "AMZN",
+      "event_date": "2022-06-06",
+      "split_ratio": 20,
+      "prev_bar_date": null,
+      "prev_close": null,
+      "event_bar_date": null,
+      "event_open": null,
+      "observed_open_ratio": null,
+      "expected_unadjusted_ratio": 0.05,
+      "split_sized_drop_observed": null,
+      "note": "Split date outside fetched D1 history or adjacent bars missing."
+    },
+    {
+      "symbol": "TSLA",
+      "event_date": "2022-08-25",
+      "split_ratio": 3,
+      "prev_bar_date": null,
+      "prev_close": null,
+      "event_bar_date": null,
+      "event_open": null,
+      "observed_open_ratio": null,
+      "expected_unadjusted_ratio": 0.3333333333333333,
+      "split_sized_drop_observed": null,
+      "note": "Split date outside fetched D1 history or adjacent bars missing."
+    }
+  ],
+  "survivorship_bias": {
+    "current_stock_symbol_count": 103,
+    "delisted_history_available_from_api": false,
+    "evidence": "No delisted-instrument endpoint is present in the read-only Trader API client; only current snapshot endpoints are used.",
+    "label": "survivorship_bias: getAvailableInstrumentList/getInstrumentCondition only return currently available symbols; historical delisted/removed stock CFDs are absent. Every stock dataset from this source must carry this label."
+  },
+  "revision_check": null,
+  "requests_total": 346,
+  "http_429_count": 0,
+  "verdicts": {
+    "1_availability": "PASS",
+    "2_conditions": "PASS",
+    "3_history_depth": "FAIL",
+    "4_session_vs_us_equity": "FAIL",
+    "5_bid_ask_spread": "FAIL",
+    "6_corporate_action": "INCONCLUSIVE",
+    "7_revision": "NOT RUN",
+    "8_request_limit": "PASS",
+    "9_survivorship_bias": "PASS"
+  },
+  "limitations": [
+    "Demo account only (is_demo=true); demo vs real feed parity unverified.",
+    "Survivorship bias: only currently listed CFD stock symbols are visible; delisted symbols are not retrievable.",
+    "Corporate action adjustment cannot be proven from candles alone; split-date jump checks are observational only.",
+    "D1 bars open at 00:00 UTC (provider convention), not at US cash-session close.",
+    "Provider trade_sessions did NOT match US regular session on all sampled March/November DST dates; see session_comparison rows."
+  ]
+}

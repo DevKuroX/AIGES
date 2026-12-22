@@ -18,7 +18,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | Fase | Selesai | Sebagian | Berjalan | Belum mulai | Menunggu keputusan | Terhalang | Tidak diperlukan |
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 5 | 3 | 1 | 4 | 0 | 0 | 0 |
+| P0-A — Data Foundation | 5 | 4 | 0 | 4 | 0 | 0 | 0 |
 | P0-B — Research Baseline | 3 | 1 | 0 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 8 | 0 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
@@ -46,7 +46,7 @@ Rencana paralel yang sudah dideklarasikan: **P0A-03 ‖ P0A-04** (path terpisah;
 | [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Selesai | A-06, PoC-10 |
 | [P0A-02](batches/P0A-02-a02-binance-poc.md) | A-02 PoC Binance read-only | A-02 | High | Selesai | Tahap 0 |
 | [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto: Binance (riset) + CFD crypto Exness (venue) | A-07 | High | Siap | — |
-| [P0A-04](batches/P0A-04-a03-exness-stock-cfd-validation.md) | A-03 validasi CFD saham US Exness | A-03 | High | Berjalan | — |
+| [P0A-04](batches/P0A-04-a03-exness-stock-cfd-validation.md) | A-03 validasi CFD saham US Exness | A-03 | High | Review | — |
 | [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | A-03 (P0A-04) |
 | [P0A-06](batches/P0A-06-a10-calendar-closure.md) | A-10 penutup: kalender crypto dan kalender ekonomi | A-10 | High | Draft | A-07 (venue crypto); keputusan: OD-06 (sumber kalender/berita per pasar) |
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, A-07, A-08 |
@@ -225,7 +225,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 |---|---|---|---|---|---|---|
 | A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) terhadap… | — | Selesai | — | PoC-05 README | — |
 | A-02 | Validasi venue/provider crypto | Low · Paralel · C | Selesai | P0A-02 | `docs/reports/P0A-02.md`; `research/poc/binance-api/README.md` | — |
-| A-03 | Validasi provider saham: CFD saham US Exness (K-7) | Low · Paralel · C | Berjalan | P0A-04 | — | Sedang dikerjakan batch P0A-04 |
+| A-03 | Validasi provider saham: CFD saham US Exness (K-7) | Low · Paralel · C | Sebagian | P0A-04 | `docs/reports/P0A-04.md`; `research/p0-a/exness-stock-cfd/README.md`; `research/p0-a/exness-stock-cfd/summary.json` | Batch P0A-04 (Review): 103 instrumen kategori `Stocks` ada di akun demo Standard, tetapi 103/103 `trading_disabled` (0 sesi `enabled`) dan `getCandleHistory` 5 simbol likuid (`AAPL, MSFT, NVDA, AMZN, TSLA`) mengembalikan `404 MARKET_INSTRUMENT_NOT_FOUND` → butir 3 (kedalaman), 4 (sesi vs bursa US), 5 (bid/ask/spread) FAIL; 6 INCONCLUSIVE; 7 NOT RUN; butir 1, 2, 8 (346 req, 0× 429 setelah pacing), 9 PASS. Blocker P0A-05 (`P0A-04-F1`) |
 | A-04 | PoC-05 kapabilitas data dan eksekusi Exness Trader API | — | Sebagian | — | PoC-05 README | Aksi owner, bukan batch coding: ToS Exness Trader API belum dikonfirmasi (F-14); uji revisi data (#6) belum terukur |
 | A-05 | Pilih instrumen contoh dan adapter jalur mendalam (arah owner: forex… | — | Selesai | — | PRD 15.4 | — |
 | A-06 | Adapter forex | Critical · Single · A | Selesai | — | PR #51; bukti limiter `docs/reports/legacy/2026-12-21-a11-live-forex.md` | — |

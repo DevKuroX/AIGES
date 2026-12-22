@@ -88,7 +88,9 @@ mod tests {
             1_765_000_000_000,
         );
         let raw_data = URL_SAFE_NO_PAD.decode(&hdrs.data).expect("valid b64url");
-        let sig_bytes = URL_SAFE_NO_PAD.decode(&hdrs.sign).expect("valid sig b64url");
+        let sig_bytes = URL_SAFE_NO_PAD
+            .decode(&hdrs.sign)
+            .expect("valid sig b64url");
         let sig = Signature::from_slice(&sig_bytes).expect("64-byte sig");
         sk.verifying_key()
             .verify(&raw_data, &sig)

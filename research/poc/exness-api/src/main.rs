@@ -13,6 +13,9 @@ use aiges_poc05_exness_api::analysis::{
 };
 use aiges_poc05_exness_api::client::{AccountSummary, ExnessReadOnlyClient};
 use aiges_poc05_exness_api::credentials::ExnessCredentials;
+use aiges_poc05_exness_api::stock_probe::{
+    run_stock_cfd_probe, run_stock_revision_check, StockProbeConfig,
+};
 use aiges_poc05_exness_api::ws::probe_ws_ticks;
 
 const CORE_MAJORS: &[&str] = &["EURUSD", "GBPUSD", "USDJPY"];
@@ -44,6 +47,34 @@ enum Command {
         duration_sec: u64,
         #[arg(long, default_value_t = true)]
         test_reconnect: bool,
+    },
+    /// P0A-04: read-only CFD stock capability probe (availability, conditions, history, sessions, bid/ask, splits, survivorship).
+    StockCfdProbe {
+        #[arg(long, default_value_t = 5)]
+        top_n: usize,
+        #[arg(long, default_value = "research/p0-a/exness-stock-cfd")]
+        out_dir: PathBuf,
+    },
+    /// P0A-04: re-fetch the saved stock revision window after >= 1 hour and compare digests.
+    StockRevisionCheck {
+        #[arg(long, default_value = "research/p0-a/exness-stock-cfd")]
+        out_dir: PathBuf,
+    },
+    /// P0A-04 diagnostic: single read-only instrument condition request.
+    ConditionSmoke {
+        #[arg(long)]
+        instrument: String,
+    },
+    /// P0A-04 diagnostic: single read-only candle request.
+    CandleSmoke {
+        #[arg(long)]
+        instrument: String,
+        #[arg(long, default_value = "H1")]
+        timeframe: String,
+        #[arg(long, default_value = "2026-12-15T00:00:00Z")]
+        from: String,
+        #[arg(long, default_value_t = 5)]
+        count: i64,
     },
 }
 
@@ -99,7 +130,10 @@ async fn find_earliest_candle(
     ];
     for p in probes {
         reqs += 1;
-        match client.get_candles_from_count(instrument, tf, p, 5, "both").await {
+        match client
+            .get_candles_from_count(instrument, tf, p, 5, "both")
+            .await
+        {
             Ok(v) => {
                 let (bars, s) = parse_exness_candles(&v);
                 if !bars.is_empty() {
@@ -212,9 +246,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let max_candles = limits
         .get("rest")
         .and_then(|r| r.get("candles").or_else(|| r.get("market_data")))
-        .and_then(|c| c.get("max_candles_per_request").or_else(|| c.get("max_candles")))
+        .and_then(|c| {
+            c.get("max_candles_per_request")
+                .or_else(|| c.get("max_candles"))
+        })
         .and_then(|v| v.as_i64())
-        .or_else(|| limits.get("max_candles_per_request").and_then(|v| v.as_i64()))
+        .or_else(|| {
+            limits
+                .get("max_candles_per_request")
+                .and_then(|v| v.as_i64())
+        })
         .unwrap_or(1000);
     eprintln!("[PoC-05] Limits fetched & applied (max_candles_per_request={max_candles})");
 
@@ -234,9 +275,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|arr| {
                     arr.iter()
                         .filter_map(|x| {
-                            x.as_str()
-                                .map(|s| s.to_string())
-                                .or_else(|| x.get("instrument").and_then(|n| n.as_str()).map(|s| s.to_string()))
+                            x.as_str().map(|s| s.to_string()).or_else(|| {
+                                x.get("instrument")
+                                    .and_then(|n| n.as_str())
+                                    .map(|s| s.to_string())
+                            })
                         })
                         .collect()
                 })
@@ -503,6 +546,59 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 summary.ack_received,
                 summary.reconnect_succeeded
             );
+        }
+        Command::StockCfdProbe { top_n, out_dir } => {
+            let cfg = StockProbeConfig {
+                results_dir: out_dir,
+                raw_dir: cli.raw_dir.clone(),
+                top_n,
+            };
+            run_stock_cfd_probe(&client, &cfg, &account, max_candles)
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+        }
+        Command::StockRevisionCheck { out_dir } => {
+            let cfg = StockProbeConfig {
+                results_dir: out_dir,
+                raw_dir: cli.raw_dir.clone(),
+                top_n: 5,
+            };
+            run_stock_revision_check(&client, &cfg, max_candles)
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+        }
+        Command::ConditionSmoke { instrument } => {
+            let res = client.get_instrument_condition(&instrument).await;
+            let (reqs, r429) = client.stats().await;
+            match res {
+                Ok(v) => eprintln!(
+                    "[ConditionSmoke] {instrument} OK reqs={reqs} 429={r429}\n{}",
+                    serde_json::to_string_pretty(&v).unwrap_or_default()
+                ),
+                Err(e) => {
+                    eprintln!("[ConditionSmoke] {instrument} ERR {e} reqs={reqs} 429={r429}")
+                }
+            }
+        }
+        Command::CandleSmoke {
+            instrument,
+            timeframe,
+            from,
+            count,
+        } => {
+            let res = client
+                .get_candles_from_count(&instrument, &timeframe, &from, count, "both")
+                .await;
+            let (reqs, r429) = client.stats().await;
+            match res {
+                Ok(v) => eprintln!(
+                    "[CandleSmoke] {instrument} {timeframe} OK keys={:?} reqs={reqs} 429={r429}",
+                    v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())
+                ),
+                Err(e) => eprintln!(
+                    "[CandleSmoke] {instrument} {timeframe} ERR {e} reqs={reqs} 429={r429}"
+                ),
+            }
         }
     }
 

@@ -205,7 +205,8 @@ pub async fn probe_ws_ticks(
                         *ticks_per_inst.entry(inst.to_string()).or_insert(0) += 1;
                         let now_i = Instant::now();
                         if let Some(prev) = last_seen.insert(inst.to_string(), now_i) {
-                            let dt_ms = now_i.saturating_duration_since(prev).as_secs_f64() * 1000.0;
+                            let dt_ms =
+                                now_i.saturating_duration_since(prev).as_secs_f64() * 1000.0;
                             intervals.entry(inst.to_string()).or_default().push(dt_ms);
                         }
                     }
