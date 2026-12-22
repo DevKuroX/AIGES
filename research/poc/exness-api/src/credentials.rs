@@ -99,7 +99,10 @@ impl ExnessCredentials {
             return Err(CredentialError::InvalidAccountId);
         }
         let raw_url = discovery_base_url.trim().trim_end_matches('/');
-        if raw_url.is_empty() || raw_url.starts_with("http://") || raw_url.contains(char::is_whitespace) {
+        if raw_url.is_empty()
+            || raw_url.starts_with("http://")
+            || raw_url.contains(char::is_whitespace)
+        {
             return Err(CredentialError::InvalidDiscoveryUrl);
         }
         let discovery_base_url = if raw_url.starts_with("https://") {

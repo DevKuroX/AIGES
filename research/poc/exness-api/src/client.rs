@@ -75,6 +75,11 @@ impl ExnessReadOnlyClient {
         self.access_point.as_deref()
     }
 
+    /// Returns `(total_requests, total_429_responses)` observed by this client's limiter.
+    pub async fn stats(&self) -> (u64, u64) {
+        self.limiter.stats().await
+    }
+
     /// Signed GET request (strictly read-only; no POST/PATCH/DELETE methods exist in this client).
     async fn signed_get_json(
         &self,
@@ -83,7 +88,8 @@ impl ExnessReadOnlyClient {
         operation_id: &str,
     ) -> Result<serde_json::Value, ExnessClientError> {
         let url = format!("{base_url}{path_and_query}");
-        let max_attempts = 4u32;
+        let max_attempts = 5u32;
+        let mut auth_1001_retried = 0u32;
 
         for attempt in 0..max_attempts {
             self.limiter.acquire(operation_id).await;
@@ -127,6 +133,10 @@ impl ExnessReadOnlyClient {
                 Ok(r) => {
                     let status = r.status().as_u16();
                     if status == 429 {
+                        eprintln!(
+                            "[PoC-05] HTTP 429 on {operation_id} (attempt {})",
+                            attempt + 1
+                        );
                         let (cnt, abort) = self.limiter.record_429_and_should_abort().await;
                         if abort || attempt + 1 >= max_attempts {
                             return Err(ExnessClientError::RepeatedRateLimit(cnt));
@@ -139,8 +149,19 @@ impl ExnessReadOnlyClient {
                         tokio::time::sleep(DynamicRateLimiter::backoff_with_jitter(attempt)).await;
                         continue;
                     }
-                    self.limiter.record_success().await;
                     let body_text = r.text().await?;
+                    if status == 401 && auth_1001_retried < 1 {
+                        let is_1001 = serde_json::from_str::<serde_json::Value>(&body_text)
+                            .ok()
+                            .and_then(|v| v.get("code").and_then(|c| c.as_i64()))
+                            == Some(1001);
+                        if is_1001 {
+                            auth_1001_retried += 1;
+                            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                            continue;
+                        }
+                    }
+                    self.limiter.record_success().await;
                     if status != 200 {
                         let truncated: String = body_text.chars().take(300).collect();
                         return Err(ExnessClientError::Api {
