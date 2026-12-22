@@ -199,7 +199,7 @@ pub fn classify_d1_gap(
 pub fn us_equity_regular_session_utc(date: NaiveDate) -> (DateTime<Utc>, DateTime<Utc>) {
     fn nth_sunday(year: i32, month: u32, n: u32) -> NaiveDate {
         let first = NaiveDate::from_ymd_opt(year, month, 1).expect("valid month");
-        let offset = (7 - first.weekday().num_days_from_monday()) % 7; // Sunday=6 -> 0
+        let offset = 6 - first.weekday().num_days_from_monday(); // Mon=0 -> +6, Sat=5 -> +1, Sun=6 -> +0
         let first_sunday = first + Duration::days(i64::from(offset));
         first_sunday + Duration::days(i64::from((n - 1) * 7))
     }
@@ -329,8 +329,12 @@ mod tests {
 
         let in_sess = Utc.with_ymd_and_hms(2026, 12, 21, 15, 0, 0).unwrap();
         let out_sess = Utc.with_ymd_and_hms(2026, 12, 21, 10, 0, 0).unwrap();
+        let end_in = Utc.with_ymd_and_hms(2026, 12, 21, 20, 59, 59).unwrap();
+        let end_out = Utc.with_ymd_and_hms(2026, 12, 21, 21, 0, 0).unwrap();
         assert!(is_in_session(in_sess, &sessions));
         assert!(!is_in_session(out_sess, &sessions));
+        assert!(is_in_session(end_in, &sessions));
+        assert!(!is_in_session(end_out, &sessions));
 
         // 10:00 -> 16:00 Monday: the missing 15:00 bar is inside session -> InsideSession.
         let curr = Utc.with_ymd_and_hms(2026, 12, 21, 16, 0, 0).unwrap();
@@ -368,6 +372,17 @@ mod tests {
         let (o, c) = us_equity_regular_session_utc(NaiveDate::from_ymd_opt(2026, 11, 2).unwrap());
         assert_eq!(o, Utc.with_ymd_and_hms(2026, 11, 2, 14, 30, 0).unwrap());
         assert_eq!(c, Utc.with_ymd_and_hms(2026, 11, 2, 21, 0, 0).unwrap());
+        // Regression P0A-04-A1: 2025-03-01 & 2025-11-01 are Saturdays (DST starts Sun Mar 9, ends Sun Nov 2);
+        // 2026-03-01 & 2026-11-01 are Sundays (DST starts Sun Mar 8, ends Sun Nov 1).
+        let (o, c) = us_equity_regular_session_utc(NaiveDate::from_ymd_opt(2026, 3, 8).unwrap());
+        assert_eq!(o, Utc.with_ymd_and_hms(2026, 3, 8, 13, 30, 0).unwrap());
+        assert_eq!(c, Utc.with_ymd_and_hms(2026, 3, 8, 20, 0, 0).unwrap());
+        let (o, c) = us_equity_regular_session_utc(NaiveDate::from_ymd_opt(2025, 3, 9).unwrap());
+        assert_eq!(o, Utc.with_ymd_and_hms(2025, 3, 9, 13, 30, 0).unwrap());
+        assert_eq!(c, Utc.with_ymd_and_hms(2025, 3, 9, 20, 0, 0).unwrap());
+        let (o, c) = us_equity_regular_session_utc(NaiveDate::from_ymd_opt(2025, 11, 2).unwrap());
+        assert_eq!(o, Utc.with_ymd_and_hms(2025, 11, 2, 14, 30, 0).unwrap());
+        assert_eq!(c, Utc.with_ymd_and_hms(2025, 11, 2, 21, 0, 0).unwrap());
     }
 
     #[test]
