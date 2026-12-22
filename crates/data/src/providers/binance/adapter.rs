@@ -1,0 +1,780 @@
+//! Binance Spot crypto adapter (A-07, P0A-03): layered identity, capability declaration,
+//! and normalization of closed Spot klines into the universal data contract.
+//!
+//! - Provider `binance` and venue `BINANCE` are strictly separate from Exness (`K-8`).
+//! - Binance Spot data is research/historical data, not an execution venue; every raw
+//!   artifact carries `personal_research_no_redistribution` (`K-9`).
+//! - Only closed bars are stored; a still-running bar is skipped (never persisted).
+//! - Price basis is `Last` (Spot trade price), volume kind is `Exchange` (base asset),
+//!   turnover is quote asset volume, trade_count is the exchange trade count.
+//! - `available_at` is the bar close instant (`open_time + step`); no look-ahead.
+
+use std::collections::HashSet;
+
+use aiges_domain::{
+    BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, CanonicalInstrument,
+    CanonicalInstrumentId, ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal,
+    DomainError, DomainResult, InstrumentRegistration, IntegrityReport, Listing, ListingId,
+    MarketClass, Observation, ObservationKind, ObservationValue, PriceAdjustmentBasis,
+    PriceSemantic, ProvenanceRecord, QuarantineReason, QuarantineRecord, QuarantineSeverity,
+    RawArtifact, Symbol, TimestampSet, VenueId, VenueSegment, VolumeKind,
+};
+use chrono::{DateTime, Duration, Utc};
+use sha2::{Digest, Sha256};
+
+use crate::adapter::{
+    AdapterObservationKind, AvailabilityCapability, BarFieldCapability, CapabilityDeclaration,
+    CapabilitySupport, HistoricalDepthCapability, HistoricalRequest, LicenseStorageCapability,
+    MarketDataAdapter, RateLimitCapability, TimestampCapability,
+};
+use crate::pipeline::IngestionBatch;
+use crate::providers::binance::parser::{is_kline_closed, is_kline_ohlc_valid, KlineBar};
+
+pub const BINANCE_ADAPTER_ID: &str = "binance-spot-h1-adapter-v0.1.0";
+pub const BINANCE_PROVIDER_ID: &str = "binance";
+pub const BINANCE_VENUE_ID: &str = "BINANCE";
+pub const BINANCE_SOURCE_PRODUCT: &str = "binance_spot_klines";
+pub const BINANCE_SCHEMA_VERSION: &str = "binance-spot-klines-v1";
+pub const BINANCE_PIPELINE_VERSION: &str = "aiges-binance-p0a-v0.1.0";
+pub const BINANCE_LICENSE_LABEL: &str = "personal_research_no_redistribution";
+
+/// Longest quote-asset suffixes recognized for Spot symbols (checked longest first).
+const QUOTE_ASSETS: &[&str] = &[
+    "FDUSD", "USDT", "USDC", "BUSD", "TUSD", "USDP", "DAI", "EUR", "TRY", "BRL", "ARS", "ZAR",
+    "PLN", "RON", "MXN", "CZK", "UAH", "JPY", "GBP", "AUD", "BTC", "ETH", "BNB",
+];
+
+fn split_symbol_assets(norm: &str) -> Option<(&str, &str)> {
+    for quote in QUOTE_ASSETS {
+        if let Some(base) = norm.strip_suffix(quote) {
+            if !base.is_empty() {
+                return Some((base, quote));
+            }
+        }
+    }
+    None
+}
+
+/// Builds layered identity for a Binance Spot symbol (e.g. `BTCUSDT`).
+/// Rejects malformed symbols or symbols without a recognized quote asset.
+pub fn binance_spot_registration(symbol: &str) -> DomainResult<InstrumentRegistration> {
+    let norm = symbol.trim().to_ascii_uppercase();
+    if norm.is_empty() || norm.len() > 24 || !norm.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(DomainError::ValidationError(format!(
+            "invalid Binance spot symbol '{symbol}': expected ASCII alphanumeric"
+        )));
+    }
+    let (base, quote) = split_symbol_assets(&norm).ok_or_else(|| {
+        DomainError::ValidationError(format!(
+            "unsupported Binance spot symbol '{symbol}': quote asset not recognized"
+        ))
+    })?;
+    let canonical_id = CanonicalInstrumentId::new(&norm)?;
+    let underlying_id = CanonicalInstrumentId::new(&format!("{base}/{quote}"))?;
+    let venue_id = VenueId::new(BINANCE_VENUE_ID)?;
+    let provider_id = aiges_domain::ProviderId::new(BINANCE_PROVIDER_ID)?;
+    let listing_symbol = Symbol::new(&norm)?;
+    let segment = VenueSegment::new("SPOT")?;
+    let listing_id = ListingId::new(&format!(
+        "{}:{}:{}:{}",
+        BINANCE_PROVIDER_ID, BINANCE_VENUE_ID, norm, "SPOT"
+    ))?;
+    let quote_ccy = CurrencyCode::new(quote)?;
+    Ok(InstrumentRegistration {
+        instrument: CanonicalInstrument {
+            canonical_instrument_id: canonical_id.clone(),
+            market_class: MarketClass::Crypto,
+            underlying: Some(underlying_id),
+            external_ids: vec![],
+        },
+        listing: Listing {
+            listing_id,
+            canonical_instrument_id: canonical_id,
+            venue_id,
+            provider_id,
+            symbol: listing_symbol,
+            segment: Some(segment),
+            price_currency: quote_ccy.clone(),
+            settlement_currency: quote_ccy,
+            contract_type: ContractType::Spot,
+            valid_from: chrono::NaiveDate::from_ymd_opt(2017, 8, 17),
+            valid_to: None,
+        },
+        name: Some(format!("{base}/{quote} Binance Spot")),
+        equity: None,
+        delisting_or_maturity_date: None,
+        source_product: BINANCE_SOURCE_PRODUCT.to_string(),
+    })
+}
+
+pub fn binance_capability_declaration() -> CapabilityDeclaration {
+    CapabilityDeclaration {
+        adapter_id: BINANCE_ADAPTER_ID.to_string(),
+        provider: BINANCE_PROVIDER_ID.to_string(),
+        venue: BINANCE_VENUE_ID.to_string(),
+        market_classes: vec![MarketClass::Crypto],
+        supported_source_products: vec![BINANCE_SOURCE_PRODUCT.to_string()],
+        identity_fields: vec![
+            "listing_id".to_string(),
+            "canonical_instrument_id".to_string(),
+            "provider_id".to_string(),
+            "venue_id".to_string(),
+            "symbol".to_string(),
+        ],
+        observation_kinds: vec![AdapterObservationKind::Bar],
+        legacy_event_outputs: vec![],
+        price_semantics: vec![PriceSemantic::Last],
+        bar_price_bases: vec![BarPriceBasis::Last],
+        bar_fields: BarFieldCapability {
+            prev_close: CapabilitySupport::Unsupported,
+            open: CapabilitySupport::Full,
+            high: CapabilitySupport::Full,
+            low: CapabilitySupport::Full,
+            close: CapabilitySupport::Full,
+            volume: CapabilitySupport::Full,
+            turnover: CapabilitySupport::Full,
+            trade_count: CapabilitySupport::Full,
+            bid: CapabilitySupport::Unsupported,
+            offer: CapabilitySupport::Unsupported,
+            isin: CapabilitySupport::Unsupported,
+        },
+        units: vec![
+            "price:quote_currency_per_base_unit".to_string(),
+            "volume_kind:exchange".to_string(),
+            "turnover:quote_asset_volume".to_string(),
+            "timeframe:H1".to_string(),
+            "timeframe:D1".to_string(),
+        ],
+        timestamps: TimestampCapability {
+            supported_fields: vec![
+                "period_start".to_string(),
+                "period_end".to_string(),
+                "available_at".to_string(),
+                "received_at".to_string(),
+            ],
+            exchange_timestamp_available: true,
+            source_published_at_available: false,
+            available_at_available: true,
+            notes: vec![
+                "UTC epoch timestamps from Binance Spot exchange klines; available_at = bar close (open_time + interval)".to_string(),
+                "Archive CSV timestamps are microseconds from 2025-01-01 (P0A-02-F3); unit selected by archive period date, never guessed from magnitude".to_string(),
+            ],
+        },
+        availability: AvailabilityCapability {
+            computes_market_availability: false,
+            carries_availability_notes: true,
+            trading_state_events_supported: false,
+            notes: vec![
+                "Binance Spot trades 24/7; missing-bar gaps are labeled, Market Clock owns availability (A-10)".to_string(),
+            ],
+        },
+        historical_depth: HistoricalDepthCapability {
+            sample_only: false,
+            notes: vec![
+                "Spot 1h history from 2017-08-17T04:00Z and 1d from 2017-08-17T00:00Z (P0A-02 fact)".to_string(),
+                "Monthly/daily archives from data.binance.vision verified against .CHECKSUM SHA-256 before use".to_string(),
+            ],
+        },
+        license_storage: LicenseStorageCapability {
+            license_status: BINANCE_LICENSE_LABEL.to_string(),
+            storage_scope: "local_private_research_only".to_string(),
+            redistribution: "prohibited".to_string(),
+            notes: vec![
+                "Owner decision K-9 (2026-12-21): Binance Spot is research/historical source; personal research only, no redistribution; re-check ToS before P2 distribution".to_string(),
+            ],
+        },
+        rate_limit: RateLimitCapability {
+            network_access: true,
+            requests_per_minute: Some(6000),
+            notes: vec![
+                "REQUEST_WEIGHT quota loaded from GET /api/v3/exchangeInfo rateLimits; headroom <= 0.75 (e.g. 4500/6000)".to_string(),
+            ],
+        },
+        known_limitations: vec![
+            "no_bid_ask_history_from_spot_klines".to_string(),
+            "no_api_key_public_endpoints_only".to_string(),
+            "no_order_execution_binance_is_research_source_only".to_string(),
+            "archive_timestamp_unit_changes_2025_01_01".to_string(),
+            "maintenance_calendar_not_included_24_7".to_string(),
+        ],
+    }
+}
+
+/// Maps a CLI/archive interval (`1h`, `H1`, `4h`, `1d`, `D1`) to canonical timeframe
+/// string, `BarPeriod`, and step duration. Only intervals with <= 1000 bars/month are
+/// accepted for archive-safe backfill.
+pub fn binance_interval_to_timeframe(
+    interval: &str,
+) -> DomainResult<(String, BarPeriod, Duration)> {
+    match interval.trim().to_ascii_lowercase().as_str() {
+        "1h" => Ok((
+            "H1".to_string(),
+            BarPeriod::new(BarPeriodUnit::Hour, 1)?,
+            Duration::hours(1),
+        )),
+        "4h" => Ok((
+            "H4".to_string(),
+            BarPeriod::new(BarPeriodUnit::Hour, 4)?,
+            Duration::hours(4),
+        )),
+        "1d" => Ok((
+            "D1".to_string(),
+            BarPeriod::new(BarPeriodUnit::Day, 1)?,
+            Duration::days(1),
+        )),
+        other => Err(DomainError::ValidationError(format!(
+            "unsupported Binance interval '{other}' (expected 1h, 4h, or 1d)"
+        ))),
+    }
+}
+
+/// Maps a canonical timeframe label (`H1`/`H4`/`D1`) or Binance interval (`1h`/`4h`/`1d`)
+/// to the official Binance kline interval string used by REST/archive endpoints.
+pub fn binance_interval_for_timeframe(timeframe: &str) -> DomainResult<&'static str> {
+    match timeframe.trim().to_ascii_lowercase().as_str() {
+        "1h" | "h1" => Ok("1h"),
+        "4h" | "h4" => Ok("4h"),
+        "1d" | "d1" => Ok("1d"),
+        other => Err(DomainError::ValidationError(format!(
+            "unsupported Binance interval '{other}' (expected 1h, 4h, or 1d)"
+        ))),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BinancePageNormalization {
+    pub artifact: RawArtifact,
+    pub bars: Vec<Observation>,
+    pub quarantine: Vec<QuarantineRecord>,
+    pub raw_bars_seen: usize,
+    pub valid_bars: usize,
+    pub incomplete_bars_skipped: usize,
+    pub gap_count: usize,
+    pub last_valid_timestamp: Option<DateTime<Utc>>,
+}
+
+/// Normalizes and validates one Binance Spot kline page into the universal contract.
+/// Closed bars only (running bar skipped); invalid rows fail closed into quarantine.
+#[allow(clippy::too_many_arguments)]
+pub fn normalize_and_validate_binance_page(
+    registration: &InstrumentRegistration,
+    timeframe: &str,
+    source_locator: &str,
+    source_kind: &str,
+    raw_bytes: &[u8],
+    bars: &[KlineBar],
+    origin_class: DataOriginClass,
+    received_at: DateTime<Utc>,
+    now_utc: DateTime<Utc>,
+    seen_timestamps: &mut HashSet<DateTime<Utc>>,
+    last_valid_ts: &mut Option<DateTime<Utc>>,
+) -> DomainResult<BinancePageNormalization> {
+    let (_, period, step_dur) = binance_interval_to_timeframe(timeframe)?;
+    let step_ms = step_dur.num_milliseconds();
+    let now_ms = now_utc.timestamp_millis();
+    let sha256_hex = hex::encode(Sha256::digest(raw_bytes));
+    let artifact_id = format!("binance-{}-{}", timeframe, &sha256_hex[..24]);
+
+    let artifact = RawArtifact {
+        artifact_id: artifact_id.clone(),
+        provider: BINANCE_PROVIDER_ID.to_string(),
+        source_product: BINANCE_SOURCE_PRODUCT.to_string(),
+        file_name: source_locator.to_string(),
+        file_size_bytes: raw_bytes.len() as u64,
+        sha256_hex,
+        origin_class,
+        schema_version: BINANCE_SCHEMA_VERSION.to_string(),
+        received_at,
+        limitations: vec![
+            BINANCE_LICENSE_LABEL.to_string(),
+            "public_endpoints_no_api_key".to_string(),
+            format!("source_kind:{source_kind}"),
+        ],
+    };
+
+    let sym = registration.listing.symbol.as_str().to_string();
+    let mut out_bars = Vec::with_capacity(bars.len());
+    let mut quarantine = Vec::new();
+    let mut valid_bars = 0usize;
+    let mut incomplete_bars_skipped = 0usize;
+    let mut gap_count = 0usize;
+
+    let push_q = |quarantine: &mut Vec<QuarantineRecord>,
+                  idx: usize,
+                  reason: QuarantineReason,
+                  detail: String,
+                  bar: &KlineBar| {
+        let raw_excerpt: String = format!(
+            "open_time_ms={} o={} h={} l={} c={} v={} close_time_ms={}",
+            bar.open_time_ms, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.close_time_ms
+        )
+        .chars()
+        .take(240)
+        .collect();
+        quarantine.push(QuarantineRecord {
+            source_product: BINANCE_SOURCE_PRODUCT.to_string(),
+            source_file: source_locator.to_string(),
+            record_locator: format!("bars[{idx}]"),
+            symbol: Some(sym.clone()),
+            severity: QuarantineSeverity::Rejected,
+            data_quality: DataQuality::Quarantined,
+            reason,
+            detail,
+            raw_excerpt,
+        });
+    };
+
+    for (idx, bar) in bars.iter().enumerate() {
+        // Running/incomplete bar: never stored (no look-ahead into an unfinished period).
+        if !is_kline_closed(bar, now_ms) {
+            incomplete_bars_skipped += 1;
+            continue;
+        }
+        if bar.open_time_ms <= 0 || bar.close_time_ms <= 0 {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::InvalidTimestamp,
+                format!(
+                    "non-positive kline timestamp open={} close={}",
+                    bar.open_time_ms, bar.close_time_ms
+                ),
+                bar,
+            );
+            continue;
+        }
+        let Some(ts_utc) = DateTime::<Utc>::from_timestamp_millis(bar.open_time_ms) else {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::InvalidTimestamp,
+                format!("unrepresentable open_time_ms {}", bar.open_time_ms),
+                bar,
+            );
+            continue;
+        };
+        if seen_timestamps.contains(&ts_utc) {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::DuplicateRecord,
+                format!("duplicate kline open_time {ts_utc}"),
+                bar,
+            );
+            continue;
+        }
+        if let Some(prev) = *last_valid_ts {
+            if ts_utc < prev {
+                push_q(
+                    &mut quarantine,
+                    idx,
+                    QuarantineReason::NonMonotonicTimestamp,
+                    format!("non-monotonic kline open_time {ts_utc} < previous {prev}"),
+                    bar,
+                );
+                continue;
+            }
+        }
+        if bar.open <= Decimal::ZERO
+            || bar.high <= Decimal::ZERO
+            || bar.low <= Decimal::ZERO
+            || bar.close <= Decimal::ZERO
+        {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::NegativeOrZeroPrice,
+                format!("non-positive OHLC at {ts_utc}"),
+                bar,
+            );
+            continue;
+        }
+        if !is_kline_ohlc_valid(bar) {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::OhlcInvariantViolation,
+                format!("OHLC invariant violated at {ts_utc}"),
+                bar,
+            );
+            continue;
+        }
+        if bar.volume < Decimal::ZERO || bar.quote_volume < Decimal::ZERO {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::UnparseableRow,
+                format!("negative volume at {ts_utc}"),
+                bar,
+            );
+            continue;
+        }
+
+        let mut data_quality = DataQuality::Fresh;
+        let mut availability_note: Option<String> = None;
+        if let Some(prev) = *last_valid_ts {
+            let delta_ms = (ts_utc - prev).num_milliseconds();
+            if step_ms > 0 && delta_ms > step_ms {
+                let missing = delta_ms / step_ms - 1;
+                gap_count += 1;
+                data_quality = DataQuality::Gap;
+                availability_note = Some(format!("missing_bars:{missing}"));
+            }
+        }
+
+        let period_end = ts_utc + step_dur;
+        let timestamps = TimestampSet {
+            event_time: Some(ts_utc),
+            source_published_at: None,
+            received_at,
+            available_at: Some(period_end),
+            valid_from: Some(ts_utc),
+            valid_to: Some(period_end),
+            source_time_raw: Some(bar.open_time_ms.to_string()),
+            recorded_at: None,
+        };
+        let bar_payload = BarObservation {
+            period,
+            price_basis: ObservationValue::present(BarPriceBasis::Last),
+            adjustment_basis: ObservationValue::present(PriceAdjustmentBasis::RawUnadjusted),
+            open: ObservationValue::present(bar.open),
+            high: ObservationValue::present(bar.high),
+            low: ObservationValue::present(bar.low),
+            close: ObservationValue::present(bar.close),
+            volume: ObservationValue::present(bar.volume),
+            volume_kind: ObservationValue::present(VolumeKind::Exchange),
+            turnover: ObservationValue::present(bar.quote_volume),
+            trade_count: ObservationValue::present(bar.trade_count),
+        };
+        out_bars.push(Observation {
+            listing_id: registration.listing.listing_id.clone(),
+            kind: ObservationKind::Bar(bar_payload),
+            unit: ObservationValue::present(registration.listing.price_currency.clone()),
+            timestamps,
+            data_quality,
+            availability: None,
+            availability_note,
+            raw_reference: ObservationValue::present(artifact_id.clone()),
+        });
+        seen_timestamps.insert(ts_utc);
+        *last_valid_ts = Some(ts_utc);
+        valid_bars += 1;
+    }
+
+    Ok(BinancePageNormalization {
+        artifact,
+        bars: out_bars,
+        quarantine,
+        raw_bars_seen: bars.len(),
+        valid_bars,
+        incomplete_bars_skipped,
+        gap_count,
+        last_valid_timestamp: *last_valid_ts,
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct BinanceMarketDataAdapter {
+    capability: CapabilityDeclaration,
+}
+
+impl Default for BinanceMarketDataAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BinanceMarketDataAdapter {
+    pub fn new() -> Self {
+        Self {
+            capability: binance_capability_declaration(),
+        }
+    }
+}
+
+impl MarketDataAdapter for BinanceMarketDataAdapter {
+    fn adapter_id(&self) -> &str {
+        &self.capability.adapter_id
+    }
+
+    fn capability(&self) -> &CapabilityDeclaration {
+        &self.capability
+    }
+
+    /// Reads an offline JSON file formatted as
+    /// `{"symbol":"BTCUSDT","interval":"1h","klines":[[open_time,open,high,low,close,volume,close_time,quote_volume,trades],...]}`
+    /// (official REST column order). Live paginated backfill runs through the worker job
+    /// `backfill_provider_bars` provider `binance`.
+    fn fetch_historical(&self, request: &HistoricalRequest) -> DomainResult<IngestionBatch> {
+        let raw_bytes = std::fs::read(&request.source).map_err(|e| {
+            DomainError::IoError(format!(
+                "failed to read Binance fixture '{}': {e}",
+                request.source
+            ))
+        })?;
+        let val: serde_json::Value =
+            serde_json::from_slice(&raw_bytes).map_err(|e| DomainError::ParseError {
+                source_name: request.source.clone(),
+                message: e.to_string(),
+            })?;
+        let symbol =
+            val.get("symbol")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| DomainError::ParseError {
+                    source_name: request.source.clone(),
+                    message: "missing 'symbol' field".to_string(),
+                })?;
+        let interval = val.get("interval").and_then(|v| v.as_str()).unwrap_or("1h");
+        let (timeframe, _, _) = binance_interval_to_timeframe(interval)?;
+        let reg = binance_spot_registration(symbol)?;
+        let arr = val
+            .get("klines")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| DomainError::ParseError {
+                source_name: request.source.clone(),
+                message: "missing 'klines' array".to_string(),
+            })?;
+        let mut bars = Vec::with_capacity(arr.len());
+        for row in arr {
+            let bar =
+                crate::providers::binance::parser::parse_rest_kline_array(row).map_err(|e| {
+                    DomainError::ParseError {
+                        source_name: request.source.clone(),
+                        message: e,
+                    }
+                })?;
+            bars.push(bar);
+        }
+        let mut seen = HashSet::new();
+        let mut last_ts = None;
+        let norm = normalize_and_validate_binance_page(
+            &reg,
+            &timeframe,
+            &request.source,
+            "offline_fixture",
+            &raw_bytes,
+            &bars,
+            request.origin_class,
+            request.received_at,
+            request.received_at,
+            &mut seen,
+            &mut last_ts,
+        )?;
+        let canonical_digest_sha256 = norm.artifact.sha256_hex.clone();
+        let run_id = format!("binance-local-{}", &canonical_digest_sha256[..16]);
+        let provenance = ProvenanceRecord {
+            run_id: run_id.clone(),
+            pipeline_version: BINANCE_PIPELINE_VERSION.to_string(),
+            origin_class: request.origin_class,
+            started_at: request.received_at,
+            artifact_count: 1,
+            canonical_digest_sha256: canonical_digest_sha256.clone(),
+            explicit_limitations: self.capability.known_limitations.clone(),
+        };
+        let report = IntegrityReport {
+            run_id,
+            pipeline_version: BINANCE_PIPELINE_VERSION.to_string(),
+            origin_class: request.origin_class,
+            artifacts_ingested: 1,
+            instruments_total: 1,
+            instruments_with_verified_isin: 0,
+            instruments_without_isin: 1,
+            daily_bars_valid: 0,
+            daily_bars_with_open: 0,
+            daily_bars_missing_open: 0,
+            daily_bars_unverified_zero_trade: 0,
+            index_bars_valid: 0,
+            corporate_actions_valid: 0,
+            corporate_actions_post_ex_revisions: 0,
+            trading_state_events_valid: 0,
+            quarantine_total: norm.quarantine.len(),
+            quarantine_by_reason: std::collections::BTreeMap::new(),
+            canonical_digest_sha256,
+            explicit_limitations: self.capability.known_limitations.clone(),
+            p0a_gate_note: "Binance Spot kline adapter offline fixture load".to_string(),
+        };
+        Ok(IngestionBatch {
+            provenance,
+            artifacts: vec![norm.artifact],
+            instruments: vec![reg],
+            daily_bars: vec![],
+            index_bars: vec![],
+            corporate_actions: vec![],
+            trading_states: vec![],
+            observations: norm.bars,
+            quarantine: norm.quarantine,
+            report,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiges_domain::utc_from_text;
+    use rust_decimal_macros::dec;
+    use serde_json::json;
+
+    fn bar(open_time_ms: i64, open: Decimal, close: Decimal) -> KlineBar {
+        KlineBar {
+            open_time_ms,
+            open,
+            high: open.max(close),
+            low: open.min(close),
+            close,
+            volume: dec!(10),
+            close_time_ms: open_time_ms + 3_599_999,
+            quote_volume: dec!(1000),
+            trade_count: 5,
+        }
+    }
+
+    #[test]
+    fn registration_and_capability_separate_binance_provider_and_venue_from_exness() {
+        let reg = binance_spot_registration("BTCUSDT").unwrap();
+        assert_eq!(reg.instrument.market_class, MarketClass::Crypto);
+        assert_eq!(reg.listing.contract_type, ContractType::Spot);
+        assert_eq!(reg.listing.provider_id.as_str(), "binance");
+        assert_eq!(reg.listing.venue_id.as_str(), "BINANCE");
+        assert_ne!(reg.listing.venue_id.as_str(), "EXNESS_OTC");
+        assert_eq!(reg.listing.price_currency.as_str(), "USDT");
+        assert_eq!(reg.listing.symbol.as_str(), "BTCUSDT");
+        assert_eq!(
+            reg.listing.listing_id.as_str(),
+            "binance:BINANCE:BTCUSDT:SPOT"
+        );
+        assert!(binance_spot_registration("BTC").is_err());
+        assert!(binance_spot_registration("").is_err());
+
+        let cap = binance_capability_declaration();
+        assert_eq!(cap.provider, "binance");
+        assert_eq!(cap.venue, "BINANCE");
+        assert_eq!(cap.market_classes, vec![MarketClass::Crypto]);
+        assert_eq!(cap.bar_price_bases, vec![BarPriceBasis::Last]);
+        assert_eq!(
+            cap.license_storage.license_status,
+            "personal_research_no_redistribution"
+        );
+    }
+
+    #[test]
+    fn normalization_skips_running_bar_and_quarantines_invalid_rows() {
+        let reg = binance_spot_registration("BTCUSDT").unwrap();
+        let now = utc_from_text("2026-12-22T00:30:00Z").unwrap();
+        let t0 = utc_from_text("2026-12-21T22:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let t1 = t0 + 3_600_000;
+        let t2 = t1 + 3_600_000; // 2026-12-22T00:00Z bar still running at 00:30Z
+        let bars = vec![
+            bar(t0, dec!(100), dec!(101)),
+            bar(t1, dec!(101), dec!(102)),
+            bar(t2, dec!(102), dec!(103)),
+        ];
+        let raw = b"fixture-bytes";
+        let mut seen = HashSet::new();
+        let mut last = None;
+        let out = normalize_and_validate_binance_page(
+            &reg,
+            "1h",
+            "fixture",
+            "offline_fixture",
+            raw,
+            &bars,
+            DataOriginClass::SyntheticFixture,
+            now,
+            now,
+            &mut seen,
+            &mut last,
+        )
+        .unwrap();
+        // Only the two closed bars are stored; running bar skipped (M4).
+        assert_eq!(out.incomplete_bars_skipped, 1);
+        assert_eq!(out.valid_bars, 2);
+        assert_eq!(out.bars.len(), 2);
+        assert!(out.quarantine.is_empty());
+
+        let closed_bad = KlineBar {
+            high: dec!(90),
+            ..bar(t0 - 3_600_000, dec!(100), dec!(101))
+        };
+        let mut seen2 = HashSet::new();
+        let mut last2 = None;
+        let out2 = normalize_and_validate_binance_page(
+            &reg,
+            "1h",
+            "fixture",
+            "offline_fixture",
+            raw,
+            &[closed_bad],
+            DataOriginClass::SyntheticFixture,
+            now,
+            now,
+            &mut seen2,
+            &mut last2,
+        )
+        .unwrap();
+        assert_eq!(out2.bars.len(), 0);
+        assert_eq!(out2.quarantine.len(), 1);
+        assert_eq!(
+            out2.quarantine[0].reason,
+            QuarantineReason::OhlcInvariantViolation
+        );
+    }
+
+    #[test]
+    fn normalization_labels_gap_and_sets_last_basis_and_available_at_close() {
+        let reg = binance_spot_registration("ETHUSDT").unwrap();
+        let now = utc_from_text("2026-12-22T10:00:00Z").unwrap();
+        let t0 = utc_from_text("2026-12-22T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let bars = vec![
+            bar(t0, dec!(3000), dec!(3010)),
+            // skip 01:00 bar -> gap
+            bar(t0 + 2 * 3_600_000, dec!(3010), dec!(3020)),
+        ];
+        let mut seen = HashSet::new();
+        let mut last = None;
+        let out = normalize_and_validate_binance_page(
+            &reg,
+            "1h",
+            "fixture",
+            "offline_fixture",
+            b"raw",
+            &bars,
+            DataOriginClass::SyntheticFixture,
+            now,
+            now,
+            &mut seen,
+            &mut last,
+        )
+        .unwrap();
+        assert_eq!(out.gap_count, 1);
+        assert_eq!(out.bars.len(), 2);
+        assert_eq!(out.bars[0].data_quality, DataQuality::Fresh);
+        assert_eq!(out.bars[1].data_quality, DataQuality::Gap);
+        assert_eq!(
+            out.bars[1].availability_note.as_deref(),
+            Some("missing_bars:1")
+        );
+        let ObservationKind::Bar(ref b) = out.bars[0].kind else {
+            panic!("expected bar");
+        };
+        assert_eq!(b.price_basis.as_present(), Some(&BarPriceBasis::Last));
+        assert_eq!(b.volume_kind.as_present(), Some(&VolumeKind::Exchange));
+        assert_eq!(b.turnover.as_present(), Some(&dec!(1000)));
+        assert_eq!(b.trade_count.as_present(), Some(&5));
+        let expected_close = utc_from_text("2026-12-22T01:00:00Z").unwrap();
+        assert_eq!(out.bars[0].timestamps.available_at, Some(expected_close));
+        // Artifact metadata carries the K-9 license label and binance provider.
+        assert_eq!(out.artifact.provider, "binance");
+        assert!(out
+            .artifact
+            .limitations
+            .iter()
+            .any(|l| l == "personal_research_no_redistribution"));
+        assert!(out.artifact.file_name.contains("fixture"));
+        let _ = json!({});
+    }
+}

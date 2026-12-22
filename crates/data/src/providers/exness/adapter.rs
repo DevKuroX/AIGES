@@ -34,6 +34,8 @@ pub const EXNESS_ADAPTER_ID: &str = "exness-forex-h1-adapter-v0.1.0";
 pub const EXNESS_PROVIDER_ID: &str = "exness";
 pub const EXNESS_VENUE_ID: &str = "EXNESS_OTC";
 pub const EXNESS_SOURCE_PRODUCT_H1: &str = "exness_forex_h1_bid_ask";
+pub const EXNESS_SOURCE_PRODUCT_CRYPTO_H1: &str = "exness_crypto_cfd_h1_bid_ask";
+pub const EXNESS_SOURCE_PRODUCT_STOCK_H1: &str = "exness_stock_cfd_h1_bid_ask";
 pub const EXNESS_SCHEMA_VERSION: &str = "exness-trader-api-v1-candles-both";
 pub const EXNESS_PIPELINE_VERSION: &str = "aiges-exness-p0a-v0.1.0";
 
@@ -47,7 +49,176 @@ pub fn parse_decimal_from_json_text(val: &serde_json::Value) -> Option<Decimal> 
     }
 }
 
+/// Provider instrument category for Exness registration (A-07 P0A-03, P0A-05 prep).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExnessInstrumentCategory {
+    Forex,
+    Crypto,
+    Stock,
+}
+
+/// Non-fiat asset codes that must never be registered as forex pairs (covers AUD-2212-1:
+/// `BTCUSD`/`ETHUSD` previously slipped through the 6-letter check as `MarketClass::Forex`).
+const NON_FIAT_CODES: &[&str] = &[
+    "BTC", "ETH", "XRP", "SOL", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK", "MATIC",
+    "SHIB", "TRX", "XLM", "ATOM", "UNI", "AAVE", "FIL", "NEAR", "APT", "ARB", "OP", "SUI", "PEPE",
+    "WIF", "BNB", "TON", "ETC", "XMR", "ALGO", "ICP", "INJ", "SEI", "TIA", "ORDI", "EOS", "NEO",
+    "DASH", "ZEC", "USDT", "USDC",
+];
+
+/// Maps the provider `category` field from `getInstrumentCondition` to a supported
+/// instrument category. Unknown/unsupported categories return `None` (fail-closed).
+/// Observed Exness categories (P0A-04 probe): Majors, Minors, Exotic, Crypto, Stocks,
+/// plus unsupported Metals, Indices, Energies, Heartbeat, Other.
+pub fn exness_category_from_provider(raw: Option<&str>) -> Option<ExnessInstrumentCategory> {
+    let c = raw?.trim().to_ascii_lowercase();
+    if c.is_empty() {
+        return None;
+    }
+    if c.contains("crypto") {
+        return Some(ExnessInstrumentCategory::Crypto);
+    }
+    if c.contains("stock") || c.contains("share") || c == "equity" || c == "equities" {
+        return Some(ExnessInstrumentCategory::Stock);
+    }
+    if c.contains("major")
+        || c.contains("minor")
+        || c.contains("exotic")
+        || c.contains("forex")
+        || c.contains("cross")
+    {
+        return Some(ExnessInstrumentCategory::Forex);
+    }
+    None
+}
+
+fn exness_registration_inner(
+    symbol: &str,
+    category: ExnessInstrumentCategory,
+) -> DomainResult<InstrumentRegistration> {
+    let norm = symbol.trim().to_ascii_uppercase();
+    if norm.is_empty() || norm.len() > 20 || !norm.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(DomainError::ValidationError(format!(
+            "invalid Exness symbol '{symbol}': expected ASCII alphanumeric (1..=20 chars)"
+        )));
+    }
+    let (market_class, source_product, quote, underlying, label): (
+        MarketClass,
+        &str,
+        String,
+        Option<String>,
+        &str,
+    ) = match category {
+        ExnessInstrumentCategory::Forex => {
+            if norm.len() != 6 || !norm.bytes().all(|b| b.is_ascii_alphabetic()) {
+                return Err(DomainError::ValidationError(format!(
+                    "invalid forex pair '{symbol}': expected 6 ASCII letters (e.g. EURUSD)"
+                )));
+            }
+            let base = &norm[0..3];
+            let quote = &norm[3..6];
+            if NON_FIAT_CODES.contains(&base) || NON_FIAT_CODES.contains(&quote) {
+                return Err(DomainError::ValidationError(format!(
+                    "'{symbol}' is not a forex pair (non-fiat asset code); use category-aware registration"
+                )));
+            }
+            (
+                MarketClass::Forex,
+                EXNESS_SOURCE_PRODUCT_H1,
+                quote.to_string(),
+                Some(format!("{base}/{quote}")),
+                "Exness Demo OTC",
+            )
+        }
+        ExnessInstrumentCategory::Crypto => {
+            let quote = if norm.len() >= 6 && norm.bytes().all(|b| b.is_ascii_alphabetic()) {
+                norm[norm.len() - 3..].to_string()
+            } else {
+                "USD".to_string()
+            };
+            let underlying = if norm.len() >= 6 && norm.bytes().all(|b| b.is_ascii_alphabetic()) {
+                Some(format!(
+                    "{}/{}",
+                    &norm[..norm.len() - 3],
+                    &norm[norm.len() - 3..]
+                ))
+            } else {
+                None
+            };
+            (
+                MarketClass::Crypto,
+                EXNESS_SOURCE_PRODUCT_CRYPTO_H1,
+                quote,
+                underlying,
+                "Exness Crypto CFD (Demo)",
+            )
+        }
+        ExnessInstrumentCategory::Stock => (
+            MarketClass::Equity,
+            EXNESS_SOURCE_PRODUCT_STOCK_H1,
+            "USD".to_string(),
+            None,
+            "Exness Stock CFD (Demo)",
+        ),
+    };
+    let canonical_id = CanonicalInstrumentId::new(&norm)?;
+    let venue_id = VenueId::new(EXNESS_VENUE_ID)?;
+    let provider_id = aiges_domain::ProviderId::new(EXNESS_PROVIDER_ID)?;
+    let listing_symbol = Symbol::new(&norm)?;
+    let segment = VenueSegment::new("SPOT")?;
+    let listing_id = ListingId::new(&format!(
+        "{}:{}:{}:{}",
+        EXNESS_PROVIDER_ID, EXNESS_VENUE_ID, norm, "SPOT"
+    ))?;
+    let quote_ccy = CurrencyCode::new(&quote)?;
+    Ok(InstrumentRegistration {
+        instrument: CanonicalInstrument {
+            canonical_instrument_id: canonical_id.clone(),
+            market_class,
+            underlying: underlying
+                .as_deref()
+                .map(CanonicalInstrumentId::new)
+                .transpose()?,
+            external_ids: vec![],
+        },
+        listing: Listing {
+            listing_id,
+            canonical_instrument_id: canonical_id,
+            venue_id,
+            provider_id,
+            symbol: listing_symbol,
+            segment: Some(segment),
+            price_currency: quote_ccy.clone(),
+            settlement_currency: quote_ccy,
+            contract_type: ContractType::Cfd,
+            valid_from: chrono::NaiveDate::from_ymd_opt(2019, 3, 25),
+            valid_to: None,
+        },
+        name: Some(format!("{norm} {label}")),
+        equity: None,
+        delisting_or_maturity_date: None,
+        source_product: source_product.to_string(),
+    })
+}
+
+/// Builds layered identity for an Exness instrument using the provider `category` field.
+/// Forex, Crypto, and (prepared for P0A-05) Stock map to the correct `MarketClass`;
+/// unknown/unsupported categories are rejected fail-closed.
+pub fn exness_registration_for_category(
+    symbol: &str,
+    category: Option<&str>,
+) -> DomainResult<InstrumentRegistration> {
+    let cat = exness_category_from_provider(category).ok_or_else(|| {
+        DomainError::ValidationError(format!(
+            "unsupported or unknown Exness category {:?} for symbol '{symbol}' (fail-closed)",
+            category.unwrap_or("<missing>")
+        ))
+    })?;
+    exness_registration_inner(symbol, cat)
+}
+
 /// Builds layered identity (T0-03) for a 6-character forex pair (e.g. `EURUSD`) on Exness.
+/// Rejects non-forex symbols (including crypto codes such as `BTCUSD`/`ETHUSD`, AUD-2212-1).
 pub fn exness_forex_registration(pair: &str) -> DomainResult<InstrumentRegistration> {
     let norm = pair.trim().to_ascii_uppercase();
     if norm.len() != 6 || !norm.bytes().all(|b| b.is_ascii_alphabetic()) {
@@ -57,42 +228,12 @@ pub fn exness_forex_registration(pair: &str) -> DomainResult<InstrumentRegistrat
     }
     let base = &norm[0..3];
     let quote = &norm[3..6];
-    let canonical_id = CanonicalInstrumentId::new(&norm)?;
-    let venue_id = VenueId::new(EXNESS_VENUE_ID)?;
-    let provider_id = aiges_domain::ProviderId::new(EXNESS_PROVIDER_ID)?;
-    let symbol = Symbol::new(&norm)?;
-    let segment = VenueSegment::new("SPOT")?;
-    let listing_id = ListingId::new(&format!(
-        "{}:{}:{}:{}",
-        EXNESS_PROVIDER_ID, EXNESS_VENUE_ID, norm, "SPOT"
-    ))?;
-    let quote_ccy = CurrencyCode::new(quote)?;
-
-    Ok(InstrumentRegistration {
-        instrument: CanonicalInstrument {
-            canonical_instrument_id: canonical_id.clone(),
-            market_class: MarketClass::Forex,
-            underlying: Some(CanonicalInstrumentId::new(&format!("{base}/{quote}"))?),
-            external_ids: vec![],
-        },
-        listing: Listing {
-            listing_id,
-            canonical_instrument_id: canonical_id,
-            venue_id,
-            provider_id,
-            symbol,
-            segment: Some(segment),
-            price_currency: quote_ccy.clone(),
-            settlement_currency: quote_ccy,
-            contract_type: ContractType::Cfd,
-            valid_from: chrono::NaiveDate::from_ymd_opt(2019, 3, 25),
-            valid_to: None,
-        },
-        name: Some(format!("{base}/{quote} Exness Demo OTC")),
-        equity: None,
-        delisting_or_maturity_date: None,
-        source_product: EXNESS_SOURCE_PRODUCT_H1.to_string(),
-    })
+    if NON_FIAT_CODES.contains(&base) || NON_FIAT_CODES.contains(&quote) {
+        return Err(DomainError::ValidationError(format!(
+            "'{pair}' is not a forex pair (non-fiat asset code); use exness_registration_for_category"
+        )));
+    }
+    exness_registration_inner(&norm, ExnessInstrumentCategory::Forex)
 }
 
 pub fn exness_capability_declaration() -> CapabilityDeclaration {
@@ -100,8 +241,12 @@ pub fn exness_capability_declaration() -> CapabilityDeclaration {
         adapter_id: EXNESS_ADAPTER_ID.to_string(),
         provider: EXNESS_PROVIDER_ID.to_string(),
         venue: EXNESS_VENUE_ID.to_string(),
-        market_classes: vec![MarketClass::Forex],
-        supported_source_products: vec![EXNESS_SOURCE_PRODUCT_H1.to_string()],
+        market_classes: vec![MarketClass::Forex, MarketClass::Crypto, MarketClass::Equity],
+        supported_source_products: vec![
+            EXNESS_SOURCE_PRODUCT_H1.to_string(),
+            EXNESS_SOURCE_PRODUCT_CRYPTO_H1.to_string(),
+            EXNESS_SOURCE_PRODUCT_STOCK_H1.to_string(),
+        ],
         identity_fields: vec![
             "listing_id".to_string(),
             "canonical_instrument_id".to_string(),
@@ -400,7 +545,7 @@ pub fn normalize_and_validate_exness_page(
     let artifact = RawArtifact {
         artifact_id: artifact_id.clone(),
         provider: EXNESS_PROVIDER_ID.to_string(),
-        source_product: EXNESS_SOURCE_PRODUCT_H1.to_string(),
+        source_product: registration.source_product.clone(),
         file_name: source_locator.to_string(),
         file_size_bytes: raw_bytes.len() as u64,
         sha256_hex,
@@ -434,7 +579,7 @@ pub fn normalize_and_validate_exness_page(
                   item: &serde_json::Value| {
         let raw_excerpt: String = item.to_string().chars().take(240).collect();
         quarantine.push(QuarantineRecord {
-            source_product: EXNESS_SOURCE_PRODUCT_H1.to_string(),
+            source_product: registration.source_product.clone(),
             source_file: source_locator.to_string(),
             record_locator: format!("candles[{idx}]"),
             symbol: Some(sym.clone()),
@@ -683,7 +828,10 @@ mod tests {
         let adapter = ExnessMarketDataAdapter::new();
         let cap = adapter.capability();
         assert_eq!(cap.provider, "exness");
-        assert_eq!(cap.market_classes, vec![MarketClass::Forex]);
+        assert_eq!(
+            cap.market_classes,
+            vec![MarketClass::Forex, MarketClass::Crypto, MarketClass::Equity]
+        );
         assert_eq!(
             cap.bar_price_bases,
             vec![BarPriceBasis::Bid, BarPriceBasis::Ask]
@@ -697,6 +845,47 @@ mod tests {
             .iter()
             .any(|l| l == "demo_feed_unverified_vs_real"));
         assert!(cap.units.iter().any(|u| u == "volume_kind:tick"));
+    }
+
+    #[test]
+    fn registration_by_provider_category_maps_classes_and_rejects_unknown_or_non_forex() {
+        // M7: BTCUSD must never register as Forex.
+        assert!(exness_forex_registration("BTCUSD").is_err());
+        assert!(exness_forex_registration("ETHUSD").is_err());
+        assert!(exness_forex_registration("EURUSD").is_ok());
+
+        let btc = exness_registration_for_category("BTCUSD", Some("Crypto")).unwrap();
+        assert_eq!(btc.instrument.market_class, MarketClass::Crypto);
+        assert_eq!(btc.listing.contract_type, ContractType::Cfd);
+        assert_eq!(btc.listing.provider_id.as_str(), "exness");
+        assert_eq!(btc.listing.venue_id.as_str(), "EXNESS_OTC");
+        assert_eq!(btc.source_product, EXNESS_SOURCE_PRODUCT_CRYPTO_H1);
+        assert_eq!(btc.listing.price_currency.as_str(), "USD");
+
+        let aapl = exness_registration_for_category("AAPL", Some("Stocks")).unwrap();
+        assert_eq!(aapl.instrument.market_class, MarketClass::Equity);
+        assert_eq!(aapl.listing.price_currency.as_str(), "USD");
+
+        let eur = exness_registration_for_category("EURUSD", Some("Majors")).unwrap();
+        assert_eq!(eur.instrument.market_class, MarketClass::Forex);
+        assert_eq!(eur.source_product, EXNESS_SOURCE_PRODUCT_H1);
+        let xau = exness_registration_for_category("XAUUSD", Some("Exotic"));
+        assert!(xau.is_ok());
+        assert_eq!(
+            exness_registration_for_category("EURUSD", Some("Minors"))
+                .unwrap()
+                .instrument
+                .market_class,
+            MarketClass::Forex
+        );
+
+        // M8: unknown/unsupported/missing categories fail closed.
+        assert!(exness_registration_for_category("XAUUSD", Some("Metals")).is_err());
+        assert!(exness_registration_for_category("US30", Some("Indices")).is_err());
+        assert!(exness_registration_for_category("AAPL", Some("Energies")).is_err());
+        assert!(exness_registration_for_category("EURUSD", None).is_err());
+        assert!(exness_registration_for_category("EURUSD", Some("")).is_err());
+        assert!(exness_registration_for_category("EURUSD", Some("Heartbeat")).is_err());
     }
 
     #[test]

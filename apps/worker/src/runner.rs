@@ -15,8 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use aiges_data::providers::exness::{
-    exness_forex_registration, normalize_and_validate_exness_page, ExnessBlockingClient,
-    ExnessCandleSource, EXNESS_PIPELINE_VERSION,
+    exness_forex_registration, exness_registration_for_category,
+    normalize_and_validate_exness_page, ExnessBlockingClient, ExnessCandleSource,
+    EXNESS_PIPELINE_VERSION,
 };
 use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
 use aiges_domain::{
@@ -37,6 +38,9 @@ use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTim
 use serde::{Deserialize, Serialize};
 
 use crate::fetch_for_research_saksi;
+
+#[path = "binance_job.rs"]
+pub mod binance_job;
 
 pub const DEFAULT_JOB_TIMEOUT_SECONDS: u32 = 3600;
 
@@ -1136,7 +1140,15 @@ pub fn run_backfill_with_source(
         clock,
         last_heartbeat_written: job.last_heartbeat_at.unwrap_or_else(|| clock.now()),
     };
-    match run_backfill_with_source_inner(&mut rt, params, source, origin_class, account_id_masked) {
+    match run_backfill_with_source_inner(
+        &mut rt,
+        params,
+        source,
+        origin_class,
+        account_id_masked,
+        None,
+        None,
+    ) {
         Ok(out) => Ok(out),
         Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
         Err(ExecError::Failed(msg)) => Err(classify_failure(msg)),
@@ -1149,10 +1161,12 @@ fn run_backfill_with_source_inner(
     source: &dyn ExnessCandleSource,
     origin_class: DataOriginClass,
     account_id_masked: &str,
+    registration_override: Option<&aiges_domain::InstrumentRegistration>,
+    provider_condition: Option<&serde_json::Value>,
 ) -> Result<JobRunOutput, ExecError> {
     if !params.provider.trim().eq_ignore_ascii_case("exness") {
         return Err(ExecError::Failed(format!(
-            "unsupported backfill provider '{}'; only 'exness' is implemented in P0-A",
+            "unsupported backfill provider '{}' for exness source; supported: exness, binance",
             params.provider
         )));
     }
@@ -1166,7 +1180,10 @@ fn run_backfill_with_source_inner(
         )));
     }
     let count_per_page = params.count_per_page.clamp(1, 1000);
-    let registration = exness_forex_registration(&params.instrument)?;
+    let registration = match registration_override {
+        Some(reg) => reg.clone(),
+        None => exness_forex_registration(&params.instrument)?,
+    };
     let symbol = registration.listing.symbol.as_str().to_string();
     let run_id = format!("backfill-{}", rt.job.job_id.as_str());
     let started_at = rt.clock.now();
@@ -1313,6 +1330,33 @@ fn run_backfill_with_source_inner(
         rt.store
             .intraday_bars_summary(&registration.listing.listing_id, &symbol, &timeframe)?;
     let duration_secs = wall_start.elapsed().as_secs_f64();
+    let cond_category = provider_condition
+        .and_then(|c| c.get("category"))
+        .and_then(|v| v.as_str());
+    let cond_calc_mode = provider_condition
+        .and_then(|c| c.get("calc_mode"))
+        .and_then(|v| v.as_str());
+    let cond_trade_mode = provider_condition
+        .and_then(|c| c.get("trade_mode"))
+        .and_then(|v| v.as_str());
+    let cond_trade_sessions = provider_condition
+        .and_then(|c| c.get("trade_sessions"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let cond_sessions_entries = cond_trade_sessions.as_array().map(|a| a.len()).unwrap_or(0);
+    let cond_sessions_enabled = cond_trade_sessions
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|s| {
+                    s.get("trade_mode")
+                        .and_then(|v| v.as_str())
+                        .map(|m| m.eq_ignore_ascii_case("enabled"))
+                        .unwrap_or(false)
+                })
+                .count()
+        })
+        .unwrap_or(0);
 
     let output_json = serde_json::to_string_pretty(&serde_json::json!({
         "provider": "exness",
@@ -1333,12 +1377,26 @@ fn run_backfill_with_source_inner(
         "quarantine_by_reason": quarantine_by_reason,
         "weekday_gap_count": weekday_gap_total,
         "weekend_or_holiday_gap_count": weekend_gap_total,
+        "provider_category": cond_category,
+        "provider_calc_mode": cond_calc_mode,
+        "provider_trade_mode": cond_trade_mode,
+        "trade_sessions_entries": cond_sessions_entries,
+        "trade_sessions_enabled_entries": cond_sessions_enabled,
+        "provider_trade_sessions": cond_trade_sessions,
         "storage_summary": summary,
     }))?;
 
     let retry_stats = source.retry_stats();
     let findings = vec![
         format!("provider=exness instrument={symbol} timeframe={timeframe}"),
+        format!(
+            "provider_category={} calc_mode={} trade_mode={} trade_sessions_entries={} trade_sessions_enabled_entries={}",
+            cond_category.unwrap_or("none"),
+            cond_calc_mode.unwrap_or("none"),
+            cond_trade_mode.unwrap_or("none"),
+            cond_sessions_entries,
+            cond_sessions_enabled
+        ),
         format!("paired_h1_bars_total={}", summary.paired_timestamps_total),
         format!("observation_rows_total={}", summary.observation_rows_total),
         format!(
@@ -1409,9 +1467,13 @@ fn run_backfill_provider_bars(
     rt: &mut JobRuntime<'_>,
     params: BackfillProviderBarsParams,
 ) -> Result<JobRunOutput, ExecError> {
-    if !params.provider.trim().eq_ignore_ascii_case("exness") {
+    let provider = params.provider.trim().to_ascii_lowercase();
+    if provider == "binance" {
+        return binance_job::run_binance_backfill_live(rt, &params);
+    }
+    if provider != "exness" {
         return Err(ExecError::Failed(format!(
-            "unsupported backfill provider '{}'; only 'exness' is implemented in P0-A",
+            "unsupported backfill provider '{}'; supported: exness, binance",
             params.provider
         )));
     }
@@ -1430,9 +1492,11 @@ fn run_backfill_provider_bars(
     client
         .get_and_apply_limits()
         .map_err(|e| ExecError::Failed(e.to_string()))?;
-    let _ = client
+    let condition = client
         .get_instrument_condition(&params.instrument.trim().to_ascii_uppercase())
         .map_err(|e| ExecError::Failed(e.to_string()))?;
+    let category = condition.get("category").and_then(|v| v.as_str());
+    let registration = exness_registration_for_category(&params.instrument, category)?;
 
     run_backfill_with_source_inner(
         rt,
@@ -1440,6 +1504,8 @@ fn run_backfill_provider_bars(
         &client,
         DataOriginClass::ReconstructedHistorical,
         &account_masked,
+        Some(&registration),
+        Some(&condition),
     )
 }
 

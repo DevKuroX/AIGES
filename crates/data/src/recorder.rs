@@ -61,7 +61,7 @@ impl RecordingTier {
 #[serde(rename_all = "snake_case")]
 pub enum InstrumentAssetClass {
     ForexMajor,
-    CryptoCfdTestOnly,
+    CryptoCfd,
     Other,
 }
 
@@ -72,7 +72,7 @@ pub fn classify_instrument(symbol: &str, category: Option<&str>) -> InstrumentAs
     if let Some(cat) = category {
         let c = cat.trim().to_ascii_lowercase();
         if c.contains("crypto") {
-            return InstrumentAssetClass::CryptoCfdTestOnly;
+            return InstrumentAssetClass::CryptoCfd;
         }
         if (c.contains("major") || c.contains("forex")) && FOREX_MAJORS.contains(&sym.as_str()) {
             return InstrumentAssetClass::ForexMajor;
@@ -82,7 +82,7 @@ pub fn classify_instrument(symbol: &str, category: Option<&str>) -> InstrumentAs
         return InstrumentAssetClass::ForexMajor;
     }
     if sym.starts_with("BTC") || sym.starts_with("ETH") {
-        return InstrumentAssetClass::CryptoCfdTestOnly;
+        return InstrumentAssetClass::CryptoCfd;
     }
     InstrumentAssetClass::Other
 }
@@ -681,7 +681,7 @@ mod tests {
     fn crypto_classified_by_category_not_calc_mode() {
         assert_eq!(
             classify_instrument("BTCUSD", Some("Crypto")),
-            InstrumentAssetClass::CryptoCfdTestOnly
+            InstrumentAssetClass::CryptoCfd
         );
         assert_eq!(
             classify_instrument("EURUSD", Some("Majors")),

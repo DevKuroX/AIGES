@@ -266,6 +266,16 @@ fn load_optional_holiday_config(
 ///
 /// Exness `trade_sessions` carries no holidays, so a forex major calendar built without the
 /// versioned holiday config would mark 25 Dec / 1 Jan as OPEN. Fail closed instead.
+/// Official recorder data label per asset class (K-8: crypto CFD is the official Exness
+/// venue, no longer `test_only_mechanics`). Old segments keep their recorded label.
+pub fn data_label_for_asset_class(asset_class: InstrumentAssetClass) -> &'static str {
+    match asset_class {
+        InstrumentAssetClass::CryptoCfd => "live_crypto_cfd",
+        InstrumentAssetClass::ForexMajor => "live_forex_major",
+        InstrumentAssetClass::Other => "live_other",
+    }
+}
+
 fn holiday_overlay_for<'a>(
     sym: &str,
     asset_class: InstrumentAssetClass,
@@ -524,7 +534,7 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
             .and_then(|v| v.as_u64())
             .unwrap_or(5) as u8;
 
-        if asset_class == InstrumentAssetClass::CryptoCfdTestOnly
+        if asset_class == InstrumentAssetClass::CryptoCfd
             && (trade_mode.eq_ignore_ascii_case("trading_disabled") || trade_mode.is_empty())
         {
             return Err(format!(
@@ -532,11 +542,7 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
             ));
         }
 
-        let data_label = match asset_class {
-            InstrumentAssetClass::CryptoCfdTestOnly => "test_only_mechanics",
-            InstrumentAssetClass::ForexMajor => "live_forex_major",
-            InstrumentAssetClass::Other => "live_other",
-        };
+        let data_label = data_label_for_asset_class(asset_class);
 
         if let Err(err) = watchlist.register(&sym, tier, asset_class, data_label, point_digits) {
             let reason = err.to_string();
@@ -1011,6 +1017,22 @@ mod tests {
     use crate::exness_ws::RejectedTick;
 
     #[test]
+    fn crypto_cfd_uses_official_venue_label_not_test_only_mechanics() {
+        assert_eq!(
+            data_label_for_asset_class(InstrumentAssetClass::CryptoCfd),
+            "live_crypto_cfd"
+        );
+        assert_eq!(
+            data_label_for_asset_class(InstrumentAssetClass::ForexMajor),
+            "live_forex_major"
+        );
+        assert_ne!(
+            data_label_for_asset_class(InstrumentAssetClass::CryptoCfd),
+            "test_only_mechanics"
+        );
+    }
+
+    #[test]
     fn forex_major_without_holiday_config_fails_closed() {
         let err = holiday_overlay_for("EURUSD", InstrumentAssetClass::ForexMajor, None)
             .expect_err("forex major without holiday config must be refused (F-40)");
@@ -1022,15 +1044,13 @@ mod tests {
             "../../../config/venue_holidays.exness_fx_v0_1.toml"
         ))
         .unwrap();
-        assert!(holiday_overlay_for(
-            "BTCUSD",
-            InstrumentAssetClass::CryptoCfdTestOnly,
-            Some(&cfg)
-        )
-        .unwrap()
-        .is_none());
         assert!(
-            holiday_overlay_for("BTCUSD", InstrumentAssetClass::CryptoCfdTestOnly, None)
+            holiday_overlay_for("BTCUSD", InstrumentAssetClass::CryptoCfd, Some(&cfg))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            holiday_overlay_for("BTCUSD", InstrumentAssetClass::CryptoCfd, None)
                 .unwrap()
                 .is_none()
         );

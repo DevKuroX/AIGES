@@ -10,10 +10,12 @@ pub mod rate_limiter;
 pub mod signing;
 
 pub use adapter::{
-    exness_capability_declaration, exness_forex_registration, normalize_and_validate_exness_page,
-    parse_decimal_from_json_text, ExnessMarketDataAdapter, ExnessPageNormalization,
-    EXNESS_ADAPTER_ID, EXNESS_PIPELINE_VERSION, EXNESS_PROVIDER_ID, EXNESS_SCHEMA_VERSION,
-    EXNESS_SOURCE_PRODUCT_H1, EXNESS_VENUE_ID,
+    exness_capability_declaration, exness_category_from_provider, exness_forex_registration,
+    exness_registration_for_category, normalize_and_validate_exness_page,
+    parse_decimal_from_json_text, ExnessInstrumentCategory, ExnessMarketDataAdapter,
+    ExnessPageNormalization, EXNESS_ADAPTER_ID, EXNESS_PIPELINE_VERSION, EXNESS_PROVIDER_ID,
+    EXNESS_SCHEMA_VERSION, EXNESS_SOURCE_PRODUCT_CRYPTO_H1, EXNESS_SOURCE_PRODUCT_H1,
+    EXNESS_SOURCE_PRODUCT_STOCK_H1, EXNESS_VENUE_ID,
 };
 pub use client::{
     account_summary_from_json, enforce_demo_flag, AccountSummary, ExnessBlockingClient,
