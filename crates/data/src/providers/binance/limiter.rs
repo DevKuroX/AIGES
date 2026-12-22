@@ -18,7 +18,7 @@ pub struct BlockingWeightRateLimiter {
     effective_limit: u32,
     entries: VecDeque<(Instant, u32)>,
     used_weight: u32,
-    server_used_weight: Option<u32>,
+    server_used_weight: Option<(Instant, u32)>,
     last_record: Option<Instant>,
 }
 
@@ -82,7 +82,11 @@ impl BlockingWeightRateLimiter {
     }
 
     pub fn observe_server_weight(&mut self, used_weight: u32) {
-        self.server_used_weight = Some(used_weight);
+        self.observe_server_weight_at(used_weight, Instant::now());
+    }
+
+    pub fn observe_server_weight_at(&mut self, used_weight: u32, now: Instant) {
+        self.server_used_weight = Some((now, used_weight));
     }
 
     fn evict_expired(&mut self, now: Instant) {
@@ -92,6 +96,11 @@ impl BlockingWeightRateLimiter {
                 self.entries.pop_front();
             } else {
                 break;
+            }
+        }
+        if let Some((ts, _)) = self.server_used_weight {
+            if now.saturating_duration_since(ts) >= self.window {
+                self.server_used_weight = None;
             }
         }
     }
@@ -109,7 +118,8 @@ impl BlockingWeightRateLimiter {
             return Ok(());
         }
         self.evict_expired(now);
-        let effective_used = self.used_weight.max(self.server_used_weight.unwrap_or(0));
+        let server_used = self.server_used_weight.map(|(_, w)| w).unwrap_or(0);
+        let effective_used = self.used_weight.max(server_used);
         let window_wait = if effective_used.saturating_add(weight) > self.effective_limit {
             let wait_from_entries = self
                 .entries
@@ -208,5 +218,16 @@ mod tests {
         assert!(lim2.try_acquire_at(26, t_mid).is_err());
         let t_clear = t + Duration::from_secs(61);
         assert!(lim2.try_acquire_at(25, t_clear).is_ok());
+    }
+
+    #[test]
+    fn observed_server_weight_expires_after_window_preventing_livelock() {
+        // Regression P0A-03-A1: server-reported weight at the cap must block within the
+        // window, and expire after `window` (60s) so `acquire()` never livelocks forever.
+        let mut lim = BlockingWeightRateLimiter::new(100, 0.75).unwrap();
+        let t0 = Instant::now();
+        lim.observe_server_weight_at(75, t0);
+        assert!(lim.try_acquire_at(2, t0 + Duration::from_secs(10)).is_err());
+        assert!(lim.try_acquire_at(2, t0 + Duration::from_secs(61)).is_ok());
     }
 }
