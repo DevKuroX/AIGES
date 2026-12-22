@@ -171,9 +171,18 @@ pub fn parse_exness_candles(resp: &serde_json::Value) -> (Vec<ParsedCandle>, boo
         };
 
         let get_ohlc = |obj: &serde_json::Value| -> Option<(Decimal, Decimal, Decimal, Decimal)> {
-            let o = obj.get("open").or_else(|| obj.get("o")).and_then(parse_dec)?;
-            let h = obj.get("high").or_else(|| obj.get("h")).and_then(parse_dec)?;
-            let l = obj.get("low").or_else(|| obj.get("l")).and_then(parse_dec)?;
+            let o = obj
+                .get("open")
+                .or_else(|| obj.get("o"))
+                .and_then(parse_dec)?;
+            let h = obj
+                .get("high")
+                .or_else(|| obj.get("h"))
+                .and_then(parse_dec)?;
+            let l = obj
+                .get("low")
+                .or_else(|| obj.get("l"))
+                .and_then(parse_dec)?;
             let c = obj
                 .get("close")
                 .or_else(|| obj.get("c"))

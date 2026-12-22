@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-04 |
-| Status | Siap |
+| Status | Review |
 | Task | A-03 |
 | Risiko | High |
 | Mode | Paralel |
@@ -66,10 +66,10 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | OD-05 (saham) dan FR-DATA-01/02/11 dipetakan ke butir §4 | NOT RUN |
-| C — PoC | Butir 1–9 | NOT RUN |
-| D — Implementation | PoC: fmt, clippy `-D warnings`, test, mutasi | NOT RUN |
-| F — Evidence | Angka dari program; tanpa data mentah/nomor akun; `secret-scan` lulus | NOT RUN |
+| A — Requirement | OD-05 (saham) dan FR-DATA-01/02/11 dipetakan ke butir §4 | PASS |
+| C — PoC | Butir 1–9: 1, 2, 8, 9 PASS; 3, 4, 5 FAIL (404 MARKET_INSTRUMENT_NOT_FOUND / trading_disabled); 6 INCONCLUSIVE; 7 NOT RUN | FAIL |
+| D — Implementation | PoC: fmt, clippy `-D warnings`, test, mutasi | PASS |
+| F — Evidence | Angka dari program; tanpa data mentah/nomor akun; `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 
