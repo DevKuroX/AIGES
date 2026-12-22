@@ -109,6 +109,28 @@ enum Commands {
         #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
         event_gate_config: PathBuf,
     },
+    /// Backfills Binance Spot klines (A-07, P0A-03) into SQLite using verified
+    /// data.binance.vision archives and REST fallback. Resumable checkpoint, idempotent.
+    BackfillBinance {
+        /// Comma-separated Binance Spot symbols (e.g. BTCUSDT,ETHUSDT)
+        #[arg(long)]
+        symbols: String,
+        /// Kline interval: 1h | 4h | 1d
+        #[arg(long, default_value = "1h")]
+        interval: String,
+        /// Inclusive UTC start date (YYYY-MM-DD) or RFC 3339 timestamp
+        #[arg(long)]
+        from: String,
+        /// Inclusive UTC end date/timestamp (default: now UTC)
+        #[arg(long)]
+        to: Option<String>,
+        /// SQLite database file
+        #[arg(long)]
+        db: PathBuf,
+        /// Optional JSON output path for the combined per-symbol results
+        #[arg(long)]
+        report_out: Option<PathBuf>,
+    },
     /// Runs the headless engine daemon: one instance per data directory (lock file),
     /// processes the priority-FIFO job queue until stopped cleanly (signal or stop file).
     Daemon {
@@ -185,6 +207,12 @@ enum Commands {
         /// Timeframe (default H1)
         #[arg(long, default_value = "H1")]
         timeframe: String,
+        /// Provider namespace: exness | binance (default exness)
+        #[arg(long, default_value = "exness")]
+        provider: String,
+        /// Exness provider category (e.g. Majors, Crypto, Stocks); optional
+        #[arg(long)]
+        category: Option<String>,
     },
     /// Prints Market Clock availability for every venue registered in an engine database (A-10).
     MarketClockStatus {
@@ -524,11 +552,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             max_attempts,
         ),
         Commands::JobStatus { db, job_id } => run_job_status(db, job_id),
+        Commands::BackfillBinance {
+            symbols,
+            interval,
+            from,
+            to,
+            db,
+            report_out,
+        } => run_backfill_binance(db, symbols, interval, from, to, report_out, &clock),
         Commands::IntradaySummary {
             db,
             instrument,
             timeframe,
-        } => run_intraday_summary(db, instrument, timeframe),
+            provider,
+            category,
+        } => run_intraday_summary(db, instrument, timeframe, provider, category),
         Commands::MarketClockStatus { db, at_utc } => {
             let store = aiges_storage::SqliteMarketStore::open(&db)?;
             let eval_at = match at_utc {
@@ -794,15 +832,119 @@ fn run_job_status(db: PathBuf, job_id: String) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+fn normalize_utc_bound(raw: &str, is_end: bool) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("empty UTC bound".to_string());
+    }
+    if trimmed.contains('T') {
+        // Validate RFC 3339 and normalize to UTC Z form.
+        let dt = aiges_domain::utc_from_text(trimmed).map_err(|e| e.to_string())?;
+        Ok(aiges_domain::utc_to_text(&dt))
+    } else {
+        let date = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+            .map_err(|e| format!("invalid date '{trimmed}': {e}"))?;
+        let suffix = if is_end { "T23:59:59Z" } else { "T00:00:00Z" };
+        Ok(format!("{date}{suffix}"))
+    }
+}
+
+fn run_backfill_binance(
+    db: PathBuf,
+    symbols: String,
+    interval: String,
+    from: String,
+    to: Option<String>,
+    report_out: Option<PathBuf>,
+    clock: &dyn Clock,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let syms: Vec<String> = symbols
+        .split(',')
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if syms.is_empty() {
+        return Err("--symbols must contain at least one symbol".into());
+    }
+    let from_norm = normalize_utc_bound(&from, false)?;
+    let to_norm = match to {
+        Some(raw) => normalize_utc_bound(&raw, true)?,
+        None => aiges_domain::utc_to_text(&clock.now()),
+    };
+    let mut store = SqliteMarketStore::open(&db)?;
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    for sym in &syms {
+        let params = BackfillProviderBarsParams {
+            provider: "binance".to_string(),
+            instrument: sym.clone(),
+            timeframe: interval.clone(),
+            from: from_norm.clone(),
+            to: to_norm.clone(),
+            count_per_page: 1000,
+        };
+        let payload = serde_json::to_value(&params)?;
+        let input_refs = vec![
+            "provider:binance:venue:BINANCE".to_string(),
+            format!("symbol:{sym}"),
+        ];
+        let outcome = runner::run_cli_job(
+            JobType::BackfillProviderBars,
+            payload,
+            input_refs,
+            &mut store,
+            clock,
+        )
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+        let val: serde_json::Value = serde_json::from_str(&outcome.output_json)?;
+        results.push(val);
+    }
+    let combined = serde_json::json!({
+        "provider": "binance",
+        "venue": "BINANCE",
+        "interval": interval,
+        "from_utc": from_norm,
+        "to_utc": to_norm,
+        "symbols": syms,
+        "results": results,
+    });
+    let text = serde_json::to_string_pretty(&combined)?;
+    if let Some(out_path) = report_out {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        fs::write(&out_path, format!("{text}\n"))?;
+    }
+    println!("{text}");
+    Ok(())
+}
+
 fn run_intraday_summary(
     db: PathBuf,
     instrument: Option<String>,
     timeframe: String,
+    provider: String,
+    category: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteMarketStore::open(&db)?;
     let db_digest = store.intraday_db_canonical_digest()?;
     let instrument_summary = if let Some(sym) = instrument {
-        let reg = aiges_data::providers::exness::exness_forex_registration(&sym)?;
+        let reg = match provider.trim().to_ascii_lowercase().as_str() {
+            "binance" => aiges_data::providers::binance::binance_spot_registration(&sym)?,
+            "exness" => match category.as_deref() {
+                Some(cat) => aiges_data::providers::exness::exness_registration_for_category(
+                    &sym,
+                    Some(cat),
+                )?,
+                None => aiges_data::providers::exness::exness_forex_registration(&sym)?,
+            },
+            other => {
+                return Err(
+                    format!("unsupported provider '{other}' (expected exness|binance)").into(),
+                )
+            }
+        };
         Some(store.intraday_bars_summary(
             &reg.listing.listing_id,
             reg.listing.symbol.as_str(),

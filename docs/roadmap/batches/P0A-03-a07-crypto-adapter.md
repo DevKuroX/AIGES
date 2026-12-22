@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-03 |
-| Status | Siap |
+| Status | Review |
 | Task | A-07 |
 | Risiko | High |
 | Mode | Paralel |
@@ -91,12 +91,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | FR-EVIDENCE-01 / FR-DATA-01/02/11 untuk crypto dipetakan ke test dan bukti | NOT RUN |
-| B — Design | TO-06 interim, ADR-030, kontrak universal tidak berubah untuk forex | NOT RUN |
-| C — PoC | Bukti live §4.4–4.6 | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M8 tertangkap | NOT RUN |
-| E — System | Regresi A-06 (digest EURUSD identik), BEI, sintetis, recorder | NOT RUN |
-| F — Evidence | Tanpa data mentah di repo; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | FR-EVIDENCE-01 / FR-DATA-01/02/11 untuk crypto dipetakan ke test dan bukti | PASS |
+| B — Design | TO-06 interim, ADR-030, kontrak universal tidak berubah untuk forex | PASS |
+| C — PoC | Bukti live §4.4–4.6 | PASS (catatan `P0A-03-F2`) |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, M1–M8 tertangkap | PASS (310 → 327 atribut test; 326 passed / 0 failed / 1 ignored; M1–M8 `RC=101`) |
+| E — System | Regresi A-06 (digest EURUSD identik), BEI, sintetis, recorder | FAIL — digest EURUSD `c696b8a6…` → `8a832aeb…`, regresi `main` `41580ec` (`P0A-03-F1`), terbukti juga pada `main` `a1b498e`; BEI/sintetis/recorder lulus |
+| F — Evidence | Tanpa data mentah di repo; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 
