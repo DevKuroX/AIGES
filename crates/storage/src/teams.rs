@@ -7,7 +7,7 @@ use aiges_domain::{
     TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
 };
 use chrono::{DateTime, Utc};
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::SqliteMarketStore;
@@ -39,6 +39,22 @@ pub struct JobAdmissionAuditEntry {
 
 fn storage_err(e: impl std::fmt::Display) -> DomainError {
     DomainError::StorageError(e.to_string())
+}
+
+fn load_team(conn: &Connection, team_id: &str) -> DomainResult<Option<TeamRecord>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT team_id, role, market_class, allowed_venues_json, allowed_instruments_json,
+                        permissions_json, lifecycle, rules_version, max_concurrent_jobs,
+                        last_heartbeat_at, registered_at, updated_at
+                 FROM research_teams WHERE team_id = ?1",
+        )
+        .map_err(storage_err)?;
+    let mut rows = stmt.query(params![team_id]).map_err(storage_err)?;
+    match rows.next().map_err(storage_err)? {
+        Some(row) => Ok(Some(parse_team_row(row)?)),
+        None => Ok(None),
+    }
 }
 
 fn parse_team_row(row: &rusqlite::Row<'_>) -> DomainResult<TeamRecord> {
@@ -150,20 +166,7 @@ impl SqliteMarketStore {
 
     /// Loads one registered team by id.
     pub fn get_team(&self, team_id: &str) -> DomainResult<Option<TeamRecord>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT team_id, role, market_class, allowed_venues_json, allowed_instruments_json,
-                        permissions_json, lifecycle, rules_version, max_concurrent_jobs,
-                        last_heartbeat_at, registered_at, updated_at
-                 FROM research_teams WHERE team_id = ?1",
-            )
-            .map_err(storage_err)?;
-        let mut rows = stmt.query(params![team_id]).map_err(storage_err)?;
-        match rows.next().map_err(storage_err)? {
-            Some(row) => Ok(Some(parse_team_row(row)?)),
-            None => Ok(None),
-        }
+        load_team(&self.conn, team_id)
     }
 
     /// Lists all registered teams ordered by `team_id`.
@@ -199,7 +202,11 @@ impl SqliteMarketStore {
                 "transition_team_lifecycle requires non-empty actor and reason".to_string(),
             ));
         }
-        let existing = self.get_team(team_id)?.ok_or_else(|| {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let existing = load_team(&tx, team_id)?.ok_or_else(|| {
             DomainError::ValidationError(format!("team '{team_id}' is not registered"))
         })?;
         if existing.lifecycle == TeamLifecycle::Retired && to_lifecycle != TeamLifecycle::Retired {
@@ -209,10 +216,6 @@ impl SqliteMarketStore {
             )));
         }
         let at_text = utc_to_text(&at);
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage_err)?;
         tx.execute(
             "UPDATE research_teams SET lifecycle = ?1, updated_at = ?2 WHERE team_id = ?3",
             params![to_lifecycle.as_str(), at_text, team_id],
@@ -256,7 +259,11 @@ impl SqliteMarketStore {
                 "update_team_limit requires non-empty actor and reason".to_string(),
             ));
         }
-        let existing = self.get_team(team_id)?.ok_or_else(|| {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let existing = load_team(&tx, team_id)?.ok_or_else(|| {
             DomainError::ValidationError(format!("team '{team_id}' is not registered"))
         })?;
         let at_text = utc_to_text(&at);
@@ -264,10 +271,6 @@ impl SqliteMarketStore {
             "limit_change {}->{}: {reason}",
             existing.max_concurrent_jobs, max_concurrent_jobs
         );
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage_err)?;
         tx.execute(
             "UPDATE research_teams SET max_concurrent_jobs = ?1, updated_at = ?2 WHERE team_id = ?3",
             params![max_concurrent_jobs as i64, at_text, team_id],

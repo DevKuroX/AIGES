@@ -10,12 +10,15 @@ use aiges_domain::{
     RawArtifact, VolumeKind,
 };
 use chrono::{DateTime, Utc};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{contract_type_text, SqliteMarketStore};
+use crate::{
+    contract_type_text, observation_version, opt_ts, parse_opt_ts, parse_ts, ObservationVersion,
+    SqliteMarketStore,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackfillCheckpoint {
@@ -38,6 +41,9 @@ pub struct BackfillCheckpoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntradayPagePersistOutcome {
     pub observations_inserted: usize,
+    /// Provider values changed for a stored bar: recorded as a new version (`corrects`).
+    pub observations_corrected: usize,
+    /// Provider values equal to a stored version.
     pub observations_duplicate_ignored: usize,
     pub quarantine_inserted: usize,
 }
@@ -86,6 +92,15 @@ pub struct StoredIntradayRow {
     pub availability_note: Option<String>,
     pub data_quality: DataQuality,
     pub raw_artifact_id: String,
+    pub turnover: Option<Decimal>,
+    pub trade_count: Option<i64>,
+    pub event_time: Option<DateTime<Utc>>,
+    pub source_published_at: Option<DateTime<Utc>>,
+    pub source_time_raw: Option<String>,
+    pub received_at: DateTime<Utc>,
+    /// `None` = availability unverified (always so for rows stored before migration 0009).
+    pub available_at: Option<DateTime<Utc>>,
+    pub recorded_at: Option<DateTime<Utc>>,
 }
 
 fn pip_size_for_symbol(symbol: &str) -> Decimal {
@@ -109,7 +124,10 @@ impl SqliteMarketStore {
     /// - ensures the `ingestion_runs` parent row exists (idempotent);
     /// - inserts the immutable `raw_artifacts` row (append-only, `INSERT OR IGNORE` by PK);
     /// - upserts layered identity (`venues`, `providers`, `canonical_instruments`, `listings`);
-    /// - inserts `intraday_bars` (idempotent on `(listing_id, timeframe, period_start, price_basis)`);
+    /// - inserts `intraday_bars` per `(listing_id, timeframe, period_start, price_basis)`: equal
+    ///   provider values are a duplicate, different ones a new version that `corrects` the old.
+    ///   The gap label (`data_quality`, `availability_note`) depends on where a fetch started,
+    ///   so a different label alone is not a provider correction;
     /// - inserts `quarantine_records` for the page;
     /// - optionally upserts `backfill_checkpoints` for crash-resume.
     #[allow(clippy::too_many_arguments)]
@@ -128,7 +146,7 @@ impl SqliteMarketStore {
     ) -> DomainResult<IntradayPagePersistOutcome> {
         let tx = self
             .conn
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         // 1. Ensure parent ingestion_runs row exists.
@@ -141,7 +159,7 @@ impl SqliteMarketStore {
             params![
                 run_id,
                 pipeline_version,
-                format!("{origin_class:?}"),
+                origin_class.as_str(),
                 utc_to_text(&started_at),
                 limitations_json
             ],
@@ -162,7 +180,7 @@ impl SqliteMarketStore {
                     artifact.file_name,
                     artifact.file_size_bytes as i64,
                     artifact.sha256_hex,
-                    format!("{:?}", artifact.origin_class),
+                    artifact.origin_class.as_str(),
                     artifact.schema_version,
                     utc_to_text(&artifact.received_at),
                     limitations_json,
@@ -238,19 +256,39 @@ impl SqliteMarketStore {
         )
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
-        // 4. Insert intraday bars (idempotent on UNIQUE constraint).
+        // 4. Insert intraday bars.
+        let recorded_now = Utc::now();
         let mut inserted = 0usize;
+        let mut corrected = 0usize;
         let mut dup_ignored = 0usize;
         {
+            // Rows from before migration 0009 (`recorded_at IS NULL`) never stored turnover or
+            // trade_count, so those two cannot show a difference there.
+            let mut versions = tx
+                .prepare(
+                    "SELECT observation_id, received_at,
+                            (period_end IS ?5 AND open IS ?6 AND high IS ?7 AND low IS ?8
+                             AND close IS ?9 AND volume IS ?10 AND volume_kind IS ?11
+                             AND (recorded_at IS NULL
+                                  OR (turnover IS ?12 AND trade_count IS ?13)))
+                     FROM intraday_bars
+                     WHERE listing_id = ?1 AND timeframe = ?2 AND period_start = ?3
+                       AND price_basis = ?4
+                     ORDER BY observation_id DESC",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let mut stmt = tx
                 .prepare(
-                    "INSERT OR IGNORE INTO intraday_bars
+                    "INSERT INTO intraday_bars
                      (listing_id, canonical_instrument_id, provider_id, venue_id, symbol,
                       timeframe, period_start, period_end, price_basis,
                       open, high, low, close, volume, volume_kind,
                       availability, availability_note, data_quality,
-                      raw_run_id, raw_artifact_id, received_at, source_product)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                      raw_run_id, raw_artifact_id, received_at, source_product,
+                      turnover, trade_count, event_time, source_published_at, available_at,
+                      source_time_raw, recorded_at, corrects)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+                             ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
@@ -277,36 +315,71 @@ impl SqliteMarketStore {
                 let vol_txt = bar.volume.as_present().map(decimal_to_canonical_text);
                 let vol_kind_txt = bar.volume_kind.as_present().map(|k| k.as_str());
                 let avail_txt = obs.availability.map(|a| a.as_str());
-                let changed = stmt
-                    .execute(params![
+                let turnover_txt = bar.turnover.as_present().map(decimal_to_canonical_text);
+                let trade_count = bar.trade_count.as_present().copied();
+                let corrects = match observation_version(
+                    &mut versions,
+                    params![
                         obs.listing_id.as_str(),
-                        registration.listing.canonical_instrument_id.as_str(),
-                        registration.listing.provider_id.as_str(),
-                        registration.listing.venue_id.as_str(),
-                        registration.listing.symbol.as_str(),
                         timeframe,
                         utc_to_text(&period_start),
-                        utc_to_text(&period_end),
                         price_basis.as_str(),
+                        utc_to_text(&period_end),
                         open_txt,
                         high_txt,
                         low_txt,
                         close_txt,
                         vol_txt,
                         vol_kind_txt,
-                        avail_txt,
-                        obs.availability_note,
-                        obs.data_quality.as_str(),
-                        run_id,
-                        artifact.artifact_id,
-                        utc_to_text(&obs.timestamps.received_at),
-                        artifact.source_product,
-                    ])
-                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
-                if changed == 1 {
-                    inserted += 1;
+                        turnover_txt,
+                        trade_count,
+                    ],
+                    &obs.timestamps.received_at,
+                )? {
+                    ObservationVersion::First => None,
+                    ObservationVersion::Correction { corrects } => Some(corrects),
+                    ObservationVersion::Duplicate => {
+                        dup_ignored += 1;
+                        continue;
+                    }
+                };
+                stmt.execute(params![
+                    obs.listing_id.as_str(),
+                    registration.listing.canonical_instrument_id.as_str(),
+                    registration.listing.provider_id.as_str(),
+                    registration.listing.venue_id.as_str(),
+                    registration.listing.symbol.as_str(),
+                    timeframe,
+                    utc_to_text(&period_start),
+                    utc_to_text(&period_end),
+                    price_basis.as_str(),
+                    open_txt,
+                    high_txt,
+                    low_txt,
+                    close_txt,
+                    vol_txt,
+                    vol_kind_txt,
+                    avail_txt,
+                    obs.availability_note,
+                    obs.data_quality.as_str(),
+                    run_id,
+                    artifact.artifact_id,
+                    utc_to_text(&obs.timestamps.received_at),
+                    artifact.source_product,
+                    turnover_txt,
+                    trade_count,
+                    opt_ts(&obs.timestamps.event_time),
+                    opt_ts(&obs.timestamps.source_published_at),
+                    opt_ts(&obs.timestamps.available_at),
+                    obs.timestamps.source_time_raw,
+                    utc_to_text(&obs.timestamps.recorded_at.unwrap_or(recorded_now)),
+                    corrects,
+                ])
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                if corrects.is_some() {
+                    corrected += 1;
                 } else {
-                    dup_ignored += 1;
+                    inserted += 1;
                 }
             }
         }
@@ -381,6 +454,7 @@ impl SqliteMarketStore {
 
         Ok(IntradayPagePersistOutcome {
             observations_inserted: inserted,
+            observations_corrected: corrected,
             observations_duplicate_ignored: dup_ignored,
             quarantine_inserted: quarantine.len(),
         })
@@ -465,43 +539,88 @@ impl SqliteMarketStore {
         }))
     }
 
+    /// Current view: the latest known version of every bar. Decisions at a past instant must
+    /// use [`Self::load_intraday_bars_as_of`].
     pub fn load_intraday_bars(
         &self,
         listing_id: &ListingId,
         timeframe: &str,
+    ) -> DomainResult<Vec<StoredIntradayRow>> {
+        self.load_intraday_rows(listing_id, timeframe, None)
+    }
+
+    /// Every bar in the version known at `decision_time`, by the rules of
+    /// [`Self::load_daily_bars_as_of`]. A bar that had not closed at `decision_time` is never
+    /// returned, also when its availability is unverified.
+    pub fn load_intraday_bars_as_of(
+        &self,
+        listing_id: &ListingId,
+        timeframe: &str,
+        decision_time: DateTime<Utc>,
+    ) -> DomainResult<Vec<StoredIntradayRow>> {
+        self.load_intraday_rows(listing_id, timeframe, Some(decision_time))
+    }
+
+    fn load_intraday_rows(
+        &self,
+        listing_id: &ListingId,
+        timeframe: &str,
+        as_of: Option<DateTime<Utc>>,
     ) -> DomainResult<Vec<StoredIntradayRow>> {
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT listing_id, timeframe, period_start, period_end, price_basis,
                         open, high, low, close, volume, volume_kind,
-                        availability, availability_note, data_quality, raw_artifact_id
-                 FROM intraday_bars
-                 WHERE listing_id = ?1 AND timeframe = ?2
+                        availability, availability_note, data_quality, raw_artifact_id,
+                        turnover, trade_count, event_time, source_published_at,
+                        source_time_raw, received_at, available_at, recorded_at
+                 FROM intraday_bars AS b
+                 WHERE listing_id = ?1 AND timeframe = ?2 AND observation_id = (
+                     SELECT MAX(v.observation_id) FROM intraday_bars AS v
+                     WHERE v.listing_id = b.listing_id AND v.timeframe = b.timeframe
+                       AND v.period_start = b.period_start AND v.price_basis = b.price_basis
+                       AND (?3 IS NULL OR
+                            (v.period_end <= ?3
+                             AND (v.available_at IS NULL OR v.available_at <= ?3)
+                             AND (v.corrects IS NULL OR v.received_at <= ?3))))
                  ORDER BY period_start ASC, price_basis ASC",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         let rows = stmt
-            .query_map(params![listing_id.as_str(), timeframe], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                    r.get::<_, Option<String>>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, Option<String>>(9)?,
-                    r.get::<_, Option<String>>(10)?,
-                    r.get::<_, Option<String>>(11)?,
-                    r.get::<_, Option<String>>(12)?,
-                    r.get::<_, String>(13)?,
-                    r.get::<_, String>(14)?,
-                ))
-            })
+            .query_map(
+                params![listing_id.as_str(), timeframe, opt_ts(&as_of)],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, Option<String>>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, String>(8)?,
+                        r.get::<_, Option<String>>(9)?,
+                        r.get::<_, Option<String>>(10)?,
+                        r.get::<_, Option<String>>(11)?,
+                        r.get::<_, Option<String>>(12)?,
+                        r.get::<_, String>(13)?,
+                        r.get::<_, String>(14)?,
+                        (
+                            r.get::<_, Option<String>>(15)?,
+                            r.get::<_, Option<i64>>(16)?,
+                            r.get::<_, Option<String>>(17)?,
+                            r.get::<_, Option<String>>(18)?,
+                            r.get::<_, Option<String>>(19)?,
+                            r.get::<_, String>(20)?,
+                            r.get::<_, Option<String>>(21)?,
+                            r.get::<_, Option<String>>(22)?,
+                        ),
+                    ))
+                },
+            )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         let mut out = Vec::new();
@@ -522,6 +641,16 @@ impl SqliteMarketStore {
                 avail_note,
                 dq_s,
                 raw_art,
+                (
+                    turnover_s,
+                    trade_count,
+                    event_time_s,
+                    source_published_s,
+                    source_time_raw,
+                    received_s,
+                    available_s,
+                    recorded_s,
+                ),
             ) = item.map_err(|e| DomainError::StorageError(e.to_string()))?;
 
             let price_basis = BarPriceBasis::parse(&basis_s).ok_or_else(|| {
@@ -575,6 +704,17 @@ impl SqliteMarketStore {
                 availability_note: avail_note,
                 data_quality,
                 raw_artifact_id: raw_art,
+                turnover: turnover_s
+                    .as_deref()
+                    .map(decimal_from_canonical_text)
+                    .transpose()?,
+                trade_count,
+                event_time: parse_opt_ts(event_time_s)?,
+                source_published_at: parse_opt_ts(source_published_s)?,
+                source_time_raw,
+                received_at: parse_ts(&received_s)?,
+                available_at: parse_opt_ts(available_s)?,
+                recorded_at: parse_opt_ts(recorded_s)?,
             });
         }
         Ok(out)
@@ -691,7 +831,7 @@ impl SqliteMarketStore {
         })
     }
 
-    /// Computes a canonical SHA-256 digest across ALL intraday_bars rows in the database
+    /// Computes a canonical SHA-256 digest across the current view of ALL intraday bars in the database
     /// (sorted by `listing_id`, `timeframe`, `period_start`, `price_basis`).
     pub fn intraday_db_canonical_digest(&self) -> DomainResult<String> {
         let mut stmt = self
@@ -701,7 +841,7 @@ impl SqliteMarketStore {
                         COALESCE(open, ''), COALESCE(high, ''), COALESCE(low, ''), close,
                         COALESCE(volume, ''), COALESCE(volume_kind, ''),
                         COALESCE(availability, ''), data_quality
-                 FROM intraday_bars
+                 FROM intraday_bars_current
                  ORDER BY listing_id ASC, timeframe ASC, period_start ASC, price_basis ASC",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;

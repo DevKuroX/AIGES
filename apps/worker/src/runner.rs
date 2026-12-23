@@ -693,11 +693,6 @@ fn run_research_baseline(
 ) -> Result<JobRunOutput, ExecError> {
     let decision_date = NaiveDate::parse_from_str(&params.date, "%Y-%m-%d")?;
     let equity_idr = parse_equity(&params.equity_idr)?;
-    let bars = rt
-        .store
-        .load_daily_bars_by_source("idx_equity_eod_professional")?;
-    let ihsg_bars = rt.store.load_index_bars_by_name("Composite Index")?;
-    let corporate_actions = rt.store.load_corporate_actions()?;
     let calendars = rt.store.load_venue_calendars()?;
     let listing_venues = rt.store.load_listing_venues()?;
     let primary_venue = listing_venues.values().next();
@@ -708,6 +703,13 @@ fn run_research_baseline(
         primary_venue,
     )
     .map_err(ExecError::Failed)?;
+    let bars = rt
+        .store
+        .load_daily_bars_as_of("idx_equity_eod_professional", decision_time)?;
+    let ihsg_bars = rt
+        .store
+        .load_index_bars_as_of("Composite Index", decision_time)?;
+    let corporate_actions = rt.store.load_corporate_actions_as_of(decision_time)?;
 
     let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
     let rules = aiges_domain::load_master_rules(PathBuf::from(&params.rules_config).as_path())?;
@@ -959,11 +961,11 @@ fn run_saksi_shadow(
     } else {
         params.horizon_bars
     };
+    // Current view: which dates exist and what happened after each decision (simulation).
+    // The decisions themselves read the store as of their own decision time, below.
     let bars = rt
         .store
         .load_daily_bars_by_source("idx_equity_eod_professional")?;
-    let ihsg_bars = rt.store.load_index_bars_by_name("Composite Index")?;
-    let corporate_actions = rt.store.load_corporate_actions()?;
     let calendars = rt.store.load_venue_calendars()?;
     let listing_venues = rt.store.load_listing_venues()?;
 
@@ -1012,8 +1014,22 @@ fn run_saksi_shadow(
         )
         .map_err(ExecError::Failed)?;
         last_decision_time = decision_time;
-        let context = build_market_context(decision_date, decision_time, &ihsg_bars, &bars);
-        for (t_key, t_bars) in &by_listing {
+        let known_bars = rt
+            .store
+            .load_daily_bars_as_of("idx_equity_eod_professional", decision_time)?;
+        let ihsg_bars = rt
+            .store
+            .load_index_bars_as_of("Composite Index", decision_time)?;
+        let corporate_actions = rt.store.load_corporate_actions_as_of(decision_time)?;
+        let context = build_market_context(decision_date, decision_time, &ihsg_bars, &known_bars);
+        let mut known_by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+        for b in known_bars {
+            known_by_listing
+                .entry(b.listing_id.as_str().to_string())
+                .or_default()
+                .push(b);
+        }
+        for (t_key, t_bars) in &known_by_listing {
             let Some(d_bar) = t_bars.iter().find(|b| b.trade_date == decision_date) else {
                 continue;
             };
@@ -1108,9 +1124,12 @@ fn run_saksi_shadow(
     )?;
 
     // Nothing is written before the simulation succeeded and the replay matched.
-    rt.store
+    let decision_record_ids = rt
+        .store
         .persist_research_evaluation(&all_derivations, &all_records)?;
-    let persist_outcome = rt.store.persist_saksi_run(&sim.report, &sim.results)?;
+    let persist_outcome =
+        rt.store
+            .persist_saksi_run(&sim.report, &sim.results, &decision_record_ids)?;
     let (ledger_rows, orphan_rows) = rt
         .store
         .audit_saksi_ledger_integrity(&sim.report.manifest.run_id)?;
@@ -1349,6 +1368,7 @@ fn run_backfill_with_source_inner(
     let first_expected = first_expected_bar_start(from_utc, grid);
 
     let mut last_response_at = started_at;
+    let mut corrected_total = 0usize;
 
     while cursor_utc <= to_utc {
         rt.checkpoint()?;
@@ -1455,6 +1475,7 @@ fn run_backfill_with_source_inner(
         )?;
         bars_inserted_total += persist.observations_inserted as u64;
         duplicate_ignored_total += persist.observations_duplicate_ignored;
+        corrected_total += persist.observations_corrected;
 
         if hit_upper_bound || norm.incomplete_bars_skipped > 0 || next_cursor <= cursor_utc {
             break;
@@ -1519,6 +1540,7 @@ fn run_backfill_with_source_inner(
         "duration_seconds": (duration_secs * 100.0).round() / 100.0,
         "observations_inserted_this_job": bars_inserted_total,
         "observations_duplicate_ignored": duplicate_ignored_total,
+        "observations_corrected": corrected_total,
         "quarantine_total": quarantine_total,
         "quarantine_by_reason": quarantine_by_reason,
         "coverage_status": coverage_status,

@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -67,6 +67,77 @@ pub struct StartupScanReport {
     pub truncated_or_corrupt_segments: Vec<String>,
     pub total_verified_frames: u64,
     pub total_verified_ticks: usize,
+    /// `.atks` files in the segment directory that the index does not know.
+    #[serde(default)]
+    pub unindexed_files: Vec<String>,
+}
+
+fn next_frame_seq(conn: &Connection) -> DomainResult<u64> {
+    let max_seq: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(seq_no), 0) FROM tick_frames",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+    Ok((max_seq as u64) + 1)
+}
+
+/// Makes a newly created segment file name durable. Windows cannot open a directory as a file
+/// and does not need this.
+fn sync_new_file_name(dir: &Path) -> std::io::Result<()> {
+    if cfg!(unix) {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// True when the file holds exactly the frames the index acknowledged: same offsets, lengths
+/// and headers, and nothing before, between or after them. The frame contents are checked by
+/// [`verify_atks_bytes`]; that alone cannot see whole frames that are missing.
+fn file_matches_index(conn: &Connection, segment_id: &str, bytes: &[u8]) -> DomainResult<bool> {
+    let storage_err = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
+    let (frame_count, record_count): (i64, i64) = conn
+        .query_row(
+            "SELECT frame_count, record_count FROM tick_segments WHERE segment_id = ?1",
+            params![segment_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(storage_err)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT file_offset, byte_len, seq_no, record_count, min_ts_us, max_ts_us, sha256_hex
+             FROM tick_frames WHERE segment_id = ?1 ORDER BY file_offset",
+        )
+        .map_err(storage_err)?;
+    let mut rows = stmt.query(params![segment_id]).map_err(storage_err)?;
+    let (mut end, mut frames, mut records) = (0usize, 0i64, 0i64);
+    while let Some(r) = rows.next().map_err(storage_err)? {
+        let offset: i64 = r.get(0).map_err(storage_err)?;
+        let byte_len: i64 = r.get(1).map_err(storage_err)?;
+        let seq: i64 = r.get(2).map_err(storage_err)?;
+        let frame_records: i64 = r.get(3).map_err(storage_err)?;
+        let min_ts: i64 = r.get(4).map_err(storage_err)?;
+        let max_ts: i64 = r.get(5).map_err(storage_err)?;
+        let sha_hex: String = r.get(6).map_err(storage_err)?;
+        let Some(header) = bytes.get(end..end + ATKS_HEADER_LEN) else {
+            return Ok(false);
+        };
+        let same = offset == end as i64
+            && header[4..12] == seq.to_le_bytes()
+            && header[12..16] == (frame_records as u32).to_le_bytes()
+            && header[16..24] == min_ts.to_le_bytes()
+            && header[24..32] == max_ts.to_le_bytes()
+            && header[32..36] == ((byte_len - ATKS_HEADER_LEN as i64) as u32).to_le_bytes()
+            && hex::encode(&header[36..68]) == sha_hex;
+        if !same {
+            return Ok(false);
+        }
+        end += byte_len as usize;
+        frames += 1;
+        records += frame_records;
+    }
+    Ok(end == bytes.len() && frames == frame_count && records == record_count)
 }
 
 /// Legacy v1 checksum (single `ts_us`, `bid_pts`, `ask_pts`).
@@ -346,19 +417,15 @@ pub fn read_atks_segment_file(path: &Path) -> DomainResult<(Vec<StoredTick>, u64
 
 impl SqliteMarketStore {
     pub fn next_tick_frame_seq(&self) -> DomainResult<u64> {
-        let max_seq: i64 = self
-            .conn
-            .query_row(
-                "SELECT COALESCE(MAX(seq_no), 0) FROM tick_frames",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        Ok((max_seq as u64) + 1)
+        next_frame_seq(&self.conn)
     }
 
     /// Appends one compressed, SHA-256-verified `.atks` v2 frame (`ATK2`) for `segment_id`
     /// and updates the SQLite index (`tick_segments`, `tick_frames`).
+    ///
+    /// The frame is synced to disk before the index commits, so the index never acknowledges
+    /// ticks the file does not hold. When any step fails the file is cut back to its indexed
+    /// length, and a file whose length differs from the index is never appended to.
     #[allow(clippy::too_many_arguments)]
     pub fn append_tick_frame(
         &mut self,
@@ -375,9 +442,12 @@ impl SqliteMarketStore {
         }
         fs::create_dir_all(segments_dir).map_err(|e| DomainError::StorageError(e.to_string()))?;
 
-        // F-37: only an ACTIVE (or new) segment may grow.
-        let existing_status: Option<String> = self
+        let tx = self
             .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        // F-37: only an ACTIVE (or new) segment may grow.
+        let existing_status: Option<String> = tx
             .query_row(
                 "SELECT status FROM tick_segments WHERE segment_id = ?1",
                 params![segment_id],
@@ -393,7 +463,7 @@ impl SqliteMarketStore {
             }
         }
 
-        let seq = self.next_tick_frame_seq()?;
+        let seq = next_frame_seq(&tx)?;
         let min_ts = ticks.iter().map(|t| t.receive_ts_us).min().unwrap_or(0);
         let max_ts = ticks.iter().map(|t| t.receive_ts_us).max().unwrap_or(0);
         let sha_bytes = checksum_stored_ticks_v2(ticks);
@@ -402,14 +472,29 @@ impl SqliteMarketStore {
 
         let file_name = format!("{segment_id}.atks");
         let seg_path = segments_dir.join(&file_name);
+        let indexed_len: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(file_offset + byte_len), 0) FROM tick_frames
+                 WHERE segment_id = ?1",
+                params![segment_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        // Not append mode: on Windows an append-only handle cannot be cut back on failure.
         let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
+            .create(indexed_len == 0)
+            .write(true)
+            .truncate(false)
             .open(&seg_path)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         let offset = file
             .seek(SeekFrom::End(0))
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        if offset != indexed_len as u64 {
+            return Err(DomainError::StorageError(format!(
+                "segment '{segment_id}' file has {offset} bytes but its index ends at {indexed_len}; refusing to append (start a new segment)"
+            )));
+        }
 
         let mut header = [0u8; ATKS_HEADER_LEN];
         header[0..4].copy_from_slice(&ATKS_MAGIC_V2);
@@ -420,19 +505,20 @@ impl SqliteMarketStore {
         header[32..36].copy_from_slice(&(payload.len() as u32).to_le_bytes());
         header[36..68].copy_from_slice(&sha_bytes);
 
-        file.write_all(&header)
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        file.write_all(&payload)
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        file.flush()
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let appended = (|| -> DomainResult<()> {
+            file.write_all(&header)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            file.write_all(&payload)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            file.sync_data()
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            if offset == 0 {
+                sync_new_file_name(segments_dir)
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            }
 
-        let byte_len = (ATKS_HEADER_LEN + payload.len()) as u64;
-        let tx = self
-            .conn
-            .transaction()
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        tx.execute(
+            let byte_len = (ATKS_HEADER_LEN + payload.len()) as u64;
+            tx.execute(
             "INSERT INTO tick_segments
              (segment_id, instrument, tier, data_label, point_digits, file_name, min_ts_us, max_ts_us, record_count, frame_count, status, format_version)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 'ACTIVE', ?10)
@@ -455,7 +541,7 @@ impl SqliteMarketStore {
             ],
         )
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        tx.execute(
+            tx.execute(
             "INSERT INTO tick_frames
              (seq_no, segment_id, file_offset, byte_len, min_ts_us, max_ts_us, record_count, sha256_hex)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -471,13 +557,25 @@ impl SqliteMarketStore {
             ],
         )
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        tx.commit()
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            tx.commit()
+                .map_err(|e| DomainError::StorageError(e.to_string()))
+        })();
+        if let Err(cause) = appended {
+            // Nothing was acknowledged: remove the unindexed bytes so a retry starts clean.
+            return Err(match file.set_len(offset).and_then(|()| file.sync_data()) {
+                Ok(()) => cause,
+                Err(undo) => DomainError::StorageError(format!(
+                    "{cause}; removing the unindexed frame from segment '{segment_id}' also failed: {undo}"
+                )),
+            });
+        }
         Ok(seq)
     }
 
     /// Scans all non-archived `.atks` segments (v1 and v2) on startup, verifies checksums &
-    /// truncation, and marks any damaged/truncated segment as `TRUNCATED_RECOVERED`.
+    /// truncation, compares every file with its index, and marks any segment that is damaged,
+    /// truncated (also exactly between two frames, or to 0 bytes) or not equal to its index as
+    /// `TRUNCATED_RECOVERED`. Files without an index row are reported, never modified.
     pub fn scan_and_verify_tick_segments_on_startup(
         &mut self,
         segments_dir: &Path,
@@ -501,7 +599,9 @@ impl SqliteMarketStore {
             truncated_or_corrupt_segments: Vec::new(),
             total_verified_frames: 0,
             total_verified_ticks: 0,
+            unindexed_files: Vec::new(),
         };
+        report.unindexed_files = self.unindexed_segment_files(segments_dir)?;
 
         for (seg_id, file_name) in segs {
             let p: PathBuf = segments_dir.join(&file_name);
@@ -521,7 +621,7 @@ impl SqliteMarketStore {
             let (ticks, frames, corrupt) = verify_atks_bytes(&bytes);
             report.total_verified_frames += frames;
             report.total_verified_ticks += ticks.len();
-            if corrupt {
+            if corrupt || !file_matches_index(&self.conn, &seg_id, &bytes)? {
                 report.truncated_or_corrupt_segments.push(seg_id.clone());
                 self.conn
                     .execute(
@@ -536,6 +636,36 @@ impl SqliteMarketStore {
         Ok(report)
     }
 
+    fn unindexed_segment_files(&self, segments_dir: &Path) -> DomainResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT EXISTS (SELECT 1 FROM tick_segments WHERE file_name = ?1)")
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let mut unindexed = Vec::new();
+        if !segments_dir.exists() {
+            return Ok(unindexed);
+        }
+        let entries =
+            fs::read_dir(segments_dir).map_err(|e| DomainError::StorageError(e.to_string()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".atks") {
+                continue;
+            }
+            let indexed: bool = stmt
+                .query_row(params![name], |r| r.get(0))
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            if !indexed {
+                unindexed.push(name);
+            }
+        }
+        unindexed.sort();
+        Ok(unindexed)
+    }
+
+    /// Protects `segment_id` from deletion for one ledger entry. An entry may reference several
+    /// segments; repeating the same pair changes nothing.
     pub fn add_tick_ledger_ref(
         &self,
         ledger_ref_id: &str,
@@ -544,8 +674,9 @@ impl SqliteMarketStore {
     ) -> DomainResult<()> {
         self.conn
             .execute(
-                "INSERT OR IGNORE INTO ledger_segment_refs (ledger_ref_id, segment_id, recorded_at)
-                 VALUES (?1, ?2, ?3)",
+                "INSERT INTO ledger_segment_refs (ledger_ref_id, segment_id, recorded_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(ledger_ref_id, segment_id) DO NOTHING",
                 params![ledger_ref_id, segment_id, utc_to_text(&recorded_at)],
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -571,17 +702,19 @@ impl SqliteMarketStore {
                 "cannot delete tick segment '{segment_id}': referenced by evidence ledger"
             )));
         }
-        self.conn
-            .execute(
-                "DELETE FROM tick_frames WHERE segment_id = ?1",
-                params![segment_id],
-            )
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        self.conn
-            .execute(
-                "DELETE FROM tick_segments WHERE segment_id = ?1",
-                params![segment_id],
-            )
+        tx.execute(
+            "DELETE FROM tick_frames WHERE segment_id = ?1",
+            params![segment_id],
+        )
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM tick_segments WHERE segment_id = ?1",
+            params![segment_id],
+        )
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        tx.commit()
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         let seg_path = segments_dir.join(format!("{segment_id}.atks"));
         if seg_path.exists() {

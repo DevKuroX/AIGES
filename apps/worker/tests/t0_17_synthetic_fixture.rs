@@ -178,7 +178,7 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
         records.push(rec);
     }
 
-    store
+    let decision_ids = store
         .persist_research_evaluation(&derivations, &records)
         .unwrap();
     assert_eq!(
@@ -226,11 +226,13 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
     .unwrap();
 
     assert_eq!(
-        store.persist_saksi_run(&sim.report, &sim.results).unwrap(),
+        store
+            .persist_saksi_run(&sim.report, &sim.results, &decision_ids)
+            .unwrap(),
         SaksiPersistOutcome::Inserted
     );
     let replay_persist_outcome = store
-        .persist_saksi_run(&sim_replay.report, &sim_replay.results)
+        .persist_saksi_run(&sim_replay.report, &sim_replay.results, &decision_ids)
         .unwrap();
     let ledger_integrity = store
         .audit_saksi_ledger_integrity(&sim.report.manifest.run_id)

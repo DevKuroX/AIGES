@@ -132,6 +132,7 @@ fn run_binance_backfill_inner(
     }
     let mut quarantine_by_reason: BTreeMap<String, usize> = BTreeMap::new();
     let mut duplicate_ignored_total = 0usize;
+    let mut corrected_total = 0usize;
     let mut incomplete_skipped_total = 0u64;
     let mut archive_pages = 0u64;
     let mut rest_pages = 0u64;
@@ -240,6 +241,7 @@ fn run_binance_backfill_inner(
         )?;
         bars_inserted_total += persist.observations_inserted as u64;
         duplicate_ignored_total += persist.observations_duplicate_ignored;
+        corrected_total += persist.observations_corrected;
 
         if hit_upper_bound || norm.incomplete_bars_skipped > 0 || next_cursor <= cursor_utc {
             break;
@@ -292,6 +294,7 @@ fn run_binance_backfill_inner(
         "duration_seconds": (duration_secs * 100.0).round() / 100.0,
         "observations_inserted_this_job": bars_inserted_total,
         "observations_duplicate_ignored": duplicate_ignored_total,
+        "observations_corrected": corrected_total,
         "incomplete_bars_skipped_total": incomplete_skipped_total,
         "quarantine_total": quarantine_total,
         "quarantine_by_reason": quarantine_by_reason,

@@ -14,6 +14,7 @@
 use aiges_domain::{
     utc_from_text, utc_to_text, validate_exit_event, DomainError, DomainResult, ExitEvent,
     ExitEventDisposition, ExitEventRejection, ExitEventSequenceState, PositionState,
+    ResearchDecision, SaksiOutcome,
 };
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -49,19 +50,13 @@ fn storage_err(e: impl std::fmt::Display) -> DomainError {
     DomainError::StorageError(e.to_string())
 }
 
-fn position_state(final_ledger_rows: i64) -> PositionState {
-    if final_ledger_rows > 0 {
-        PositionState::Closed
-    } else {
-        PositionState::Open
-    }
-}
-
 /// Loads the validator state for one `signal_id` inside the given connection.
 ///
-/// Position state source (P0, documented assumption): the SAKSI Evidence Ledger records
-/// only final outcomes, so a position is `Closed` when any final ledger row exists for its
-/// `signal_id`, and `Open` when the signal is known but has no final row yet.
+/// Position state source (P0, documented assumption): the SAKSI Evidence Ledger. First match:
+/// - no decision of this signal is a `SIGNAL_CANDIDATE`: `NeverOpened`;
+/// - any ledger row has a closing outcome: `Closed`;
+/// - every ledger row ended without a fill (expired or skipped): `NeverOpened`;
+/// - a row whose data ended while pending or open, or no row yet: `Open`.
 fn load_state(conn: &Connection, signal_id: &str) -> DomainResult<ExitEventSequenceState> {
     let last_applied_seq: Option<i64> = conn
         .query_row(
@@ -70,16 +65,44 @@ fn load_state(conn: &Connection, signal_id: &str) -> DomainResult<ExitEventSeque
             |r| r.get(0),
         )
         .map_err(storage_err)?;
-    let final_rows: i64 = conn
+    let is_candidate: bool = conn
         .query_row(
-            "SELECT COUNT(*) FROM saksi_evidence_ledger WHERE signal_id = ?1",
-            params![signal_id],
+            "SELECT EXISTS (SELECT 1 FROM evaluated_research_records
+                            WHERE signal_id = ?1 AND research_decision = ?2)
+                 OR EXISTS (SELECT 1 FROM research_decision_records
+                            WHERE signal_id = ?1 AND research_decision = ?2)",
+            params![signal_id, ResearchDecision::SignalCandidate.as_str()],
             |r| r.get(0),
         )
         .map_err(storage_err)?;
+    let (rows, not_filled, still_open): (i64, i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE outcome IN (?2, ?3)),
+                    COUNT(*) FILTER (WHERE outcome IN (?4, ?5, ?6))
+             FROM saksi_evidence_ledger WHERE signal_id = ?1",
+            params![
+                signal_id,
+                SaksiOutcome::UnfilledExpired.as_str(),
+                SaksiOutcome::SkippedPortfolioTier2Limit.as_str(),
+                SaksiOutcome::PendingAtDataEnd.as_str(),
+                SaksiOutcome::OpenAtDataEnd.as_str(),
+                SaksiOutcome::FrozenSuspendedStaleMark.as_str(),
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(storage_err)?;
+    let position = if !is_candidate {
+        PositionState::NeverOpened
+    } else if rows > not_filled + still_open {
+        PositionState::Closed
+    } else if rows > 0 && still_open == 0 {
+        PositionState::NeverOpened
+    } else {
+        PositionState::Open
+    };
     Ok(ExitEventSequenceState {
         last_applied_seq: last_applied_seq.map(|v| v as u64),
-        position: position_state(final_rows),
+        position,
     })
 }
 
@@ -148,7 +171,19 @@ impl SqliteMarketStore {
         } else {
             let state = load_state(&tx, &event.signal_id)?;
             let applied_same_seq = load_applied_same_seq(&tx, &event.signal_id, event.seq)?;
-            validate_exit_event(event, &state, applied_same_seq.as_ref(), received_at)
+            let event_id_used: bool = tx
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM exit_events WHERE event_id = ?1)",
+                    params![event.event_id],
+                    |r| r.get(0),
+                )
+                .map_err(storage_err)?;
+            if applied_same_seq.is_none() && event_id_used {
+                // The id already names an applied event of another seq or signal.
+                ExitEventDisposition::Rejected(ExitEventRejection::EventIdConflict)
+            } else {
+                validate_exit_event(event, &state, applied_same_seq.as_ref(), received_at)
+            }
         };
 
         if disposition == ExitEventDisposition::Applied {
@@ -182,7 +217,10 @@ impl SqliteMarketStore {
                     Some(*actual as i64),
                 ),
                 ExitEventRejection::SequenceConflict => (Some("sequence_conflict"), None, None),
-                ExitEventRejection::UnknownSignal => (Some("unknown_signal"), None, None),
+                ExitEventRejection::UnknownSignal
+                | ExitEventRejection::NotYetValid
+                | ExitEventRejection::NoPosition
+                | ExitEventRejection::EventIdConflict => (Some(rejection.as_str()), None, None),
             },
             _ => (None, None, None),
         };
@@ -328,6 +366,9 @@ fn parse_disposition(row: &JournalRow) -> DomainResult<ExitEventDisposition> {
         },
         Some("sequence_conflict") => Some(ExitEventRejection::SequenceConflict),
         Some("unknown_signal") => Some(ExitEventRejection::UnknownSignal),
+        Some("not_yet_valid") => Some(ExitEventRejection::NotYetValid),
+        Some("no_position") => Some(ExitEventRejection::NoPosition),
+        Some("event_id_conflict") => Some(ExitEventRejection::EventIdConflict),
         Some(other) => return Err(bad(format!("rejection_reason '{other}'"))),
     };
     Ok(match row.disposition.as_str() {
@@ -709,4 +750,108 @@ mod tests {
     }
 
     const EXIT_EVENT_CONTRACT_VERSION_FOR_TEST: &str = aiges_domain::EXIT_EVENT_CONTRACT_VERSION;
+
+    /// AUD-P0-RESEARCH-09: valid from `issued_at` (included), never before it.
+    #[test]
+    fn event_before_issued_at_is_rejected_and_recorded() {
+        let mut store = store_with_open_signal();
+        let early = ts(0) - chrono::Duration::microseconds(1);
+        let expected = ExitEventDisposition::Rejected(ExitEventRejection::NotYetValid);
+        let outcome = store.record_exit_event(&event(1), early).unwrap();
+        assert_eq!(outcome.disposition, expected);
+        assert!(store.load_exit_events("signal-1").unwrap().is_empty());
+        let at_issue = store.record_exit_event(&event(1), ts(0)).unwrap();
+        assert_eq!(at_issue.disposition, ExitEventDisposition::Applied);
+        assert_eq!(
+            dispositions(&store),
+            vec![expected, ExitEventDisposition::Applied]
+        );
+    }
+
+    fn insert_ledger_row(store: &SqliteMarketStore, cohort: &str, outcome: SaksiOutcome) {
+        store
+            .conn
+            .execute_batch(&format!(
+                "INSERT OR IGNORE INTO saksi_runs (run_id, simulator_version, engine_version,
+                    rules_version, cost_model_version, data_origin_class,
+                    golden_replay_digest_sha256, manifest_json, report_json)
+                 VALUES ('run-1', 's', 'e', 'r', 'c', 'synthetic_fixture', 'd', '{{}}', '{{}}');
+                 INSERT INTO saksi_evidence_ledger
+                 (run_id, signal_id, cohort, lifecycle_final, listing_id, symbol, venue_segment,
+                  decision_date, outcome, is_ambiguous, exposure_retained_while_suspended, lots,
+                  shares, gross_pnl_idr, total_cost_idr, net_pnl_idr, planned_risk_idr,
+                  actual_simulated_risk_idr, bars_held, pre_signal_json, payload_json)
+                 VALUES ('run-1', 'signal-1', '{cohort}', 'x', 'bei:IDX:BBCA:MB', 'BBCA', 'MB',
+                         '2021-01-18', '{}', 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, '{{}}', '{{}}')",
+                outcome.as_str()
+            ))
+            .unwrap();
+    }
+
+    /// AUD-P0-RESEARCH-10: an exit event needs a signal that can have, or had, a position.
+    #[test]
+    fn signal_without_a_position_rejects_the_event_and_records_it() {
+        let no_position = ExitEventDisposition::Rejected(ExitEventRejection::NoPosition);
+        let mut store = store_with_open_signal();
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO evaluated_research_records
+                 SELECT 'signal-abstain', decision_date, listing_id, symbol, isin, venue_segment,
+                        engine_version, pattern_id, pattern_version, profile_version,
+                        'ABSTAIN_NO_SETUP', risk_decision, event_decision, 0, 0, planned_risk_idr,
+                        stressed_risk_idr, allocated_capital_idr, net_tp_idr, net_rr, payload_json
+                 FROM evaluated_research_records WHERE signal_id = 'signal-1'",
+            )
+            .unwrap();
+        let mut abstain = event(1);
+        abstain.signal_id = "signal-abstain".to_string();
+        abstain.event_id = "event-abstain".to_string();
+        let outcome = store.record_exit_event(&abstain, ts(10)).unwrap();
+        assert_eq!(outcome.disposition, no_position);
+        let journal = store.load_exit_event_journal("signal-abstain").unwrap();
+        assert_eq!(journal.len(), 1);
+        assert_eq!(journal[0].disposition, no_position);
+
+        // A candidate whose order expired unfilled, or was skipped, never had a position.
+        insert_ledger_row(&store, "a", SaksiOutcome::UnfilledExpired);
+        insert_ledger_row(&store, "b", SaksiOutcome::SkippedPortfolioTier2Limit);
+        let outcome = store.record_exit_event(&event(1), ts(10)).unwrap();
+        assert_eq!(outcome.disposition, no_position);
+        // Data that ended while the position was open does not close it.
+        let state = |s: &SqliteMarketStore| s.exit_event_sequence_state("signal-1").unwrap();
+        insert_ledger_row(&store, "c", SaksiOutcome::OpenAtDataEnd);
+        assert_eq!(state(&store).position, PositionState::Open);
+        insert_ledger_row(&store, "d", SaksiOutcome::StopLossHit);
+        assert_eq!(state(&store).position, PositionState::Closed);
+        assert!(store.load_exit_events("signal-1").unwrap().is_empty());
+    }
+
+    /// AUD-P0-RESEARCH-11 / STORAGE-16: a reused `event_id` is a recorded rejection.
+    #[test]
+    fn reused_event_id_is_rejected_and_recorded_for_other_seq_and_other_signal() {
+        let mut store = store_with_open_signal();
+        insert_signal(&store.conn, "signal-2");
+        let conflict = ExitEventDisposition::Rejected(ExitEventRejection::EventIdConflict);
+        store.record_exit_event(&event(1), ts(10)).unwrap();
+        let mut other_seq = event(2);
+        other_seq.event_id = "event-1".to_string();
+        let outcome = store.record_exit_event(&other_seq, ts(20)).unwrap();
+        assert_eq!(outcome.disposition, conflict);
+        assert_eq!(
+            dispositions(&store),
+            vec![ExitEventDisposition::Applied, conflict.clone()]
+        );
+        let mut other_signal = event(1);
+        other_signal.signal_id = "signal-2".to_string();
+        let outcome = store.record_exit_event(&other_signal, ts(20)).unwrap();
+        assert_eq!(outcome.disposition, conflict);
+        assert_eq!(store.load_exit_event_journal("signal-2").unwrap().len(), 1);
+        assert!(store.load_exit_events("signal-2").unwrap().is_empty());
+        // The original event is still only a duplicate, and the next seq still applies.
+        let again = store.record_exit_event(&event(1), ts(30)).unwrap();
+        assert_eq!(again.disposition, ExitEventDisposition::IgnoredDuplicate);
+        let next = store.record_exit_event(&event(2), ts(30)).unwrap();
+        assert_eq!(next.disposition, ExitEventDisposition::Applied);
+    }
 }

@@ -25,8 +25,8 @@ pub const EXIT_EVENT_REASON_MAX_CHARS: usize = 512;
 /// Strategy exit event for the position referenced by `signal_id` (`FR-RESEARCH-22`).
 ///
 /// - `seq` is one-based and consecutive **per `signal_id`**;
-/// - the event is valid from `issued_at` until `valid_until` (exclusive at the consumer:
-///   an event recorded at an instant later than `valid_until` is expired);
+/// - the event is valid from `issued_at` until `valid_until`, both included: recorded earlier
+///   than `issued_at` it is not yet valid, recorded later than `valid_until` it is expired;
 /// - `event_id` identifies one emission. Re-delivering the same event must not apply it twice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +120,8 @@ impl ExitEvent {
 pub enum PositionState {
     Open,
     Closed,
+    /// The signal never became a position (not a candidate, or the order never filled).
+    NeverOpened,
 }
 
 /// Point-in-time state a validator needs for one `signal_id`.
@@ -142,6 +144,12 @@ pub enum ExitEventRejection {
     SequenceConflict,
     /// `signal_id` is not a known research record.
     UnknownSignal,
+    /// Recorded before `issued_at`: applying it would be look-ahead or a wrong clock.
+    NotYetValid,
+    /// The signal never had a position to exit.
+    NoPosition,
+    /// `event_id` already names another applied event.
+    EventIdConflict,
 }
 
 impl ExitEventRejection {
@@ -151,6 +159,9 @@ impl ExitEventRejection {
             Self::OutOfSequence { .. } => "out_of_sequence",
             Self::SequenceConflict => "sequence_conflict",
             Self::UnknownSignal => "unknown_signal",
+            Self::NotYetValid => "not_yet_valid",
+            Self::NoPosition => "no_position",
+            Self::EventIdConflict => "event_id_conflict",
         }
     }
 }
@@ -202,6 +213,15 @@ impl ExitEventDisposition {
                 ExitEventRejection::UnknownSignal => {
                     "exit event rejected: signal_id is not a known research record".to_string()
                 }
+                ExitEventRejection::NotYetValid => {
+                    "exit event rejected: recorded before issued_at (not yet valid)".to_string()
+                }
+                ExitEventRejection::NoPosition => {
+                    "exit event rejected: the signal never had a position".to_string()
+                }
+                ExitEventRejection::EventIdConflict => {
+                    "exit event rejected: event_id already names another applied event".to_string()
+                }
             },
         }
     }
@@ -212,10 +232,15 @@ impl ExitEventDisposition {
 /// Precedence (first match wins):
 /// 1. same `(signal_id, seq)` already applied: identical event -> [`ExitEventDisposition::IgnoredDuplicate`],
 ///    different content -> [`ExitEventRejection::SequenceConflict`];
-/// 2. `at > valid_until` -> [`ExitEventRejection::Expired`];
-/// 3. position closed -> [`ExitEventDisposition::NotApplicablePositionClosed`];
-/// 4. `seq != last_applied_seq + 1` -> [`ExitEventRejection::OutOfSequence`];
-/// 5. otherwise [`ExitEventDisposition::Applied`].
+/// 2. `at < issued_at` -> [`ExitEventRejection::NotYetValid`];
+/// 3. `at > valid_until` -> [`ExitEventRejection::Expired`];
+/// 4. position never opened -> [`ExitEventRejection::NoPosition`];
+/// 5. position closed -> [`ExitEventDisposition::NotApplicablePositionClosed`];
+/// 6. `seq != last_applied_seq + 1` -> [`ExitEventRejection::OutOfSequence`];
+/// 7. otherwise [`ExitEventDisposition::Applied`].
+///
+/// [`ExitEventRejection::UnknownSignal`] and [`ExitEventRejection::EventIdConflict`] need the
+/// whole ledger and are decided by the recorder before this function.
 ///
 /// `at` is supplied by the caller (injectable clock) and is never read from the system.
 pub fn validate_exit_event(
@@ -230,11 +255,18 @@ pub fn validate_exit_event(
         }
         return ExitEventDisposition::Rejected(ExitEventRejection::SequenceConflict);
     }
+    if at < event.issued_at {
+        return ExitEventDisposition::Rejected(ExitEventRejection::NotYetValid);
+    }
     if at > event.valid_until {
         return ExitEventDisposition::Rejected(ExitEventRejection::Expired);
     }
-    if state.position == PositionState::Closed {
-        return ExitEventDisposition::NotApplicablePositionClosed;
+    match state.position {
+        PositionState::Open => {}
+        PositionState::NeverOpened => {
+            return ExitEventDisposition::Rejected(ExitEventRejection::NoPosition);
+        }
+        PositionState::Closed => return ExitEventDisposition::NotApplicablePositionClosed,
     }
     let expected = state.last_applied_seq.unwrap_or(0) + 1;
     if event.seq != expected {
@@ -429,6 +461,31 @@ mod tests {
         assert_eq!(
             back.payload_hash_sha256().unwrap(),
             a.payload_hash_sha256().unwrap()
+        );
+    }
+
+    #[test]
+    fn not_yet_valid_ends_exactly_at_issued_at() {
+        let decide = |at: &str| validate_exit_event(&event(1), &open(None), None, ts(at));
+        assert_eq!(
+            decide("2026-01-17T23:59:59.999999Z"),
+            ExitEventDisposition::Rejected(ExitEventRejection::NotYetValid)
+        );
+        assert_eq!(
+            decide("2026-01-18T00:00:00Z"),
+            ExitEventDisposition::Applied
+        );
+    }
+
+    #[test]
+    fn signal_without_position_is_rejected() {
+        let state = ExitEventSequenceState {
+            last_applied_seq: None,
+            position: PositionState::NeverOpened,
+        };
+        assert_eq!(
+            validate_exit_event(&event(1), &state, None, ts("2026-01-18T00:30:00Z")),
+            ExitEventDisposition::Rejected(ExitEventRejection::NoPosition)
         );
     }
 }
