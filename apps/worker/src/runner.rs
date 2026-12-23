@@ -585,7 +585,9 @@ fn parse_timezone_offset(tz: &str) -> Result<FixedOffset, String> {
 
 /// Resolves the historical `decision_time` (UTC) without ever reading the system wall clock (F-02).
 ///
-/// 1. If `explicit` is provided, parses it strictly as UTC RFC 3339.
+/// 1. If `explicit` is provided, parses it strictly as UTC RFC 3339. An instant before the
+///    decision bar existed (before `decision_date`, or before its session close when the venue
+///    calendar has one) is look-ahead and is rejected.
 /// 2. Otherwise, derives the session close of `decision_date` from the matching venue calendar's
 ///    last recorded session for that date.
 /// 3. Fails closed with a clear message if no explicit value is provided and no session close can
@@ -596,12 +598,52 @@ pub fn resolve_historical_decision_time(
     calendars: &[VenueCalendar],
     venue_id: Option<&VenueId>,
 ) -> Result<DateTime<Utc>, String> {
-    if let Some(raw) = explicit {
-        return aiges_domain::utc_from_text(raw).map_err(|e| {
-            format!("invalid explicit --decision-time '{raw}' (expected UTC RFC 3339): {e}")
-        });
+    let session_close = derive_session_close(decision_date, calendars, venue_id);
+    let Some(raw) = explicit else {
+        return session_close;
+    };
+    let decision_time = aiges_domain::utc_from_text(raw).map_err(|e| {
+        format!("invalid explicit --decision-time '{raw}' (expected UTC RFC 3339): {e}")
+    })?;
+    let too_early = match &session_close {
+        Ok(close) => decision_time < *close,
+        Err(_) => decision_time.date_naive() < decision_date,
+    };
+    if too_early {
+        return Err(format!(
+            "explicit --decision-time '{raw}' is before the {decision_date} bar was complete (look-ahead)"
+        ));
     }
+    Ok(decision_time)
+}
 
+/// Decision time for one date of a multi-day run ending on `end_date`. An explicit value is the
+/// decision time of `end_date`; earlier dates keep the same day offset and UTC time of day, so a
+/// run never reuses one instant for every date.
+fn resolve_decision_time_in_range(
+    explicit: Option<&str>,
+    decision_date: NaiveDate,
+    end_date: NaiveDate,
+    calendars: &[VenueCalendar],
+    venue_id: Option<&VenueId>,
+) -> Result<DateTime<Utc>, String> {
+    let shifted = explicit
+        .map(|raw| {
+            aiges_domain::utc_from_text(raw)
+                .map(|t| utc_to_text(&(t - (end_date - decision_date))))
+                .map_err(|e| {
+                    format!("invalid explicit --decision-time '{raw}' (expected UTC RFC 3339): {e}")
+                })
+        })
+        .transpose()?;
+    resolve_historical_decision_time(shifted.as_deref(), decision_date, calendars, venue_id)
+}
+
+fn derive_session_close(
+    decision_date: NaiveDate,
+    calendars: &[VenueCalendar],
+    venue_id: Option<&VenueId>,
+) -> Result<DateTime<Utc>, String> {
     let matching_sessions = calendars
         .iter()
         .filter(|cal| venue_id.map(|v| &cal.venue_id == v).unwrap_or(true))
@@ -880,6 +922,30 @@ fn run_research_baseline(
     Ok(output_for(report, output_json))
 }
 
+/// `TP-07`: a replay that does not reproduce the digest fails the job.
+fn require_replay_match(digest: &str, replay_digest: &str) -> Result<bool, ExecError> {
+    if digest != replay_digest {
+        return Err(ExecError::Failed(format!(
+            "SAKSI golden replay mismatch: {digest} != {replay_digest}"
+        )));
+    }
+    Ok(true)
+}
+
+/// `FR-SAKSI-07`: every result is in the ledger and every ledger row has its decision.
+fn require_complete_ledger(
+    ledger_rows: usize,
+    orphan_rows: usize,
+    expected_rows: usize,
+) -> Result<(), ExecError> {
+    if orphan_rows != 0 || ledger_rows != expected_rows {
+        return Err(ExecError::Failed(format!(
+            "SAKSI ledger integrity failure: {ledger_rows} rows for {expected_rows} results, {orphan_rows} orphans"
+        )));
+    }
+    Ok(())
+}
+
 fn run_saksi_shadow(
     rt: &mut JobRuntime<'_>,
     params: RunSaksiShadowParams,
@@ -936,9 +1002,10 @@ fn run_saksi_shadow(
     .map_err(ExecError::Failed)?;
     for decision_date in all_dates {
         rt.checkpoint()?;
-        let decision_time = resolve_historical_decision_time(
+        let decision_time = resolve_decision_time_in_range(
             params.decision_time.as_deref(),
             decision_date,
+            end,
             &calendars,
             primary_venue,
         )
@@ -1006,9 +1073,6 @@ fn run_saksi_shadow(
     }
 
     rt.checkpoint()?;
-    rt.store
-        .persist_research_evaluation(&all_derivations, &all_records)?;
-
     // `received_at` is the real run time (excluded from the SAKSI digest); only
     // `decision_time` must avoid the wall clock for historical runs (F-02, F-25).
     let received_at = rt.clock.now();
@@ -1036,13 +1100,19 @@ fn run_saksi_shadow(
         horizon_bars,
         aiges_domain::utc_from_text("2099-01-01T00:00:00Z")?,
     )?;
-    let golden_replay_exact_match =
-        sim.report.golden_replay_digest_sha256 == replay.report.golden_replay_digest_sha256;
+    let golden_replay_exact_match = require_replay_match(
+        &sim.report.golden_replay_digest_sha256,
+        &replay.report.golden_replay_digest_sha256,
+    )?;
 
+    // Nothing is written before the simulation succeeded and the replay matched.
+    rt.store
+        .persist_research_evaluation(&all_derivations, &all_records)?;
     let persist_outcome = rt.store.persist_saksi_run(&sim.report, &sim.results)?;
     let (ledger_rows, orphan_rows) = rt
         .store
         .audit_saksi_ledger_integrity(&sim.report.manifest.run_id)?;
+    require_complete_ledger(ledger_rows, orphan_rows, sim.results.len())?;
 
     let sample_results: Vec<_> = sim
         .results
@@ -1761,5 +1831,50 @@ mod tests {
             .expect_err("must fail closed when no session close can be derived");
         assert!(err.contains("fail-closed"));
         assert!(err.contains("--decision-time"));
+    }
+
+    #[test]
+    fn historical_decision_time_rejects_explicit_instant_before_the_bar_is_complete() {
+        let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let resolve = |raw: &str, cals: &[VenueCalendar]| {
+            resolve_historical_decision_time(Some(raw), d, cals, None)
+        };
+        assert!(resolve("2021-02-04T23:59:59Z", &[])
+            .unwrap_err()
+            .contains("look-ahead"));
+        // With a recorded session the bound is the 08:00 UTC close, inclusive.
+        let cal = [sample_calendar_with_sessions()];
+        assert!(resolve("2021-02-05T07:59:59Z", &cal)
+            .unwrap_err()
+            .contains("look-ahead"));
+        assert!(resolve("2021-02-05T08:00:00Z", &cal).is_ok());
+        assert!(resolve("2021-02-08T00:00:00Z", &cal).is_ok());
+    }
+
+    #[test]
+    fn explicit_decision_time_keeps_its_day_offset_over_a_range() {
+        let end = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let at = |day: u32, raw: &str| {
+            let d = NaiveDate::from_ymd_opt(2021, 2, day).unwrap();
+            resolve_decision_time_in_range(Some(raw), d, end, &[], None)
+        };
+        assert_eq!(
+            at(5, "2021-02-05T09:00:00Z").unwrap(),
+            utc_from_text("2021-02-05T09:00:00Z").unwrap()
+        );
+        assert_eq!(
+            at(2, "2021-02-05T09:00:00Z").unwrap(),
+            utc_from_text("2021-02-02T09:00:00Z").unwrap()
+        );
+        assert!(at(2, "2021-02-04T09:00:00Z").is_err());
+    }
+
+    #[test]
+    fn saksi_job_gates_fail_on_replay_mismatch_and_incomplete_ledger() {
+        assert!(require_replay_match("a", "a").is_ok());
+        assert!(require_replay_match("a", "b").is_err());
+        assert!(require_complete_ledger(3, 0, 3).is_ok());
+        assert!(require_complete_ledger(3, 1, 3).is_err());
+        assert!(require_complete_ledger(2, 0, 3).is_err());
     }
 }

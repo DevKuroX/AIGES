@@ -96,9 +96,9 @@ pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};
 pub use rust_decimal::Decimal;
 pub use rust_decimal_macros::dec;
 pub use saksi::{
-    CandidateLifecycle, CohortSummary, PreSignalSnapshot, SaksiCohort, SaksiOutcome, SaksiReport,
-    SaksiTradeResult, SimulationManifest, Tier2Audit, Tier2Breakdown, Tier2PortfolioSnapshot,
-    Tier2SkipReason,
+    replay_json_text, CandidateLifecycle, CohortSummary, PreSignalSnapshot, SaksiCohort,
+    SaksiOutcome, SaksiReport, SaksiTradeResult, SimulationManifest, Tier2Audit, Tier2Breakdown,
+    Tier2PortfolioSnapshot, Tier2SkipReason, LEGACY_DIGEST_VERSION,
 };
 pub use team::{
     schedule_team_work, validate_job_admission, InvocationMode, JobAdmissionDecision,

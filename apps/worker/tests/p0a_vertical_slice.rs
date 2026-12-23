@@ -480,7 +480,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     let mut saksi_profiles_map: std::collections::BTreeMap<String, aiges_domain::MarketProfile> =
         std::collections::BTreeMap::new();
     for d in &derivations {
-        saksi_profiles_map.insert(d.profile.symbol.as_str().to_string(), d.profile.clone());
+        saksi_profiles_map.insert(d.profile.listing_id.as_str().to_string(), d.profile.clone());
     }
 
     let sim1 = aiges_saksi_stats::run_saksi_simulation(
@@ -517,6 +517,12 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
             .all(|r| !r.pre_signal_snapshot.recorder_pre_signal_available
                 && r.pre_signal_snapshot.evidence_limitation.is_some()),
         "Historical EoD sample must explicitly declare pre-signal recorder limitation"
+    );
+    assert!(
+        sim1.results
+            .iter()
+            .all(|r| r.pre_signal_snapshot.instrument_state != "missing_decision_bar"),
+        "every candidate must be simulated on its own listing's bars"
     );
 
     assert_eq!(

@@ -253,6 +253,8 @@ fn worker_json_contract_keeps_decimal_money_as_strings_and_statistics_as_numbers
         gap_through_sl: 0,
         timeout_closes: 0,
         frozen_suspended_stale_mark: 0,
+        pending_at_data_end: 0,
+        open_at_data_end: 0,
         win_rate_closed_filled: Some(0.625),
         net_expectancy_r: Some(0.42),
         total_net_pnl_idr: dec!(1_234_567.89),

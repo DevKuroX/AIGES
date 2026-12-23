@@ -2,6 +2,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::error::{DomainError, DomainResult};
 use crate::identity::{Isin, ListingId, Symbol, VenueSegment};
 use crate::provenance::DataOriginClass;
 
@@ -151,7 +152,10 @@ impl Tier2Breakdown {
 ///
 /// The snapshot is intentionally taken after positions whose exit date has
 /// already been reached are settled, but before the candidate is accepted,
-/// skipped, filled, or registered into the portfolio book.
+/// skipped, filled, or registered into the portfolio book. Accepted limit orders that
+/// are not filled yet reserve a slot and their requested margin (they are included in
+/// `open_positions_count`, `open_tickers`, and `allocated_capital_used_idr`) but have no
+/// floating PnL.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tier2PortfolioSnapshot {
     pub evaluation_sequence: usize,
@@ -207,6 +211,10 @@ pub enum SaksiOutcome {
     /// Instrument remained suspended through end of observation window: exposure retained,
     /// last valid price recorded as `stale_mark_price`, distinguished from economic liquidation.
     FrozenSuspendedStaleMark,
+    /// Data ended while the limit order was still active: neither filled nor expired.
+    PendingAtDataEnd,
+    /// Data ended before TP, SL, or the horizon: the position is still open and has no result.
+    OpenAtDataEnd,
 }
 
 impl SaksiOutcome {
@@ -220,6 +228,8 @@ impl SaksiOutcome {
             Self::GapThroughSl => "gap_through_sl",
             Self::TimeoutClose => "timeout_close",
             Self::FrozenSuspendedStaleMark => "frozen_suspended_stale_mark",
+            Self::PendingAtDataEnd => "pending_at_data_end",
+            Self::OpenAtDataEnd => "open_at_data_end",
         }
     }
 
@@ -232,6 +242,7 @@ impl SaksiOutcome {
                 | Self::GapThroughSl
                 | Self::TimeoutClose
                 | Self::FrozenSuspendedStaleMark
+                | Self::OpenAtDataEnd
         )
     }
 }
@@ -253,6 +264,44 @@ pub struct SimulationManifest {
     pub tp_sl_ambiguity_policy: String,
     pub suspension_policy: String,
     pub horizon_bars: u32,
+    /// Definition of the replay digest (and therefore of `run_id`). Rows written before this
+    /// field existed read back as [`LEGACY_DIGEST_VERSION`].
+    #[serde(default = "legacy_digest_version")]
+    pub digest_version: String,
+    /// SHA-256 over every price bar the simulator read (`None` in legacy rows).
+    #[serde(default)]
+    pub dataset_sha256: Option<String>,
+    /// SHA-256 over evaluated records, market profiles, rules, cost model, and initial equity
+    /// (`None` in legacy rows).
+    #[serde(default)]
+    pub inputs_sha256: Option<String>,
+}
+
+/// Digest definition used before `digest_version` was recorded.
+pub const LEGACY_DIGEST_VERSION: &str = "saksi-digest-v1";
+
+fn legacy_digest_version() -> String {
+    LEGACY_DIGEST_VERSION.to_string()
+}
+
+/// Deterministic JSON text for replay digests: wall-clock ingestion metadata
+/// (`received_at`, `recorded_at`) is removed at every level, everything else is kept.
+pub fn replay_json_text<T: Serialize>(value: &T) -> DomainResult<String> {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("received_at");
+                map.remove("recorded_at");
+                map.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let err = |e: serde_json::Error| DomainError::ValidationError(format!("replay digest: {e}"));
+    let mut json = serde_json::to_value(value).map_err(err)?;
+    strip(&mut json);
+    serde_json::to_string(&json).map_err(err)
 }
 
 /// Append-only Evidence Ledger entry linking a single candidate (`signal_id`) to its simulated consequence.
@@ -316,6 +365,12 @@ pub struct CohortSummary {
     pub gap_through_sl: usize,
     pub timeout_closes: usize,
     pub frozen_suspended_stale_mark: usize,
+    /// Not counted as expired: the data ended while the order was still active.
+    #[serde(default)]
+    pub pending_at_data_end: usize,
+    /// Counted in `filled_trades`, never in win rate, expectancy, or MFE/MAE averages.
+    #[serde(default)]
+    pub open_at_data_end: usize,
     pub win_rate_closed_filled: Option<f64>,
     pub net_expectancy_r: Option<f64>,
     pub total_net_pnl_idr: Decimal,
@@ -344,4 +399,37 @@ pub struct SaksiReport {
     pub counterfactual_risk_and_event_rejected: CohortSummary,
     pub assumption_validity_notes: Vec<String>,
     pub gate_separation_notice: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aud_saksi_05_manifest_without_digest_version_reads_as_legacy() {
+        // Manifest shape written by `aiges-saksi-p0c-v0.2.0` and earlier.
+        let old: SimulationManifest = serde_json::from_str(
+            r#"{"run_id":"saksi-old","simulator_version":"aiges-saksi-p0c-v0.2.0",
+                "engine_version":"e","rules_version":"r","rules_sha256":"a",
+                "cost_model_version":"c","cost_model_sha256":"b",
+                "data_origin_class":"official_schema_sample","fill_policy":"f",
+                "tp_sl_ambiguity_policy":"t","suspension_policy":"s","horizon_bars":10}"#,
+        )
+        .unwrap();
+        assert_eq!(old.digest_version, LEGACY_DIGEST_VERSION);
+        assert_eq!((old.dataset_sha256, old.inputs_sha256), (None, None));
+    }
+
+    #[test]
+    fn replay_json_text_ignores_only_ingestion_wall_clock() {
+        let text = |received: &str, close: &str| {
+            replay_json_text(&serde_json::json!({
+                "bars": [{"close": close, "timestamps": {"received_at": received}}],
+                "recorded_at": received,
+            }))
+            .unwrap()
+        };
+        assert_eq!(text("t1", "10"), text("t2", "10"));
+        assert_ne!(text("t1", "10"), text("t1", "11"));
+    }
 }
