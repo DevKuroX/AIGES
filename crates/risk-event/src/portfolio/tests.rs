@@ -22,6 +22,14 @@ fn cost_model() -> CostModel {
     load_cost_model_from_str(FX_COST_TOML).expect("fx cost model must load")
 }
 
+/// The FX model without swap, for tests that check price and commission numbers only.
+fn no_swap_model() -> CostModel {
+    CostModel {
+        swap: SwapCostModel::NotApplicable,
+        ..cost_model()
+    }
+}
+
 fn decision_time() -> DateTime<Utc> {
     utc_from_text("2026-12-20T12:00:00Z").unwrap()
 }
@@ -124,6 +132,8 @@ fn usd_account(equity: Decimal) -> AccountPortfolioSnapshot {
         equity_day_start: equity,
         margin_used: Decimal::ZERO,
         open_positions: vec![],
+        as_of_utc: decision_time(),
+        max_age_seconds: 60,
     }
 }
 
@@ -142,14 +152,19 @@ fn proposal_with(
 
 fn request_with(
     proposal: PortfolioProposal,
-    account: AccountPortfolioSnapshot,
+    mut account: AccountPortfolioSnapshot,
     trading_day: NaiveDate,
 ) -> PortfolioRiskRequest {
+    // Snapshots are read at the decision instant unless a test changes them afterwards.
+    account.as_of_utc = proposal.tier1.decision_time;
+    for p in &mut account.open_positions {
+        p.quote_as_of_utc = proposal.tier1.decision_time;
+    }
     PortfolioRiskRequest {
         proposal,
         account,
         trading_day,
-        soft_stop_reopened_by_owner: false,
+        daily_stop: DailyStopState::new(trading_day),
     }
 }
 
@@ -176,10 +191,25 @@ fn open_long(
         entry_price: entry,
         current_bid: bid,
         current_ask: ask,
+        quote_as_of_utc: decision_time(),
+        quote_max_age_seconds: 60,
         stop_loss: sl,
         max_holding_horizon_seconds: horizon_seconds,
         venue_id: None,
     }
+}
+
+/// The same model for the proposal and every open position.
+fn one_model(req: &PortfolioRiskRequest, cm: &CostModel) -> CostModels {
+    std::iter::once(&req.proposal.tier1.canonical_instrument)
+        .chain(
+            req.account
+                .open_positions
+                .iter()
+                .map(|p| &p.canonical_instrument),
+        )
+        .map(|i| (i.clone(), cm.clone()))
+        .collect()
 }
 
 fn eval(
@@ -192,7 +222,7 @@ fn eval(
     evaluate_portfolio_risk(
         req,
         rules,
-        cm,
+        &one_model(req, cm),
         profiles,
         calendars,
         &[],
@@ -241,13 +271,13 @@ fn fx_calendar() -> VenueCalendar {
     }
 }
 
-/// B-04a regression: with no open positions, zero daily loss, zero horizon (no swap nights),
+/// B-04a regression: with no open positions, zero daily loss, a cost model without swap,
 /// and the same effective G, the portfolio path must reproduce the B-04a single-proposal
 /// result exactly (case 1 of the B-04a report).
 #[test]
 fn b04a_regression_without_portfolio_extras_is_identical() {
     let r = rules();
-    let cm = cost_model();
+    let cm = no_swap_model();
     let profiles = vec![default_profile()];
     let acct = usd_account(dec!(10_000));
     let req = request_with(
@@ -284,7 +314,7 @@ fn b04a_regression_without_portfolio_extras_is_identical() {
         sha256: "b".repeat(64),
         status: aiges_domain::config::GAP_PROFILE_STATUS_CALIBRATED_OD22.to_string(),
         valid_from: decision_time(),
-        valid_to: decision_time(),
+        valid_to: decision_time() + Duration::seconds(1),
         recorded_at: decision_time(),
         instruments: vec![GapProfileEntry {
             canonical_instrument: "EURUSD".to_string(),
@@ -324,7 +354,7 @@ fn b04a_regression_without_portfolio_extras_is_identical() {
 #[test]
 fn two_open_positions_floating_loss_and_new_proposal_no_double_count() {
     let r = rules();
-    let cm = cost_model();
+    let cm = no_swap_model();
     let profiles = vec![default_profile()];
     let mut acct = usd_account(dec!(10_000));
     acct.equity_day_start = dec!(10_000);
@@ -434,7 +464,7 @@ fn aggregate_risk_capacity_exhausted_rejects() {
 #[test]
 fn same_sl_different_gap_gives_different_lots() {
     let r = rules();
-    let cm = cost_model();
+    let cm = no_swap_model();
     let profiles = vec![profile_with(
         aiges_domain::config::GAP_PROFILE_STATUS_CALIBRATED_OD22,
         vec![
@@ -617,7 +647,7 @@ fn synthetic_profile_is_rejected_on_production_path() {
     let err = evaluate_portfolio_risk(
         &req,
         &r,
-        &cm,
+        &one_model(&req, &cm),
         std::slice::from_ref(&synthetic),
         &[],
         &[],
@@ -654,7 +684,7 @@ fn daily_loss_soft_and_hard_stop_reset_at_utc_midnight() {
             acct,
             day,
         );
-        req.soft_stop_reopened_by_owner = reopen;
+        req.daily_stop.soft_stop_reopened_by_owner = reopen;
         req
     };
 
@@ -728,7 +758,7 @@ fn daily_loss_soft_and_hard_stop_reset_at_utc_midnight() {
 #[test]
 fn missing_sl_uses_full_notional_and_blocks_new_entries() {
     let r = rules();
-    let cm = cost_model();
+    let cm = no_swap_model();
     let profiles = vec![default_profile()];
     let mut acct = usd_account(dec!(10_000));
     acct.open_positions = vec![open_long(
@@ -769,7 +799,7 @@ fn missing_sl_uses_full_notional_and_blocks_new_entries() {
 #[test]
 fn two_usd_pairs_share_cluster_and_cluster_limit_reduces_lot() {
     let r = rules();
-    let cm = cost_model();
+    let cm = no_swap_model();
     let profiles = vec![default_profile()];
     let mut acct = usd_account(dec!(10_000));
     acct.open_positions = vec![open_long(
@@ -854,8 +884,8 @@ fn swap_uncertainty_band_adds_to_stressed_risk_for_overnight_positions() {
 
 #[test]
 fn swap_nights_clusters_and_horizon_helpers() {
-    assert_eq!(nights_over_horizon(0), 0);
-    assert_eq!(nights_over_horizon(-1), 0);
+    assert_eq!(nights_over_horizon(0), 1);
+    assert_eq!(nights_over_horizon(-1), 1);
     assert_eq!(nights_over_horizon(1), 1);
     assert_eq!(nights_over_horizon(86_400), 1);
     assert_eq!(nights_over_horizon(86_401), 2);
@@ -996,7 +1026,7 @@ fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_
     let out = evaluate_portfolio_risk(
         &req,
         &r,
-        &cm,
+        &one_model(&req, &cm),
         std::slice::from_ref(&profile),
         &[fx_calendar()],
         &[],
@@ -1195,4 +1225,486 @@ fn audit_open_stress_reduces_the_new_proposal() {
         vec![REASON_REDUCED_BY_STRESSED_AGGREGATE.to_string()]
     );
     assert!(out.aggregate_stress_used <= dec!(600));
+}
+
+// ---------------------------------------------------------------------------
+// Phase audit P0 (23 Dec 2026), findings AUD-P0-RISK-01..14.
+// ---------------------------------------------------------------------------
+
+fn dec20() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, 20).unwrap()
+}
+
+fn fx_quote(base: &str, quote: &str, rate: Decimal) -> FxRateQuote {
+    FxRateQuote {
+        base_currency: base.to_string(),
+        quote_currency: quote.to_string(),
+        rate,
+        as_of_utc: decision_time() - Duration::seconds(30),
+        max_age_seconds: 60,
+        source: "test".to_string(),
+    }
+}
+
+fn calibrated(instruments: Vec<GapProfileInstrumentV2>) -> Vec<GapProfileConfigV2> {
+    vec![profile_with(
+        aiges_domain::config::GAP_PROFILE_STATUS_CALIBRATED_OD22,
+        instruments,
+    )]
+}
+
+fn eval_full(
+    req: &PortfolioRiskRequest,
+    models: &CostModels,
+    profiles: &[GapProfileConfigV2],
+    fx: &[FxRateQuote],
+) -> PortfolioRiskAssessment {
+    evaluate_portfolio_risk(
+        req,
+        &rules(),
+        models,
+        profiles,
+        &[],
+        fx,
+        GapProfileAccessMode::Production,
+    )
+    .unwrap()
+}
+
+fn halts_with(out: &PortfolioRiskAssessment, code: &str) {
+    assert_eq!(out.decision, RiskDecision::Halt, "{:?}", out.reasons);
+    assert_eq!(out.reason_codes, vec![code.to_string()]);
+    assert_eq!(out.lot_size, Decimal::ZERO);
+}
+
+/// RISK-01: a stop that was hit stays hit for the day after equity recovers, for both
+/// levels, and is cleared only by a new trading day.
+#[test]
+fn aud_daily_stops_latch_until_the_next_trading_day() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    let run = |equity: Decimal, stop: DailyStopState| {
+        let mut acct = usd_account(equity);
+        acct.equity_day_start = dec!(10_000);
+        let mut req = request_with(
+            proposal_with(eurusd_proposal(), eurusd_spec(), 3_600),
+            acct,
+            dec20(),
+        );
+        req.daily_stop = stop;
+        eval(&req, &r, &cm, &profiles, &[])
+    };
+    let hard = run(dec!(9_490), DailyStopState::new(dec20()));
+    halts_with(&hard, REASON_DAILY_LOSS_HARD_STOP);
+    let mut after_hard = hard.daily_loss.stop_state;
+    after_hard.soft_stop_reopened_by_owner = true;
+    let recovered = run(dec!(9_990), after_hard);
+    halts_with(&recovered, REASON_DAILY_LOSS_HARD_STOP);
+    assert!(recovered.daily_loss.stop_state.hard_stop_hit);
+
+    let soft = run(dec!(9_700), DailyStopState::new(dec20()));
+    halts_with(&soft, REASON_DAILY_LOSS_SOFT_STOP);
+    let mut after_soft = soft.daily_loss.stop_state;
+    assert!(!after_soft.hard_stop_hit);
+    halts_with(&run(dec!(9_990), after_soft), REASON_DAILY_LOSS_SOFT_STOP);
+    after_soft.soft_stop_reopened_by_owner = true;
+    let reopened = run(dec!(9_990), after_soft);
+    assert_eq!(reopened.decision, RiskDecision::Allow);
+    // Reopening the soft stop does not disarm the hard stop.
+    halts_with(
+        &run(dec!(9_500), reopened.daily_loss.stop_state),
+        REASON_DAILY_LOSS_HARD_STOP,
+    );
+    // No loss: nothing is latched.
+    let calm = run(dec!(10_000), DailyStopState::new(dec20()));
+    assert_eq!(calm.daily_loss.stop_state, DailyStopState::new(dec20()));
+    assert_eq!(calm.decision, RiskDecision::Allow);
+}
+
+/// RISK-14: with an anchor from another day the loss is recorded as unknown, not zero.
+#[test]
+fn aud_stale_anchor_is_recorded_as_unknown() {
+    let day = dec20().pred_opt().unwrap();
+    let d = evaluate_daily_loss(
+        day,
+        dec!(10_000),
+        decision_time(),
+        dec!(9_000),
+        &rules(),
+        DailyStopState::new(day),
+    );
+    assert_eq!(d.status, DailyLossStatus::Unknown);
+    assert_eq!((d.trading_day, d.equity_day_start), (day, dec!(10_000)));
+    assert_eq!(d.remaining_hard_capacity, Decimal::ZERO);
+    assert_eq!(d.reason_codes, vec![REASON_DAILY_ANCHOR_STALE.to_string()]);
+    // The anchor alone is enough: a state already reset for today does not hide it.
+    let d = evaluate_daily_loss(
+        day,
+        dec!(10_000),
+        decision_time(),
+        dec!(9_000),
+        &rules(),
+        DailyStopState::new(dec20()),
+    );
+    assert_eq!(d.status, DailyLossStatus::Unknown);
+}
+
+/// RISK-01 (verifier B1): yesterday's state, above all its reopen permission, never applies
+/// today even when the caller rolled the equity anchor.
+#[test]
+fn aud_stop_state_of_another_day_halts() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    for (hard, soft, reopened) in [
+        (false, true, true),
+        (false, true, false),
+        (true, true, false),
+        (false, false, false),
+    ] {
+        let mut acct = usd_account(dec!(9_650));
+        acct.equity_day_start = dec!(10_000);
+        let mut req = request_with(
+            proposal_with(eurusd_proposal(), eurusd_spec(), 3_600),
+            acct,
+            dec20(),
+        );
+        req.daily_stop = DailyStopState {
+            trading_day: dec20().pred_opt().unwrap(),
+            hard_stop_hit: hard,
+            soft_stop_hit: soft,
+            soft_stop_reopened_by_owner: reopened,
+        };
+        let out = eval(&req, &r, &cm, &profiles, &[]);
+        halts_with(&out, REASON_DAILY_ANCHOR_STALE);
+        assert_eq!(out.daily_loss.status, DailyLossStatus::Unknown);
+    }
+}
+
+/// Zero or negative day-start equity cannot be validated.
+#[test]
+fn aud_non_positive_day_start_equity_halts() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    for start in [Decimal::ZERO, dec!(-1)] {
+        let mut acct = usd_account(dec!(10_000));
+        acct.equity_day_start = start;
+        let req = request_with(
+            proposal_with(eurusd_proposal(), eurusd_spec(), 3_600),
+            acct,
+            dec20(),
+        );
+        halts_with(
+            &eval(&req, &r, &cm, &profiles, &[]),
+            REASON_DAILY_LOSS_HARD_STOP,
+        );
+    }
+}
+
+/// RISK-02: an unknown/overdue horizon is charged like the shortest possible holding,
+/// never less. AUDUSD long 0.10 lot: 7 * 3 (triple day) * 1.5 * 0.1 = 3.15.
+#[test]
+fn aud_non_positive_horizon_still_pays_swap() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    for h in [-60, 0, 1] {
+        let mut req = audit_request(audit_position(Some(dec!(0.6590)), h));
+        req.proposal.max_holding_horizon_seconds = h;
+        let out = eval(&req, &r, &cm, &profiles, &[]);
+        assert_eq!(out.swap_stress_open_total, dec!(3.15), "h={h}");
+        assert_eq!(out.swap_stress_proposal, dec!(31.5) * out.lot_size, "h={h}");
+    }
+}
+
+/// RISK-03: each open position is charged with its own model; a missing model or a model for
+/// another contract size blocks the account (or rejects the proposal).
+#[test]
+fn aud_open_positions_use_their_own_cost_model() {
+    let profiles = calibrated(vec![
+        inst("EURUSD", Some(dec!(0.0020)), Some(dec!(0.0020))),
+        inst("USDJPY", Some(dec!(0.30)), Some(dec!(0.30))),
+    ]);
+    let fx = [fx_quote("USD", "JPY", dec!(155))];
+    let mut pos = open_long(
+        "USDJPY",
+        "USD",
+        "JPY",
+        dec!(0.10),
+        dec!(155.00),
+        dec!(155.000),
+        dec!(155.010),
+        Some(dec!(155.310)),
+        3_600,
+    );
+    pos.direction = Direction::Short;
+    let req = audit_request(pos);
+    let mut jpy = cost_model();
+    let SwapCostModel::PerNight {
+        short_per_lot_per_night,
+        ..
+    } = &mut jpy.swap
+    else {
+        panic!("fx model has swap");
+    };
+    *short_per_lot_per_night = dec!(-9);
+    let mut models = CostModels::from([
+        ("EURUSD".to_string(), cost_model()),
+        ("usdjpy".to_string(), jpy.clone()),
+    ]);
+    let out = eval_full(&req, &models, &profiles, &fx);
+    // 9 * 3 * 1.5 * 0.1; the EURUSD model would give a credit and therefore 0.
+    assert_eq!(out.swap_stress_open_total, dec!(4.05));
+    // Values are converted from JPY: 0.30 * 10,000 / 155, not 3,000.
+    let p = &out.open_positions[0];
+    assert_eq!(p.notional_now.round_dp(2), dec!(10_000.65));
+    let expected = (dec!(0.30) * dec!(10_000)
+        + dec!(155.31) * dec!(10_000) * dec!(0.00005)
+        + dec!(0.005) * dec!(10_000))
+        / dec!(155)
+        + dec!(0.35);
+    assert_eq!(p.forward_exposure.round_dp(6), expected.round_dp(6));
+    let expected_stress = (dec!(0.60) * dec!(10_000)
+        + dec!(155.61) * dec!(10_000) * dec!(0.00005)
+        + dec!(0.005) * dec!(10_000))
+        / dec!(155)
+        + dec!(0.35)
+        + dec!(4.05);
+    assert_eq!(p.stressed_exposure.round_dp(6), expected_stress.round_dp(6));
+
+    jpy.contract_size = dec!(1);
+    models.insert("usdjpy".to_string(), jpy);
+    halts_with(
+        &eval_full(&req, &models, &profiles, &fx),
+        REASON_COST_MODEL_UNAVAILABLE,
+    );
+    // Two models for one instrument: neither is chosen silently.
+    models.insert("usdjpy".to_string(), cost_model());
+    models.insert("USDJPY".to_string(), cost_model());
+    halts_with(
+        &eval_full(&req, &models, &profiles, &fx),
+        REASON_COST_MODEL_UNAVAILABLE,
+    );
+    models.remove("USDJPY");
+    models.remove("usdjpy");
+    halts_with(
+        &eval_full(&req, &models, &profiles, &fx),
+        REASON_COST_MODEL_UNAVAILABLE,
+    );
+    let mut alone = req;
+    alone.account.open_positions.clear();
+    let out = eval_full(&alone, &CostModels::new(), &profiles, &fx);
+    assert_eq!(out.decision, RiskDecision::Reject);
+    assert_eq!(
+        out.reason_codes,
+        vec![REASON_COST_MODEL_UNAVAILABLE.to_string()]
+    );
+}
+
+/// RISK-04: a forex pair without its base currency cannot be put in both clusters.
+#[test]
+fn aud_forex_without_base_currency_fails_closed() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    for base in [None, Some("  ".to_string())] {
+        let mut pos = audit_position(Some(dec!(0.6590)), 3_600);
+        pos.base_currency = base.clone();
+        halts_with(
+            &eval(&audit_request(pos), &r, &cm, &profiles, &[]),
+            REASON_INVALID_OPEN_POSITION_INPUTS,
+        );
+        let mut pos = audit_position(Some(dec!(0.6590)), 3_600);
+        pos.quote_currency = " ".to_string();
+        halts_with(
+            &eval(&audit_request(pos), &r, &cm, &profiles, &[]),
+            REASON_INVALID_OPEN_POSITION_INPUTS,
+        );
+        let mut req = audit_request(audit_position(Some(dec!(0.6590)), 3_600));
+        req.proposal.spec.base_currency = base;
+        assert_eq!(
+            eval(&req, &r, &cm, &profiles, &[]).decision,
+            RiskDecision::Reject
+        );
+    }
+}
+
+/// RISK-05: old or future-dated account and quote data block the account; the exact maximum
+/// age is still accepted.
+#[test]
+fn aud_stale_snapshots_and_quotes_halt() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    for (age, ok) in [(0, true), (60, true), (61, false), (-1, false)] {
+        let at = decision_time() - Duration::seconds(age);
+        let mut req = audit_request(audit_position(Some(dec!(0.6590)), 3_600));
+        req.account.as_of_utc = at;
+        let out = eval(&req, &r, &cm, &profiles, &[]);
+        if ok {
+            assert_eq!(out.decision, RiskDecision::Allow, "age {age}");
+        } else {
+            halts_with(&out, REASON_ACCOUNT_SNAPSHOT_STALE);
+        }
+        let mut req = audit_request(audit_position(Some(dec!(0.6590)), 3_600));
+        req.account.open_positions[0].quote_as_of_utc = at;
+        let out = eval(&req, &r, &cm, &profiles, &[]);
+        if ok {
+            assert_eq!(out.decision, RiskDecision::Allow, "quote age {age}");
+        } else {
+            halts_with(&out, REASON_INVALID_OPEN_POSITION_INPUTS);
+        }
+    }
+}
+
+/// Age limits at the extremes: no overflow, a negative limit is never fresh, and old equity
+/// does not latch today's stop.
+#[test]
+fn aud_snapshot_age_limits_and_no_latch_from_old_equity() {
+    let t = decision_time();
+    assert!(is_fresh(t, i64::MAX, t));
+    assert!(is_fresh(t, 0, t));
+    assert!(!is_fresh(t, -1, t));
+    assert!(!is_fresh(t - Duration::milliseconds(60_001), 60, t));
+    let mut acct = usd_account(dec!(9_000));
+    acct.equity_day_start = dec!(10_000);
+    let mut req = request_with(
+        proposal_with(eurusd_proposal(), eurusd_spec(), 3_600),
+        acct,
+        dec20(),
+    );
+    req.account.as_of_utc = t - Duration::seconds(3_600);
+    let out = eval(&req, &rules(), &cost_model(), &[default_profile()], &[]);
+    halts_with(&out, REASON_ACCOUNT_SNAPSHOT_STALE);
+    assert_eq!(out.daily_loss.stop_state, req.daily_stop);
+}
+
+/// RISK-08: a zero spread is a valid quote; crossed or missing quotes give a structured HALT.
+#[test]
+fn aud_zero_spread_is_valid_and_bad_quotes_halt() {
+    let (r, cm, profiles) = (rules(), cost_model(), vec![default_profile()]);
+    let run = |bid: Decimal, ask: Decimal, dir: Direction| {
+        let mut pos = audit_position(Some(dec!(0.6590)), 3_600);
+        if dir == Direction::Short {
+            pos.stop_loss = Some(dec!(0.6620));
+        }
+        pos.direction = dir;
+        pos.current_bid = bid;
+        pos.current_ask = ask;
+        eval(&audit_request(pos), &r, &cm, &profiles, &[])
+    };
+    for dir in [Direction::Long, Direction::Short] {
+        let ok = run(dec!(0.6600), dec!(0.6600), dir);
+        assert_eq!(ok.decision, RiskDecision::Allow, "{:?}", ok.reasons);
+        for (bid, ask) in [
+            (dec!(0.6601), dec!(0.6600)),
+            (dec!(0.6600), Decimal::ZERO),
+            (Decimal::ZERO, dec!(0.6600)),
+        ] {
+            halts_with(&run(bid, ask, dir), REASON_INVALID_OPEN_POSITION_INPUTS);
+        }
+    }
+}
+
+/// RISK-09: a proposal and a spec of different instruments never pass.
+#[test]
+fn aud_proposal_and_spec_instrument_must_match() {
+    let req = request_with(
+        proposal_with(eurusd_proposal(), fx_spec("GBPUSD", "GBP", "USD"), 3_600),
+        usd_account(dec!(10_000)),
+        dec20(),
+    );
+    let out = eval(&req, &rules(), &cost_model(), &[default_profile()], &[]);
+    assert_eq!(out.decision, RiskDecision::Reject);
+}
+
+/// RISK-10: a profile is valid for `valid_from <= t < valid_to`, and never before it was
+/// recorded.
+#[test]
+fn aud_gap_profile_validity_window_is_half_open() {
+    let t = decision_time();
+    let run = |edit: &dyn Fn(&mut GapProfileConfigV2)| {
+        let mut p = default_profile();
+        edit(&mut p);
+        let req = request_with(
+            proposal_with(eurusd_proposal(), eurusd_spec(), 3_600),
+            usd_account(dec!(10_000)),
+            dec20(),
+        );
+        eval(&req, &rules(), &cost_model(), &[p], &[]).decision
+    };
+    assert_eq!(run(&|p| p.valid_to = t), RiskDecision::Reject);
+    assert_eq!(
+        run(&|p| p.valid_to = t + Duration::seconds(1)),
+        RiskDecision::Allow
+    );
+    let v1 = GapProfileConfig {
+        version: "v1".to_string(),
+        sha256: "b".repeat(64),
+        status: "test".to_string(),
+        valid_from: t,
+        valid_to: t + Duration::seconds(1),
+        recorded_at: t,
+        instruments: vec![GapProfileEntry {
+            canonical_instrument: "EURUSD".to_string(),
+            gap_price: dec!(0.0020),
+            methodology: "test".to_string(),
+        }],
+    };
+    assert!(v1.gap_for("EURUSD", t).is_some());
+    assert!(v1.gap_for("EURUSD", v1.valid_to).is_none());
+    assert_eq!(run(&|p| p.valid_from = t), RiskDecision::Allow);
+    assert_eq!(
+        run(&|p| p.recorded_at = t + Duration::seconds(1)),
+        RiskDecision::Reject
+    );
+}
+
+/// RISK-11: the calibrated status needs quantile 0.99 and at least 100 observations.
+#[test]
+fn aud_loader_rejects_weak_calibrated_profiles() {
+    let good = include_str!("../../../../config/gap_profile.exness_fx_h1_v0_1.toml");
+    assert!(load_gap_profile_v2_from_str(good).is_ok());
+    for (from, to) in [
+        ("quantile = \"0.99\"", "quantile = \"0.95\""),
+        ("min_observations = 100", "min_observations = 99"),
+    ] {
+        assert!(good.contains(from));
+        assert!(load_gap_profile_v2_from_str(&good.replace(from, to)).is_err());
+    }
+}
+
+/// RISK-12: two quotes with one timestamp give the same (larger) rate in either order.
+#[test]
+fn aud_fx_tie_does_not_depend_on_order() {
+    let (a, b) = (
+        fx_quote("USD", "IDR", dec!(16_000)),
+        fx_quote("USD", "IDR", dec!(17_000)),
+    );
+    for quotes in [[a.clone(), b.clone()], [b, a]] {
+        let (rate, _) = resolve_fx_rate("USD", "IDR", decision_time(), &quotes).unwrap();
+        assert_eq!(rate, dec!(17_000));
+    }
+}
+
+/// RISK-13: a missing rate for the cost model currency leaves the position unpriced: HALT.
+#[test]
+fn aud_missing_cost_model_fx_on_open_position_halts() {
+    let mut pos = audit_position(Some(dec!(0.6590)), 3_600);
+    pos.quote_currency = "EUR".to_string();
+    let mut req = audit_request(pos);
+    req.account.account_currency = "EUR".to_string();
+    let models = one_model(&req, &cost_model());
+    halts_with(
+        &eval_full(&req, &models, &[default_profile()], &[]),
+        REASON_FX_CONVERSION_UNAVAILABLE,
+    );
+}
+
+/// Calendars recorded after the decision are not usable, and non-UTC sessions are not read as
+/// UTC: both fall back to the conservative cross-close result.
+#[test]
+fn aud_calendar_from_the_future_or_in_local_time_is_conservative() {
+    let t = utc_from_text("2026-12-17T10:00:00Z").unwrap();
+    assert!(!horizon_crosses_market_closure(t, 3_600, &[fx_calendar()]));
+    let mut future = fx_calendar();
+    future.recorded_at = t + Duration::seconds(1);
+    assert!(horizon_crosses_market_closure(t, 3_600, &[future]));
+    let mut local = fx_calendar();
+    for d in &mut local.days {
+        for s in &mut d.sessions {
+            s.timezone = "America/New_York".to_string();
+        }
+    }
+    assert!(horizon_crosses_market_closure(t, 3_600, &[local]));
 }

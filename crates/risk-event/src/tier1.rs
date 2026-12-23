@@ -226,7 +226,12 @@ pub fn resolve_fx_rate(
             None
         };
         if let Some((rate, source)) = candidate {
-            if best.as_ref().is_none_or(|(t, _, _)| quote.as_of_utc > *t) {
+            // Same timestamp: the larger rate (more risk in account currency) wins, so the
+            // result never depends on slice order.
+            if best
+                .as_ref()
+                .is_none_or(|(t, r, _)| (quote.as_of_utc, rate) > (*t, *r))
+            {
                 best = Some((quote.as_of_utc, rate, source));
             }
         }
@@ -594,6 +599,14 @@ pub fn evaluate_tier1_risk(
         || spec.lot_step <= Decimal::ZERO
         || spec.margin_requirement_rate <= Decimal::ZERO
         || proposal.entry_worst <= Decimal::ZERO
+        || !proposal
+            .canonical_instrument
+            .eq_ignore_ascii_case(&spec.canonical_instrument)
+        || (spec.asset_class == MarketClass::Forex
+            && spec
+                .base_currency
+                .as_deref()
+                .is_none_or(|b| b.trim().is_empty()))
     {
         return build_reject(
             account,
@@ -607,7 +620,7 @@ pub fn evaluate_tier1_risk(
             base_exposure,
             vec![REASON_INVALID_INPUTS.to_string()],
             vec![
-                "invalid non-positive equity, contract/lot spec, margin rate, or entry price"
+                "invalid non-positive equity, contract/lot spec, margin rate, or entry price; proposal and spec of different instruments; or forex spec without base currency"
                     .to_string(),
             ],
         );

@@ -12,6 +12,7 @@ use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -1409,7 +1410,7 @@ pub struct GapProfileConfigV2 {
 
 impl GapProfileConfigV2 {
     /// Profile entry for `canonical_instrument` iff this profile is recorded at or before
-    /// `decision_time` and `decision_time` is inside `[valid_from, valid_to]` (fail-closed).
+    /// `decision_time` and `decision_time` is inside `[valid_from, valid_to)` (fail-closed).
     pub fn entry_for(
         &self,
         canonical_instrument: &str,
@@ -1417,7 +1418,7 @@ impl GapProfileConfigV2 {
     ) -> Option<&GapProfileInstrumentV2> {
         if self.recorded_at > decision_time
             || decision_time < self.valid_from
-            || decision_time > self.valid_to
+            || decision_time >= self.valid_to
         {
             return None;
         }
@@ -1560,6 +1561,14 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
             "gap profile v2 'min_observations' must be >= 1".to_string(),
         ));
     }
+    // OD-22e (ROADMAP K-10): a calibrated profile is the 99% quantile of >= 100 observations.
+    if status == GAP_PROFILE_STATUS_CALIBRATED_OD22
+        && (quantile != dec!(0.99) || min_observations < 100)
+    {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile v2 status '{status}' requires quantile 0.99 and min_observations >= 100, got {quantile} and {min_observations}"
+        )));
+    }
     let methodology = required(raw.methodology, "methodology")?;
     if methodology.trim().is_empty() {
         return Err(DomainError::ValidationError(
@@ -1676,7 +1685,6 @@ pub fn load_gap_profile_v2(path: &Path) -> DomainResult<GapProfileConfigV2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rust_decimal_macros::dec;
 
     const RULES_TOML: &str = include_str!("../../../config/master_rules.idx_exploratory_p0.toml");
     const COST_TOML: &str = include_str!("../../../config/cost_model.idx_exploratory_v0_2.toml");

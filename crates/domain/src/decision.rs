@@ -361,10 +361,11 @@ impl CostModel {
             SpreadCostModel::NotApplicable => Ok(Decimal::ZERO),
             SpreadCostModel::BidAsk => {
                 let (bid, ask) = match (bid, ask) {
-                    (Some(b), Some(a)) if b > Decimal::ZERO && a > b => (b, a),
+                    (Some(b), Some(a)) if b > Decimal::ZERO && a >= b => (b, a),
                     _ => {
                         return Err(DomainError::ValidationError(
-                            "spread component 'bid_ask' requires bid > 0 and ask > bid".to_string(),
+                            "spread component 'bid_ask' requires bid > 0 and ask >= bid"
+                                .to_string(),
                         ))
                     }
                 };
@@ -594,7 +595,7 @@ pub struct GapProfileConfig {
 impl GapProfileConfig {
     /// Returns the gap profile entry for `canonical_instrument` iff the profile
     /// is recorded at or before `decision_time` and `decision_time` falls within
-    /// `[valid_from, valid_to]` (fail-closed on missing or expired profile).
+    /// `[valid_from, valid_to)` (fail-closed on missing or expired profile).
     pub fn gap_for(
         &self,
         canonical_instrument: &str,
@@ -602,7 +603,7 @@ impl GapProfileConfig {
     ) -> Option<&GapProfileEntry> {
         if self.recorded_at > decision_time
             || decision_time < self.valid_from
-            || decision_time > self.valid_to
+            || decision_time >= self.valid_to
         {
             return None;
         }
