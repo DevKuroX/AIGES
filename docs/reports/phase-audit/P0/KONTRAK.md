@@ -30,4 +30,4 @@ Kontrak hanya membatasi agen yang mematuhinya. CI bisa mengecek adanya file, sta
 
 ## 4. Verdict
 
-**PASS WITH LIMITATIONS** setelah PR kontrak dan PR gate merge. Di baseline: **FAIL** (nomor 01 dan 02).
+Baseline: **FAIL** (nomor 01 dan 02). Verdict sesudah perbaikan dinilai di `99-verdict.md`.

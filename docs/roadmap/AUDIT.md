@@ -16,7 +16,9 @@ Cara menjalankan:
 
 **Aturan pokok: auditor tidak pernah sesi yang sama dengan pembuat batch.** Laporan pembuat dianggap klaim, bukan bukti.
 
-**Fix auditor juga perlu verifikator.** Begitu auditor mengubah kode produksi (bukan hanya test atau dokumen), untuk perubahan itu ia adalah pembuat. Pada batch Critical/High, fix tersebut diverifikasi agen atau sesi lain sebelum merge: minimal membaca diff, menjalankan test, dan mengembalikan bug untuk memastikan test gagal. Bila verifikator tidak tersedia, PR ditandai `butuh review independen` dan tidak di-merge.
+**Fix auditor juga perlu verifikator.** Begitu auditor mengubah kode produksi, untuk perubahan itu ia adalah pembuat, dan fix-nya diverifikasi agen atau sesi lain sebelum merge: minimal membaca diff, menjalankan test, dan mengembalikan bug untuk memastikan test gagal. Berlaku untuk semua risiko dan semua PR, termasuk PR audit fase (risikonya = severity bug tertinggi di PR itu). Kode produksi mencakup `crates/`, `apps/`, `config/`, migrasi, `.github/`, dan `aiges-audit`; melonggarkan atau menghapus test juga dihitung. Bila verifikator tidak tersedia, PR ditandai `butuh review independen` dan tidak di-merge.
+
+**Verifikator** memakai konteks baru atau bukan pembuat perubahan itu, menerima SHA dan kontrak ini (bukan kesimpulan pembuat), dan verdict-nya ditempel utuh di PR.
 
 ## 2. Persiapan
 
@@ -74,14 +76,14 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 
 | Hasil | Tindakan |
 |---|---|
-| Semua cek lulus, CI 4 job hijau | **Langsung merge** (squash), tanpa menunggu owner (keputusan owner 21 Des 2026) |
-| Temuan kecil (test kurang, guard kecil, typo spec) | Auditor memperbaiki di branch PR dengan test + bukti mutasi, tunggu CI hijau, lalu merge. **Kalau temuannya bug**, entri lengkap wajib sudah ada di [`docs/reports/bug_finding.md`](../reports/bug_finding.md) (PR + SHA, bug + bukti, fix, hasil test) sebelum merge |
-| Temuan besar (desain salah, scope keluar `Touches`, risiko uang/order, data karangan) | **Jangan merge.** Tulis temuan (bug juga dicatat di `bug_finding.md` dengan status Open) dan kembalikan ke batch (status `Berjalan`) |
+| Semua cek lulus, CI 4 job hijau, SHA cocok (di bawah), dan fix auditor (bila ada) sudah diverifikasi | **Langsung merge** (squash), tanpa menunggu owner (keputusan owner 21 Des 2026) |
+| Temuan kecil (test kurang, guard kecil, typo spec) | Auditor memperbaiki di branch PR dengan test + bukti mutasi, tunggu CI hijau **dan verifikasi pihak lain (Bab 1)**, lalu merge. **Kalau temuannya bug**, entri lengkap wajib sudah ada di [`docs/reports/bug_finding.md`](../reports/bug_finding.md) (PR + SHA, bug + bukti, fix, hasil test) sebelum merge |
+| Temuan besar (desain salah, scope keluar `Touches`, risiko uang/order, data karangan) | **Jangan merge.** Tulis temuan (bug juga dicatat di `bug_finding.md` dengan status `CONFIRMED`) dan kembalikan ke batch (status `Berjalan`) |
 | PR paralel bentrok di STATUS/ROADMAP | Rebase, isi angka Ringkasan dengan hasil hitung (`roadmap-status` menunjukkan angka yang benar), lalu jalankan ulang cek |
 
 Setelah merge: hapus worktree dan target di `%TEMP%`. Status batch menjadi `Selesai` di commit berikutnya yang menyentuh batch itu.
 
-**Sebelum merge**, cocokkan SHA kepala PR dengan SHA yang diaudit dan dengan SHA yang diuji CI (`gh pr view <n> --json headRefOid,statusCheckRollup`). Commit baru sesudah audit berarti bagian yang berubah diaudit ulang. Catat SHA final di laporan audit.
+**SHA.** Laporan audit mencatat SHA kode yang diaudit. Commit sesudahnya hanya boleh berisi laporan atau registry (cek `git diff --name-only <sha-diaudit>..<kepala>`); perubahan kode berarti bagian itu diaudit ulang. CI harus hijau pada SHA kepala PR. SHA kepala dan SHA squash dicatat di komentar PR saat merge.
 
 ## 6. Laporan audit
 
@@ -94,10 +96,10 @@ Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge:
 - Tabel mutasi: batch dan auditor (mutasi, tertangkap/lolos, test penangkap)
 - Temuan: ID `<ID batch>-A<n>`, severity, bukti, tindakan (diperbaiki di commit X / dikembalikan)
 - Keputusan: merge / dikembalikan
-- SHA dasar (`main`), SHA final yang di-merge, dan nama verifikator bila ada fix auditor
+- SHA dasar (`main`), SHA kode yang diaudit, dan verifikator bila ada fix auditor
 - Untuk setiap bukti test: apa yang dibuktikan dan apa yang **tidak** dibuktikan
 
-Batch Critical/High tidak boleh `Selesai` tanpa file audit ini (dicek CI). Pengecualian lama tercatat di `aiges-audit` beserta alasannya.
+Batch Critical/High tidak boleh `Selesai` tanpa file audit ini. Dicek CI begitu PR gate audit fase P0 merge; sampai saat itu dicek manual. Pengecualian untuk batch lama tercatat di `aiges-audit` beserta alasannya.
 
 ## 7. Audit fase
 
@@ -116,4 +118,4 @@ Audit batch dan audit fase adalah kewajiban terpisah. Audit fase dijalankan sebe
 | Gate dan kriteria | `PASS` · `FAIL` · `BLOCKED` · `INCONCLUSIVE` · `NOT RUN` |
 | Domain dan fase | `PASS` · `PASS WITH LIMITATIONS` · `BLOCKED` · `FAIL` · `INCONCLUSIVE` |
 
-`PASS WITH LIMITATIONS` hanya sah bila **semua gate wajib PASS** dan sisa keterbatasannya sudah diterima owner. Fase dengan gate wajib yang belum dijalankan bukan `PASS WITH LIMITATIONS`. `NOT RUN` pada gate wajib membuat fase paling tinggi `INCONCLUSIVE` atau `BLOCKED`.
+`PASS WITH LIMITATIONS` hanya sah bila **semua gate wajib PASS**, tidak ada bug Critical/High atau prioritas `P0` yang belum `RESOLVED`, dan sisa keterbatasannya sudah diterima owner. Gate wajib yang gagal = `FAIL`. Fase dengan gate wajib yang belum dijalankan bukan `PASS WITH LIMITATIONS`. `NOT RUN` pada gate wajib membuat fase paling tinggi `INCONCLUSIVE` atau `BLOCKED`.

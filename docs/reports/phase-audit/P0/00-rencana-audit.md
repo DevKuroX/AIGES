@@ -55,3 +55,5 @@ UI (`apps/desktop`) dan eksekusi (`crates/execution`) belum ada kodenya (P1/P2),
 1. Kontrak → 2. enam domain (paralel, hanya baca) → 3. reproduksi ulang setiap temuan → 4. PR perbaikan, bug berisiko tinggi lebih dulu → 5. verifikasi tiap PR oleh agen terpisah → 6. merge → 7. penyelarasan dokumen → 8. audit ulang → 9. verdict P0.
 
 Pembagian PR: kontrak; satu PR per kelompok bug yang seakar; PoC MT5; dokumen dan verdict. Refactor, strategi baru, dan perubahan requirement tidak termasuk.
+
+**Verdict domain bersifat sementara.** Laporan RISK dan RESEARCH memakai `PASS WITH LIMITATIONS` padahal masih punya temuan High; menurut `AUDIT.md` Bab 8 itu tidak sah. Semua domain dinilai ulang di `99-verdict.md`.
