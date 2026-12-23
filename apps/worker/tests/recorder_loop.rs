@@ -21,7 +21,7 @@ use aiges_worker::recorder_runner::{
 use chrono::{DateTime, Utc};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -111,9 +111,19 @@ impl Server {
                     match act {
                         Act::Hang => kept.push(tcp),
                         Act::Forbid => {
+                            // Read the request first: closing with unread data sends a reset
+                            // on Windows, and the client would never see the 403.
+                            let mut request = Vec::new();
+                            while !request.ends_with(b"\r\n\r\n") {
+                                match tcp.read_u8().await {
+                                    Ok(byte) => request.push(byte),
+                                    Err(_) => break,
+                                }
+                            }
                             let _ = tcp
                                 .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                                 .await;
+                            let _ = tcp.shutdown().await;
                         }
                         Act::Outage(len) => {
                             serve(tcp, act).await;
@@ -441,7 +451,8 @@ fn silence_while_closed_is_not_a_gap() {
 fn outage_longer_than_the_strike_threshold_is_survived_and_fully_recorded() {
     let clock = ShiftedClock::new();
     let server = Server::start(clock.clone(), |n| match n {
-        1 => Act::Outage(Duration::from_millis(2_500)),
+        // Windows takes about 2 s to report one refused connection.
+        1 => Act::Outage(Duration::from_secs(7)),
         _ => Act::Stream,
     });
     // Strike threshold 1: network failures must not count as provider strikes.
@@ -462,7 +473,8 @@ fn outage_longer_than_the_strike_threshold_is_survived_and_fully_recorded() {
     rec.wait("gap row after the outage", |rec| !rec.events().is_empty());
     let (summary, events, _) = rec.stop();
     let (down_from, down_to) = server.down.lock().unwrap().unwrap();
-    assert!(summary.connect_failures_total >= 3, "{summary:?}");
+    // More failures than the strike threshold of 1.
+    assert!(summary.connect_failures_total >= 2, "{summary:?}");
     assert!(summary.last_connect_error.is_some());
     assert_eq!(events.len(), 1, "one outage is one gap: {events:?}");
     assert_eq!(events[0].event_kind, "PROVIDER_UNAVAILABLE");
