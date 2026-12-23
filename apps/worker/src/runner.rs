@@ -733,6 +733,7 @@ fn run_research_baseline(
         );
         let event = evaluate_event_gate(
             decision_date,
+            decision_time,
             decision_bar,
             profile,
             &corporate_actions,
@@ -984,6 +985,7 @@ fn run_saksi_shadow(
             );
             let event = evaluate_event_gate(
                 decision_date,
+                decision_time,
                 Some(d_bar),
                 profile,
                 &corporate_actions,

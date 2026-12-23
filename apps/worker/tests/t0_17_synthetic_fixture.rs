@@ -157,6 +157,7 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
         );
         let event = evaluate_event_gate(
             decision_date,
+            decision_time,
             Some(decision_bar),
             &derivation.profile,
             &corporate_actions,

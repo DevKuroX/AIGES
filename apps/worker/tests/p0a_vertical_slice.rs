@@ -433,6 +433,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         );
         let event = aiges_risk_event::evaluate_event_gate(
             decision_date,
+            decision_time,
             d_bar,
             profile,
             &cas,
