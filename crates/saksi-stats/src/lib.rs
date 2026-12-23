@@ -3130,9 +3130,10 @@ mod tests {
         let mut high = bars();
         high[0].high = Some(dec!(10_900));
         changed("bar high", id(sim(&[rec()], high, &test_rules(), 10)));
-        let mut unrelated = bars();
-        unrelated.push(bar("BBB", 1, 1.0, 1.0, 1.0, 1.0));
-        changed("dataset", id(sim(&[rec()], unrelated, &test_rules(), 10)));
+        // Volume reaches no result field: only the dataset hash sees it.
+        let mut volume = bars();
+        volume[0].volume = Some(1);
+        changed("dataset", id(sim(&[rec()], volume, &test_rules(), 10)));
         let mut abstain = allowed("t", "AAA", 0, BIG, 10);
         abstain.research.research_decision = ResearchDecision::AbstainNoSetup;
         abstain.research.candidate = None;
@@ -3142,9 +3143,12 @@ mod tests {
         );
 
         let map = bar_map(bars());
+        // A rejected candidate has no Tier-2 snapshot, so equity reaches no result field.
+        let mut rejected = rec();
+        rejected.risk.risk_decision = RiskDecision::Reject;
         let run = |cost: &CostModel, equity, profiles: &BTreeMap<_, _>| {
             run_saksi_simulation(
-                &[rec()],
+                std::slice::from_ref(&rejected),
                 &map,
                 profiles,
                 &test_rules(),
@@ -3160,6 +3164,10 @@ mod tests {
             .run_id
         };
         let profiles = test_profiles(&map);
+        changed(
+            "risk decision",
+            run(&test_cost_model(), dec!(100_000_000), &profiles),
+        );
         let mut cost = test_cost_model();
         cost.sha256 = "e".repeat(64);
         changed("cost hash", run(&cost, dec!(100_000_000), &profiles));
