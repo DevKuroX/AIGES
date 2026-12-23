@@ -1336,6 +1336,16 @@ fn aud_stale_anchor_is_recorded_as_unknown() {
     assert_eq!((d.trading_day, d.equity_day_start), (day, dec!(10_000)));
     assert_eq!(d.remaining_hard_capacity, Decimal::ZERO);
     assert_eq!(d.reason_codes, vec![REASON_DAILY_ANCHOR_STALE.to_string()]);
+    // The anchor alone is enough: a state already reset for today does not hide it.
+    let d = evaluate_daily_loss(
+        day,
+        dec!(10_000),
+        decision_time(),
+        dec!(9_000),
+        &rules(),
+        DailyStopState::new(dec20()),
+    );
+    assert_eq!(d.status, DailyLossStatus::Unknown);
 }
 
 /// RISK-01 (verifier B1): yesterday's state, above all its reopen permission, never applies
