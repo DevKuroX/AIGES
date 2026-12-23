@@ -179,6 +179,7 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
         &src1,
         DataOriginClass::SyntheticFixture,
         "***0001",
+        &json!({"point_digits": 5}),
     )
     .unwrap();
     finish_job_result(&mut store1, &job1, Ok(res1), &clock1).unwrap();
@@ -202,6 +203,7 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
         &src1b,
         DataOriginClass::SyntheticFixture,
         "***0001",
+        &json!({"point_digits": 5}),
     )
     .unwrap();
     let out1b: serde_json::Value = serde_json::from_str(&res1b.output_json).unwrap();
@@ -231,6 +233,7 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
         &src2,
         DataOriginClass::SyntheticFixture,
         "***0001",
+        &json!({"point_digits": 5}),
     )
     .unwrap();
     finish_job_result(&mut store2, &job2, Ok(res2), &clock2).unwrap();
@@ -260,6 +263,7 @@ fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
         &src_crash,
         DataOriginClass::SyntheticFixture,
         "***0001",
+        &json!({"point_digits": 5}),
     )
     .expect_err("simulated page 2 failure must abort attempt 1");
     assert!(format!("{err:?}").contains("simulated crash"));
@@ -289,6 +293,7 @@ fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
         &src_resume,
         DataOriginClass::SyntheticFixture,
         "***0001",
+        &json!({"point_digits": 5}),
     )
     .unwrap();
     let out: serde_json::Value = serde_json::from_str(&res.output_json).unwrap();

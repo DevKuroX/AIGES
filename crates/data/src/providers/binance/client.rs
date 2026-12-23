@@ -8,7 +8,7 @@
 //! - REST weight quota is loaded from `exchangeInfo.rateLimits` (`REQUEST_WEIGHT`/`MINUTE`)
 //!   and enforced with headroom `<= 0.75` via [`BlockingWeightRateLimiter`].
 //! - Transport/body-read errors and HTTP 5xx/429 are retried with bounded backoff (F-45
-//!   pattern); HTTP 418 is treated like 429 (rate-limit ban warning).
+//!   pattern). HTTP 429 waits for `Retry-After`; HTTP 418 (IP ban) stops immediately.
 
 use std::io::Cursor;
 use std::io::Read;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, Utc};
 use reqwest::blocking::Client as BlockingHttpClient;
 use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT as HDR_USER_AGENT};
 use sha2::{Digest, Sha256};
@@ -35,6 +35,8 @@ pub const REST_KLINES_WEIGHT: u32 = 2;
 /// Weight of `GET /api/v3/exchangeInfo`.
 pub const EXCHANGE_INFO_WEIGHT: u32 = 20;
 const MAX_ATTEMPTS: u32 = 4;
+/// Longest server-requested `Retry-After` honored in-process (the weight window is 60s).
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Error)]
 pub enum BinanceClientError {
@@ -226,10 +228,13 @@ fn parse_archive_bars(
     zip_bytes: &[u8],
     url: &str,
     period_start: NaiveDate,
+    period_end_exclusive: NaiveDate,
     start_time_ms: i64,
     limit: u32,
 ) -> Result<Vec<KlineBar>, BinanceClientError> {
     let unit = archive_timestamp_unit_for_date(period_start);
+    let midnight_ms = |d: NaiveDate| d.and_time(NaiveTime::MIN).and_utc().timestamp_millis();
+    let period_ms = midnight_ms(period_start)..midnight_ms(period_end_exclusive);
     let lines = unzip_csv_lines(zip_bytes, url)?;
     let mut bars = Vec::new();
     for line in lines {
@@ -238,6 +243,17 @@ fn parse_archive_bars(
                 url: url.to_string(),
                 detail: e,
             })?;
+        // A row outside its own archive period means the timestamp unit assumption is wrong;
+        // filtering it out would silently drop the whole file.
+        if !period_ms.contains(&bar.open_time_ms) {
+            return Err(BinanceClientError::Parse {
+                url: url.to_string(),
+                detail: format!(
+                    "open_time_ms {} outside archive period {period_start}..{period_end_exclusive}",
+                    bar.open_time_ms
+                ),
+            });
+        }
         if bar.open_time_ms >= start_time_ms {
             bars.push(bar);
         }
@@ -351,17 +367,34 @@ impl BinanceBlockingClient {
             };
             if status == 429 || status == 418 {
                 self.rate_limit_429_count.fetch_add(1, Ordering::Relaxed);
-                if attempt + 1 >= MAX_ATTEMPTS {
+                let retry_after = headers
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .map(Duration::from_secs);
+                // Retrying during an IP ban (418), or before the server-stated wait is over,
+                // extends the ban: stop and report the wait instead.
+                if status == 418
+                    || retry_after.is_some_and(|wait| wait > MAX_RETRY_AFTER)
+                    || attempt + 1 >= MAX_ATTEMPTS
+                {
+                    let excerpt: String =
+                        String::from_utf8_lossy(&body).chars().take(200).collect();
                     return Err(BinanceClientError::Api {
                         status,
                         url: url.to_string(),
-                        message: String::from_utf8_lossy(&body).chars().take(200).collect(),
+                        message: match retry_after {
+                            Some(wait) => format!("{excerpt} (retry_after_s={})", wait.as_secs()),
+                            None => excerpt,
+                        },
                     });
                 }
                 self.retries
                     .rate_limit_retries
                     .fetch_add(1, Ordering::Relaxed);
-                std::thread::sleep(Self::backoff(attempt + 1));
+                std::thread::sleep(
+                    Self::backoff(attempt + 1).max(retry_after.unwrap_or(Duration::ZERO)),
+                );
                 continue;
             }
             if matches!(status, 500 | 502 | 503 | 504) && attempt + 1 < MAX_ATTEMPTS {
@@ -447,6 +480,7 @@ impl BinanceKlineSource for BinanceBlockingClient {
                     &zip_bytes,
                     &monthly_url,
                     period_start,
+                    period_start + Months::new(1),
                     start_time_ms,
                     limit,
                 )?;
@@ -470,7 +504,14 @@ impl BinanceKlineSource for BinanceBlockingClient {
         match self.fetch_archive_zip(&daily_url) {
             Ok(zip_bytes) => {
                 requests_made += 2;
-                let bars = parse_archive_bars(&zip_bytes, &daily_url, date, start_time_ms, limit)?;
+                let bars = parse_archive_bars(
+                    &zip_bytes,
+                    &daily_url,
+                    date,
+                    date + Days::new(1),
+                    start_time_ms,
+                    limit,
+                )?;
                 return Ok(BinanceKlinePage {
                     source_locator: daily_url,
                     source_kind: BinanceSourceKind::DailyArchive,
@@ -584,5 +625,131 @@ mod tests {
             archive_urls("ETHUSDT", "1d", 2025, 1, Some(1)),
             "https://data.binance.vision/data/spot/daily/klines/ETHUSDT/1d/ETHUSDT-1d-2025-01-01.zip"
         );
+    }
+
+    /// Serves scripted raw HTTP responses, one per connection.
+    fn serve(responses: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<usize>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut served = 0;
+            for resp in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                stream.write_all(&resp).unwrap();
+                served += 1;
+            }
+            served
+        });
+        (base, handle)
+    }
+
+    fn response(status_line: &str, extra_header: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 {status_line}\r\n{extra_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// Mutation gap M6: the download path itself must verify the checksum.
+    #[test]
+    fn downloaded_archive_with_wrong_checksum_is_rejected() {
+        let bad = format!("{}  x.zip\n", "0".repeat(64));
+        let good = format!("{}  x.zip\n", hex::encode(Sha256::digest(b"zip-bytes")));
+        let (base, handle) = serve(vec![
+            response("200 OK", "", bad.as_bytes()),
+            response("200 OK", "", b"zip-bytes"),
+            response("200 OK", "", good.as_bytes()),
+            response("200 OK", "", b"zip-bytes"),
+        ]);
+        let client = BinanceBlockingClient::new().unwrap();
+        let url = format!("{base}/x.zip");
+        assert!(matches!(
+            client.fetch_archive_zip(&url),
+            Err(BinanceClientError::ChecksumMismatch { .. })
+        ));
+        assert_eq!(client.fetch_archive_zip(&url).unwrap(), b"zip-bytes");
+        handle.join().unwrap();
+    }
+
+    /// AUD-P0-DATA-11: 429 waits for `Retry-After` before the next attempt.
+    #[test]
+    fn http_429_waits_for_retry_after() {
+        let (base, handle) = serve(vec![
+            response("429 Too Many Requests", "Retry-After: 2\r\n", b"{}"),
+            response("200 OK", "", b"ok"),
+        ]);
+        let client = BinanceBlockingClient::new().unwrap();
+        let start = std::time::Instant::now();
+        let (body, _) = client.get_bytes(&base, None, "test").unwrap();
+        assert_eq!(body, b"ok");
+        assert!(start.elapsed() >= Duration::from_secs(2));
+        assert_eq!(handle.join().unwrap(), 2);
+    }
+
+    /// AUD-P0-DATA-11: an IP ban (418) or an over-long wait is reported, never retried.
+    #[test]
+    fn http_418_and_long_retry_after_stop_without_retry() {
+        for (status_line, status) in [("418 I'm a teapot", 418), ("429 Too Many Requests", 429)] {
+            let (base, handle) = serve(vec![response(
+                status_line,
+                "Retry-After: 7200\r\n",
+                b"banned",
+            )]);
+            let client = BinanceBlockingClient::new().unwrap();
+            match client.get_bytes(&base, None, "test") {
+                Err(BinanceClientError::Api {
+                    status: got,
+                    message,
+                    ..
+                }) => {
+                    assert_eq!(got, status);
+                    assert!(message.contains("retry_after_s=7200"), "{message}");
+                }
+                other => panic!("expected Api error, got {other:?}"),
+            }
+            assert_eq!(handle.join().unwrap(), 1);
+            assert_eq!(client.retry_stats().rate_limit_retries, 0);
+        }
+    }
+
+    /// AUD-P0-DATA-09 + mutation gap M7: the bar exactly at the cursor is kept, and rows
+    /// outside the archive period (wrong timestamp unit) fail closed instead of vanishing.
+    #[test]
+    fn archive_keeps_cursor_bar_and_rejects_rows_outside_period() {
+        use std::io::Write;
+        let zip_of = |csv: &str| {
+            let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            w.start_file("x.csv", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(csv.as_bytes()).unwrap();
+            w.finish().unwrap().into_inner()
+        };
+        let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+        let next = day + Days::new(1);
+        let t0 = 1_735_689_600_000i64;
+        let row = |t: i64, scale: i64| {
+            format!(
+                "{},1,1,1,1,1,{},1,1\n",
+                t * scale,
+                (t + 3_600_000) * scale - 1
+            )
+        };
+        let good = zip_of(&format!("{}{}", row(t0, 1000), row(t0 + 3_600_000, 1000)));
+        let bars = parse_archive_bars(&good, "u", day, next, t0 + 3_600_000, 1000).unwrap();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].open_time_ms, t0 + 3_600_000);
+
+        // Same rows still in milliseconds although the period implies microseconds.
+        let wrong_unit = zip_of(&row(t0, 1));
+        assert!(matches!(
+            parse_archive_bars(&wrong_unit, "u", day, next, t0, 1000),
+            Err(BinanceClientError::Parse { .. })
+        ));
     }
 }

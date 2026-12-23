@@ -97,7 +97,8 @@ pub fn binance_spot_registration(symbol: &str) -> DomainResult<InstrumentRegistr
             price_currency: quote_ccy.clone(),
             settlement_currency: quote_ccy,
             contract_type: ContractType::Spot,
-            valid_from: chrono::NaiveDate::from_ymd_opt(2017, 8, 17),
+            // Listing dates differ per symbol and are not in klines; never fabricate one.
+            valid_from: None,
             valid_to: None,
         },
         name: Some(format!("{base}/{quote} Binance Spot")),
@@ -250,6 +251,8 @@ pub struct BinancePageNormalization {
     pub valid_bars: usize,
     pub incomplete_bars_skipped: usize,
     pub gap_count: usize,
+    /// Latest closed kline time in the page, including quarantined klines.
+    pub last_closed_timestamp: Option<DateTime<Utc>>,
     pub last_valid_timestamp: Option<DateTime<Utc>>,
 }
 
@@ -298,6 +301,7 @@ pub fn normalize_and_validate_binance_page(
     let mut valid_bars = 0usize;
     let mut incomplete_bars_skipped = 0usize;
     let mut gap_count = 0usize;
+    let mut last_closed_timestamp: Option<DateTime<Utc>> = None;
 
     let push_q = |quarantine: &mut Vec<QuarantineRecord>,
                   idx: usize,
@@ -325,11 +329,6 @@ pub fn normalize_and_validate_binance_page(
     };
 
     for (idx, bar) in bars.iter().enumerate() {
-        // Running/incomplete bar: never stored (no look-ahead into an unfinished period).
-        if !is_kline_closed(bar, now_ms) {
-            incomplete_bars_skipped += 1;
-            continue;
-        }
         if bar.open_time_ms <= 0 || bar.close_time_ms <= 0 {
             push_q(
                 &mut quarantine,
@@ -353,6 +352,25 @@ pub fn normalize_and_validate_binance_page(
             );
             continue;
         };
+        // Checked before the closed-bar rule: a wrong timestamp unit must surface as invalid, not
+        // be skipped as "still running".
+        let span_ms = bar.close_time_ms - bar.open_time_ms;
+        if bar.open_time_ms % step_ms != 0 || span_ms <= 0 || span_ms >= step_ms {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::InvalidTimestamp,
+                format!("kline {ts_utc} span_ms={span_ms} does not fit interval {timeframe}"),
+                bar,
+            );
+            continue;
+        }
+        // Running/incomplete bar: never stored (no look-ahead into an unfinished period).
+        if !is_kline_closed(bar, now_ms) || bar.open_time_ms + step_ms > now_ms {
+            incomplete_bars_skipped += 1;
+            continue;
+        }
+        last_closed_timestamp = last_closed_timestamp.max(Some(ts_utc));
         if seen_timestamps.contains(&ts_utc) {
             push_q(
                 &mut quarantine,
@@ -428,8 +446,9 @@ pub fn normalize_and_validate_binance_page(
             source_published_at: None,
             received_at,
             available_at: Some(period_end),
+            // A closed bar stays valid information forever; its period is valid_from + `period`.
             valid_from: Some(ts_utc),
-            valid_to: Some(period_end),
+            valid_to: None,
             source_time_raw: Some(bar.open_time_ms.to_string()),
             recorded_at: None,
         };
@@ -469,6 +488,7 @@ pub fn normalize_and_validate_binance_page(
         valid_bars,
         incomplete_bars_skipped,
         gap_count,
+        last_closed_timestamp,
         last_valid_timestamp: *last_valid_ts,
     })
 }
@@ -720,6 +740,81 @@ mod tests {
             out2.quarantine[0].reason,
             QuarantineReason::OhlcInvariantViolation
         );
+    }
+
+    fn page(bars: &[KlineBar], now: &str) -> BinancePageNormalization {
+        let now = utc_from_text(now).unwrap();
+        normalize_and_validate_binance_page(
+            &binance_spot_registration("SOLUSDT").unwrap(),
+            "1h",
+            "fixture",
+            "offline_fixture",
+            b"raw",
+            bars,
+            DataOriginClass::SyntheticFixture,
+            now,
+            now,
+            &mut HashSet::new(),
+            &mut None,
+        )
+        .unwrap()
+    }
+
+    /// AUD-P0-DATA-06: a closed bar is usable at and after its period end, never before.
+    #[test]
+    fn closed_binance_bar_is_point_in_time_usable_from_period_end() {
+        use aiges_domain::PointInTime;
+        let out = page(
+            &[bar(1_735_689_600_000, dec!(1), dec!(1))],
+            "2026-12-20T00:00:00Z",
+        );
+        let at = |t: &str| {
+            out.bars[0]
+                .timestamps
+                .point_in_time(utc_from_text(t).unwrap())
+        };
+        assert_eq!(at("2025-01-01T00:59:59Z"), PointInTime::NotYetAvailable);
+        assert_eq!(at("2025-01-01T01:00:00Z"), PointInTime::Available);
+        assert_eq!(at("2025-01-01T02:00:00Z"), PointInTime::Available);
+    }
+
+    /// AUD-P0-DATA-09: wrong units and off-grid klines are invalid, not "still running".
+    #[test]
+    fn wrong_unit_and_off_grid_klines_are_quarantined() {
+        let t0 = 1_735_689_600_000i64;
+        let wrong_unit = KlineBar {
+            close_time_ms: (t0 + 3_599_999) * 1000,
+            ..bar(t0 * 1000, dec!(1), dec!(1))
+        };
+        let out = page(
+            &[wrong_unit, bar(t0 + 17 * 60_000, dec!(1), dec!(1))],
+            "2026-12-20T00:00:00Z",
+        );
+        assert_eq!((out.bars.len(), out.incomplete_bars_skipped), (0, 0));
+        assert_eq!(out.quarantine.len(), 2);
+        assert!(out
+            .quarantine
+            .iter()
+            .all(|q| q.reason == QuarantineReason::InvalidTimestamp));
+    }
+
+    /// AUD-P0-DATA-02: an early `close_time` never makes a bar final before its period ends.
+    #[test]
+    fn short_kline_is_not_stored_before_its_period_ends() {
+        let short = KlineBar {
+            close_time_ms: 1_735_689_600_000 + 60_000,
+            ..bar(1_735_689_600_000, dec!(1), dec!(1))
+        };
+        let out = page(std::slice::from_ref(&short), "2025-01-01T00:30:00Z");
+        assert_eq!((out.bars.len(), out.incomplete_bars_skipped), (0, 1));
+        assert_eq!(page(&[short], "2025-01-01T01:00:00Z").bars.len(), 1);
+    }
+
+    /// AUD-P0-DATA-10 (part): listing dates are unknown, not Binance's launch date.
+    #[test]
+    fn listing_date_is_not_fabricated() {
+        let reg = binance_spot_registration("SOLUSDT").unwrap();
+        assert_eq!(reg.listing.valid_from, None);
     }
 
     #[test]

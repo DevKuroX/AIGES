@@ -774,6 +774,47 @@ mod tests {
         );
     }
 
+    /// Mutation gap M12: ticks received after the signal are look-ahead and never frozen.
+    #[test]
+    fn freeze_window_excludes_ticks_after_signal_and_before_lookback() {
+        let mut buf = PreSignalTickBuffer::new(300);
+        let signal = 1_766_275_200_000_000i64;
+        for offset in [-61_000_000, -60_000_000, 0, 1, 5_000_000] {
+            buf.push(
+                "EURUSD",
+                LiveTick {
+                    receive_ts_us: signal + offset,
+                    event_ts_us: None,
+                    bid_pts: 108_500,
+                    ask_pts: 108_510,
+                },
+            );
+        }
+        let frozen: Vec<i64> = buf
+            .freeze_window("EURUSD", signal, 60)
+            .ticks
+            .iter()
+            .map(|t| t.receive_ts_us - signal)
+            .collect();
+        assert_eq!(frozen, [-60_000_000, 0]);
+    }
+
+    /// Mutation gap M10: a session without a stated `enabled` mode is never treated as open.
+    #[test]
+    fn empty_or_missing_trade_mode_is_not_open() {
+        for entry in [
+            json!({ "trade_mode": "", "week_start_time": "Mon, 00:00:00", "week_end_time": "Mon, 23:59:59" }),
+            json!({ "week_start_time": "Mon, 00:00:00", "week_end_time": "Mon, 23:59:59" }),
+        ] {
+            let monday = utc_from_text("2026-12-21T01:00:00Z").unwrap();
+            let cal =
+                parse_exness_trade_sessions_to_calendar("EURUSD", &json!([entry]), monday, 0, None)
+                    .unwrap();
+            assert_eq!(cal.days[0].availability, Availability::Closed);
+            assert!(cal.days[0].sessions.is_empty());
+        }
+    }
+
     #[test]
     fn pre_signal_buffer_freezes_ticks_before_t_and_never_fills_gaps() {
         let mut buf = PreSignalTickBuffer::new(60);
