@@ -1,0 +1,68 @@
+{
+  "bars": {
+    "bars_per_s": 404195.0,
+    "bytes_per_bar": 106,
+    "per_request": 1000,
+    "total": 50000
+  },
+  "concurrent": [
+    {
+      "max_us": 3380.5,
+      "n": 5000,
+      "p50_us": 12.2,
+      "p95_us": 59.0,
+      "p99_us": 77.9
+    },
+    {
+      "max_us": 451.5,
+      "n": 5000,
+      "p50_us": 13.6,
+      "p95_us": 46.6,
+      "p99_us": 59.3
+    },
+    {
+      "max_us": 578.5,
+      "n": 5000,
+      "p50_us": 13.1,
+      "p95_us": 63.5,
+      "p99_us": 85.0
+    }
+  ],
+  "mode": "python",
+  "order_op_refused": true,
+  "os": "linux",
+  "peer_cpu_ticks": 32,
+  "peer_rss_kib": 13868,
+  "ping": {
+    "max_us": 485.8,
+    "n": 5000,
+    "p50_us": 34.6,
+    "p95_us": 48.6,
+    "p99_us": 62.0
+  },
+  "recovery": {
+    "death_reported_as_error": true,
+    "detect_ms": 0.009137000000000001,
+    "respawn_to_first_tick_ms": 19.23933
+  },
+  "startup_ms": [
+    26.2,
+    19.9,
+    18.8,
+    19.1,
+    18.6,
+    18.3,
+    18.2,
+    17.7,
+    17.9,
+    17.7
+  ],
+  "stub": true,
+  "tick": {
+    "max_us": 215.4,
+    "n": 5000,
+    "p50_us": 37.4,
+    "p95_us": 50.9,
+    "p99_us": 62.1
+  }
+}
