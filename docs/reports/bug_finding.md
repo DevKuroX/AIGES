@@ -8,9 +8,27 @@ Aturan audit global dari owner (21 Des 2026), berlaku untuk semua fase:
 
 Yang dicatat di sini hanya **bug**: perilaku salah, fail-open, kehilangan data, kebocoran data. Celah test tanpa perilaku salah, catatan desain, dan masalah lingkungan tetap ada di laporan audit per batch (`docs/reports/<ID>-audit.md`).
 
-Status: **Fixed** = fix sudah merge dan teruji · **Open** = belum diperbaiki (PR/batch yang menangani disebut).
+## Status dan siklus hidup
 
-## Entri
+| Status | Arti | Padanan entri lama |
+|---|---|---|
+| `SUSPECTED` | Diduga, belum terbukti | — |
+| `CONFIRMED` | Terbukti lewat test yang gagal atau jejak kode yang tidak ambigu; belum diperbaiki | Open |
+| `INCONCLUSIVE` | Sudah diselidiki, bukti belum cukup | — |
+| `FIXED_PENDING_VERIFICATION` | Fix ada, belum diverifikasi pihak selain pembuat fix | — |
+| `RESOLVED` | Fix sudah merge dan terverifikasi | Fixed |
+| `ACCEPTED_LIMITATION` | Keterbatasan yang diterima owner (sebut keputusannya) | — |
+| `DEFERRED` | Ditunda ke batch/fase yang disebut, dengan alasan | — |
+
+Dugaan tidak boleh ditulis sebagai `CONFIRMED`. Temuan tidak pernah dihapus; statusnya yang berubah. Keterbatasan provider atau lingkungan bukan bug kode, tapi tetap boleh dicatat dengan kategori `*_LIMITATION` atau `INFRASTRUCTURE_BLOCKER`.
+
+**Kategori** (boleh lebih dari satu): `FUNCTIONAL_BUG` `LOGIC_BUG` `REQUIREMENT_MISMATCH` `CONTRACT_VIOLATION` · `INTEGRATION_BUG` `RUNTIME_BUG` `CONCURRENCY_BUG` `STATE_MANAGEMENT_BUG` `CONFIGURATION_BUG` · `DATA_INTEGRITY_BUG` `DATA_QUALITY_BUG` `SERIALIZATION_BUG` `PERSISTENCE_BUG` · `SECURITY_BUG` `AUTHENTICATION_BUG` `AUTHORIZATION_BUG` `RESOURCE_LEAK` `FAILURE_RECOVERY_BUG` · `PERFORMANCE_BUG` `SCALABILITY_LIMITATION` `ARCHITECTURE_VIOLATION` `TECHNICAL_DEBT` · `ENVIRONMENT_LIMITATION` `EXTERNAL_DEPENDENCY_LIMITATION` `PROVIDER_LIMITATION` `INFRASTRUCTURE_BLOCKER`.
+
+**Severity** = dampak (Critical/High/Medium/Low). **Prioritas** = urutan kerja: `P0` menahan gerbang fase, `P1` sebelum fitur yang memakainya, `P2` terjadwal, `P3` bila sempat.
+
+Setiap entri baru punya satu baris di tabel registry dan **detail** (expected, actual, reproduksi, akar masalah, dampak, usulan fix, test) di laporan yang dirujuk kolom Detail. Registry tidak menyalin detail itu.
+
+## Entri sampai 22 Des 2026 (format lama)
 
 | ID | Ditemukan di (PR · commit) | Severity | Bug dan bukti | Fix (PR · commit) | Hasil test setelah fix | Status |
 |---|---|---|---|---|---|---|
@@ -47,3 +65,8 @@ Status: **Fixed** = fix sudah merge dan teruji · **Open** = belum diperbaiki (P
 | P0A-03-F1 | #67 · `41580ec` (regresi `main`, ditemukan di #73) | High | `serde_json` fitur `arbitrary_precision` di root `Cargo.toml` membuat `parse_decimal_from_json_text` Exness menyimpan noise float teks provider (`1.1310500000000001`), mengubah digest kanonis `EURUSD` H1 dari baseline A-06 `c696b8a6…` ke `8a832aeb…` (`14.163/96.404` baris) | Batch perbaikan terpisah (menahan Gate E A-07) | — | Open |
 
 Entri F-25 s.d. F-72 diisi ulang dari log temuan auditor saat aturan ini dibuat; SHA branch mengacu pada commit yang diaudit.
+
+## Registry sejak 23 Des 2026
+
+| ID | Kategori | Severity · Prioritas | Asal (PR/commit) | Bug dan lokasi | Fix (PR · commit) | Verifikasi | Status | Detail |
+|---|---|---|---|---|---|---|---|---|

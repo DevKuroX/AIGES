@@ -12,9 +12,11 @@ Cara menjalankan:
 |---|---|
 | **Critical** | Auditor Claude, atau agen kelas A di **sesi berbeda** dari pembuat batch. Idealnya juga **model berbeda** (mis. batch dikerjakan Antigravity, diaudit Opus, atau sebaliknya) |
 | High | Agen kelas A/B di sesi terpisah dari pembuat |
-| Low | CI + checklist singkat (Bab 3 butir 1–4 dan 7), boleh agen kelas B/C |
+| Low | CI + checklist singkat (Bab 3 butir 1–4, **6**, dan 7), boleh agen kelas B/C. Butir 6 (invarian, secret, data karangan) tidak pernah dilewati |
 
 **Aturan pokok: auditor tidak pernah sesi yang sama dengan pembuat batch.** Laporan pembuat dianggap klaim, bukan bukti.
+
+**Fix auditor juga perlu verifikator.** Begitu auditor mengubah kode produksi (bukan hanya test atau dokumen), untuk perubahan itu ia adalah pembuat. Pada batch Critical/High, fix tersebut diverifikasi agen atau sesi lain sebelum merge: minimal membaca diff, menjalankan test, dan mengembalikan bug untuk memastikan test gagal. Bila verifikator tidak tersedia, PR ditandai `butuh review independen` dan tidak di-merge.
 
 ## 2. Persiapan
 
@@ -79,6 +81,8 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 
 Setelah merge: hapus worktree dan target di `%TEMP%`. Status batch menjadi `Selesai` di commit berikutnya yang menyentuh batch itu.
 
+**Sebelum merge**, cocokkan SHA kepala PR dengan SHA yang diaudit dan dengan SHA yang diuji CI (`gh pr view <n> --json headRefOid,statusCheckRollup`). Commit baru sesudah audit berarti bagian yang berubah diaudit ulang. Catat SHA final di laporan audit.
+
 ## 6. Laporan audit
 
 **Aturan global owner (21 Des 2026):** setiap bug dari hasil kerja agen dicatat di [`docs/reports/bug_finding.md`](../reports/bug_finding.md). PR yang punya bug tidak di-merge sebelum fix selesai, terverifikasi test, dan tercatat di file itu.
@@ -90,3 +94,26 @@ Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge:
 - Tabel mutasi: batch dan auditor (mutasi, tertangkap/lolos, test penangkap)
 - Temuan: ID `<ID batch>-A<n>`, severity, bukti, tindakan (diperbaiki di commit X / dikembalikan)
 - Keputusan: merge / dikembalikan
+- SHA dasar (`main`), SHA final yang di-merge, dan nama verifikator bila ada fix auditor
+- Untuk setiap bukti test: apa yang dibuktikan dan apa yang **tidak** dibuktikan
+
+Batch Critical/High tidak boleh `Selesai` tanpa file audit ini (dicek CI). Pengecualian lama tercatat di `aiges-audit` beserta alasannya.
+
+## 7. Audit fase
+
+Audit batch dan audit fase adalah kewajiban terpisah. Audit fase dijalankan sebelum gerbang milestone sebuah fase dinyatakan lulus, atau atas perintah owner. Lingkup, domain, dan kriterianya hanya milik fase itu; kriteria fase lain tidak dicampur.
+
+1. **Rencana** (`docs/reports/phase-audit/<FASE>/00-rencana-audit.md`): SHA baseline, inventaris domain, kontrak, test, PoC, bug yang diketahui, keterbatasan, urutan.
+2. **Laporan per domain** (`<DOMAIN>.md`): klaim lama yang terkonfirmasi/ditolak, bukti, temuan, kepatuhan PRD dan ARCHITECTURE, verdict.
+3. **Registry**: semua bug masuk `docs/reports/bug_finding.md`.
+4. **PR perbaikan** kecil per akar masalah, masing-masing lewat Bab 1–6.
+5. **Laporan akhir** (`99-verdict.md`): SHA awal dan akhir, matriks domain, bug selesai/terbuka, item BLOCKED/INCONCLUSIVE, risiko, rekomendasi milestone. Audit fase tidak otomatis membuka fase berikutnya.
+
+## 8. Verdict
+
+| Tingkat | Verdict yang sah |
+|---|---|
+| Gate dan kriteria | `PASS` · `FAIL` · `BLOCKED` · `INCONCLUSIVE` · `NOT RUN` |
+| Domain dan fase | `PASS` · `PASS WITH LIMITATIONS` · `BLOCKED` · `FAIL` · `INCONCLUSIVE` |
+
+`PASS WITH LIMITATIONS` hanya sah bila **semua gate wajib PASS** dan sisa keterbatasannya sudah diterima owner. Fase dengan gate wajib yang belum dijalankan bukan `PASS WITH LIMITATIONS`. `NOT RUN` pada gate wajib membuat fase paling tinggi `INCONCLUSIVE` atau `BLOCKED`.

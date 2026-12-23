@@ -4,10 +4,10 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.18 |
-| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A + keputusan owner K-1..K-6 (v1.15: `FR-PLAT-06`, `FR-BOT-28`, PoC-11, Bab 4.9)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). v1.18 (22 Des 2026): K-13 dan koreksi batch P0A-03. v1.17 (keputusan owner 21 Des 2026): Bab 3.5 K-7..K-12 (saham P0 = CFD saham US Exness, crypto venue CFD Exness + data Binance, ToS Binance, OD-22, OD-23, aturan bug finding); judul A-03/A-07/A-08 disesuaikan. v1.16 (keputusan owner 20 Des 2026): unit kerja **batch** dan tracker [`STATUS.md`](STATUS.md) (Bab 3.4); kata pertama status `T0-02` diselaraskan dengan Bab 1 (`Sebagian`). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
+| Versi | 1.19 |
+| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A + keputusan owner K-1..K-6 (v1.15: `FR-PLAT-06`, `FR-BOT-28`, PoC-11, Bab 4.9)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). v1.19 (23 Des 2026): K-14, K-15, dan penyelarasan kontrak hasil audit fase P0. v1.18 (22 Des 2026): K-13 dan koreksi batch P0A-03. v1.17 (keputusan owner 21 Des 2026): Bab 3.5 K-7..K-12 (saham P0 = CFD saham US Exness, crypto venue CFD Exness + data Binance, ToS Binance, OD-22, OD-23, aturan bug finding); judul A-03/A-07/A-08 disesuaikan. v1.16 (keputusan owner 20 Des 2026): unit kerja **batch** dan tracker [`STATUS.md`](STATUS.md) (Bab 3.4); kata pertama status `T0-02` diselaraskan dengan Bab 1 (`Sebagian`). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 20 Desember 2026 |
-| Mengikuti | [`PRD.md`](../PRD.md) v0.16, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.16 |
+| Mengikuti | [`PRD.md`](../PRD.md) v0.17, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.17 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
 
 ### Porsi dokumen
@@ -78,12 +78,12 @@ Gerbang dan aturan progresi: PRD Bab 12–13. Tidak ada fase yang terbuka hanya 
 
 ### 3.3 Aturan pengerjaan
 
-1. Task **Critical** atau **L** dikerjakan sendiri dalam PR terpisah, dengan review owner.
+1. Task **Critical** atau **L** dikerjakan sendiri dalam PR terpisah, dengan audit independen sesuai [`AUDIT.md`](AUDIT.md) (menggantikan "review owner" sejak keputusan owner 21 Des 2026).
 2. Beberapa task **S/Low/Medium** yang terkait boleh digabung dalam satu PR.
 3. Task **XL** tidak boleh dimulai sebelum dipecah menjadi task S/M/L.
 4. Task tidak dimulai sebelum semua dependensinya `Selesai`.
 5. Task yang membutuhkan keputusan owner (`OD-*`, `TO-*`) berstatus `Menunggu keputusan` sampai keputusan ditetapkan.
-6. Status task: `Belum mulai`, `Berjalan`, `Menunggu keputusan`, `Terhalang`, `Selesai`. `Selesai` hanya dengan evidence yang disebut di milestone terkait.
+6. Status task: `Selesai`, `Sebagian`, `Berjalan`, `Belum mulai`, `Menunggu keputusan`, `Terhalang`, `Tidak diperlukan` (sama dengan [`STATUS.md`](STATUS.md)). `Selesai` hanya dengan evidence yang disebut di milestone terkait.
 
 ### 3.4 Batch dan tracker status (keputusan owner 20 Des 2026)
 
@@ -105,6 +105,8 @@ Owner trading lewat Exness. Pola kerjanya: **forex dan saham di hari kerja, cryp
 | K-10 | **OD-22:** swap masuk `stressed_risk` sebagai band; profil gap hilang → `REJECT` proposal / `HALT` posisi terbuka; dua profil → G terbesar; G bersyarat (lintas penutupan vs intra-sesi); kalibrasi G dari H1 Exness milik sendiri (kuantil 99%, ≥ 100 observasi per kelompok, gap akhir pekan dipisah, profil berversi) | Batch P0B-03 (B-04b) `Siap` |
 | K-11 | **OD-23:** batas hari trading forex dan crypto = 00:00 UTC (17:00 New York dicatat sebagai opsi); hard stop = blokir entry baru saja, posisi tetap dengan SL masing-masing (pengurangan posisi diputuskan di P2); SL hilang = forward exposure notional penuh × stres dan akun menolak entry baru; cluster awal = forex per mata uang, crypto satu cluster. Field final Asset/Account dan Bot Rules ditunda ke P1; bukti protective order per provider ditunda ke P2 | Batch P0B-03 |
 | K-13 | **Dokumen adalah referensi; kondisi aktual ditentukan kode dan test di `main`** (owner, 22 Des 2026). PRD/ARCHITECTURE tetap menyatakan perilaku yang dituju; klaim "sudah ada/berjalan" di dokumen mana pun harus terbukti di kode | Selisih kode dan dokumen dicatat dan diselaraskan, bukan diasumsikan. RULES 9.3 butir 6, AGENTS.md, README diperbarui |
+| K-14 | **Audit fase komprehensif** (owner, 23 Des 2026): P0, P1, dan P2 diaudit terpisah; auditor boleh memperbaiki bug, memperbaiki kontrak, dan merge setelah verifikasi independen. Requirement PRD dan keputusan arsitektur terkunci tidak ikut berubah | `AUDIT.md` Bab 1, 7, 8; laporan di `docs/reports/phase-audit/` |
+| K-15 | **Ukuran rekaman tick (`P0A-10-F4`)** (owner, 23 Des 2026): kriteria K-P10 #3 (≤ 6 GB/tahun) dinilai dengan basis **median** laju sesi (terukur 4,006 GB/tahun). Angka p95 6,867 GB/tahun tetap dilaporkan sebagai batas atas | Temuan `P0A-10-F4` ditutup sebagai keterbatasan yang diterima |
 | K-12 | **Aturan audit global:** setiap bug dari hasil kerja agen dicatat di `docs/reports/bug_finding.md`; PR yang punya bug tidak di-merge sebelum fix selesai, teruji, dan tercatat | `AUDIT.md` Bab 5–6 (PR #66) |
 
 ---
