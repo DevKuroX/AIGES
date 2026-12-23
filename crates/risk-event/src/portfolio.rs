@@ -89,13 +89,26 @@ pub enum DailyLossStatus {
 ///
 /// The caller persists `DailyLossAssessment::stop_state` after every evaluation (an equity
 /// update between proposals counts too), passes it back, and starts the next trading day
-/// with `DailyStopState::default()` together with `roll_daily_anchor`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// with `DailyStopState::new(day)` together with `roll_daily_anchor`. State of another day is
+/// never applied: neither its stops nor the owner's permission to reopen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DailyStopState {
+    pub trading_day: NaiveDate,
     pub hard_stop_hit: bool,
     pub soft_stop_hit: bool,
     /// Owner decision to reopen today's soft stop; never overrides a hard stop.
     pub soft_stop_reopened_by_owner: bool,
+}
+
+impl DailyStopState {
+    pub fn new(trading_day: NaiveDate) -> Self {
+        Self {
+            trading_day,
+            hard_stop_hit: false,
+            soft_stop_hit: false,
+            soft_stop_reopened_by_owner: false,
+        }
+    }
 }
 
 impl DailyLossStatus {
@@ -158,11 +171,12 @@ pub fn evaluate_daily_loss(
         reasons: Vec::new(),
     };
     let today = trading_day_for(now_utc);
-    if trading_day != today {
+    if trading_day != today || stop_state.trading_day != today {
         // The caller must roll once with `roll_daily_anchor` at 00:00 UTC and persist it.
         out.reason_codes.push(REASON_DAILY_ANCHOR_STALE.to_string());
         out.reasons.push(format!(
-            "day-start equity belongs to trading day {trading_day}, not {today}; today's loss is unknown (fail-closed HALT)"
+            "day-start equity belongs to trading day {trading_day} and the stop state to {}, not both to {today}; today's loss state is unknown (fail-closed HALT)",
+            stop_state.trading_day
         ));
         return out;
     }
@@ -409,7 +423,9 @@ pub struct PortfolioRiskAssessment {
 
 /// True when `as_of` is not in the future and at most `max_age_seconds` old.
 fn is_fresh(as_of: DateTime<Utc>, max_age_seconds: i64, now: DateTime<Utc>) -> bool {
-    as_of <= now && now - as_of <= Duration::seconds(max_age_seconds.max(0))
+    max_age_seconds >= 0
+        && as_of <= now
+        && now - as_of <= Duration::try_seconds(max_age_seconds).unwrap_or(Duration::MAX)
 }
 
 /// Cost models by canonical instrument. Swap, commission, and contract size differ per
@@ -417,16 +433,19 @@ fn is_fresh(as_of: DateTime<Utc>, max_age_seconds: i64, now: DateTime<Utc>) -> b
 pub type CostModels = BTreeMap<String, CostModel>;
 
 /// Model of `instrument` (case-insensitive) when its contract size matches the position/spec.
+/// Two models for one instrument are ambiguous and count as none.
 fn cost_model_for<'a>(
     models: &'a CostModels,
     instrument: &str,
     contract_size: Decimal,
 ) -> Option<&'a CostModel> {
-    models
+    let mut matches = models
         .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(instrument))
-        .map(|(_, m)| m)
-        .filter(|m| m.contract_size == contract_size)
+        .filter(|(k, _)| k.eq_ignore_ascii_case(instrument));
+    match (matches.next(), matches.next()) {
+        (Some((_, m)), None) if m.contract_size == contract_size => Some(m),
+        _ => None,
+    }
 }
 
 /// A forex pair needs both currencies, otherwise one side of its exposure is not counted.
@@ -596,7 +615,7 @@ fn matching_calendars<'a>(
 /// - condition from the venue calendar over `horizon_seconds` (cross-close if the position
 ///   can cross a market closure before the horizon, otherwise intra-session);
 /// - among all valid profiles (`recorded_at <= decision_time` and inside `[valid_from,
-///   valid_to]`) that have the instrument and the needed group, picks the LARGEST G, never
+///   valid_to)`) that have the instrument and the needed group, picks the LARGEST G, never
 ///   the sum and never the smallest;
 /// - missing/expired profile or missing group returns `Ok(None)` (fail-closed);
 /// - `synthetic_test_only` on the production path returns `Err` (F-75).
@@ -1193,10 +1212,15 @@ pub fn evaluate_portfolio_risk(
         reasons: Vec::new(),
     };
 
+    let snapshot_fresh = is_fresh(account.as_of_utc, account.max_age_seconds, decision_time);
+    if !snapshot_fresh {
+        // Old equity must not change the state the caller persists for today.
+        out.daily_loss.stop_state = request.daily_stop;
+    }
     // 5. Account-wide fail-closed precedence: stale snapshot, daily circuit breaker (including
     //    a stale day anchor), then unvalidated open positions (inputs / cost model / FX /
     //    gap profile / missing SL).
-    if !is_fresh(account.as_of_utc, account.max_age_seconds, decision_time) {
+    if !snapshot_fresh {
         out.decision = RiskDecision::Halt;
         dedup_push(
             &mut out.reason_codes,
