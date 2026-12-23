@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
+**Dari audit fase P0:** simpan payload mentah halaman API (`AUD-P0-DATA-12`) sebelum ingest ulang histori; ambil mata uang kuotasi dari `quote_currency` provider dan batasi forex ke kode ISO (`AUD-P0-DATA-10`).
+
 ## 1. MVP
 
 - **Masalah / tujuan:** A-09 Registry dan Market Profile berversi tiga kelas. Isi task dan acceptance ada di ROADMAP (A-09) dan PRD (§2); tidak disalin ke sini.

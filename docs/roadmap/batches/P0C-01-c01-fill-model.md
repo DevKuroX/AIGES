@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
+**Dari audit fase P0:** `aiges-gapcal` membuang bar `GAP`, padahal bar sesudah libur kini berlabel `GAP` (`AUD-P0-DATA-13`). Kalibrasi ulang wajib menyertakan lompatan sesudah libur.
+
 ## 1. MVP
 
 - **Masalah / tujuan:** C-01 fill bid/ask, latency, jenis order, event exit, timeout. Isi task dan acceptance ada di ROADMAP (C-01) dan PRD (§2); tidak disalin ke sini.
