@@ -87,7 +87,7 @@ enum Commands {
         /// Last signal evaluation date (YYYY-MM-DD, e.g. 2021-02-05)
         #[arg(long)]
         end_date: String,
-        /// Explicit historical decision timestamp in UTC RFC 3339 (derived from venue calendar session close if omitted; fail-closed if unavailable)
+        /// Explicit decision timestamp of `end-date` in UTC RFC 3339; earlier dates keep the same day offset and time of day (derived per date from venue calendar session close if omitted; fail-closed if unavailable or before the bar is complete)
         #[arg(long)]
         decision_time: Option<String>,
         /// Hypothetical portfolio equity in IDR

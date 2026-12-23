@@ -1,9 +1,9 @@
 use aiges_domain::{
     Availability, CorporateActionEvent, CostModel, DailyBar, Decimal, EvaluatedResearchRecord,
-    EventAssessment, EventDecision, EventGateConfig, MarketProfile, ResearchDecision,
+    EventAssessment, EventDecision, EventGateConfig, MarketProfile, PointInTime, ResearchDecision,
     ResearchOutput, RiskAssessment, RiskDecision, RiskMasterRules,
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal_macros::dec;
 
 pub mod gapcal;
@@ -416,6 +416,7 @@ pub fn evaluate_risk(
 /// - News metadata explicitly reported as `optional_not_loaded`
 pub fn evaluate_event_gate(
     decision_date: NaiveDate,
+    decision_time: DateTime<Utc>,
     decision_bar: Option<&DailyBar>,
     profile: &MarketProfile,
     corporate_actions: &[CorporateActionEvent],
@@ -463,6 +464,8 @@ pub fn evaluate_event_gate(
 
         // Unscheduled shock detection from measurable price move and intraday range,
         // using versioned thresholds from EventGateConfig (never hardcoded constants).
+        // A check that cannot run is reported as WARNING, never as "no shock detected".
+        let mut shock_unavailable: Vec<&str> = Vec::new();
         if let Some(prev) = bar.prev_close.filter(|&p| p > Decimal::ZERO) {
             let abs_move_pct = ((bar.close - prev) / prev).abs() * dec!(100);
             if abs_move_pct >= config.shock_move_lockout_pct {
@@ -473,18 +476,31 @@ pub fn evaluate_event_gate(
                     config.shock_move_lockout_pct
                 ));
             }
+        } else {
+            shock_unavailable.push("prev_close");
         }
-        if let (Some(h), Some(l)) = (bar.high, bar.low) {
-            if l > Decimal::ZERO
-                && ((h - l) / l) * dec!(100) >= config.shock_range_warning_pct
-                && decision != EventDecision::Lockout
-            {
-                decision = EventDecision::Warning;
-                reasons.push(format!(
-                    "elevated intraday range volatility (>= {}%)",
-                    config.shock_range_warning_pct
-                ));
+        match (bar.high, bar.low) {
+            (Some(h), Some(l)) if h > Decimal::ZERO && l > Decimal::ZERO => {
+                if ((h - l) / l) * dec!(100) >= config.shock_range_warning_pct
+                    && decision != EventDecision::Lockout
+                {
+                    decision = EventDecision::Warning;
+                    reasons.push(format!(
+                        "elevated intraday range volatility (>= {}%)",
+                        config.shock_range_warning_pct
+                    ));
+                }
             }
+            _ => shock_unavailable.push("high/low"),
+        }
+        if !shock_unavailable.is_empty() {
+            if decision == EventDecision::Clear {
+                decision = EventDecision::Warning;
+            }
+            reasons.push(format!(
+                "shock_check_unavailable: missing or non-positive {}",
+                shock_unavailable.join(", ")
+            ));
         }
     } else {
         decision = EventDecision::Lockout;
@@ -497,6 +513,11 @@ pub fn evaluate_event_gate(
     }
 
     for ca in corporate_actions {
+        // Point-in-time: an action published after the decision was not known yet.
+        // Unknown availability still counts (conservative).
+        if ca.timestamps.point_in_time(decision_time) == PointInTime::NotYetAvailable {
+            continue;
+        }
         if ca.symbol == profile.symbol {
             if let Some(ex) = ca.ex_date {
                 let delta = (decision_date - ex).num_days().abs();
@@ -612,6 +633,10 @@ mod tests {
     fn test_event_config() -> EventGateConfig {
         aiges_domain::load_event_gate_config_from_str(EVENT_GATE_TOML)
             .expect("repo event gate config must load")
+    }
+
+    fn test_decision_time() -> DateTime<Utc> {
+        aiges_domain::utc_from_text(TEST_DECISION_TIME).unwrap()
     }
 
     fn test_listing() -> ListingId {
@@ -1047,6 +1072,7 @@ mod tests {
 
         let fresh = evaluate_event_gate(
             decision_date,
+            test_decision_time(),
             Some(&bar_with_quality(DataQuality::Fresh)),
             &profile,
             &[],
@@ -1064,6 +1090,7 @@ mod tests {
         for quality in [DataQuality::Stale, DataQuality::Gap] {
             let locked = evaluate_event_gate(
                 decision_date,
+                test_decision_time(),
                 Some(&bar_with_quality(quality)),
                 &profile,
                 &[],
@@ -1088,6 +1115,7 @@ mod tests {
         suspended.availability = Some(Availability::HaltSuspended);
         let suspended_out = evaluate_event_gate(
             decision_date,
+            test_decision_time(),
             Some(&suspended),
             &profile,
             &[],
@@ -1159,6 +1187,7 @@ mod tests {
         );
         let event = evaluate_event_gate(
             decision_date,
+            test_decision_time(),
             Some(&bar),
             &test_profile(),
             &[],
@@ -1201,7 +1230,15 @@ mod tests {
                 None,
                 None,
             );
-            let event = evaluate_event_gate(date, Some(&bar), &profile, &[], &clock, &config);
+            let event = evaluate_event_gate(
+                date,
+                test_decision_time(),
+                Some(&bar),
+                &profile,
+                &[],
+                &clock,
+                &config,
+            );
             assert_eq!(
                 event.event_decision,
                 EventDecision::Lockout,
@@ -1295,6 +1332,7 @@ mod tests {
         let legacy = test_event_config();
         let locked = evaluate_event_gate(
             decision_date,
+            test_decision_time(),
             Some(&move_bar),
             &profile,
             &[],
@@ -1311,6 +1349,7 @@ mod tests {
         let relaxed = aiges_domain::load_event_gate_config_from_str(&relaxed_toml).unwrap();
         let not_locked = evaluate_event_gate(
             decision_date,
+            test_decision_time(),
             Some(&move_bar),
             &profile,
             &[],
@@ -1337,6 +1376,7 @@ mod tests {
         );
         let clear = evaluate_event_gate(
             decision_date,
+            test_decision_time(),
             Some(&range_bar),
             &profile,
             &[],
@@ -1352,6 +1392,7 @@ mod tests {
         let strict = aiges_domain::load_event_gate_config_from_str(&strict_toml).unwrap();
         let warned = evaluate_event_gate(
             decision_date,
+            test_decision_time(),
             Some(&range_bar),
             &profile,
             &[],
@@ -1384,5 +1425,113 @@ mod tests {
             "expected fail-closed cost model rejection reason, got {:?}",
             assessment.reasons
         );
+    }
+
+    #[test]
+    fn event_gate_warns_when_shock_check_inputs_are_missing() {
+        let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let gate = |prev, high, low, close, quality| {
+            evaluate_event_gate(
+                d,
+                test_decision_time(),
+                Some(&test_decision_bar(
+                    d, prev, high, low, close, quality, None, None,
+                )),
+                &test_profile(),
+                &[],
+                &open_clock(d),
+                &test_event_config(),
+            )
+        };
+        let p = dec!(100);
+        for (name, prev, high, low) in [
+            ("prev none", None, Some(p), Some(p)),
+            ("prev zero", Some(Decimal::ZERO), Some(p), Some(p)),
+            ("high none", Some(p), None, Some(p)),
+            ("low none", Some(p), Some(p), None),
+            ("low zero", Some(p), Some(p), Some(Decimal::ZERO)),
+        ] {
+            let e = gate(prev, high, low, p, DataQuality::Fresh);
+            assert_eq!(e.event_decision, EventDecision::Warning, "{name}");
+            assert!(
+                e.reasons
+                    .iter()
+                    .any(|r| r.starts_with("shock_check_unavailable")),
+                "{name}: {:?}",
+                e.reasons
+            );
+        }
+        assert_eq!(
+            gate(Some(p), Some(p), Some(p), p, DataQuality::Fresh).event_decision,
+            EventDecision::Clear
+        );
+        // An unavailable check never downgrades a LOCKOUT.
+        let shock = gate(Some(dec!(50)), None, None, p, DataQuality::Fresh);
+        assert_eq!(shock.event_decision, EventDecision::Lockout);
+        let stale = gate(None, None, None, p, DataQuality::Stale);
+        assert_eq!(stale.event_decision, EventDecision::Lockout);
+    }
+
+    #[test]
+    fn event_gate_ignores_corporate_actions_not_yet_known_at_decision_time() {
+        let d = NaiveDate::from_ymd_opt(2021, 2, 5).unwrap();
+        let decision_time = aiges_domain::utc_from_text("2021-02-05T09:00:00Z").unwrap();
+        let bar = test_decision_bar(
+            d,
+            Some(dec!(100)),
+            Some(dec!(100)),
+            Some(dec!(100)),
+            dec!(100),
+            DataQuality::Fresh,
+            None,
+            None,
+        );
+        let decide = |available_at: Option<&str>| {
+            let mut timestamps = TimestampSet::received(test_decision_time());
+            timestamps.available_at = available_at.map(|t| aiges_domain::utc_from_text(t).unwrap());
+            let ca = CorporateActionEvent {
+                form_code: "E0X3".to_string(),
+                form_name: "test".to_string(),
+                data_id: None,
+                data_version: 1,
+                correction_from: None,
+                canonical_instrument_id: aiges_domain::CanonicalInstrumentId::new("bei:BBCA")
+                    .unwrap(),
+                symbol: Symbol::new("BBCA").unwrap(),
+                isin: None,
+                issuer_name: None,
+                issuer_status: None,
+                action_type: aiges_domain::CorporateActionType::StockSplit,
+                raw_jenis_form: "test".to_string(),
+                letter_number: None,
+                subject: None,
+                submit_datetime: None,
+                effective_date: None,
+                cum_date: None,
+                ex_date: NaiveDate::from_ymd_opt(2021, 2, 8),
+                dps_datetime: None,
+                payment_date: None,
+                ratio_numerator: None,
+                ratio_denominator: None,
+                is_post_ex_revision: false,
+                source_product: "test".to_string(),
+                source_file: "test".to_string(),
+                timestamps,
+            };
+            evaluate_event_gate(
+                d,
+                decision_time,
+                Some(&bar),
+                &test_profile(),
+                &[ca],
+                &open_clock(d),
+                &test_event_config(),
+            )
+            .event_decision
+        };
+        assert_eq!(decide(Some("2021-02-20T03:00:00Z")), EventDecision::Clear);
+        assert_eq!(decide(Some("2021-02-05T09:00:00Z")), EventDecision::Warning);
+        assert_eq!(decide(Some("2021-02-01T03:00:00Z")), EventDecision::Warning);
+        assert_eq!(decide(None), EventDecision::Warning);
     }
 }

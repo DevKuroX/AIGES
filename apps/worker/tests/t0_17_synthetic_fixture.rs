@@ -157,6 +157,7 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
         );
         let event = evaluate_event_gate(
             decision_date,
+            decision_time,
             Some(decision_bar),
             &derivation.profile,
             &corporate_actions,
@@ -186,22 +187,22 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
 
     // 4. SAKSI shadow simulation over stored bars, run twice at different wall-clock
     //    timestamps to prove golden replay determinism.
-    let mut bars_by_ticker: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+    let mut bars_by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
     for bar in &stored_bars {
-        bars_by_ticker
-            .entry(bar.symbol.as_str().to_string())
+        bars_by_listing
+            .entry(bar.listing_id.as_str().to_string())
             .or_default()
             .push(bar.clone());
     }
-    let mut profiles_by_ticker = BTreeMap::new();
+    let mut profiles_by_listing = BTreeMap::new();
     for d in &derivations {
-        profiles_by_ticker.insert(d.profile.symbol.as_str().to_string(), d.profile.clone());
+        profiles_by_listing.insert(d.profile.listing_id.as_str().to_string(), d.profile.clone());
     }
 
     let sim = run_saksi_simulation(
         &records,
-        &bars_by_ticker,
-        &profiles_by_ticker,
+        &bars_by_listing,
+        &profiles_by_listing,
         &rules,
         &cost,
         dec!(100_000_000),
@@ -212,8 +213,8 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
     .unwrap();
     let sim_replay = run_saksi_simulation(
         &records,
-        &bars_by_ticker,
-        &profiles_by_ticker,
+        &bars_by_listing,
+        &profiles_by_listing,
         &rules,
         &cost,
         dec!(100_000_000),
