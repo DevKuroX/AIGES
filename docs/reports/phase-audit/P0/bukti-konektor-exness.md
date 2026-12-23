@@ -11,6 +11,8 @@ Akun demo owner, izin `trading.all:read`. Tidak ada order. Nomor akun dan data m
 | Bid/ask USTEC H1 (59 bar, 21–23 Des 2026) | Lengkap; median spread close 0,90 poin indeks |
 | BTCUSD, EURUSD | `enabled`, candle bid dan ask tersedia |
 | Noise float teks harga | USTEC 36 dari 472 nilai (7,6%) punya digit melebihi `point_digits`; EURUSD 25 Mar–5 Apr 2019: 0 dari 1.664 |
+| Candle berjalan | API **mengirim** candle yang belum tutup: BTCUSD D1 23 Des 2026 ikut terkirim pada hari yang sama (`to` = 23 Des 00:00 UTC). Ini membuktikan `AUD-P0-DATA-02` terjadi di data live |
+| Jarak harga ke grid `point_digits` | Maksimum 4×10⁻¹⁰ tick (USTEC), 0 (EURUSD 2019): di bawah toleransi parser |
 | Libur Natal | Indeks: Kamis tutup 18:15 UTC, Jumat tutup penuh. EURUSD: Kamis tutup 21:59 UTC |
 
 **Yang tidak dibuktikan:** akun real bisa berbeda dengan demo; penyebab saham mati belum diketahui; kedalaman H1 indeks belum diukur.

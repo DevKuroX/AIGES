@@ -1,13 +1,15 @@
 //! `ExnessMarketDataAdapter` and forex H1 bid/ask normalization + validation (A-06).
 //!
 //! - Implements [`MarketDataAdapter`] with explicit [`CapabilityDeclaration`].
-//! - Parses every price and volume directly into [`Decimal`] from JSON text (never `f64`).
+//! - Parses every price from JSON text (never `f64`) onto the instrument's `point_digits` grid
+//!   with the recorder's strict noise rule; real extra precision is quarantined.
+//! - Skips (counts, never stores) candles whose period had not ended when the page was received.
 //! - Emits two [`BarObservation`] rows per valid H1 candle (`BarPriceBasis::Bid` and
 //!   `BarPriceBasis::Ask`), preserving Sunday session bars as-is.
 //! - Quarantines `ask < bid`, `<= 0` prices, invalid OHLC, duplicate timestamps, and
 //!   non-monotonic timestamps fail-closed.
-//! - Labels weekend/holiday gaps without fabricating bars; marks bars immediately
-//!   following a weekday gap with `DataQuality::Gap`.
+//! - Marks bars after a gap with `DataQuality::Gap` unless every missing bar falls inside a
+//!   closure reported by the provider's own `trade_sessions` (never hardcoded hours or dates).
 
 use std::collections::HashSet;
 use std::str::FromStr;
@@ -20,7 +22,7 @@ use aiges_domain::{
     QuarantineReason, QuarantineRecord, QuarantineSeverity, RawArtifact, Symbol, TimestampSet,
     VenueId, VenueSegment, VolumeKind,
 };
-use chrono::{DateTime, Datelike, Duration, Timelike, Utc, Weekday};
+use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
 use sha2::{Digest, Sha256};
 
 use crate::adapter::{
@@ -29,6 +31,7 @@ use crate::adapter::{
     MarketDataAdapter, RateLimitCapability, TimestampCapability,
 };
 use crate::pipeline::IngestionBatch;
+use crate::recorder::{parse_exness_trade_sessions_to_calendar, parse_price_json_to_points};
 
 pub const EXNESS_ADAPTER_ID: &str = "exness-forex-h1-adapter-v0.1.0";
 pub const EXNESS_PROVIDER_ID: &str = "exness";
@@ -37,7 +40,7 @@ pub const EXNESS_SOURCE_PRODUCT_H1: &str = "exness_forex_h1_bid_ask";
 pub const EXNESS_SOURCE_PRODUCT_CRYPTO_H1: &str = "exness_crypto_cfd_h1_bid_ask";
 pub const EXNESS_SOURCE_PRODUCT_STOCK_H1: &str = "exness_stock_cfd_h1_bid_ask";
 pub const EXNESS_SCHEMA_VERSION: &str = "exness-trader-api-v1-candles-both";
-pub const EXNESS_PIPELINE_VERSION: &str = "aiges-exness-p0a-v0.1.0";
+pub const EXNESS_PIPELINE_VERSION: &str = "aiges-exness-p0a-v0.2.0";
 
 /// Parses a JSON string or number directly into [`Decimal`] from its exact decimal text
 /// representation, never converting through `f64`.
@@ -49,6 +52,136 @@ pub fn parse_decimal_from_json_text(val: &serde_json::Value) -> Option<Decimal> 
     }
 }
 
+/// Weekly closures taken from the provider's current `trade_sessions` (UTC). The provider only
+/// reports today's schedule, so history is matched with the whole week shifted by at most one
+/// hour (daylight saving). Holidays are not covered: a holiday closure stays a `GAP`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderWeeklySessions {
+    /// Open windows in seconds from Monday 00:00 UTC, end inclusive.
+    open_windows: Vec<(i64, i64)>,
+}
+
+const WEEK_SECONDS: i64 = 7 * 86_400;
+
+impl ProviderWeeklySessions {
+    /// `None` when the schedule cannot prove any closure (missing, malformed, or never open).
+    /// Only entries that say `trading_disabled` count as closed; an unknown mode counts as open.
+    pub fn from_trade_sessions(symbol: &str, trade_sessions: &serde_json::Value) -> Option<Self> {
+        let mut entries = trade_sessions.clone();
+        for entry in entries.as_array_mut()? {
+            let closed = entry
+                .get("trade_mode")
+                .and_then(|v| v.as_str())
+                .is_some_and(|m| m.eq_ignore_ascii_case("trading_disabled"));
+            if !closed {
+                entry
+                    .as_object_mut()?
+                    .insert("trade_mode".into(), "enabled".into());
+            }
+        }
+        let monday = DateTime::<Utc>::from_timestamp(4 * 86_400, 0)?;
+        let calendar =
+            parse_exness_trade_sessions_to_calendar(symbol, &entries, monday, 6, None).ok()?;
+        let mut open_windows = Vec::new();
+        for (day, entry) in calendar.days.iter().enumerate() {
+            let base = i64::try_from(day).ok()? * 86_400;
+            for session in &entry.sessions {
+                let seconds = |text: &str| {
+                    NaiveTime::parse_from_str(text, "%H:%M:%S")
+                        .ok()
+                        .map(|t| base + i64::from(t.num_seconds_from_midnight()))
+                };
+                let window = (
+                    seconds(&session.open_time_local)?,
+                    seconds(&session.close_time_local)?,
+                );
+                if window.1 < window.0 {
+                    return None;
+                }
+                open_windows.push(window);
+            }
+        }
+        (!open_windows.is_empty()).then_some(Self { open_windows })
+    }
+
+    fn is_open_during(&self, start: DateTime<Utc>, step: Duration, shift_seconds: i64) -> bool {
+        let from = (i64::from(start.weekday().num_days_from_monday()) * 86_400
+            + i64::from(start.time().num_seconds_from_midnight())
+            - shift_seconds)
+            .rem_euclid(WEEK_SECONDS);
+        let to = from + step.num_seconds();
+        self.open_windows.iter().any(|(open, close)| {
+            [0, WEEK_SECONDS]
+                .iter()
+                .any(|week| open + week < to && close + week >= from)
+        })
+    }
+}
+
+/// True when at least one bar slot in `[first_missing, end)` is not explained by a provider
+/// closure. Without a usable schedule every missing slot is unexplained (`FR-DATA-02`).
+pub fn has_unexplained_missing_bars(
+    first_missing: DateTime<Utc>,
+    end: DateTime<Utc>,
+    step: Duration,
+    sessions: Option<&ProviderWeeklySessions>,
+) -> bool {
+    if first_missing >= end {
+        return false;
+    }
+    let Some(sessions) = sessions else {
+        return true;
+    };
+    ![0, -3_600, 3_600].iter().any(|shift| {
+        let mut slot = first_missing;
+        while slot < end {
+            if sessions.is_open_during(slot, step, *shift) {
+                return false;
+            }
+            slot += step;
+        }
+        true
+    })
+}
+
+/// Provider facts required to validate candles, from `getInstrumentCondition`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExnessBarConditions {
+    pub point_digits: u8,
+    pub sessions: Option<ProviderWeeklySessions>,
+}
+
+impl ExnessBarConditions {
+    /// Fails closed when `point_digits` is absent or implausible. Crypto trades 24/7, so its
+    /// schedule never explains a gap.
+    pub fn from_provider_condition(
+        registration: &InstrumentRegistration,
+        condition: &serde_json::Value,
+    ) -> DomainResult<Self> {
+        let symbol = registration.listing.symbol.as_str();
+        let point_digits = condition
+            .get("point_digits")
+            .and_then(|v| v.as_u64())
+            .and_then(|d| u8::try_from(d).ok())
+            .filter(|d| *d <= 12)
+            .ok_or_else(|| {
+                DomainError::ValidationError(format!(
+                    "provider condition for '{symbol}' has no valid 'point_digits' (fail-closed)"
+                ))
+            })?;
+        let sessions = match registration.instrument.market_class {
+            MarketClass::Crypto => None,
+            _ => condition
+                .get("trade_sessions")
+                .and_then(|v| ProviderWeeklySessions::from_trade_sessions(symbol, v)),
+        };
+        Ok(Self {
+            point_digits,
+            sessions,
+        })
+    }
+}
+
 /// Provider instrument category for Exness registration (A-07 P0A-03, P0A-05 prep).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExnessInstrumentCategory {
@@ -56,6 +189,9 @@ pub enum ExnessInstrumentCategory {
     Crypto,
     Stock,
 }
+
+/// Precious-metal codes: 6 letters like a forex pair, but not forex.
+const METAL_CODES: &[&str] = &["XAU", "XAG", "XPT", "XPD"];
 
 /// Non-fiat asset codes that must never be registered as forex pairs (covers AUD-2212-1:
 /// `BTCUSD`/`ETHUSD` previously slipped through the 6-letter check as `MarketClass::Forex`).
@@ -191,7 +327,8 @@ fn exness_registration_inner(
             price_currency: quote_ccy.clone(),
             settlement_currency: quote_ccy,
             contract_type: ContractType::Cfd,
-            valid_from: chrono::NaiveDate::from_ymd_opt(2019, 3, 25),
+            // The provider states no listing date; never fabricate one.
+            valid_from: None,
             valid_to: None,
         },
         name: Some(format!("{norm} {label}")),
@@ -228,7 +365,10 @@ pub fn exness_forex_registration(pair: &str) -> DomainResult<InstrumentRegistrat
     }
     let base = &norm[0..3];
     let quote = &norm[3..6];
-    if NON_FIAT_CODES.contains(&base) || NON_FIAT_CODES.contains(&quote) {
+    if [base, quote]
+        .iter()
+        .any(|c| NON_FIAT_CODES.contains(c) || METAL_CODES.contains(c))
+    {
         return Err(DomainError::ValidationError(format!(
             "'{pair}' is not a forex pair (non-fiat asset code); use exness_registration_for_category"
         )));
@@ -277,11 +417,17 @@ pub fn exness_capability_declaration() -> CapabilityDeclaration {
             "timeframe:H1".to_string(),
         ],
         timestamps: TimestampCapability {
-            supported_fields: vec!["period_start".to_string(), "period_end".to_string(), "received_at".to_string()],
+            supported_fields: vec![
+                "period_start".to_string(),
+                "available_at".to_string(),
+                "received_at".to_string(),
+            ],
             exchange_timestamp_available: false,
             source_published_at_available: false,
-            available_at_available: false,
+            available_at_available: true,
             notes: vec![
+                "available_at = candle period end (derived; the provider states no publish time)"
+                    .to_string(),
                 "UTC RFC 3339 candle timestamps; broker OTC feed (no central exchange timestamp)"
                     .to_string(),
             ],
@@ -291,7 +437,7 @@ pub fn exness_capability_declaration() -> CapabilityDeclaration {
             carries_availability_notes: true,
             trading_state_events_supported: false,
             notes: vec![
-                "Adapter labels weekend/holiday gaps; Market Clock owns Availability computation"
+                "Gaps are GAP unless provider trade_sessions explain them; holidays are not covered"
                     .to_string(),
             ],
         },
@@ -355,8 +501,9 @@ impl MarketDataAdapter for ExnessMarketDataAdapter {
         &self.capability
     }
 
-    /// Reads an offline JSON file formatted as `{"instrument":"EURUSD","timeframe":"H1","candles":[...]}`
-    /// (for offline contract/capability tests). Live paginated backfill runs via the engine host
+    /// Reads an offline JSON file formatted as
+    /// `{"instrument":"EURUSD","timeframe":"H1","point_digits":5,"candles":[...]}` with optional
+    /// provider fields `category` and `trade_sessions` (for offline contract/capability tests). Live paginated backfill runs via the engine host
     /// job `backfill_provider_bars` using [`ExnessBlockingClient`] + [`normalize_and_validate_exness_page`].
     fn fetch_historical(&self, request: &HistoricalRequest) -> DomainResult<IngestionBatch> {
         let raw_bytes = std::fs::read(&request.source).map_err(|e| {
@@ -381,11 +528,16 @@ impl MarketDataAdapter for ExnessMarketDataAdapter {
             .get("timeframe")
             .and_then(|v| v.as_str())
             .unwrap_or("H1");
-        let reg = exness_forex_registration(instrument)?;
+        let reg = match val.get("category").and_then(|v| v.as_str()) {
+            Some(category) => exness_registration_for_category(instrument, Some(category))?,
+            None => exness_forex_registration(instrument)?,
+        };
+        let conditions = ExnessBarConditions::from_provider_condition(&reg, &val)?;
         let mut seen = HashSet::new();
         let mut last_ts = None;
         let norm = normalize_and_validate_exness_page(
             &reg,
+            &conditions,
             timeframe,
             &request.source,
             &raw_bytes,
@@ -453,7 +605,12 @@ pub struct ExnessPageNormalization {
     pub raw_candles_seen: usize,
     pub valid_candle_pairs: usize,
     pub weekday_gap_count: usize,
+    /// Gaps fully explained by the provider's reported session closures.
     pub weekend_or_holiday_gap_count: usize,
+    /// Candles whose period had not ended at `received_at`: counted, never stored.
+    pub incomplete_bars_skipped: usize,
+    /// Latest closed candle time in the page, including quarantined candles.
+    pub last_closed_timestamp: Option<DateTime<Utc>>,
     pub last_valid_timestamp: Option<DateTime<Utc>>,
 }
 
@@ -467,31 +624,6 @@ fn is_ohlc_valid(o: Decimal, h: Decimal, l: Decimal, c: Decimal) -> bool {
         && h >= c
         && l <= o
         && l <= c
-}
-
-/// Heuristic classifier for forex OTC market weekend/holiday closures so weekend gaps are
-/// labeled rather than misclassified as missing weekday data (never fabricated).
-fn is_weekend_or_major_holiday_gap(prev: DateTime<Utc>, curr: DateTime<Utc>) -> bool {
-    let diff_hours = (curr - prev).num_hours();
-    if diff_hours <= 1 {
-        return false;
-    }
-    // Check if the gap crosses a Saturday, or starts Friday evening (>= 19:00 UTC) and resumes
-    // Sunday evening / Monday morning.
-    let mut probe = prev + Duration::hours(1);
-    while probe < curr {
-        if probe.weekday() == Weekday::Sat {
-            return true;
-        }
-        // Major global FX closures: Christmas Day (Dec 25) and New Year's Day (Jan 1).
-        if (probe.month() == 12 && probe.day() == 25) || (probe.month() == 1 && probe.day() == 1) {
-            return true;
-        }
-        probe += Duration::hours(1);
-    }
-    prev.weekday() == Weekday::Fri
-        && prev.hour() >= 19
-        && matches!(curr.weekday(), Weekday::Sun | Weekday::Mon)
 }
 
 fn bar_period_for_timeframe(timeframe: &str) -> DomainResult<(BarPeriod, Duration)> {
@@ -525,10 +657,11 @@ fn bar_period_for_timeframe(timeframe: &str) -> DomainResult<(BarPeriod, Duratio
 /// - two [`BarObservation`] rows (`Bid` and `Ask`) per valid candle;
 /// - fail-closed [`QuarantineRecord`] entries for any malformed/invalid/crossed/duplicate/
 ///   non-monotonic candle;
-/// - explicit gap classification (weekend/holiday labeled, weekday marked `DataQuality::Gap`).
+/// - explicit gap classification (provider closure labeled, anything else `DataQuality::Gap`).
 #[allow(clippy::too_many_arguments)]
 pub fn normalize_and_validate_exness_page(
     registration: &InstrumentRegistration,
+    conditions: &ExnessBarConditions,
     timeframe: &str,
     source_locator: &str,
     raw_bytes: &[u8],
@@ -571,6 +704,8 @@ pub fn normalize_and_validate_exness_page(
     let mut valid_pairs = 0usize;
     let mut weekday_gap_count = 0usize;
     let mut weekend_or_holiday_gap_count = 0usize;
+    let mut incomplete_bars_skipped = 0usize;
+    let mut last_closed_timestamp: Option<DateTime<Utc>> = None;
 
     let push_q = |quarantine: &mut Vec<QuarantineRecord>,
                   idx: usize,
@@ -614,6 +749,27 @@ pub fn normalize_and_validate_exness_page(
         };
         let ts_utc = dt.with_timezone(&Utc);
 
+        // H4 anchoring is not documented by the provider, so larger bars only need a whole hour.
+        let grid_seconds = step_dur.num_seconds().min(3_600);
+        if ts_utc.timestamp().rem_euclid(grid_seconds) != 0 || ts_utc.timestamp_subsec_nanos() != 0
+        {
+            push_q(
+                &mut quarantine,
+                idx,
+                QuarantineReason::InvalidTimestamp,
+                format!("candle time {ts_utc} is not aligned to timeframe {timeframe}"),
+                item,
+            );
+            continue;
+        }
+        let period_end = ts_utc + step_dur;
+        // Still running when the page was received: not final, so never stored.
+        if period_end > received_at {
+            incomplete_bars_skipped += 1;
+            continue;
+        }
+        last_closed_timestamp = last_closed_timestamp.max(Some(ts_utc));
+
         if seen_timestamps.contains(&ts_utc) {
             push_q(
                 &mut quarantine,
@@ -648,23 +804,15 @@ pub fn normalize_and_validate_exness_page(
             continue;
         };
 
+        let price = |v: &serde_json::Value| -> Option<Decimal> {
+            parse_price_json_to_points(v, conditions.point_digits)
+                .map(|points| Decimal::new(points, u32::from(conditions.point_digits)))
+        };
         let parse_ohlc = |obj: &serde_json::Value| -> Option<(Decimal, Decimal, Decimal, Decimal)> {
-            let o = obj
-                .get("open")
-                .or_else(|| obj.get("o"))
-                .and_then(parse_decimal_from_json_text)?;
-            let h = obj
-                .get("high")
-                .or_else(|| obj.get("h"))
-                .and_then(parse_decimal_from_json_text)?;
-            let l = obj
-                .get("low")
-                .or_else(|| obj.get("l"))
-                .and_then(parse_decimal_from_json_text)?;
-            let c = obj
-                .get("close")
-                .or_else(|| obj.get("c"))
-                .and_then(parse_decimal_from_json_text)?;
+            let o = obj.get("open").or_else(|| obj.get("o")).and_then(price)?;
+            let h = obj.get("high").or_else(|| obj.get("h")).and_then(price)?;
+            let l = obj.get("low").or_else(|| obj.get("l")).and_then(price)?;
+            let c = obj.get("close").or_else(|| obj.get("c")).and_then(price)?;
             Some((o, h, l, c))
         };
 
@@ -675,7 +823,10 @@ pub fn normalize_and_validate_exness_page(
                 &mut quarantine,
                 idx,
                 QuarantineReason::UnparseableRow,
-                "candle bid/ask OHLC missing or non-decimal".to_string(),
+                format!(
+                    "candle bid/ask OHLC missing, non-decimal, or finer than {} digits",
+                    conditions.point_digits
+                ),
                 item,
             );
             continue;
@@ -724,13 +875,35 @@ pub fn normalize_and_validate_exness_page(
             continue;
         }
 
+        let volume = match item.get("volume") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(raw) => match parse_decimal_from_json_text(raw) {
+                Some(v) if v >= Decimal::ZERO => Some(v),
+                _ => {
+                    push_q(
+                        &mut quarantine,
+                        idx,
+                        QuarantineReason::UnparseableRow,
+                        format!("unreadable or negative volume at {ts_utc}"),
+                        item,
+                    );
+                    continue;
+                }
+            },
+        };
+
         // Gap check against previous valid timestamp.
         let mut data_quality = DataQuality::Fresh;
         let mut availability_note: Option<String> = None;
         if let Some(prev) = *last_valid_ts {
             let delta = ts_utc - prev;
             if delta > step_dur {
-                if is_weekend_or_major_holiday_gap(prev, ts_utc) {
+                if !has_unexplained_missing_bars(
+                    prev + step_dur,
+                    ts_utc,
+                    step_dur,
+                    conditions.sessions.as_ref(),
+                ) {
                     weekend_or_holiday_gap_count += 1;
                     availability_note =
                         Some(format!("weekend_or_holiday_gap:{}s", delta.num_seconds()));
@@ -742,26 +915,25 @@ pub fn normalize_and_validate_exness_page(
             }
         }
 
-        let (volume_val, volume_kind_val) =
-            match item.get("volume").and_then(parse_decimal_from_json_text) {
-                Some(v) => (
-                    ObservationValue::present(v),
-                    ObservationValue::present(VolumeKind::Tick),
-                ),
-                None => (
-                    ObservationValue::missing("volume absent from Exness candle"),
-                    ObservationValue::missing("volume absent from Exness candle"),
-                ),
-            };
+        let (volume_val, volume_kind_val) = match volume {
+            Some(v) => (
+                ObservationValue::present(v),
+                ObservationValue::present(VolumeKind::Tick),
+            ),
+            None => (
+                ObservationValue::missing("volume absent from Exness candle"),
+                ObservationValue::missing("volume absent from Exness candle"),
+            ),
+        };
 
-        let period_end = ts_utc + step_dur;
         let timestamps = TimestampSet {
             event_time: Some(ts_utc),
             source_published_at: None,
             received_at,
-            available_at: None,
+            // A closed bar stays valid information forever; its period is valid_from + `period`.
+            available_at: Some(period_end),
             valid_from: Some(ts_utc),
-            valid_to: Some(period_end),
+            valid_to: None,
             source_time_raw: Some(raw_time.to_string()),
             recorded_at: None,
         };
@@ -812,6 +984,8 @@ pub fn normalize_and_validate_exness_page(
         valid_candle_pairs: valid_pairs,
         weekday_gap_count,
         weekend_or_holiday_gap_count,
+        incomplete_bars_skipped,
+        last_closed_timestamp,
         last_valid_timestamp: *last_valid_ts,
     })
 }
@@ -896,42 +1070,391 @@ mod tests {
         assert_eq!(parsed.to_string(), "1.0876543210987654321");
     }
 
+    /// Weekly FX schedule in the shape of `getInstrumentCondition.trade_sessions` (winter time).
+    fn fx_sessions() -> serde_json::Value {
+        json!([
+            {"trade_mode":"trading_disabled","week_start_time":"Sun, 00:00:00","week_end_time":"Sun, 22:04:59"},
+            {"trade_mode":"enabled","week_start_time":"Sun, 22:05:00","week_end_time":"Sun, 23:59:59"},
+            {"trade_mode":"enabled","week_start_time":"Mon, 00:00:00","week_end_time":"Thu, 23:59:59"},
+            {"trade_mode":"enabled","week_start_time":"Fri, 00:00:00","week_end_time":"Fri, 21:57:59"},
+            {"trade_mode":"trading_disabled","week_start_time":"Fri, 21:58:00","week_end_time":"Sat, 23:59:59"}
+        ])
+    }
+
+    fn conditions(reg: &InstrumentRegistration, digits: u8) -> ExnessBarConditions {
+        ExnessBarConditions::from_provider_condition(
+            reg,
+            &json!({"point_digits": digits, "trade_sessions": fx_sessions()}),
+        )
+        .unwrap()
+    }
+
+    fn candle(time: &str, bid: &str, ask: &str, volume: &str) -> String {
+        format!(
+            r#"{{"time":"{time}","bid":{{"open":{bid},"high":{bid},"low":{bid},"close":{bid}}},"ask":{{"open":{ask},"high":{ask},"low":{ask},"close":{ask}}},"volume":{volume}}}"#
+        )
+    }
+
+    fn normalize(
+        reg: &InstrumentRegistration,
+        conditions: &ExnessBarConditions,
+        received_at: &str,
+        candles: &[String],
+    ) -> ExnessPageNormalization {
+        let raw = format!(r#"{{"candles":[{}]}}"#, candles.join(","));
+        normalize_and_validate_exness_page(
+            reg,
+            conditions,
+            "H1",
+            "synthetic",
+            raw.as_bytes(),
+            &serde_json::from_str(&raw).unwrap(),
+            DataOriginClass::SyntheticFixture,
+            utc_from_text(received_at).unwrap(),
+            &mut HashSet::new(),
+            &mut None,
+        )
+        .unwrap()
+    }
+
+    fn eur_page(received_at: &str, candles: &[String]) -> ExnessPageNormalization {
+        let reg = exness_forex_registration("EURUSD").unwrap();
+        normalize(&reg, &conditions(&reg, 5), received_at, candles)
+    }
+
+    fn bar(obs: &Observation) -> &BarObservation {
+        match &obs.kind {
+            ObservationKind::Bar(b) => b,
+            _ => panic!("expected bar"),
+        }
+    }
+
+    const NOW: &str = "2026-12-20T00:00:00Z";
+
+    /// AUD-P0-DATA-01: provider float noise is recovered to the tick on every price field.
+    #[test]
+    fn float_noise_snaps_to_point_digits_and_equal_prices_are_not_crossed() {
+        let out = eur_page(
+            NOW,
+            &[
+                candle(
+                    "2026-12-14T00:00:00Z",
+                    "1.1310500000000001",
+                    "1.1310600000000001",
+                    "1",
+                ),
+                candle("2026-12-14T01:00:00Z", "1.1310500000000001", "1.13105", "1"),
+                candle(
+                    "2026-12-14T02:00:00Z",
+                    "1.0663200000000002",
+                    "1.0663299999999998",
+                    "1",
+                ),
+            ],
+        );
+        assert!(out.quarantine.is_empty(), "{:?}", out.quarantine);
+        let expected = [
+            dec!(1.13105),
+            dec!(1.13106),
+            dec!(1.13105),
+            dec!(1.13105),
+            dec!(1.06632),
+            dec!(1.06633),
+        ];
+        assert_eq!(out.bars.len(), expected.len());
+        for (obs, want) in out.bars.iter().zip(expected) {
+            let b = bar(obs);
+            for field in [&b.open, &b.high, &b.low, &b.close] {
+                assert_eq!(field.as_present().unwrap().to_string(), want.to_string());
+            }
+        }
+    }
+
+    /// AUD-P0-DATA-01: real extra precision is quarantined, never rounded.
+    #[test]
+    fn real_extra_precision_is_quarantined_and_digits_are_per_instrument() {
+        let out = eur_page(
+            NOW,
+            &[
+                candle("2026-12-14T00:00:00Z", "1.131055", "1.13106", "1"),
+                candle("2026-12-14T01:00:00Z", "1.13105", "1.1310600001", "1"),
+            ],
+        );
+        assert!(out.bars.is_empty());
+        assert_eq!(out.quarantine.len(), 2);
+        assert!(out
+            .quarantine
+            .iter()
+            .all(|q| q.reason == QuarantineReason::UnparseableRow));
+
+        let reg = exness_forex_registration("USDJPY").unwrap();
+        let jpy = [candle(
+            "2026-12-14T00:00:00Z",
+            "155.12345",
+            "155.12355",
+            "1",
+        )];
+        assert!(normalize(&reg, &conditions(&reg, 3), NOW, &jpy)
+            .bars
+            .is_empty());
+        assert_eq!(
+            normalize(&reg, &conditions(&reg, 5), NOW, &jpy).bars.len(),
+            2
+        );
+    }
+
+    #[test]
+    fn provider_condition_without_usable_point_digits_fails_closed() {
+        let reg = exness_forex_registration("EURUSD").unwrap();
+        for bad in [
+            json!({}),
+            json!({"point_digits": null}),
+            json!({"point_digits": -1}),
+            json!({"point_digits": 261}),
+        ] {
+            assert!(
+                ExnessBarConditions::from_provider_condition(&reg, &bad).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    /// AUD-P0-DATA-02: a candle is final only once its period has ended at receive time.
+    #[test]
+    fn running_candle_is_counted_and_skipped_until_exact_period_end() {
+        let running = [candle("2026-12-14T10:00:00Z", "1.05", "1.06", "1")];
+        for early in ["2026-12-14T10:30:00Z", "2026-12-14T10:59:59.999Z"] {
+            let out = eur_page(early, &running);
+            assert_eq!((out.bars.len(), out.incomplete_bars_skipped), (0, 1));
+            assert!(out.quarantine.is_empty());
+            assert_eq!(out.last_closed_timestamp, None);
+        }
+        let out = eur_page("2026-12-14T11:00:00Z", &running);
+        assert_eq!((out.bars.len(), out.incomplete_bars_skipped), (2, 0));
+    }
+
+    /// AUD-P0-DATA-05: crypto never closes, even if a schedule claims otherwise.
+    #[test]
+    fn crypto_gap_on_saturday_or_christmas_is_gap() {
+        let reg = exness_registration_for_category("BTCUSD", Some("Crypto")).unwrap();
+        for (a, b) in [
+            ("2026-12-19T03:00:00Z", "2026-12-19T15:00:00Z"),
+            ("2025-12-25T03:00:00Z", "2025-12-25T05:00:00Z"),
+        ] {
+            let out = normalize(
+                &reg,
+                &conditions(&reg, 2),
+                NOW,
+                &[candle(a, "100", "101", "1"), candle(b, "100", "101", "1")],
+            );
+            assert_eq!(out.bars[2].data_quality, DataQuality::Gap);
+            assert_eq!(
+                (out.weekday_gap_count, out.weekend_or_holiday_gap_count),
+                (1, 0)
+            );
+        }
+    }
+
+    /// AUD-P0-DATA-05: only a gap fully inside the provider's own closure is explained.
+    #[test]
+    fn forex_gap_is_explained_only_by_provider_sessions() {
+        let quality = |prev: &str, next: &str, cond: &ExnessBarConditions| {
+            let reg = exness_forex_registration("EURUSD").unwrap();
+            let page = [
+                candle(prev, "1.05", "1.06", "1"),
+                candle(next, "1.05", "1.06", "1"),
+            ];
+            normalize(&reg, cond, NOW, &page).bars[2].data_quality
+        };
+        let reg = exness_forex_registration("EURUSD").unwrap();
+        let cond = conditions(&reg, 5);
+        // Normal weekend in winter, and in summer when the week runs one hour earlier in UTC.
+        assert_eq!(
+            quality("2026-12-11T21:00:00Z", "2026-12-13T22:00:00Z", &cond),
+            DataQuality::Fresh
+        );
+        assert_eq!(
+            quality("2026-07-10T20:00:00Z", "2026-07-12T21:00:00Z", &cond),
+            DataQuality::Fresh
+        );
+        // Weekend plus lost trading time on either side.
+        assert_eq!(
+            quality("2026-12-09T10:00:00Z", "2026-12-14T00:00:00Z", &cond),
+            DataQuality::Gap
+        );
+        assert_eq!(
+            quality("2026-12-11T18:00:00Z", "2026-12-13T22:00:00Z", &cond),
+            DataQuality::Gap
+        );
+        assert_eq!(
+            quality("2026-12-11T21:00:00Z", "2026-12-14T01:00:00Z", &cond),
+            DataQuality::Gap
+        );
+        // A single missing bar mid-week, and a holiday the schedule knows nothing about.
+        assert_eq!(
+            quality("2026-12-15T10:00:00Z", "2026-12-15T12:00:00Z", &cond),
+            DataQuality::Gap
+        );
+        assert_eq!(
+            quality("2025-12-24T21:00:00Z", "2025-12-25T23:00:00Z", &cond),
+            DataQuality::Gap
+        );
+
+        // No schedule, an always-closed schedule, or an unstated mode proves nothing.
+        for sessions in [
+            serde_json::Value::Null,
+            json!([{"trade_mode":"trading_disabled","week_start_time":"Mon, 00:00:00","week_end_time":"Sun, 23:59:59"}]),
+            json!([{"week_start_time":"Mon, 00:00:00","week_end_time":"Sun, 23:59:59"}]),
+        ] {
+            let cond = ExnessBarConditions::from_provider_condition(
+                &reg,
+                &json!({"point_digits": 5, "trade_sessions": sessions}),
+            )
+            .unwrap();
+            assert_eq!(
+                quality("2026-12-11T21:00:00Z", "2026-12-13T22:00:00Z", &cond),
+                DataQuality::Gap
+            );
+        }
+    }
+
+    /// AUD-P0-DATA-06: a closed bar is usable at and after its period end, never before.
+    #[test]
+    fn closed_exness_bar_is_point_in_time_usable_from_period_end() {
+        use aiges_domain::PointInTime;
+        let out = eur_page(NOW, &[candle("2026-12-14T10:00:00Z", "1.05", "1.06", "1")]);
+        let at = |t: &str| {
+            out.bars[0]
+                .timestamps
+                .point_in_time(utc_from_text(t).unwrap())
+        };
+        assert_eq!(at("2026-12-14T10:59:59Z"), PointInTime::NotYetAvailable);
+        assert_eq!(at("2026-12-14T11:00:00Z"), PointInTime::Available);
+        assert_eq!(at("2027-06-01T00:00:00Z"), PointInTime::Available);
+    }
+
+    /// AUD-P0-DATA-08: absent volume is `Missing`; unreadable or negative volume is quarantined.
+    #[test]
+    fn unreadable_or_negative_volume_is_quarantined_and_absent_volume_is_missing() {
+        let out = eur_page(
+            NOW,
+            &[
+                candle("2026-12-14T10:00:00Z", "1.05", "1.06", "\"abc\""),
+                candle("2026-12-14T11:00:00Z", "1.05", "1.06", "-5"),
+                candle("2026-12-14T12:00:00Z", "1.05", "1.06", "null"),
+                candle("2026-12-14T13:00:00Z", "1.05", "1.06", "0"),
+            ],
+        );
+        assert_eq!(out.quarantine.len(), 2);
+        assert_eq!(out.bars.len(), 4);
+        assert_eq!(bar(&out.bars[0]).volume.as_present(), None);
+        assert_eq!(bar(&out.bars[2]).volume.as_present(), Some(&dec!(0)));
+        assert_eq!(
+            bar(&out.bars[2]).volume_kind.as_present(),
+            Some(&VolumeKind::Tick)
+        );
+    }
+
+    /// AUD-P0-DATA-09
+    #[test]
+    fn off_grid_candle_is_quarantined() {
+        let out = eur_page(
+            NOW,
+            &[
+                candle("2026-12-14T10:00:00Z", "1.05", "1.06", "1"),
+                candle("2026-12-14T10:17:00Z", "1.05", "1.06", "1"),
+            ],
+        );
+        assert_eq!(out.bars.len(), 2);
+        assert_eq!(out.quarantine[0].reason, QuarantineReason::InvalidTimestamp);
+    }
+
+    /// Mutation gap M2: ask below bid on any single OHLC field is crossed.
+    #[test]
+    fn crossed_quote_is_detected_on_each_ohlc_field() {
+        for field in ["open", "high", "low", "close"] {
+            let bid = json!({"open":"1.05020","high":"1.05040","low":"1.05000","close":"1.05020"});
+            let mut ask = bid.clone();
+            ask[field] = json!(match field {
+                "high" => "1.05030",
+                "low" => "1.04990",
+                _ => "1.05010",
+            });
+            let c = json!({"time":"2026-12-14T10:00:00Z","bid":bid,"ask":ask,"volume":1});
+            let out = eur_page(NOW, &[c.to_string()]);
+            assert_eq!(out.quarantine.len(), 1, "{field}");
+            assert_eq!(out.quarantine[0].reason, QuarantineReason::CrossedBidOffer);
+        }
+    }
+
+    /// AUD-P0-DATA-10 (part): metals are not forex, and no listing date is invented.
+    #[test]
+    fn metals_are_not_forex_and_listing_date_is_unknown() {
+        assert!(exness_forex_registration("XAUUSD").is_err());
+        let reg = exness_forex_registration("EURUSD").unwrap();
+        assert_eq!(reg.listing.valid_from, None);
+    }
+
+    /// AUD-P0-DATA-10 (part): the adapter loads the crypto class it declares.
+    #[test]
+    fn adapter_loads_offline_crypto_fixture_by_provider_category() {
+        let path =
+            std::env::temp_dir().join(format!("aiges_exness_crypto_{}.json", std::process::id()));
+        let raw = format!(
+            r#"{{"instrument":"BTCUSD","category":"Crypto","point_digits":2,"timeframe":"H1","candles":[{}]}}"#,
+            candle("2026-12-14T10:00:00Z", "100", "101", "1")
+        );
+        std::fs::write(&path, raw).unwrap();
+        let batch = ExnessMarketDataAdapter::new().fetch_historical(&HistoricalRequest {
+            source: path.to_string_lossy().into(),
+            origin_class: DataOriginClass::SyntheticFixture,
+            received_at: utc_from_text(NOW).unwrap(),
+        });
+        std::fs::remove_file(&path).unwrap();
+        let batch = batch.unwrap();
+        assert_eq!(
+            batch.instruments[0].instrument.market_class,
+            MarketClass::Crypto
+        );
+        assert_eq!(batch.observations.len(), 2);
+    }
+
     #[test]
     fn normalizer_quarantines_crossed_ohlc_dup_non_monotonic_and_labels_gaps() {
         let reg = exness_forex_registration("EURUSD").unwrap();
         let page = json!({
             "candles": [
-                // 0: valid Friday 20:00 UTC
+                // 0: valid Friday 21:00 UTC (last bar before the provider's Friday close)
                 {
-                    "time": "2026-12-11T20:00:00Z",
+                    "time": "2026-12-11T21:00:00Z",
                     "bid": {"open": "1.05000", "high": "1.05100", "low": "1.04900", "close": "1.05050"},
                     "ask": {"open": "1.05010", "high": "1.05110", "low": "1.04910", "close": "1.05060"},
                     "volume": 120
                 },
                 // 1: duplicate timestamp -> quarantined
                 {
-                    "time": "2026-12-11T20:00:00Z",
+                    "time": "2026-12-11T21:00:00Z",
                     "bid": {"open": "1.05000", "high": "1.05100", "low": "1.04900", "close": "1.05050"},
                     "ask": {"open": "1.05010", "high": "1.05110", "low": "1.04910", "close": "1.05060"},
                     "volume": 120
                 },
                 // 2: non-monotonic -> quarantined
                 {
-                    "time": "2026-12-11T19:00:00Z",
+                    "time": "2026-12-11T20:00:00Z",
                     "bid": {"open": "1.05000", "high": "1.05100", "low": "1.04900", "close": "1.05050"},
                     "ask": {"open": "1.05010", "high": "1.05110", "low": "1.04910", "close": "1.05060"},
                     "volume": 50
                 },
                 // 3: ask < bid (crossed) -> quarantined
                 {
-                    "time": "2026-12-11T21:00:00Z",
+                    "time": "2026-12-11T22:00:00Z",
                     "bid": {"open": "1.05100", "high": "1.05200", "low": "1.05000", "close": "1.05150"},
                     "ask": {"open": "1.05050", "high": "1.05200", "low": "1.05000", "close": "1.05100"},
                     "volume": 80
                 },
                 // 4: invalid OHLC (high < close) -> quarantined
                 {
-                    "time": "2026-12-11T22:00:00Z",
+                    "time": "2026-12-11T23:00:00Z",
                     "bid": {"open": "1.05000", "high": "1.05020", "low": "1.04900", "close": "1.05100"},
                     "ask": {"open": "1.05010", "high": "1.05030", "low": "1.04910", "close": "1.05110"},
                     "volume": 80
@@ -957,6 +1480,7 @@ mod tests {
         let mut last = None;
         let out = normalize_and_validate_exness_page(
             &reg,
+            &conditions(&reg, 5),
             "H1",
             "synthetic-page-1",
             &raw,

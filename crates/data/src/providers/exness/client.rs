@@ -21,8 +21,9 @@ const MAX_AUTH_1001_RETRIES: u32 = 1;
 
 #[derive(Debug, Error)]
 pub enum ExnessClientError {
+    /// Built only through `From`, which strips the URL: it carries the full account number.
     #[error("HTTP transport error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(reqwest::Error),
     #[error("API error HTTP {status} on {endpoint}: {message}")]
     Api {
         status: u16,
@@ -43,6 +44,12 @@ pub enum ExnessClientError {
     InvalidAccessPoint,
     #[error("invalid HTTP header value for request signing")]
     InvalidHeader,
+}
+
+impl From<reqwest::Error> for ExnessClientError {
+    fn from(err: reqwest::Error) -> Self {
+        Self::Http(err.without_url())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +94,7 @@ pub struct AccountSummary {
 /// Raw candle page returned by Exness (or an offline synthetic test fixture).
 #[derive(Debug, Clone)]
 pub struct ExnessCandlePage {
+    /// Request locator with the account number masked; stored as artifact provenance.
     pub path_and_query: String,
     pub raw_bytes: Vec<u8>,
     pub json: serde_json::Value,
@@ -222,6 +230,15 @@ impl ExnessBlockingClient {
         self.retries.snapshot()
     }
 
+    /// Provider error bodies may echo the account number; never let it reach logs or the DB.
+    fn redacted_excerpt(&self, raw_bytes: &[u8]) -> String {
+        String::from_utf8_lossy(raw_bytes)
+            .replace(self.creds.account_id(), &self.creds.masked_account_id())
+            .chars()
+            .take(300)
+            .collect()
+    }
+
     fn backoff_duration(&self, attempt: u32) -> Duration {
         #[cfg(test)]
         if self.fast_backoff_for_tests {
@@ -318,7 +335,7 @@ impl ExnessBlockingClient {
                         Ok(bytes) => bytes.to_vec(),
                         Err(err) => {
                             if attempt + 1 >= MAX_ATTEMPTS {
-                                return Err(ExnessClientError::Http(err));
+                                return Err(err.into());
                             }
                             self.retries
                                 .body_read_retries
@@ -341,10 +358,7 @@ impl ExnessBlockingClient {
                             std::thread::sleep(Duration::from_millis(10));
                             continue;
                         }
-                        let truncated: String = String::from_utf8_lossy(&raw_bytes)
-                            .chars()
-                            .take(300)
-                            .collect();
+                        let truncated = self.redacted_excerpt(&raw_bytes);
                         let skew_note = format_clock_skew_from_headers(&resp_headers, Utc::now())
                             .map(|s| format!(" [{s}]"))
                             .unwrap_or_default();
@@ -356,10 +370,7 @@ impl ExnessBlockingClient {
                     }
 
                     if status != 200 {
-                        let truncated: String = String::from_utf8_lossy(&raw_bytes)
-                            .chars()
-                            .take(300)
-                            .collect();
+                        let truncated = self.redacted_excerpt(&raw_bytes);
                         return Err(ExnessClientError::Api {
                             status,
                             endpoint: operation_id.to_string(),
@@ -378,7 +389,7 @@ impl ExnessBlockingClient {
                 }
                 Err(err) => {
                     if attempt + 1 >= MAX_ATTEMPTS {
-                        return Err(ExnessClientError::Http(err));
+                        return Err(err.into());
                     }
                     self.retries
                         .transport_retries
@@ -473,19 +484,17 @@ impl ExnessCandleSource for ExnessBlockingClient {
         count: u32,
     ) -> Result<ExnessCandlePage, ExnessClientError> {
         let ap = self.require_ap()?;
-        let path = format!(
-            "/v1/market-data/accounts/{}/candles?instrument={}&timeframe={}&from={}&count={}&price_type=both",
-            self.creds.account_id(),
-            instrument,
-            timeframe,
-            from_iso_z,
-            count
-        );
+        let path_for = |account: &str| {
+            format!(
+                "/v1/market-data/accounts/{account}/candles?instrument={instrument}&timeframe={timeframe}&from={from_iso_z}&count={count}&price_type=both"
+            )
+        };
+        let path = path_for(self.creds.account_id());
         let (req_before, r429_before) = self.limiter.stats();
         let (raw_bytes, json) = self.signed_get_raw(ap, &path, "getCandleHistory")?;
         let (req_after, r429_after) = self.limiter.stats();
         Ok(ExnessCandlePage {
-            path_and_query: path,
+            path_and_query: path_for(&self.creds.masked_account_id()),
             raw_bytes,
             json,
             requests_made: req_after.saturating_sub(req_before),
@@ -783,5 +792,91 @@ mod tests {
 
         assert!(matches!(err, ExnessClientError::RepeatedRateLimit(5)));
         assert_eq!(captured.lock().unwrap().len(), 5);
+    }
+
+    fn http_response(status_line: &str, body: &str) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    /// AUD-P0-DATA-07 / AUD-P0-WORKER-12: the stored locator is masked while the request
+    /// itself still addresses the real account.
+    #[test]
+    fn candle_page_locator_masks_account_number() {
+        let (base, captured, handle) =
+            spawn_scripted_server(vec![http_response("200 OK", r#"{"candles":[]}"#)]);
+        let mut client = test_client();
+        client.access_point = Some(base);
+        let page = client
+            .fetch_candles_page("EURUSD", "H1", "2026-12-14T00:00:00Z", 10)
+            .unwrap();
+        handle.join().unwrap();
+        let real_path = format!("/accounts/{}/candles", client.creds.account_id());
+        assert!(captured.lock().unwrap()[0].contains(&real_path));
+        assert_eq!(
+            page.path_and_query,
+            "/v1/market-data/accounts/***0001/candles?instrument=EURUSD&timeframe=H1&from=2026-12-14T00:00:00Z&count=10&price_type=both"
+        );
+    }
+
+    /// AUD-P0-DATA-07 / AUD-P0-WORKER-13: send errors, discovery errors, and echoed error
+    /// bodies never carry the full account number (Display and Debug).
+    #[test]
+    fn client_errors_never_contain_account_number() {
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let mut client = test_client();
+        client.access_point = Some(format!("http://127.0.0.1:{port}"));
+        let send_err = client
+            .fetch_candles_page("EURUSD", "H1", "2026-12-14T00:00:00Z", 10)
+            .unwrap_err();
+        assert!(matches!(send_err, ExnessClientError::Http(_)));
+        let query_err = client
+            .signed_get_raw(
+                &format!("http://127.0.0.1:{port}"),
+                &format!(
+                    "/v1/trading/access-point?account_id={}",
+                    client.creds.account_id()
+                ),
+                "getAccessPoint",
+            )
+            .unwrap_err();
+
+        let echo = format!(
+            r#"{{"code":404,"description":"account {} not found"}}"#,
+            client.creds.account_id()
+        );
+        let (base, _captured, handle) = spawn_scripted_server(vec![
+            http_response("404 Not Found", &echo),
+            http_response("401 Unauthorized", &echo),
+        ]);
+        let not_found = client.signed_get_raw(&base, "/x", "getTest").unwrap_err();
+        let unauthorized = client.signed_get_raw(&base, "/x", "getTest").unwrap_err();
+        handle.join().unwrap();
+        assert!(not_found.to_string().contains("***0001"));
+
+        for err in [send_err, query_err, not_found, unauthorized] {
+            let text = format!("{err} {err:?}");
+            assert!(!text.contains("31000000001"), "leaked account: {text}");
+        }
+    }
+
+    #[test]
+    fn transient_5xx_is_retried_and_counted() {
+        let (base, captured, handle) = spawn_scripted_server(vec![
+            http_response("503 Service Unavailable", "{}"),
+            http_response("200 OK", r#"{"ok":true}"#),
+        ]);
+        let client = test_client();
+        let (_, val) = client.signed_get_raw(&base, "/v1/test", "getTest").unwrap();
+        handle.join().unwrap();
+        assert_eq!(val["ok"], true);
+        assert_eq!(captured.lock().unwrap().len(), 2);
+        assert_eq!(client.retry_stats().http_5xx_retries, 1);
     }
 }

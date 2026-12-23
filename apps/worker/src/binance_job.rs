@@ -10,14 +10,15 @@ use std::collections::{BTreeMap, HashSet};
 use aiges_data::providers::binance::{
     binance_interval_for_timeframe, binance_interval_to_timeframe, binance_spot_registration,
     normalize_and_validate_binance_page, BinanceBlockingClient, BinanceKlineSource,
-    BINANCE_LICENSE_LABEL, BINANCE_PIPELINE_VERSION,
+    BinanceSourceKind, BINANCE_LICENSE_LABEL, BINANCE_PIPELINE_VERSION,
 };
 use aiges_domain::{utc_from_text, utc_to_text, DataOriginClass, JobContract};
 use aiges_storage::{BackfillCheckpoint, SqliteMarketStore};
-use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, TimeZone, Utc};
 
 use super::{
-    build_report, output_for, BackfillProviderBarsParams, ExecError, JobExecutionError,
+    bars_for_storage, build_report, coverage_status, first_expected_bar_start,
+    last_expected_bar_start, output_for, BackfillProviderBarsParams, ExecError, JobExecutionError,
     JobRunOutput, JobRuntime,
 };
 
@@ -70,6 +71,12 @@ fn next_month_start_utc(cursor: DateTime<Utc>) -> DateTime<Utc> {
     };
     let d = NaiveDate::from_ymd_opt(ny, nm, 1).expect("valid month start");
     Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).expect("valid midnight"))
+}
+
+fn next_day_start_utc(cursor: DateTime<Utc>) -> DateTime<Utc> {
+    (cursor.date_naive() + Days::new(1))
+        .and_time(NaiveTime::MIN)
+        .and_utc()
 }
 
 fn run_binance_backfill_inner(
@@ -129,6 +136,9 @@ fn run_binance_backfill_inner(
     let mut archive_pages = 0u64;
     let mut rest_pages = 0u64;
 
+    let first_expected = first_expected_bar_start(from_utc, step_dur);
+    let mut last_response_at = started_at;
+
     while cursor_utc <= to_utc {
         rt.checkpoint()?;
         let start_ms = cursor_utc.timestamp_millis();
@@ -138,7 +148,7 @@ fn run_binance_backfill_inner(
         requests_made += page.requests_made;
         pages_fetched += 1;
         match page.source_kind {
-            aiges_data::providers::binance::BinanceSourceKind::RestKlines => rest_pages += 1,
+            BinanceSourceKind::RestKlines => rest_pages += 1,
             _ => archive_pages += 1,
         }
 
@@ -155,6 +165,7 @@ fn run_binance_backfill_inner(
 
         let prev_last = last_valid_ts;
         let received_at = rt.clock.now();
+        last_response_at = received_at;
         let norm = normalize_and_validate_binance_page(
             &registration,
             binance_interval,
@@ -178,22 +189,24 @@ fn run_binance_backfill_inner(
         gap_total += norm.gap_count as u64;
         incomplete_skipped_total += norm.incomplete_bars_skipped as u64;
 
-        let next_cursor = if let Some(ts) =
-            last_valid_ts.filter(|ts| prev_last.map(|p| *ts > p).unwrap_or(true))
-        {
-            ts + step_dur
-        } else if page_had_no_bars
-            && matches!(
-                page.source_kind,
-                aiges_data::providers::binance::BinanceSourceKind::MonthlyArchive
-                    | aiges_data::providers::binance::BinanceSourceKind::DailyArchive
-            )
-        {
-            // Archive for this period has no bars at/after cursor (e.g. month already
-            // exhausted): move to the next month rather than stopping the whole backfill.
-            next_month_start_utc(cursor_utc)
-        } else {
-            to_utc + step_dur
+        if prev_last.is_none() {
+            if let Some(first_valid) = norm.bars.first().and_then(|b| b.timestamps.valid_from) {
+                gap_total += u64::from(first_valid > first_expected);
+            }
+        }
+        // Advance past every closed kline received, valid or quarantined. Without progress the
+        // cursor stays put, so a retry asks for the same range again.
+        let next_cursor = match (norm.last_closed_timestamp, page.source_kind) {
+            (Some(ts), _) => cursor_utc.max(ts + step_dur),
+            // This archive has no bars at/after the cursor (period exhausted): move to the next
+            // archive period rather than stopping the whole backfill.
+            (None, BinanceSourceKind::MonthlyArchive) if page_had_no_bars => {
+                next_month_start_utc(cursor_utc)
+            }
+            (None, BinanceSourceKind::DailyArchive) if page_had_no_bars => {
+                next_day_start_utc(cursor_utc)
+            }
+            _ => cursor_utc,
         };
 
         let cp = BackfillCheckpoint {
@@ -221,26 +234,31 @@ fn run_binance_backfill_inner(
             &norm.artifact,
             &registration,
             &timeframe,
-            &norm.bars,
+            &bars_for_storage(&norm.bars),
             &norm.quarantine,
             Some(&cp),
         )?;
         bars_inserted_total += persist.observations_inserted as u64;
         duplicate_ignored_total += persist.observations_duplicate_ignored;
 
-        if hit_upper_bound
-            || (page_had_no_bars
-                && page.source_kind
-                    == aiges_data::providers::binance::BinanceSourceKind::RestKlines)
-            || norm.raw_bars_seen == 0
-                && page_had_no_bars
-                && page.source_kind == aiges_data::providers::binance::BinanceSourceKind::RestKlines
-            || next_cursor <= cursor_utc
-        {
+        if hit_upper_bound || norm.incomplete_bars_skipped > 0 || next_cursor <= cursor_utc {
             break;
         }
         cursor_utc = next_cursor;
     }
+
+    // Binance Spot trades 24/7: every missing bar up to the end of the range is a gap.
+    let tail_start = last_valid_ts.map_or(first_expected, |ts| ts + step_dur);
+    let last_expected = last_expected_bar_start(to_utc, last_response_at, step_dur, step_dur);
+    let trailing_gap = tail_start <= last_expected;
+    gap_total += u64::from(trailing_gap);
+    if last_valid_ts.is_none() && trailing_gap {
+        return Err(ExecError::Failed(format!(
+            "binance backfill stored no valid bar for {symbol} {timeframe} {}..{} (quarantined={quarantine_total}, pages={pages_fetched})",
+            params.from, params.to
+        )));
+    }
+    let coverage_status = coverage_status(gap_total);
 
     let summary =
         rt.store
@@ -277,6 +295,8 @@ fn run_binance_backfill_inner(
         "incomplete_bars_skipped_total": incomplete_skipped_total,
         "quarantine_total": quarantine_total,
         "quarantine_by_reason": quarantine_by_reason,
+        "coverage_status": coverage_status,
+        "trailing_gap": trailing_gap,
         "gap_count_total": gap_total,
         "storage_summary": summary,
     }))?;
@@ -295,6 +315,7 @@ fn run_binance_backfill_inner(
         ),
         format!("quarantine_total={quarantine_total}"),
         format!("incomplete_bars_skipped_total={incomplete_skipped_total}"),
+        format!("coverage_status={coverage_status} trailing_gap={trailing_gap}"),
         format!("gap_count_total={gap_total}"),
         format!("requests_made={requests_made} rate_limit_429_count={rate_limit_429_count}"),
         format!(
@@ -339,9 +360,7 @@ fn run_binance_backfill_inner(
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use aiges_data::providers::binance::{
-        BinanceClientError, BinanceKlinePage, BinanceSourceKind, KlineBar,
-    };
+    use aiges_data::providers::binance::{BinanceClientError, BinanceKlinePage, KlineBar};
     use aiges_domain::{utc_from_text, FixedClock, JobScope, JobType, NewJob};
     use rust_decimal_macros::dec;
 

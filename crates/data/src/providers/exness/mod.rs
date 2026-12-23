@@ -11,9 +11,10 @@ pub mod signing;
 
 pub use adapter::{
     exness_capability_declaration, exness_category_from_provider, exness_forex_registration,
-    exness_registration_for_category, normalize_and_validate_exness_page,
-    parse_decimal_from_json_text, ExnessInstrumentCategory, ExnessMarketDataAdapter,
-    ExnessPageNormalization, EXNESS_ADAPTER_ID, EXNESS_PIPELINE_VERSION, EXNESS_PROVIDER_ID,
+    exness_registration_for_category, has_unexplained_missing_bars,
+    normalize_and_validate_exness_page, parse_decimal_from_json_text, ExnessBarConditions,
+    ExnessInstrumentCategory, ExnessMarketDataAdapter, ExnessPageNormalization,
+    ProviderWeeklySessions, EXNESS_ADAPTER_ID, EXNESS_PIPELINE_VERSION, EXNESS_PROVIDER_ID,
     EXNESS_SCHEMA_VERSION, EXNESS_SOURCE_PRODUCT_CRYPTO_H1, EXNESS_SOURCE_PRODUCT_H1,
     EXNESS_SOURCE_PRODUCT_STOCK_H1, EXNESS_VENUE_ID,
 };

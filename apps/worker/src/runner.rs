@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use aiges_data::providers::exness::{
-    exness_forex_registration, exness_registration_for_category,
-    normalize_and_validate_exness_page, ExnessBlockingClient, ExnessCandleSource,
-    EXNESS_PIPELINE_VERSION,
+    exness_forex_registration, exness_registration_for_category, has_unexplained_missing_bars,
+    normalize_and_validate_exness_page, ExnessBarConditions, ExnessBlockingClient,
+    ExnessCandleSource, EXNESS_PIPELINE_VERSION,
 };
 use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
 use aiges_domain::{
@@ -1194,9 +1194,55 @@ fn step_duration_for_timeframe(tf: &str) -> Result<Duration, ExecError> {
     }
 }
 
+/// Storage derives `period_end` from `valid_to`, while a closed bar's validity is open-ended
+/// (ARCHITECTURE 7.5). `available_at` of a closed bar is its period end, so hand that over.
+fn bars_for_storage(bars: &[aiges_domain::Observation]) -> Vec<aiges_domain::Observation> {
+    bars.iter()
+        .cloned()
+        .map(|mut bar| {
+            bar.timestamps.valid_to = bar.timestamps.available_at;
+            bar
+        })
+        .collect()
+}
+
+/// A backfill with unexplained missing bars finishes, but never as a clean success.
+fn coverage_status(unexplained_gaps: u64) -> &'static str {
+    if unexplained_gaps == 0 {
+        "COMPLETE"
+    } else {
+        "INCOMPLETE"
+    }
+}
+
+/// Latest bar start inside `[from, to]` whose period had ended at `now`, on the UTC `grid`.
+fn last_expected_bar_start(
+    to_utc: DateTime<Utc>,
+    now: DateTime<Utc>,
+    step: Duration,
+    grid: Duration,
+) -> DateTime<Utc> {
+    let limit = to_utc.min(now - step);
+    limit
+        - Duration::nanoseconds(limit.timestamp_subsec_nanos().into())
+        - Duration::seconds(limit.timestamp().rem_euclid(grid.num_seconds()))
+}
+
+/// First bar start at or after `from` on the UTC `grid`.
+fn first_expected_bar_start(from_utc: DateTime<Utc>, grid: Duration) -> DateTime<Utc> {
+    let floor = last_expected_bar_start(from_utc, from_utc + grid, grid, grid);
+    if floor < from_utc {
+        floor + grid
+    } else {
+        floor
+    }
+}
+
 /// Executes a paginated Exness H1 backfill against any [`ExnessCandleSource`] (live HTTP
 /// client or offline synthetic test fixture) with per-page atomic SQLite persistence and
-/// crash-resume checkpointing.
+/// crash-resume checkpointing. `provider_condition` is the instrument's `getInstrumentCondition`
+/// payload; `point_digits` is mandatory, `category` and `trade_sessions` are used when present.
+#[allow(clippy::too_many_arguments)]
 pub fn run_backfill_with_source(
     job: &JobContract,
     store: &mut SqliteMarketStore,
@@ -1205,6 +1251,7 @@ pub fn run_backfill_with_source(
     source: &dyn ExnessCandleSource,
     origin_class: DataOriginClass,
     account_id_masked: &str,
+    provider_condition: &serde_json::Value,
 ) -> Result<JobRunOutput, JobExecutionError> {
     let mut rt = JobRuntime {
         job,
@@ -1218,8 +1265,7 @@ pub fn run_backfill_with_source(
         source,
         origin_class,
         account_id_masked,
-        None,
-        None,
+        provider_condition,
     ) {
         Ok(out) => Ok(out),
         Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
@@ -1233,8 +1279,7 @@ fn run_backfill_with_source_inner(
     source: &dyn ExnessCandleSource,
     origin_class: DataOriginClass,
     account_id_masked: &str,
-    registration_override: Option<&aiges_domain::InstrumentRegistration>,
-    provider_condition: Option<&serde_json::Value>,
+    provider_condition: &serde_json::Value,
 ) -> Result<JobRunOutput, ExecError> {
     if !params.provider.trim().eq_ignore_ascii_case("exness") {
         return Err(ExecError::Failed(format!(
@@ -1252,10 +1297,12 @@ fn run_backfill_with_source_inner(
         )));
     }
     let count_per_page = params.count_per_page.clamp(1, 1000);
-    let registration = match registration_override {
-        Some(reg) => reg.clone(),
+    let registration = match provider_condition.get("category") {
+        Some(category) => exness_registration_for_category(&params.instrument, category.as_str())?,
         None => exness_forex_registration(&params.instrument)?,
     };
+    let conditions =
+        ExnessBarConditions::from_provider_condition(&registration, provider_condition)?;
     let symbol = registration.listing.symbol.as_str().to_string();
     let run_id = format!("backfill-{}", rt.job.job_id.as_str());
     let started_at = rt.clock.now();
@@ -1295,6 +1342,11 @@ fn run_backfill_with_source_inner(
     }
     let mut quarantine_by_reason: BTreeMap<String, usize> = BTreeMap::new();
     let mut duplicate_ignored_total = 0usize;
+    let mut incomplete_skipped_total = 0u64;
+    let grid = step_dur.min(Duration::hours(1));
+    let first_expected = first_expected_bar_start(from_utc, grid);
+
+    let mut last_response_at = started_at;
 
     while cursor_utc <= to_utc {
         rt.checkpoint()?;
@@ -1329,8 +1381,10 @@ fn run_backfill_with_source_inner(
 
         let prev_last = last_valid_ts;
         let received_at = rt.clock.now();
+        last_response_at = received_at;
         let norm = normalize_and_validate_exness_page(
             &registration,
+            &conditions,
             &timeframe,
             &page.path_and_query,
             &page.raw_bytes,
@@ -1347,10 +1401,22 @@ fn run_backfill_with_source_inner(
                 .or_insert(0) += 1;
         }
 
-        let next_cursor = match norm.last_valid_timestamp {
-            Some(ts) if prev_last.map(|p| ts > p).unwrap_or(true) => ts + step_dur,
-            _ => to_utc + step_dur,
-        };
+        // Advance past every closed candle received, valid or quarantined. Without progress the
+        // cursor stays put, so a retry asks for the same range again.
+        let next_cursor = norm
+            .last_closed_timestamp
+            .map_or(cursor_utc, |ts| cursor_utc.max(ts + step_dur));
+        incomplete_skipped_total += norm.incomplete_bars_skipped as u64;
+        if prev_last.is_none() {
+            if let Some(first_valid) = norm.bars.first().and_then(|b| b.timestamps.valid_from) {
+                weekday_gap_total += u64::from(has_unexplained_missing_bars(
+                    first_expected,
+                    first_valid,
+                    step_dur,
+                    conditions.sessions.as_ref(),
+                ));
+            }
+        }
 
         quarantine_total += norm.quarantine.len() as u64;
         weekday_gap_total += norm.weekday_gap_count as u64;
@@ -1381,38 +1447,44 @@ fn run_backfill_with_source_inner(
             &norm.artifact,
             &registration,
             &timeframe,
-            &norm.bars,
+            &bars_for_storage(&norm.bars),
             &norm.quarantine,
             Some(&cp),
         )?;
         bars_inserted_total += persist.observations_inserted as u64;
         duplicate_ignored_total += persist.observations_duplicate_ignored;
 
-        if norm.raw_candles_seen == 0
-            || hit_upper_bound
-            || norm.last_valid_timestamp.is_none()
-            || next_cursor <= cursor_utc
-        {
+        if hit_upper_bound || norm.incomplete_bars_skipped > 0 || next_cursor <= cursor_utc {
             break;
         }
         cursor_utc = next_cursor;
     }
 
+    // Bars that should exist between the last valid bar and the end of the requested range.
+    let tail_start = last_valid_ts.map_or(first_expected, |ts| ts + step_dur);
+    let tail_end = last_expected_bar_start(to_utc, last_response_at, step_dur, grid) + grid;
+    let trailing_gap =
+        has_unexplained_missing_bars(tail_start, tail_end, step_dur, conditions.sessions.as_ref());
+    weekday_gap_total += u64::from(trailing_gap);
+    if last_valid_ts.is_none() && trailing_gap {
+        return Err(ExecError::Failed(format!(
+            "exness backfill stored no valid bar for {symbol} {timeframe} {}..{} (quarantined={quarantine_total}, pages={pages_fetched})",
+            params.from, params.to
+        )));
+    }
+    let coverage_status = coverage_status(weekday_gap_total);
+
     let summary =
         rt.store
             .intraday_bars_summary(&registration.listing.listing_id, &symbol, &timeframe)?;
     let duration_secs = wall_start.elapsed().as_secs_f64();
-    let cond_category = provider_condition
-        .and_then(|c| c.get("category"))
-        .and_then(|v| v.as_str());
-    let cond_calc_mode = provider_condition
-        .and_then(|c| c.get("calc_mode"))
-        .and_then(|v| v.as_str());
+    let cond_category = provider_condition.get("category").and_then(|v| v.as_str());
+    let cond_calc_mode = provider_condition.get("calc_mode").and_then(|v| v.as_str());
     let cond_trade_mode = provider_condition
-        .and_then(|c| c.get("trade_mode"))
+        .get("trade_mode")
         .and_then(|v| v.as_str());
     let cond_trade_sessions = provider_condition
-        .and_then(|c| c.get("trade_sessions"))
+        .get("trade_sessions")
         .cloned()
         .unwrap_or(serde_json::Value::Null);
     let cond_sessions_entries = cond_trade_sessions.as_array().map(|a| a.len()).unwrap_or(0);
@@ -1447,6 +1519,9 @@ fn run_backfill_with_source_inner(
         "observations_duplicate_ignored": duplicate_ignored_total,
         "quarantine_total": quarantine_total,
         "quarantine_by_reason": quarantine_by_reason,
+        "coverage_status": coverage_status,
+        "trailing_gap": trailing_gap,
+        "incomplete_bars_skipped_total": incomplete_skipped_total,
         "weekday_gap_count": weekday_gap_total,
         "weekend_or_holiday_gap_count": weekend_gap_total,
         "provider_category": cond_category,
@@ -1480,6 +1555,8 @@ fn run_backfill_with_source_inner(
             summary.last_bar_utc.as_deref().unwrap_or("none")
         ),
         format!("quarantine_total={quarantine_total}"),
+        format!("coverage_status={coverage_status} trailing_gap={trailing_gap}"),
+        format!("incomplete_bars_skipped_total={incomplete_skipped_total}"),
         format!("weekday_gap_count={weekday_gap_total}"),
         format!("weekend_or_holiday_gap_count={weekend_gap_total}"),
         format!(
@@ -1518,6 +1595,7 @@ fn run_backfill_with_source_inner(
     let limitations = vec![
         "license=research_personal_no_redistribution (owner decision 2026-12-20; Exness ToS confirmation required before P2 distribution)".to_string(),
         "Sunday session H1 bars preserved as-is; D1 aggregation owned by B-11".to_string(),
+        "gaps are classified with the provider's current trade_sessions (+/-1h DST); holidays and older schedules stay GAP".to_string(),
     ];
     let source_refs = vec![format!(
         "provider:exness:account:{account_id_masked}:instrument:{symbol}:tf:{timeframe}"
@@ -1567,8 +1645,12 @@ fn run_backfill_provider_bars(
     let condition = client
         .get_instrument_condition(&params.instrument.trim().to_ascii_uppercase())
         .map_err(|e| ExecError::Failed(e.to_string()))?;
-    let category = condition.get("category").and_then(|v| v.as_str());
-    let registration = exness_registration_for_category(&params.instrument, category)?;
+    if condition.get("category").is_none() {
+        return Err(ExecError::Failed(format!(
+            "provider condition for '{}' has no category (fail-closed)",
+            params.instrument
+        )));
+    }
 
     run_backfill_with_source_inner(
         rt,
@@ -1576,8 +1658,7 @@ fn run_backfill_provider_bars(
         &client,
         DataOriginClass::ReconstructedHistorical,
         &account_masked,
-        Some(&registration),
-        Some(&condition),
+        &condition,
     )
 }
 
