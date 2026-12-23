@@ -142,6 +142,24 @@ const ALLOWLIST: &[AllowlistEntry] = &[
     },
     AllowlistEntry {
         rule_id: "credential_assignment",
+        path_contains: "apps/worker/src/bin/aiges-audit",
+        line_contains: "EXN_APIKEY=exnsk-AbCdEf1234567890",
+        reason: "Scanner unit test dummy API key assignment inside aiges-audit itself",
+    },
+    AllowlistEntry {
+        rule_id: "credential_assignment",
+        path_contains: "docs/reports/phase-audit/P0/WORKER.md",
+        line_contains: "exnsk-test-local",
+        reason: "Dummy fixture key quoted in the P0 worker audit report's reproduction diff",
+    },
+    AllowlistEntry {
+        rule_id: "unmasked_exness_account_id",
+        path_contains: ":<message>",
+        line_contains: "31000000001",
+        reason: "Commit messages of #56 and #57 name the synthetic dummy account id",
+    },
+    AllowlistEntry {
+        rule_id: "credential_assignment",
         path_contains: "docs/dev-notes/2026-12-18-project-audit.md",
         line_contains: "",
         reason: "Untracked owner audit file (out of scope per task constraint)",
@@ -221,15 +239,13 @@ fn has_exness_api_key_token(line: &str) -> bool {
     false
 }
 
+/// Marks a value as a documented placeholder, for quoted and unquoted values alike.
 fn is_placeholder_value(val: &str) -> bool {
-    let v = val
-        .trim()
-        .trim_matches(|c| c == '"' || c == '\'' || c == ',');
-    if v.len() < 8 {
+    if val.len() < 8 {
         return true;
     }
-    let lower = v.to_ascii_lowercase();
-    if lower.contains("redacted")
+    let lower = val.to_ascii_lowercase();
+    lower.contains("redacted")
         || lower.contains("placeholder")
         || lower.contains("example")
         || lower.contains("changeme")
@@ -238,70 +254,130 @@ fn is_placeholder_value(val: &str) -> bool {
         || lower.starts_with("https://")
         || lower.starts_with('$')
         || lower.starts_with('<')
-        || lower.starts_with("option<")
-        || lower.starts_with("string")
-        || lower.starts_with("vec<")
-        || lower.starts_with("pub ")
-        || lower.starts_with("fn ")
-        || v.contains("***")
-        || v.contains("::")
-        || v.contains('(')
-        || v.contains(')')
-        || v.contains('{')
-        || v.contains('}')
-        || v.contains(' ')
-    {
-        return true;
+        || lower.contains("***")
+        || (val.contains('{') && val.contains('}'))
+        // Pure snake_case identifiers (like Rust field/variable names)
+        || (val.contains('_')
+            && val
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit()))
+}
+
+/// Whether the right-hand side of a credential assignment holds a literal secret. `env_line` marks
+/// a shell/dotenv assignment, where the value is always literal text and never an expression.
+fn is_secret_literal(rhs: &str, env_line: bool) -> bool {
+    let rhs = rhs.trim_start_matches('\\');
+    if let Some(quote) = rhs.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        let body = &rhs[1..];
+        let body = body.split(quote).next().unwrap_or("");
+        let token = body.split_whitespace().next().unwrap_or("");
+        // `"password=".to_string()`: the quote closes a string, and a method call follows.
+        if token.starts_with('.') && token.contains("()") {
+            return false;
+        }
+        return !is_placeholder_value(token.trim_end_matches(['\\', ',']));
     }
-    // Reject pure snake_case identifiers (like Rust field/variable names)
-    if v.bytes()
-        .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
-        && v.contains('_')
-    {
-        return true;
+    // Unquoted (YAML, dotenv, shell): only values that cannot be a type, path, or expression.
+    let val = rhs
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches([',', ';', '`', '"', '\'']);
+    if env_line {
+        return !is_placeholder_value(val);
     }
-    false
+    !is_placeholder_value(val)
+        && val.bytes().any(|b| b.is_ascii_digit())
+        && val.bytes().any(|b| b.is_ascii_alphabetic())
+        && !val.contains("::")
+        && !val.contains(['(', ')', '[', ']', '<', '>', '&', '|', '.', '`'])
 }
 
 fn has_credential_assignment(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*') {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
+    let lower = line.to_ascii_lowercase();
+    // `NAME=value` at the start of a line, optionally commented out or exported.
+    let env_name = line
+        .trim_start_matches(['#', ' ', '\t'])
+        .trim_start_matches("export ")
+        .split_once('=')
+        .map_or("", |(name, _)| name);
+    let env_line = !env_name.is_empty()
+        && env_name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit());
     let keywords = [
         "api_key",
         "apikey",
-        "exn_apikey",
         "exn_pub_key",
         "exn_trading_passwd",
         "private_key",
+        "privatekey",
         "secret_key",
+        "secretkey",
+        "api_secret",
+        "apisecret",
         "client_secret",
         "access_token",
         "refresh_token",
         "password",
         "passwd",
     ];
-    for kw in keywords {
-        if let Some(idx) = lower.find(kw) {
-            let after = &trimmed[idx + kw.len()..];
-            let after = after.trim_start_matches(['"', '\'', ' ']);
-            if let Some(rest) = after.strip_prefix('=').or_else(|| after.strip_prefix(':')) {
-                let rhs = rest.trim();
-                // Must be a quoted literal or direct env assignment (not Rust type annotation)
-                let is_quoted = rhs.starts_with('"') || rhs.starts_with('\'');
-                let is_env_line = trimmed
-                    .chars()
-                    .take_while(|&c| c != '=')
-                    .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit());
-                if is_quoted || is_env_line {
-                    let val = rhs.split_whitespace().next().unwrap_or("");
-                    if !is_placeholder_value(val) {
-                        return true;
-                    }
-                }
-            }
+    keywords.iter().any(|kw| {
+        lower.match_indices(kw).any(|(idx, _)| {
+            let after = line[idx + kw.len()..].trim_start_matches(['"', '\'', '\\', ' ']);
+            after
+                .strip_prefix('=')
+                .or_else(|| after.strip_prefix(':'))
+                .is_some_and(|rest| is_secret_literal(rest.trim(), env_line))
+        })
+    })
+}
+
+/// A 32-byte hex value (Ed25519 seed). Plain SHA-256 digests have the same shape, so the value
+/// must either follow a key-material word closely or be assigned to an identifier that does not
+/// name a digest (`"path.csv": "<sha256>"` maps are not identifiers).
+fn has_hex_64_key_material(line: &str) -> bool {
+    const KEY_WORDS: &[&str] = &["seed", "private", "secret", "signing_key", "exn_pub_key"];
+    const DIGEST_WORDS: &[&str] = &[
+        "sha",
+        "hash",
+        "digest",
+        "checksum",
+        "fingerprint",
+        "commit",
+        "revision",
+        "version",
+    ];
+    let lower = line.to_ascii_lowercase();
+    let mut start = 0;
+    for tok in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let before = &lower.as_bytes()[..start];
+        start += tok.len();
+        // Every separator is one char; step over its full UTF-8 width.
+        start += lower[start..].chars().next().map_or(0, char::len_utf8);
+        if tok.len() != 64 || !tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let near = String::from_utf8_lossy(&before[before.len().saturating_sub(40)..]);
+        if KEY_WORDS.iter().any(|kw| near.contains(kw)) {
+            return true;
+        }
+        let near = near.trim_end_matches(['"', '\'', '\\', ' ']);
+        let Some(lhs) = near.strip_suffix('=').or_else(|| near.strip_suffix(':')) else {
+            continue;
+        };
+        let name = lhs
+            .trim_end_matches(['"', '\'', '\\', ' '])
+            .rsplit(['"', '\'', ' ', '{', ',', '$'])
+            .next()
+            .unwrap_or("");
+        if !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            && !DIGEST_WORDS.iter().any(|w| name.contains(w))
+        {
+            return true;
         }
     }
     false
@@ -388,6 +464,11 @@ fn scan_line(path: &str, line_no: usize, line: &str, out: &mut Vec<SecretFinding
             has_ed25519_hex_128,
         ),
         (
+            "hex_64_key_material",
+            "64-hex value assigned as key material",
+            has_hex_64_key_material,
+        ),
+        (
             "exness_api_key_token",
             "Exness API key token (exnsk-...)",
             has_exness_api_key_token,
@@ -419,68 +500,152 @@ fn scan_line(path: &str, line_no: usize, line: &str, out: &mut Vec<SecretFinding
     }
 }
 
-fn scan_file(path: &Path, display_path: &str, out: &mut Vec<SecretFinding>) -> Result<(), String> {
-    let Ok(bytes) = fs::read(path) else {
-        return Ok(());
-    };
-    // Skip binary files (NUL byte in first 4 KB)
-    if bytes.iter().take(4096).any(|&b| b == 0) {
-        return Ok(());
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    for (idx, line) in text.lines().enumerate() {
-        scan_line(display_path, idx + 1, line, out);
-    }
-    Ok(())
-}
-
-fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = fs::read_dir(dir) else {
+/// Scans one raw line. A line holding NUL bytes (UTF-16 text or binary content) is scanned twice
+/// instead of being skipped: with the NULs removed (ASCII content of UTF-16, either byte order)
+/// and split at the NULs (strings embedded in a binary file).
+fn scan_raw_line(path: &str, line_no: usize, raw: &[u8], out: &mut Vec<SecretFinding>) {
+    if !raw.contains(&0) {
+        scan_line(path, line_no, &String::from_utf8_lossy(raw), out);
         return;
-    };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            collect_files_recursive(&p, out);
-        } else if p.is_file() {
-            out.push(p);
+    }
+    let mut found = Vec::new();
+    let without_nul: Vec<u8> = raw.iter().copied().filter(|&b| b != 0).collect();
+    scan_line(
+        path,
+        line_no,
+        &String::from_utf8_lossy(&without_nul),
+        &mut found,
+    );
+    for part in raw.split(|&b| b == 0).filter(|p| !p.is_empty()) {
+        scan_line(path, line_no, &String::from_utf8_lossy(part), &mut found);
+    }
+    for f in found {
+        if !out.contains(&f) {
+            out.push(f);
         }
     }
 }
 
-fn run_secret_scan(
+fn scan_file(path: &Path, display_path: &str, out: &mut Vec<SecretFinding>) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| format!("cannot scan '{display_path}': {e}"))?;
+    for (idx, line) in bytes.split(|&b| b == b'\n').enumerate() {
+        scan_raw_line(display_path, idx + 1, line, out);
+    }
+    Ok(())
+}
+
+fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let list_err = |e: std::io::Error| format!("cannot list '{}': {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(list_err)? {
+        let p = entry.map_err(list_err)?.path();
+        if p.is_dir() {
+            collect_files_recursive(&p, out)?;
+        } else {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// Runs git in `repo_root` and returns stdout; any failure is an error, never "no findings".
+fn git_output(repo_root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(repo_root)
+        .output()
+        .map_err(|e| format!("failed to run git {}: {e}", args.join(" ")))?;
+    if !out.status.success() {
+        return Err(format!("git {} failed", args.join(" ")));
+    }
+    Ok(out.stdout)
+}
+
+/// Parses the `+start,count` side of a hunk header (`@@ -a,b +c,d @@`) into
+/// `(old_lines, new_start, new_lines)`.
+fn parse_hunk_header(line: &str) -> Option<(usize, usize, usize)> {
+    let mut parts = line.strip_prefix("@@ -")?.split(' ');
+    let range = |s: &str| -> Option<(usize, usize)> {
+        match s.split_once(',') {
+            Some((start, n)) => Some((start.parse().ok()?, n.parse().ok()?)),
+            None => Some((s.parse().ok()?, 1)),
+        }
+    };
+    let (_, old_lines) = range(parts.next()?)?;
+    let (new_start, new_lines) = range(parts.next()?.strip_prefix('+')?)?;
+    Some((old_lines, new_start, new_lines))
+}
+
+/// Scans added lines and commit messages of `git log -p` output. Hunk line counts decide what is
+/// content, so an added line that itself starts with `++` is never mistaken for a file header.
+/// Returns the number of distinct commits.
+fn scan_git_log(log: &[u8], out: &mut Vec<SecretFinding>) -> Result<usize, String> {
+    let mut commits = BTreeSet::new();
+    let mut commit = String::new();
+    let mut file = String::new();
+    let (mut old_left, mut new_left, mut new_line) = (0usize, 0usize, 0usize);
+    for raw in log.split(|&b| b == b'\n') {
+        if old_left > 0 || new_left > 0 {
+            match raw.first() {
+                Some(b'+') => {
+                    scan_raw_line(&format!("git:{commit}:{file}"), new_line, &raw[1..], out);
+                    new_line += 1;
+                    new_left = new_left.saturating_sub(1);
+                }
+                Some(b'-') => old_left = old_left.saturating_sub(1),
+                Some(b'\\') => {}
+                Some(b' ') => {
+                    new_line += 1;
+                    old_left = old_left.saturating_sub(1);
+                    new_left = new_left.saturating_sub(1);
+                }
+                _ => return Err(format!("unexpected git log content in commit {commit}")),
+            }
+            continue;
+        }
+        let line = String::from_utf8_lossy(raw);
+        if let Some(rest) = line.strip_prefix("commit ") {
+            commit = rest.chars().take(12).collect();
+            commits.insert(commit.clone());
+            file.clear();
+        } else if let Some(message) = line.strip_prefix("    ") {
+            scan_line(&format!("git:{commit}:<message>"), 0, message, out);
+        } else if let Some(rest) = line.strip_prefix("+++ ") {
+            let rest = rest.trim_end_matches('\t').trim_matches('"');
+            file = rest.strip_prefix("b/").unwrap_or(rest).to_string();
+        } else if line.starts_with("@@ ") {
+            (old_left, new_line, new_left) = parse_hunk_header(&line)
+                .ok_or_else(|| format!("unreadable hunk header in commit {commit}"))?;
+        }
+    }
+    Ok(commits.len())
+}
+
+struct SecretScan {
+    files_scanned: usize,
+    commits_scanned: usize,
+    findings: Vec<SecretFinding>,
+}
+
+fn collect_secret_findings(
     repo_root: &Path,
     scan_history: bool,
     history_ref: &str,
     include_local_reports: bool,
     extra_paths: &[PathBuf],
-) -> Result<ExitCode, String> {
+) -> Result<SecretScan, String> {
     let mut findings = Vec::new();
     let mut files_scanned = 0usize;
     let mut commits_scanned = 0usize;
 
     if extra_paths.is_empty() {
-        // 1. Tracked files via `git ls-files`
-        let ls = Command::new("git")
-            .args(["ls-files"])
-            .current_dir(repo_root)
-            .output()
-            .map_err(|e| format!("failed to run git ls-files: {e}"))?;
-        if !ls.status.success() {
-            return Err("git ls-files failed".to_string());
-        }
-        let mut unique_paths = BTreeSet::new();
-        for rel in String::from_utf8_lossy(&ls.stdout).lines() {
-            if !rel.trim().is_empty() {
-                unique_paths.insert(rel.trim().to_string());
-            }
-        }
+        // 1. Tracked files via `git ls-files` (`-z`: names are never quoted or escaped)
+        let ls = git_output(repo_root, &["ls-files", "-z"])?;
+        let ls = String::from_utf8(ls)
+            .map_err(|_| "git ls-files returned a path that is not valid UTF-8".to_string())?;
+        let unique_paths: BTreeSet<&str> = ls.split('\0').filter(|p| !p.is_empty()).collect();
         for rel in &unique_paths {
-            let full = repo_root.join(rel);
-            if full.is_file() {
-                scan_file(&full, rel, &mut findings)?;
-                files_scanned += 1;
-            }
+            scan_file(&repo_root.join(rel), rel, &mut findings)?;
+            files_scanned += 1;
         }
 
         // 2. Local agent-reports/ if requested and present
@@ -488,7 +653,7 @@ fn run_secret_scan(
             let reports_dir = repo_root.join("agent-reports");
             if reports_dir.is_dir() {
                 let mut report_files = Vec::new();
-                collect_files_recursive(&reports_dir, &mut report_files);
+                collect_files_recursive(&reports_dir, &mut report_files)?;
                 for rf in report_files {
                     let rel = rf
                         .strip_prefix(repo_root)
@@ -503,35 +668,42 @@ fn run_secret_scan(
 
         // 3. Full git history (`git log -p --all` or `git log -p <ref>`)
         if scan_history {
-            let log = Command::new("git")
-                .args(["log", "-p", history_ref, "--no-color"])
-                .current_dir(repo_root)
-                .output()
-                .map_err(|e| format!("failed to run git log -p {history_ref}: {e}"))?;
-            if !log.status.success() {
-                return Err(format!("git log -p {history_ref} failed"));
+            let shallow = git_output(repo_root, &["rev-parse", "--is-shallow-repository"])?;
+            if shallow.starts_with(b"true") {
+                return Err(
+                    "shallow clone: git history is incomplete (fetch full history or pass --no-history)"
+                        .to_string(),
+                );
             }
-            let text = String::from_utf8_lossy(&log.stdout);
-            let mut current_commit = String::new();
-            let mut current_file = String::new();
-            let mut line_counter = 0usize;
-            for line in text.lines() {
-                if let Some(rest) = line.strip_prefix("commit ") {
-                    current_commit = rest.chars().take(12).collect();
-                    commits_scanned += 1;
-                    current_file.clear();
-                    line_counter = 0;
-                } else if let Some(rest) = line.strip_prefix("+++ b/") {
-                    current_file = rest.to_string();
-                    line_counter = 0;
-                } else if let Some(added) = line.strip_prefix('+') {
-                    if !line.starts_with("+++") {
-                        line_counter += 1;
-                        let loc_path = format!("git:{current_commit}:{current_file}");
-                        scan_line(&loc_path, line_counter, added, &mut findings);
-                    }
-                }
-            }
+            // Fixed options so user git config cannot change the format; `--text` keeps UTF-16
+            // and binary content visible; merges are diffed against their first parent.
+            let log = git_output(
+                repo_root,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "-c",
+                    "log.showRoot=true",
+                    "-c",
+                    "log.showSignature=false",
+                    "-c",
+                    "diff.suppressBlankEmpty=false",
+                    "log",
+                    "-p",
+                    "--text",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--submodule=short",
+                    "--no-color",
+                    "--format=medium",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    "--diff-merges=first-parent",
+                    history_ref,
+                    "--",
+                ],
+            )?;
+            commits_scanned = scan_git_log(&log, &mut findings)?;
         }
     } else {
         for p in extra_paths {
@@ -541,15 +713,45 @@ fn run_secret_scan(
                 files_scanned += 1;
             } else if p.is_dir() {
                 let mut sub = Vec::new();
-                collect_files_recursive(p, &mut sub);
+                collect_files_recursive(p, &mut sub)?;
                 for f in sub {
                     let disp = f.to_string_lossy().replace('\\', "/");
                     scan_file(&f, &disp, &mut findings)?;
                     files_scanned += 1;
                 }
+            } else {
+                return Err(format!("--scan-path '{}' does not exist", p.display()));
             }
         }
     }
+    if files_scanned == 0 {
+        return Err("no file was scanned; refusing to report a clean result".to_string());
+    }
+    Ok(SecretScan {
+        files_scanned,
+        commits_scanned,
+        findings,
+    })
+}
+
+fn run_secret_scan(
+    repo_root: &Path,
+    scan_history: bool,
+    history_ref: &str,
+    include_local_reports: bool,
+    extra_paths: &[PathBuf],
+) -> Result<ExitCode, String> {
+    let SecretScan {
+        files_scanned,
+        commits_scanned,
+        findings,
+    } = collect_secret_findings(
+        repo_root,
+        scan_history,
+        history_ref,
+        include_local_reports,
+        extra_paths,
+    )?;
 
     println!(
         "SECRET_SCAN_SUMMARY files_scanned={files_scanned} commits_scanned={commits_scanned} findings={}",
@@ -624,7 +826,7 @@ fn classify_forbidden_packaging_path(rel_path: &str) -> Option<&'static str> {
     None
 }
 
-fn audit_packaging_dirs(target_dir: &Path, release_dir: &Path) -> PackagingReport {
+fn audit_packaging_dirs(target_dir: &Path, release_dir: &Path) -> Result<PackagingReport, String> {
     let mut rep = PackagingReport::default();
 
     // Check duplicate builds inside target_dir (debug + release, or multi-arch triples)
@@ -653,7 +855,13 @@ fn audit_packaging_dirs(target_dir: &Path, release_dir: &Path) -> PackagingRepor
 
     // Walk release_dir
     let mut files = Vec::new();
-    collect_files_recursive(release_dir, &mut files);
+    collect_files_recursive(release_dir, &mut files)?;
+    if files.is_empty() {
+        return Err(format!(
+            "release directory '{}' holds no files",
+            release_dir.display()
+        ));
+    }
     files.sort();
     for f in files {
         let rel = f
@@ -669,11 +877,15 @@ fn audit_packaging_dirs(target_dir: &Path, release_dir: &Path) -> PackagingRepor
         }
     }
 
-    rep
+    Ok(rep)
 }
 
-fn run_packaging_audit(target_dir: &Path, release_dir: &Path, fail_on_forbidden: bool) -> ExitCode {
-    let rep = audit_packaging_dirs(target_dir, release_dir);
+fn run_packaging_audit(
+    target_dir: &Path,
+    release_dir: &Path,
+    fail_on_forbidden: bool,
+) -> Result<ExitCode, String> {
+    let rep = audit_packaging_dirs(target_dir, release_dir)?;
     println!(
         "PACKAGING_AUDIT_SUMMARY release_dir={} allowed_files={} duplicate_build_warnings={} forbidden_items={}",
         release_dir.display(),
@@ -699,9 +911,9 @@ fn run_packaging_audit(target_dir: &Path, release_dir: &Path, fail_on_forbidden:
     }
 
     if fail_on_forbidden && !rep.forbidden_items.is_empty() {
-        ExitCode::from(1)
+        Ok(ExitCode::from(1))
     } else {
-        ExitCode::SUCCESS
+        Ok(ExitCode::SUCCESS)
     }
 }
 
@@ -711,6 +923,17 @@ fn main() -> ExitCode {
         eprintln!("Usage: aiges-audit <secret-scan|packaging-audit|roadmap-status> [options]");
         return ExitCode::from(2);
     };
+
+    // An option without its value must not silently fall back to a default scope.
+    if let Some(last) = args.last() {
+        if matches!(
+            last.as_str(),
+            "--repo" | "--ref" | "--scan-path" | "--target-dir" | "--release-dir"
+        ) {
+            eprintln!("Missing value for {last}");
+            return ExitCode::from(2);
+        }
+    }
 
     match cmd {
         "secret-scan" => {
@@ -790,7 +1013,13 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
-            run_packaging_audit(&target_dir, &release_dir, fail_on_forbidden)
+            match run_packaging_audit(&target_dir, &release_dir, fail_on_forbidden) {
+                Ok(code) => code,
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    ExitCode::from(2)
+                }
+            }
         }
         "roadmap-status" => {
             let repo_root = match args.get(1).map(String::as_str) {
@@ -944,12 +1173,255 @@ mod tests {
         fs::write(release.join("token.json"), b"tok").unwrap();
         fs::write(release.join("engine.log"), b"log").unwrap();
 
-        let rep = audit_packaging_dirs(&target, &release);
+        let rep = audit_packaging_dirs(&target, &release).unwrap();
         assert_eq!(rep.release_files.len(), 1);
         assert_eq!(rep.release_files[0].0, "aiges-worker.exe");
         assert_eq!(rep.duplicate_builds.len(), 2);
         assert_eq!(rep.forbidden_items.len(), 5);
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    struct TempRepo(PathBuf);
+
+    impl TempRepo {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "aiges-secret-scan-{name}-{}-{}",
+                std::process::id(),
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let repo = TempRepo(dir);
+            repo.git(&["init", "-q"]);
+            repo
+        }
+        fn git(&self, args: &[&str]) {
+            let out = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+                .args(args)
+                .current_dir(&self.0)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        }
+        fn commit(&self, name: &str, content: &[u8]) {
+            fs::write(self.0.join(name), content).unwrap();
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", "x"]);
+        }
+        fn scan(&self, history: bool) -> Result<SecretScan, String> {
+            collect_secret_findings(&self.0, history, "HEAD", false, &[])
+        }
+    }
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const SECRET_LINE: &str = "password = \"SuperSecret99!\"\n";
+
+    fn utf16(text: &str, little_endian: bool) -> Vec<u8> {
+        text.encode_utf16()
+            .flat_map(|u| {
+                if little_endian {
+                    u.to_le_bytes()
+                } else {
+                    u.to_be_bytes()
+                }
+            })
+            .collect()
+    }
+
+    fn locations(scan: &SecretScan) -> Vec<&str> {
+        scan.findings.iter().map(|f| f.location.as_str()).collect()
+    }
+
+    #[test]
+    fn utf16_and_nul_content_is_scanned_in_files_and_history() {
+        let text = format!("first line\n{SECRET_LINE}");
+        let mut le_bom = vec![0xFF, 0xFE];
+        le_bom.extend(utf16(&text, true));
+        let nul_first = [b"\0\0bin\n\0".as_slice(), SECRET_LINE.as_bytes()].concat();
+        // Only splitting at the NUL finds this: without it the digits form a longer number.
+        let embedded = b"x\n9\x0031000999888\0".to_vec();
+        for (name, bytes) in [
+            ("le", le_bom),
+            ("be", utf16(&text, false)),
+            ("nul", nul_first),
+            ("embedded", embedded),
+        ] {
+            let repo = TempRepo::new(name);
+            repo.commit("f.dat", &bytes);
+            let scan = repo.scan(true).unwrap();
+            let locs = locations(&scan);
+            assert!(locs.contains(&"f.dat:2"), "{name} file: {locs:?}");
+            assert!(
+                locs.iter()
+                    .any(|l| l.starts_with("git:") && l.ends_with(":f.dat:2")),
+                "{name} history: {locs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_ascii_file_names_are_scanned() {
+        let repo = TempRepo::new("name");
+        repo.commit("catatan-\u{e9}.md", SECRET_LINE.as_bytes());
+        let scan = repo.scan(false).unwrap();
+        assert_eq!(scan.files_scanned, 1);
+        assert_eq!(locations(&scan), vec!["catatan-\u{e9}.md:1"]);
+    }
+
+    #[test]
+    fn unreadable_missing_and_empty_scopes_are_errors_not_clean() {
+        let repo = TempRepo::new("unreadable");
+        assert!(repo.scan(false).is_err(), "an empty scope is not clean");
+        repo.commit("a.txt", b"clean\n");
+        repo.commit("b.txt", b"clean\n");
+        assert!(repo.scan(true).unwrap().findings.is_empty());
+        let err = collect_secret_findings(&repo.0, true, "no-such-ref", false, &[])
+            .err()
+            .unwrap();
+        assert!(err.contains("no-such-ref"), "{err}");
+        fs::remove_file(repo.0.join("a.txt")).unwrap();
+        let err = repo.scan(false).err().unwrap();
+        assert!(err.contains("cannot scan 'a.txt'"), "{err}");
+
+        let missing = repo.0.join("nope");
+        let err = collect_secret_findings(&repo.0, false, "HEAD", false, &[missing])
+            .err()
+            .unwrap();
+        assert!(err.contains("does not exist"), "{err}");
+    }
+
+    #[test]
+    fn history_finds_removed_secrets_behind_plus_signs_and_in_merges() {
+        let repo = TempRepo::new("history");
+        // An added line starting with `++ ` looks like a `+++ ` file header.
+        repo.commit("a.txt", format!("one\n\n++ {SECRET_LINE}").as_bytes());
+        repo.commit("a.txt", b"one\n\ntwo\n");
+        // git may be configured to print blank context lines without their leading space.
+        repo.git(&["config", "diff.suppressBlankEmpty", "true"]);
+        repo.git(&["checkout", "-q", "-b", "side"]);
+        repo.commit("side.txt", b"side\n");
+        repo.git(&["checkout", "-q", "-"]);
+        repo.commit("main.txt", b"main\n");
+        repo.git(&["merge", "-q", "--no-commit", "--no-ff", "side"]);
+        repo.commit("evil.txt", SECRET_LINE.as_bytes());
+        fs::write(repo.0.join("evil.txt"), b"clean\n").unwrap();
+        let scan = repo.scan(true).unwrap();
+        let locs = locations(&scan);
+        assert_eq!(scan.commits_scanned, 5);
+        assert!(locs.iter().any(|l| l.ends_with(":a.txt:3")), "{locs:?}");
+        assert!(locs.iter().any(|l| l.ends_with(":evil.txt:1")), "{locs:?}");
+    }
+
+    #[test]
+    fn shallow_history_is_an_error() {
+        let repo = TempRepo::new("shallow");
+        repo.commit("a.txt", b"one\n");
+        repo.commit("a.txt", b"two\n");
+        let clone = TempRepo::new("shallow-clone");
+        let url = format!(
+            "file:///{}",
+            repo.0
+                .to_string_lossy()
+                .replace('\\', "/")
+                .trim_start_matches('/')
+        );
+        clone.git(&["fetch", "-q", "--depth", "1", &url, "HEAD"]);
+        clone.git(&["reset", "-q", "--hard", "FETCH_HEAD"]);
+        let err = clone.scan(true).err().unwrap();
+        assert!(err.contains("shallow clone"), "{err}");
+        assert!(clone.scan(false).is_ok());
+    }
+
+    #[test]
+    fn common_credential_forms_are_detected() {
+        let hex = "a1b2c3d4".repeat(8);
+        let hex_forms = [
+            format!("wallet_seed: {hex}"),
+            format!("signer = \"{hex}\""),
+            format!("{{\"signer\": \"{hex}\"}}"),
+            format!("# private key {hex}"),
+        ];
+        let plain = [
+            "password: SuperSecret99",
+            "  password: SuperSecret99  # prod",
+            "api_key=SuperSecret99",
+            "export EXN_TRADING_PASSWD=SuperSecret99",
+            "EXN_TRADING_PASSWD=SuperSecret(99",
+            "EXN_TRADING_PASSWD=SuperSecret",
+            "$env:EXN_TRADING_PASSWD = \"SuperSecret99\"",
+            "password = \"Super(SuperSecret99\"",
+            "// password = \"SuperSecret99\"",
+            "# EXN_TRADING_PASSWD=SuperSecret99",
+            "* api_key: 'SuperSecret99'",
+            "api_secret: SuperSecret99",
+            r#"{"secretKey": "SuperSecret99"}"#,
+            "privateKey = \"SuperSecret99\"",
+            r#"{"password": "", "api_key": "SuperSecret99"}"#,
+            r#"{"password": "<redacted>", "password": "SuperSecret99"}"#,
+            r#"let s = "{\"password\":\"SuperSecret99\"}";"#,
+        ];
+        for line in plain
+            .iter()
+            .map(|l| l.to_string())
+            .chain(hex_forms.iter().cloned())
+        {
+            let mut out = Vec::new();
+            scan_line("tmp/x", 1, &line, &mut out);
+            assert!(!out.is_empty(), "missed: {line}");
+        }
+    }
+
+    #[test]
+    fn code_types_placeholders_and_digests_are_not_credentials() {
+        let hex = "a1b2c3d4".repeat(8);
+        let lines = [
+            "pub password: Option<String>,".to_string(),
+            "let password = read_env(\"EXN_TRADING_PASSWD\")?;".to_string(),
+            "password: cfg.password1.clone(),".to_string(),
+            "api_key = std::env::var(NAME1)".to_string(),
+            "EXN_TRADING_PASSWD=<your-password>".to_string(),
+            "EXN_TRADING_PASSWD=".to_string(),
+            "password: ${{ secrets.PASSWORD1 }}".to_string(),
+            "password = \"\"".to_string(),
+            "access_token: refresh_token_2".to_string(),
+            format!("sha256: {hex}"),
+            format!("\"payload_hash\": \"{hex}\""),
+            format!("\"data/file.csv\": \"{hex}\""),
+            format!("{hex}  data/file.csv"),
+            format!("seed kalender legacy dengan penjelasan panjang di tengah, berkas `{hex}`"),
+        ];
+        for line in lines {
+            let mut out = Vec::new();
+            scan_line("tmp/x", 1, &line, &mut out);
+            assert!(out.is_empty(), "false positive: {line} -> {out:?}");
+        }
+    }
+
+    #[test]
+    fn packaging_audit_rejects_missing_and_empty_release_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "aiges-pkg-audit-missing-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let err = audit_packaging_dirs(&root, &root.join("release"))
+            .err()
+            .unwrap();
+        assert!(err.contains("cannot list"), "{err}");
+        fs::create_dir_all(root.join("release/sub")).unwrap();
+        let err = audit_packaging_dirs(&root, &root.join("release"))
+            .err()
+            .unwrap();
+        assert!(err.contains("holds no files"), "{err}");
+        assert!(run_packaging_audit(&root, &root.join("release"), true).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }
