@@ -10,8 +10,11 @@
 //!    tasks, obeys the risk rules (a batch with a Critical task holds exactly that one task,
 //!    Single mode, agent class A), and every declared parallel pair is safe (no overlapping
 //!    paths, not both adding migrations, not both Critical, declared on both sides);
-//! 5. batch references in STATUS point to existing batch files, and finished batches have a
-//!    committed report.
+//! 5. batch references in STATUS point to existing batch files, the batch tables in STATUS agree
+//!    with the batch file headers, and finished batches have a committed report (plus an audit
+//!    report when their risk is Critical or High);
+//! 6. the bug registry in `docs/reports/bug_finding.md` has unique IDs, known statuses, and no
+//!    `RESOLVED` entry without a fix and its verification.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -37,6 +40,42 @@ pub const BATCH_STATUSES: &[&str] = &[
     "Review",
     "Selesai",
     "Dibatalkan",
+];
+
+/// Critical/High batches that finished without `docs/reports/<ID>-audit.md`, with the reason.
+const AUDIT_FILE_EXCEPTIONS: &[(&str, &str)] = &[
+    ("P0A-01", AUDITED_BEFORE_RULE),
+    ("P0A-02", AUDITED_BEFORE_RULE),
+    ("P0B-01", AUDITED_BEFORE_RULE),
+    ("P0B-02", AUDITED_BEFORE_RULE),
+];
+
+const AUDITED_BEFORE_RULE: &str =
+    "audited before the audit file rule; recorded in bug_finding.md and the PR";
+
+pub const BUG_STATUSES: &[&str] = &[
+    "SUSPECTED",
+    "CONFIRMED",
+    "INCONCLUSIVE",
+    "FIXED_PENDING_VERIFICATION",
+    "RESOLVED",
+    "ACCEPTED_LIMITATION",
+    "DEFERRED",
+];
+
+const REGISTRY_HEADING: &str = "## Registry sejak 23 Des 2026";
+
+/// Registry columns; a header cell may add a note in parentheses, e.g. `Asal (PR/commit)`.
+const REGISTRY_COLUMNS: [&str; 9] = [
+    "ID",
+    "Kategori",
+    "Severity · Prioritas",
+    "Asal",
+    "Bug dan lokasi",
+    "Fix",
+    "Verifikasi",
+    "Status",
+    "Detail",
 ];
 
 const TASK_PREFIXES: &[&str] = &["T0-", "A-", "B-", "C-", "D-", "P1-", "P2-", "PoC-"];
@@ -67,15 +106,31 @@ fn is_task_id(cell: &str) -> bool {
     })
 }
 
+/// Cells of a `| a | b |` table row; an escaped pipe (`\|`) is content, not a separator.
 fn cells(line: &str) -> Vec<String> {
     let t = line.trim();
-    if !t.starts_with('|') || !t.ends_with('|') || t.len() < 2 {
+    if !t.starts_with('|') || !t.ends_with('|') || t.ends_with("\\|") || t.len() < 2 {
         return Vec::new();
     }
-    t[1..t.len() - 1]
-        .split('|')
-        .map(|c| c.trim().to_string())
-        .collect()
+    let mut out = vec![String::new()];
+    let mut chars = t[1..t.len() - 1].chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                out.last_mut().unwrap().push('|');
+            }
+            '|' => out.push(String::new()),
+            _ => out.last_mut().unwrap().push(c),
+        }
+    }
+    out.iter().map(|c| c.trim().to_string()).collect()
+}
+
+fn is_separator_row(cells: &[String]) -> bool {
+    cells
+        .iter()
+        .all(|x| !x.is_empty() && x.chars().all(|ch| ch == '-' || ch == ':'))
 }
 
 fn strip_markup(text: &str) -> String {
@@ -105,6 +160,8 @@ pub struct Roadmap {
     pub tasks: BTreeMap<String, String>,
     /// Task ID -> risk from Bab 4.9 (K-6).
     pub risk: BTreeMap<String, Risk>,
+    /// Classification rows that could not be read, or a missing Bab 4.9.
+    pub problems: Vec<String>,
 }
 
 pub fn parse_roadmap(text: &str) -> Roadmap {
@@ -131,15 +188,29 @@ pub fn parse_roadmap(text: &str) -> Roadmap {
             "tasks" if is_task_id(&c[0]) => {
                 rm.tasks.insert(c[0].clone(), c[c.len() - 1].clone());
             }
+            "classify" if is_separator_row(&c) || (c[0] == "Task" && c[1] == "Risiko") => {}
             "classify" => {
-                if let Some(risk) = c.get(1).and_then(|r| Risk::parse(r)) {
-                    for id in c[0].split(',').map(str::trim).filter(|id| is_task_id(id)) {
-                        rm.risk.insert(id.to_string(), risk);
+                let Some(risk) = Risk::parse(&strip_markup(&c[1])) else {
+                    rm.problems.push(format!(
+                        "ROADMAP 4.9: '{}' has unknown risk '{}'",
+                        c[0], c[1]
+                    ));
+                    continue;
+                };
+                let names = strip_markup(&c[0]);
+                for id in names.split(',').map(str::trim).filter(|id| is_task_id(id)) {
+                    if rm.risk.insert(id.to_string(), risk).is_some() {
+                        rm.problems
+                            .push(format!("ROADMAP 4.9: {id} is classified more than once"));
                     }
                 }
             }
             _ => {}
         }
+    }
+    if rm.risk.is_empty() {
+        rm.problems
+            .push("ROADMAP: Bab 4.9 (task risk classification) is missing or empty".to_string());
     }
     rm
 }
@@ -201,6 +272,173 @@ pub fn parse_status(text: &str) -> Result<Vec<StatusRow>, String> {
         });
     }
     Ok(rows)
+}
+
+/// One row of the batch plan tables in STATUS.md (`Batch | Isi | Task | Risiko | Status | …`).
+#[derive(Debug, Clone)]
+pub struct PlanRow {
+    pub batch: String,
+    pub risk: String,
+    pub status: String,
+}
+
+pub fn parse_batch_plan(text: &str) -> Result<Vec<PlanRow>, String> {
+    let mut rows = Vec::new();
+    let mut cols: Option<(usize, usize, usize, usize)> = None;
+    for line in text.lines() {
+        let c = cells(line);
+        if c.is_empty() {
+            cols = None;
+            continue;
+        }
+        let find = |name: &str| c.iter().position(|x| x == name);
+        if let (Some(0), Some(r), Some(s)) = (find("Batch"), find("Risiko"), find("Status")) {
+            cols = Some((0, r, s, c.len()));
+            continue;
+        }
+        let Some((b, r, s, width)) = cols else {
+            continue;
+        };
+        if is_separator_row(&c) {
+            continue;
+        }
+        if c.len() != width {
+            return Err(format!(
+                "STATUS batch row '{}' has {} cells, expected {width}",
+                c[b],
+                c.len()
+            ));
+        }
+        // `[P0A-01](batches/P0A-01-….md)` or a plain ID.
+        let name = strip_markup(&c[b]);
+        let id = name
+            .strip_prefix('[')
+            .and_then(|n| n.split_once(']'))
+            .map_or(name.as_str(), |(id, _)| id);
+        rows.push(PlanRow {
+            batch: id.to_string(),
+            risk: strip_markup(&c[r]),
+            status: strip_markup(&c[s]),
+        });
+    }
+    Ok(rows)
+}
+
+/// Every batch file has exactly one plan row, with the same risk and status as its header.
+pub fn check_batch_plan(plan: &[PlanRow], batches: &[Batch]) -> Vec<String> {
+    let mut errs = Vec::new();
+    for b in batches {
+        let id = b.id();
+        let n = plan.iter().filter(|r| r.batch == id).count();
+        if n != 1 {
+            errs.push(format!(
+                "STATUS batch tables: batch {id} has {n} rows, expected 1"
+            ));
+        }
+    }
+    for row in plan {
+        let Some(b) = batches.iter().find(|b| b.id() == row.batch) else {
+            errs.push(format!(
+                "STATUS batch tables: '{}' has no batch file",
+                row.batch
+            ));
+            continue;
+        };
+        for (field, got) in [("Risiko", &row.risk), ("Status", &row.status)] {
+            let want = strip_markup(b.get(field));
+            if *got != want {
+                errs.push(format!(
+                    "STATUS batch tables: {} {field} is '{got}' but the batch file says '{want}'",
+                    row.batch
+                ));
+            }
+        }
+    }
+    errs
+}
+
+/// Checks the bug registry table(s) under [`REGISTRY_HEADING`]. Anything in the section that looks
+/// like a table row but cannot be read as one is an error, never skipped.
+pub fn check_bug_registry(text: &str) -> Vec<String> {
+    let mut errs = Vec::new();
+    let mut ids = BTreeSet::new();
+    let mut in_section = false;
+    let mut found_section = false;
+    let mut found_table = false;
+    let mut in_table = false;
+    for (idx, line) in text.lines().enumerate() {
+        let at = format!("bug_finding.md:{}", idx + 1);
+        if line.starts_with("## ") || line.starts_with("# ") {
+            in_section = line.trim_end() == REGISTRY_HEADING;
+            found_section |= in_section;
+            in_table = false;
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if line.trim().is_empty() || line.starts_with('#') {
+            in_table = false;
+            continue;
+        }
+        if !in_table && !line.trim_start().starts_with('|') {
+            continue;
+        }
+        let c = cells(line);
+        if !in_table {
+            in_table = true;
+            let header_ok = c.len() == REGISTRY_COLUMNS.len()
+                && c.iter().zip(REGISTRY_COLUMNS).all(|(got, want)| {
+                    got.strip_prefix(want)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+                });
+            if header_ok {
+                found_table = true;
+            } else {
+                errs.push(format!(
+                    "{at}: registry table header must be: {}",
+                    REGISTRY_COLUMNS.join(" | ")
+                ));
+            }
+            continue;
+        }
+        if !c.is_empty() && is_separator_row(&c) {
+            continue;
+        }
+        if c.len() != REGISTRY_COLUMNS.len() {
+            errs.push(format!(
+                "{at}: registry row has {} cells, expected {}",
+                c.len(),
+                REGISTRY_COLUMNS.len()
+            ));
+            continue;
+        }
+        let id = strip_markup(&c[0]);
+        if is_empty_reason(&id) {
+            errs.push(format!("{at}: registry row has no ID"));
+        } else if !ids.insert(id.clone()) {
+            errs.push(format!("{at}: bug {id} appears more than once"));
+        }
+        let status = strip_markup(&c[7]);
+        if !BUG_STATUSES.contains(&status.as_str()) {
+            errs.push(format!("{at}: bug {id} has invalid status '{status}'"));
+        }
+        if status == "RESOLVED" {
+            for (name, cell) in [("Fix", &c[5]), ("Verifikasi", &c[6])] {
+                if is_empty_reason(cell) {
+                    errs.push(format!("{at}: bug {id} is RESOLVED but {name} is empty"));
+                }
+            }
+        }
+    }
+    if !found_section {
+        errs.push(format!(
+            "bug_finding.md: heading '{REGISTRY_HEADING}' is missing"
+        ));
+    } else if !found_table {
+        errs.push("bug_finding.md: the registry section has no registry table".to_string());
+    }
+    errs
 }
 
 #[derive(Debug, Clone, Default)]
@@ -381,8 +619,13 @@ pub struct CheckInput<'a> {
 }
 
 pub fn check(input: &CheckInput) -> Vec<String> {
-    let mut errs = Vec::new();
     let rm = input.roadmap;
+    let mut errs = rm.problems.clone();
+    for id in rm.risk.keys() {
+        if !rm.tasks.contains_key(id) {
+            errs.push(format!("ROADMAP 4.9: {id} is not a task in ROADMAP"));
+        }
+    }
 
     // 1–3. STATUS coverage, statuses, reasons, agreement with ROADMAP.
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
@@ -478,8 +721,11 @@ pub fn check(input: &CheckInput) -> Vec<String> {
             if !rm.tasks.contains_key(t) {
                 errs.push(format!("batch {tag}: task {t} is not in ROADMAP"));
             }
-            if let Some(r) = rm.risk.get(t) {
-                max_risk = max_risk.max(*r);
+            match rm.risk.get(t) {
+                Some(r) => max_risk = max_risk.max(*r),
+                // Tahap 0 and PoC tasks are not classified in Bab 4.9.
+                None if t.starts_with("T0-") || t.starts_with("PoC-") => {}
+                None => errs.push(format!("batch {tag}: task {t} has no risk in ROADMAP 4.9")),
             }
         }
         let declared = Risk::parse(&strip_markup(b.get("Risiko")));
@@ -512,6 +758,17 @@ pub fn check(input: &CheckInput) -> Vec<String> {
             if !(input.existing)(&report) {
                 errs.push(format!(
                     "batch {tag}: Selesai but report '{report}' is not committed"
+                ));
+            }
+            let audit = format!("docs/reports/{id}-audit.md");
+            if risk >= Risk::High
+                && !AUDIT_FILE_EXCEPTIONS
+                    .iter()
+                    .any(|(exempt, _)| *exempt == id)
+                && !(input.existing)(&audit)
+            {
+                errs.push(format!(
+                    "batch {tag}: Selesai with risk {risk:?} but audit report '{audit}' is not committed"
                 ));
             }
         }
@@ -592,6 +849,8 @@ pub fn run(repo_root: &Path) -> Result<Vec<String>, String> {
         existing: &existing,
     });
     errs.extend(check_summary(&summary, &status));
+    errs.extend(check_batch_plan(&parse_batch_plan(&status_text)?, &batches));
+    errs.extend(check_bug_registry(&read("docs/reports/bug_finding.md")?));
     Ok(errs)
 }
 
@@ -911,5 +1170,247 @@ mod tests {
         assert!(paths_overlap("a/b.rs", "a/b.rs"));
         assert!(!paths_overlap("crates/data", "crates/database/"));
         assert!(!paths_overlap("crates/data/", "crates/domain/"));
+    }
+
+    /// Control: P0A-02 declares A-07 (Critical in 4.9) as Low, so the rule must fire.
+    fn downgraded_batch() -> String {
+        batch_doc(
+            "P0A-02", "Siap", "A-07", "Low", "Paralel", "C", "x/", "tidak", "—",
+        )
+    }
+
+    fn check_roadmap(roadmap: &str, batches: &[Batch]) -> Vec<String> {
+        check(&CheckInput {
+            roadmap: &parse_roadmap(roadmap),
+            status: &parse_status(&full_status()).unwrap(),
+            batches,
+            existing: &|_: &str| false,
+        })
+    }
+
+    #[test]
+    fn missing_or_unreadable_classification_is_an_error() {
+        let b = [parse_batch("P0A-02-x.md", &downgraded_batch())];
+        assert!(check_roadmap(ROADMAP, &b)
+            .join("\n")
+            .contains("below its tasks' classification"));
+
+        let renamed = ROADMAP.replace("### 4.9", "### 4.10");
+        let errs = check_roadmap(&renamed, &b).join("\n");
+        assert!(errs.contains("Bab 4.9"), "{errs}");
+        assert!(errs.contains("A-07 has no risk in ROADMAP 4.9"), "{errs}");
+
+        let bold = ROADMAP.replace("| Critical | Single |", "| **Critical** | Single |");
+        let errs = check_roadmap(&bold, &b).join("\n");
+        assert!(errs.contains("below its tasks' classification"), "{errs}");
+
+        let typo = ROADMAP.replace("| Critical | Single |", "| Kritis | Single |");
+        let errs = check_roadmap(&typo, &[]).join("\n");
+        assert!(errs.contains("unknown risk 'Kritis'"), "{errs}");
+
+        let unknown = ROADMAP.replace("| A-07, A-01 |", "| A-77, A-01 |");
+        let errs = check_roadmap(&unknown, &[]).join("\n");
+        assert!(errs.contains("ROADMAP 4.9: A-77 is not a task"), "{errs}");
+
+        let twice = ROADMAP.replace("| A-02 | Low |", "| A-02, A-07 | Low |");
+        let errs = check_roadmap(&twice, &[]).join("\n");
+        assert!(errs.contains("A-07 is classified more than once"), "{errs}");
+    }
+
+    fn plan_doc(rows: &[(&str, &str, &str)]) -> String {
+        let mut s = String::from(
+            "**P0-A**\n\n| Batch | Isi | Task | Risiko | Status | Menunggu |\n|---|---|---|---|---|---|\n",
+        );
+        for (id, risk, status) in rows {
+            s.push_str(&format!(
+                "| [{id}](batches/{id}-x.md) | a \\| b | A-02 | {risk} | {status} | — |\n"
+            ));
+        }
+        s
+    }
+
+    #[test]
+    fn batch_plan_must_agree_with_batch_headers() {
+        let batches: Vec<Batch> = ["P0A-02", "P0A-03"]
+            .iter()
+            .map(|id| {
+                let doc = batch_doc(
+                    id, "Draft", "A-02", "Low", "Paralel", "C", "x/", "tidak", "—",
+                );
+                parse_batch(&format!("{id}-x.md"), &doc)
+            })
+            .collect();
+        let errs =
+            |rows: &[_]| check_batch_plan(&parse_batch_plan(&plan_doc(rows)).unwrap(), &batches);
+
+        let ok = ("P0A-03", "Low", "Draft");
+        assert_eq!(
+            errs(&[("P0A-02", "Low", "Draft"), ok]),
+            Vec::<String>::new()
+        );
+        let e = errs(&[("P0A-02", "Low", "Selesai"), ok]);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("P0A-02 Status is 'Selesai' but the batch file says 'Draft'"));
+        let e = errs(&[("P0A-02", "High", "Draft"), ok]);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("P0A-02 Risiko is 'High'"));
+        let e = errs(&[ok]);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("batch P0A-02 has 0 rows"));
+        let e = errs(&[("P0A-02", "Low", "Draft"), ok, ok]).join("\n");
+        assert!(e.contains("batch P0A-03 has 2 rows"), "{e}");
+        let e = errs(&[("P0A-02", "Low", "Draft"), ok, ("P0A-09", "Low", "Draft")]).join("\n");
+        assert!(e.contains("'P0A-09' has no batch file"), "{e}");
+        assert!(parse_batch_plan(&plan_doc(&[ok]).replace("a \\|", "a |")).is_err());
+    }
+
+    fn finished_errors(id: &str, tasks: &str, risk: &str, files: &[&str]) -> Vec<String> {
+        let doc = batch_doc(
+            id, "Selesai", tasks, risk, "Single", "A", "x/", "tidak", "—",
+        );
+        check(&CheckInput {
+            roadmap: &parse_roadmap(ROADMAP),
+            status: &parse_status(&full_status()).unwrap(),
+            batches: &[parse_batch(&format!("{id}-x.md"), &doc)],
+            existing: &|p: &str| files.contains(&p),
+        })
+    }
+
+    #[test]
+    fn finished_critical_or_high_batch_needs_an_audit_report() {
+        let report = "docs/reports/P0B-03.md";
+        for (tasks, risk) in [("A-07", "Critical"), ("A-02", "High")] {
+            let errs = finished_errors("P0B-03", tasks, risk, &[report]);
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains("'docs/reports/P0B-03-audit.md' is not committed"));
+            let both = [report, "docs/reports/P0B-03-audit.md"];
+            assert!(finished_errors("P0B-03", tasks, risk, &both).is_empty());
+        }
+        assert!(finished_errors("P0B-03", "A-02", "Low", &[report]).is_empty());
+        // Only the listed batches are exempt.
+        assert!(
+            finished_errors("P0B-01", "A-07", "Critical", &["docs/reports/P0B-01.md"]).is_empty()
+        );
+        assert_eq!(
+            AUDIT_FILE_EXCEPTIONS
+                .iter()
+                .map(|e| e.0)
+                .collect::<Vec<_>>(),
+            ["P0A-01", "P0A-02", "P0B-01", "P0B-02"]
+        );
+        assert!(AUDIT_FILE_EXCEPTIONS.iter().all(|e| !e.1.trim().is_empty()));
+    }
+
+    fn registry(rows: &[&str]) -> String {
+        format!(
+            "# Log\n\n## Lama\n\n| ID | Status |\n|---|---|\n| F-1 | Fixed |\n\n{REGISTRY_HEADING}\n\nTeks.\n\n| ID | Kategori | Severity · Prioritas | Asal (PR/commit) | Bug dan lokasi | Fix (PR · commit) | Verifikasi | Status | Detail |\n|---|---|---|---|---|---|---|---|---|\n{}\n\n## Sesudah\n\n| X |\n",
+            rows.join("\n")
+        )
+    }
+
+    #[test]
+    fn bug_registry_accepts_valid_rows_and_escaped_pipes() {
+        let rows: Vec<String> = BUG_STATUSES
+            .iter()
+            .enumerate()
+            .map(|(i, st)| {
+                format!("| AUD-{i} | `LOGIC_BUG` | High · P0 | `abc` | `a \\| b` | #1 | ok | `{st}` | x |")
+            })
+            .collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        assert_eq!(check_bug_registry(&registry(&rows)), Vec::<String>::new());
+        assert_eq!(cells(r"| a \| b | c |"), ["a | b", "c"]);
+        assert!(cells(r"| a | b \|").is_empty());
+    }
+
+    #[test]
+    fn bug_registry_violations_are_reported() {
+        let good = "| AUD-1 | k | High · P0 | a | b | — | — | CONFIRMED | d |";
+        let cases = [
+            (vec![good, good], "AUD-1 appears more than once"),
+            (
+                vec!["| AUD-2 | k | s | a | b | — | — | Fixed | d |"],
+                "invalid status 'Fixed'",
+            ),
+            (
+                vec!["| AUD-2 | k | s | a | b | — | ok | RESOLVED | d |"],
+                "Fix is empty",
+            ),
+            (
+                vec!["| AUD-2 | k | s | a | b | #1 |  | RESOLVED | d |"],
+                "Verifikasi is empty",
+            ),
+            (
+                vec!["| — | k | s | a | b | — | — | CONFIRMED | d |"],
+                "no ID",
+            ),
+            (
+                vec!["| AUD-2 | k | s | a | b | c | — | — | CONFIRMED | d |"],
+                "10 cells",
+            ),
+            (
+                vec!["| AUD-2 | k | s | a | b | — | — | CONFIRMED | d"],
+                "0 cells",
+            ),
+            (vec![good, "", good], "registry table header must be"),
+        ];
+        for (rows, want) in cases {
+            let errs = check_bug_registry(&registry(&rows));
+            assert_eq!(errs.len(), 1, "{want}: {errs:?}");
+            assert!(errs[0].contains(want), "{want}: {errs:?}");
+        }
+
+        let doc = registry(&[good]);
+        let errs = check_bug_registry(&doc.replace(REGISTRY_HEADING, "## Registry")).join("\n");
+        assert!(errs.contains("is missing"), "{errs}");
+        let errs = check_bug_registry(&doc.replace("| Verifikasi |", "| Bukti |")).join("\n");
+        assert!(errs.contains("registry table header must be"), "{errs}");
+        assert!(errs.contains("no registry table"), "{errs}");
+    }
+
+    #[test]
+    fn run_reads_batch_plan_and_bug_registry_from_the_repo() {
+        let root = std::env::temp_dir().join(format!(
+            "aiges-roadmap-status-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let write = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        let summary =
+            "## Ringkasan\n\n| Fase | Selesai | Belum mulai |\n|---|---|---|\n| P0-A | 2 | 2 |\n\n";
+        let status = |plan: &str| {
+            format!(
+                "{summary}## Rencana\n\n{plan}\n### P0-A\n\n{}",
+                full_status()
+            )
+        };
+        let batch = batch_doc(
+            "P0A-02", "Draft", "A-02", "Low", "Paralel", "C", "x/", "tidak", "—",
+        );
+        write("docs/roadmap/ROADMAP.md", ROADMAP);
+        write("docs/roadmap/batches/P0A-02-x.md", &batch);
+        write(
+            "docs/roadmap/STATUS.md",
+            &status(&plan_doc(&[("P0A-02", "Low", "Draft")])),
+        );
+        write("docs/reports/bug_finding.md", &registry(&[]));
+        assert_eq!(run(&root).unwrap(), Vec::<String>::new());
+
+        write(
+            "docs/roadmap/STATUS.md",
+            &status(&plan_doc(&[("P0A-02", "Low", "Siap")])),
+        );
+        write("docs/reports/bug_finding.md", "# Log\n");
+        let errs = run(&root).unwrap().join("\n");
+        assert!(errs.contains("P0A-02 Status is 'Siap'"), "{errs}");
+        assert!(errs.contains(REGISTRY_HEADING), "{errs}");
+
+        fs::remove_file(root.join("docs/reports/bug_finding.md")).unwrap();
+        assert!(run(&root).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 }
