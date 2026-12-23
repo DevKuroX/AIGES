@@ -227,9 +227,24 @@ impl BarPeriodUnit {
 
 /// Explicit bar period (for example `Day × 1` or `Minute × 15`). A zero count is rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "RawBarPeriod")]
 pub struct BarPeriod {
     pub unit: BarPeriodUnit,
     pub count: u32,
+}
+
+#[derive(Deserialize)]
+struct RawBarPeriod {
+    unit: BarPeriodUnit,
+    count: u32,
+}
+
+impl TryFrom<RawBarPeriod> for BarPeriod {
+    type Error = DomainError;
+
+    fn try_from(raw: RawBarPeriod) -> DomainResult<Self> {
+        Self::new(raw.unit, raw.count)
+    }
 }
 
 impl BarPeriod {
@@ -781,5 +796,15 @@ mod tests {
             Observation::from(&sample_daily_bar(Some(1), Some(1))).availability_note,
             None
         );
+    }
+
+    /// AUD-P0-RESEARCH-19: a zero-length period cannot enter through JSON either.
+    #[test]
+    fn bar_period_deserialization_rejects_zero_count() {
+        assert!(serde_json::from_str::<BarPeriod>(r#"{"unit":"minute","count":0}"#).is_err());
+        let p = BarPeriod::new(BarPeriodUnit::Minute, 15).unwrap();
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(json, r#"{"unit":"minute","count":15}"#);
+        assert_eq!(serde_json::from_str::<BarPeriod>(&json).unwrap(), p);
     }
 }

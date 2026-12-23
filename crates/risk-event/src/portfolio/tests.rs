@@ -50,7 +50,7 @@ fn inst(name: &str, intra: Option<Decimal>, cross: Option<Decimal>) -> GapProfil
         point_digits: if name.ends_with("JPY") { 3 } else { 5 },
         bars_used: 1_000,
         data_period_start: utc_from_text("2019-03-25T09:00:00Z").unwrap(),
-        data_period_end: utc_from_text("2026-12-18T21:00:00Z").unwrap(),
+        data_period_end: utc_from_text("2026-11-30T21:00:00Z").unwrap(),
         intra_session: intra.map(q),
         cross_close: cross.map(q),
     }

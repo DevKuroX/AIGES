@@ -85,7 +85,7 @@ pub use observation::{
 pub use profile::{
     DataWindow, DerivedMarketMetrics, DerivedMetric, MarketProfile, MarketProfileDerivation,
     MarketProfileSpec, TickSizeTier, ATR_PCT_FORMULA_VERSION, AVG_DAILY_VALUE_IDR_FORMULA_VERSION,
-    ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
+    ESTIMATED_SPREAD_BPS_ASSUMED_FORMULA_VERSION, ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
 };
 pub use provenance::{
     utc_from_text, utc_to_text, DataOriginClass, IntegrityReport, PointInTime, ProvenanceRecord,

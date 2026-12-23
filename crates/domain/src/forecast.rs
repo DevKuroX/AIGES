@@ -130,6 +130,8 @@ pub struct GateOutcome {
     /// Size multiplier in `(0, 1]` when `status == GateStatus::Reduce`; `None` otherwise.
     pub size_multiplier: Option<Decimal>,
     pub reason: String,
+    /// Instant the gate was evaluated; must equal the combination `decision_time`.
+    pub decision_time: DateTime<Utc>,
 }
 
 /// Regime sizing contract field (PRD Bab 7.6: regime is a size multiplier, never an entry trigger).

@@ -139,6 +139,10 @@ impl MarketProfile {
 pub const AVG_DAILY_VALUE_IDR_FORMULA_VERSION: &str = "idx-avg-daily-value-idr-v0.1";
 pub const ATR_PCT_FORMULA_VERSION: &str = "idx-atr-pct-v0.1";
 pub const ESTIMATED_SPREAD_BPS_FORMULA_VERSION: &str = "idx-estimated-spread-bps-v0.1";
+/// Label of the assumed 25 bps used when no bid/ask quote exists in the window. The value is
+/// an assumption, never an observation, so it must not carry the observed formula version.
+pub const ESTIMATED_SPREAD_BPS_ASSUMED_FORMULA_VERSION: &str =
+    "idx-estimated-spread-bps-assumed-25-v0.1";
 
 /// Data window over which a derived metric was computed (trade dates, inclusive).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,7 +218,9 @@ impl DerivedMarketMetrics {
             ),
         ];
         for (metric, expected_version, name) in expected {
-            if metric.formula_version != expected_version {
+            let assumed_spread = name == "estimated_spread_bps"
+                && metric.formula_version == ESTIMATED_SPREAD_BPS_ASSUMED_FORMULA_VERSION;
+            if metric.formula_version != expected_version && !assumed_spread {
                 return Err(DomainError::ValidationError(format!(
                     "derived metric '{name}' has formula_version '{}', expected '{expected_version}'",
                     metric.formula_version

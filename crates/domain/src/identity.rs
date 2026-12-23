@@ -59,12 +59,27 @@ fn valid_id_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/')
 }
 
+/// Conversion used by `#[serde(try_from = "String")]`: JSON gets the same validation as `new()`.
+macro_rules! deserialize_via_new {
+    ($name:ident) => {
+        impl TryFrom<String> for $name {
+            type Error = DomainError;
+
+            fn try_from(raw: String) -> DomainResult<Self> {
+                Self::new(&raw)
+            }
+        }
+    };
+}
+
 macro_rules! identifier {
     ($(#[$doc:meta])* $name:ident, $kind:literal) => {
         $(#[$doc])*
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-        #[serde(transparent)]
+        #[serde(try_from = "String")]
         pub struct $name(String);
+
+        deserialize_via_new!($name);
 
         impl $name {
             /// Validates without changing case: ASCII alphanumerics and `- _ . : /`, 1..=128 chars.
@@ -114,8 +129,10 @@ identifier!(
 /// Case is preserved because some providers encode meaning in it; adapters normalize.
 /// A symbol is display and lookup data, never an identity.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct Symbol(String);
+
+deserialize_via_new!(Symbol);
 
 impl Symbol {
     pub fn new(raw: &str) -> DomainResult<Self> {
@@ -145,8 +162,10 @@ impl fmt::Display for Symbol {
 /// Venue sub-market or board a listing trades on (e.g. IDX `RG`, `NG`).
 /// Codes are normalized by the provider adapter; the domain only validates them.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct VenueSegment(String);
+
+deserialize_via_new!(VenueSegment);
 
 impl VenueSegment {
     pub fn new(raw: &str) -> DomainResult<Self> {
@@ -173,8 +192,10 @@ impl fmt::Display for VenueSegment {
 
 /// Price or settlement currency: ISO 4217 code or crypto asset code (e.g. `IDR`, `USD`, `USDT`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct CurrencyCode(String);
+
+deserialize_via_new!(CurrencyCode);
 
 impl CurrencyCode {
     pub fn new(raw: &str) -> DomainResult<Self> {
@@ -196,7 +217,10 @@ impl CurrencyCode {
 /// ISO 6166 International Securities Identification Number (12 alphanumeric characters).
 /// An external identifier of a canonical instrument; never conflated with a symbol.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct Isin(String);
+
+deserialize_via_new!(Isin);
 
 impl Isin {
     pub fn new(raw: &str) -> DomainResult<Self> {
@@ -453,5 +477,35 @@ mod tests {
             ],
         };
         assert_eq!(inst.isin().unwrap().as_str(), "ID1000109507");
+    }
+
+    /// AUD-P0-RESEARCH-19: stored or received JSON gets the same validation as `new()`.
+    #[test]
+    fn deserialization_applies_constructor_validation() {
+        fn bad<T: serde::de::DeserializeOwned>(raw: &str) -> bool {
+            serde_json::from_str::<T>(raw).is_err()
+        }
+        for raw in ["\"\"", "\"has space\""] {
+            assert!(bad::<VenueId>(raw), "VenueId {raw}");
+            assert!(bad::<ProviderId>(raw), "ProviderId {raw}");
+            assert!(
+                bad::<CanonicalInstrumentId>(raw),
+                "CanonicalInstrumentId {raw}"
+            );
+            assert!(bad::<ListingId>(raw), "ListingId {raw}");
+            assert!(bad::<Symbol>(raw), "Symbol {raw}");
+            assert!(bad::<VenueSegment>(raw), "VenueSegment {raw}");
+            assert!(bad::<CurrencyCode>(raw), "CurrencyCode {raw}");
+            assert!(bad::<Isin>(raw), "Isin {raw}");
+        }
+        // The wire format is unchanged: a plain string that round-trips.
+        let id = ListingId::new("bei:IDX:BBCA:RG").unwrap();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, "\"bei:IDX:BBCA:RG\"");
+        assert_eq!(serde_json::from_str::<ListingId>(&json).unwrap(), id);
+        let isin = Isin::new("ID1000109507").unwrap();
+        let json = serde_json::to_string(&isin).unwrap();
+        assert_eq!(json, "\"ID1000109507\"");
+        assert_eq!(serde_json::from_str::<Isin>(&json).unwrap(), isin);
     }
 }

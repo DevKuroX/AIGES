@@ -253,7 +253,7 @@ fn load_optional_holiday_config(
             .map(Some)
             .map_err(|e| format!("failed to load --holidays-config '{}': {e}", p.display()));
     }
-    let default_path = PathBuf::from("config/venue_holidays.exness_fx_v0_1.toml");
+    let default_path = PathBuf::from("config/venue_holidays.exness_fx_v0_2.toml");
     if default_path.exists() {
         return load_venue_holidays_config(&default_path)
             .map(Some)
@@ -288,7 +288,7 @@ fn holiday_overlay_for<'a>(
         Some(cfg) => Ok(Some(cfg)),
         None => Err(format!(
             "BLOCKED: forex major '{sym}' requires a venue holiday config (F-34/F-40); \
-             pass --holidays-config or run from the repo root so config/venue_holidays.exness_fx_v0_1.toml is found"
+             pass --holidays-config or run from the repo root so config/venue_holidays.exness_fx_v0_2.toml is found"
         )),
     }
 }
@@ -1041,7 +1041,7 @@ mod tests {
 
         // Non-forex instruments never get the forex holiday overlay.
         let cfg = aiges_domain::load_venue_holidays_config_from_str(include_str!(
-            "../../../config/venue_holidays.exness_fx_v0_1.toml"
+            "../../../config/venue_holidays.exness_fx_v0_2.toml"
         ))
         .unwrap();
         assert!(

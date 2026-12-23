@@ -130,6 +130,7 @@ fn run_full_pipeline(seed: u64, ingestion_received_at: &str) -> FullRun {
             isin.clone(),
             bars,
             decision_date,
+            decision_time,
             false,
             recorded_at,
         );

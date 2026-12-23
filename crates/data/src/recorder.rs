@@ -233,7 +233,7 @@ pub fn parse_exness_trade_sessions_to_calendar(
                     note: Some("provider_trade_sessions_disabled".to_string()),
                     sessions: Vec::new(),
                 });
-            } else {
+            } else if holidays.is_none_or(|cfg| cfg.covers_date(cur)) {
                 let sessions = windows
                     .into_iter()
                     .enumerate()
@@ -251,6 +251,8 @@ pub fn parse_exness_trade_sessions_to_calendar(
                     sessions,
                 });
             }
+            // Otherwise the holiday config says nothing about this date: leave the day out, so
+            // the Market Clock reports `deferred_no_provider` instead of OPEN (AUD-P0-RESEARCH-02).
         }
         cur += Duration::days(1);
     }
@@ -692,7 +694,7 @@ mod tests {
     #[test]
     fn provider_trade_sessions_and_holiday_config_drive_clock_without_hardcode() {
         const HOLIDAYS_TOML: &str =
-            include_str!("../../../config/venue_holidays.exness_fx_v0_1.toml");
+            include_str!("../../../config/venue_holidays.exness_fx_v0_2.toml");
         let holidays = load_venue_holidays_config_from_str(HOLIDAYS_TOML).unwrap();
         let rec_at = utc_from_text("2026-12-20T07:00:00Z").unwrap();
         let cal = parse_exness_trade_sessions_to_calendar(
@@ -726,6 +728,57 @@ mod tests {
         assert!(
             reason.contains(HOLIDAY_OWNER_CONFIG_REASON),
             "Christmas 2026 must carry holiday_owner_config_unverified reason, got: {reason}"
+        );
+    }
+
+    /// AUD-P0-RESEARCH-02: a trading weekday the holiday config does not cover is deferred,
+    /// never OPEN; provider-closed days stay CLOSED.
+    #[test]
+    fn dates_outside_holiday_config_coverage_are_deferred_not_open() {
+        let holidays = load_venue_holidays_config_from_str(include_str!(
+            "../../../config/venue_holidays.exness_fx_v0_2.toml"
+        ))
+        .unwrap();
+        let venue = exness_instrument_venue_id("EURUSD");
+        let clock = |recorded: &str, at: &str, cfg: Option<&VenueHolidayConfig>| {
+            let cal = parse_exness_trade_sessions_to_calendar(
+                "EURUSD",
+                &synthetic_exness_fx_sessions(),
+                utc_from_text(recorded).unwrap(),
+                14,
+                cfg,
+            )
+            .unwrap();
+            evaluate_market_clock_at(&venue, utc_from_text(at).unwrap(), &[cal]).availability
+        };
+        let cfg = Some(&holidays);
+        let rec = "2026-12-23T00:00:00Z";
+        assert_eq!(
+            clock(rec, "2026-12-31T12:00:00Z", cfg),
+            Some(Availability::Open)
+        );
+        assert_eq!(
+            clock(rec, "2027-01-02T12:00:00Z", cfg),
+            Some(Availability::Closed)
+        );
+        assert_eq!(
+            clock(rec, "2027-01-04T12:00:00Z", cfg),
+            Some(Availability::Open)
+        );
+        let rec_march = "2027-03-20T00:00:00Z";
+        assert_eq!(
+            clock(rec_march, "2027-03-25T12:00:00Z", cfg),
+            Some(Availability::Open)
+        );
+        assert_eq!(clock(rec_march, "2027-03-26T12:00:00Z", cfg), None);
+        assert_eq!(
+            clock("2028-12-20T00:00:00Z", "2028-12-25T12:00:00Z", cfg),
+            None
+        );
+        // Instruments without a holiday overlay (crypto CFD) are unaffected.
+        assert_eq!(
+            clock(rec, "2027-01-04T12:00:00Z", None),
+            Some(Availability::Open)
         );
     }
 

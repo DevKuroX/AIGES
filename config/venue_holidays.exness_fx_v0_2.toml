@@ -6,11 +6,18 @@
 # fabricated. Both dates are treated as full-day CLOSED with reason
 # `holiday_owner_config_unverified`.
 
-version = "exness_fx_holidays_v0.1"
+version = "exness_fx_holidays_v0.2"
 venue_id = "EXNESS_FX"
 source = "owner_config_unverified"
 source_url = "https://www.exness.help/hc/en-us/articles/360007671579-Trading-hours-for-Forex-currency-pairs"
 accessed_utc = "2026-12-20"
+# This list is stated to be complete for full-day closures only inside this window. Outside it
+# the Market Clock answers `deferred_no_provider`, never OPEN. v0.2 (24 Dec 2026) adds the
+# window; the holidays are unchanged. It ends the day before Good Friday 2027 (26 March):
+# check Exness hours by then and publish the next version. The window was set by the auditor
+# and is waiting for owner confirmation.
+valid_from = "2026-12-20"
+valid_to = "2027-03-25"
 
 [[holidays]]
 date = "2026-12-25"

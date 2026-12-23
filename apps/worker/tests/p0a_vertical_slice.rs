@@ -403,6 +403,7 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
             isin.clone(),
             &t_bars,
             decision_date,
+            decision_time,
             false,
             decision_time,
         );
