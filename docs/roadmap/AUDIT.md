@@ -18,7 +18,7 @@ Cara menjalankan:
 
 **Fix auditor juga perlu verifikator.** Begitu auditor mengubah kode produksi, untuk perubahan itu ia adalah pembuat, dan fix-nya diverifikasi agen atau sesi lain sebelum merge: minimal membaca diff, menjalankan test, dan mengembalikan bug untuk memastikan test gagal. Berlaku untuk semua risiko dan semua PR, termasuk PR audit fase (risikonya = severity bug tertinggi di PR itu). Kode produksi mencakup `crates/`, `apps/`, `config/`, migrasi, `.github/`, dan `aiges-audit`; melonggarkan atau menghapus test juga dihitung. Bila verifikator tidak tersedia, PR ditandai `butuh review independen` dan tidak di-merge.
 
-**Verifikator** memakai konteks baru atau bukan pembuat perubahan itu, menerima SHA dan kontrak ini (bukan kesimpulan pembuat), dan verdict-nya ditempel utuh di PR.
+**Verifikator** memakai konteks baru **dan** bukan pembuat perubahan itu, menerima SHA dan kontrak ini (bukan kesimpulan pembuat), dan verdict-nya ditempel utuh di PR.
 
 ## 2. Persiapan
 
@@ -118,4 +118,4 @@ Audit batch dan audit fase adalah kewajiban terpisah. Audit fase dijalankan sebe
 | Gate dan kriteria | `PASS` · `FAIL` · `BLOCKED` · `INCONCLUSIVE` · `NOT RUN` |
 | Domain dan fase | `PASS` · `PASS WITH LIMITATIONS` · `BLOCKED` · `FAIL` · `INCONCLUSIVE` |
 
-`PASS WITH LIMITATIONS` hanya sah bila **semua gate wajib PASS**, tidak ada bug Critical/High atau prioritas `P0` yang belum `RESOLVED`, dan sisa keterbatasannya sudah diterima owner. Gate wajib yang gagal = `FAIL`. Fase dengan gate wajib yang belum dijalankan bukan `PASS WITH LIMITATIONS`. `NOT RUN` pada gate wajib membuat fase paling tinggi `INCONCLUSIVE` atau `BLOCKED`.
+`PASS` dan `PASS WITH LIMITATIONS` hanya sah bila **semua gate wajib PASS** dan tidak ada bug Critical/High atau prioritas `P0` yang belum `RESOLVED`; `PASS WITH LIMITATIONS` juga butuh sisa keterbatasan yang sudah diterima owner. Gate wajib yang gagal = `FAIL`. Fase dengan gate wajib yang belum dijalankan bukan `PASS WITH LIMITATIONS`. `NOT RUN` pada gate wajib membuat fase paling tinggi `INCONCLUSIVE` atau `BLOCKED`.
