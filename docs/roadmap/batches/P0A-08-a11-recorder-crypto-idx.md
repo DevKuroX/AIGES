@@ -23,7 +23,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 - **Masalah / tujuan:** A-11 lanjutan: recorder untuk crypto dan saham + F-48. Isi task dan acceptance ada di ROADMAP (A-11) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** P0A-01, A-07, A-08
 - **Keputusan owner yang dibutuhkan:** —
-- **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-A_DATA_FOUNDATION.md`](../milestones/P0-A_DATA_FOUNDATION.md).
+- **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-A_DATA_FOUNDATION.md`](../milestones/P0-A_DATA_FOUNDATION.md). Ukuran rekaman tick (`P0A-10-F4`, K-15) diukur ulang lebih dari satu sesi: laporkan median (batas 6 GB/tahun) dan p95.
 
 ## 2. Wajib dibaca
 

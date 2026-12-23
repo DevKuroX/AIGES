@@ -2,8 +2,8 @@
 
 **Status:** ACTIVE  
 **Berlaku untuk:** manusia dan coding agent yang bekerja pada AIGES  
-**Source of truth produk:** [`PRD.md`](PRD.md) v0.15 (baseline v2 terkunci 20 Des 2026; v0.13 di baseline v1)  
-**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) v0.15 (baseline v2)
+**Source of truth produk:** [`PRD.md`](PRD.md) (versi berlaku di header dokumen; versi baseline di Bab 9)  
+**Source of truth teknis:** [`ARCHITECTURE.md`](ARCHITECTURE.md) (versi berlaku di header dokumen; versi baseline di Bab 9)
 
 Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITECTURE dan tidak memberi izin implementasi.
 
@@ -210,7 +210,7 @@ Ditetapkan atas perintah owner, 18 Desember 2026. Baseline ini adalah titik awal
 ### 9.3 Kode legacy dan dokumen
 
 1. Kode di repository saat baseline adalah **legacy pra-penyelarasan**: vertical slice eksploratif IDX yang dibuat sebelum kontrak universal.
-2. Bila kode dan dokumen berbeda, dokumen yang berlaku. Kode lama bukan acuan desain, bukan bukti milestone, dan tidak membuat gerbang lulus.
+2. Untuk sisa kode IDX lama (lihat butir 6): bila kode dan dokumen berbeda, dokumen yang berlaku. Kode lama bukan acuan desain, bukan bukti milestone, dan tidak membuat gerbang lulus.
 3. Semua perbedaan yang diketahui tercatat sebagai `G-01` s.d. `G-19` di [`dev-notes/2026-12-18-codebase-audit.md`](dev-notes/2026-12-18-codebase-audit.md), dan setiap `G-*` dirujuk oleh satu task backlog di ROADMAP Bab 4: Tahap 0, kecuali G-12 (`C-01`; `OD-15` sebagian diputuskan 18 Des 2026) dan G-17 (`D-03`, sesuai fase P0-D). Perbedaan baru yang ditemukan ditambahkan ke dev note dan dilaporkan ke owner.
 4. Tidak ada fitur baru yang ditambahkan di atas bentuk kode lama. Kode diubah hanya lewat task Tahap 0 dan hanya setelah perintah coding eksplisit owner.
 5. Komentar kode yang merujuk versi atau penomoran PRD lama (mis. "PRD v0.5", "Bab 7.3.1") tidak berlaku. Padanannya ada di PRD Lampiran A.

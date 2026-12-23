@@ -68,12 +68,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Batch ini hanya menambah yang
 
 ## 8. Laporan (Task Report 10 bagian, ke `docs/reports/<ID>.md`)
 
-1. **Identitas task:** task, tujuan, status, scope
+1. **Identitas task:** task, tujuan, status, scope, SHA dasar `main`, SHA kepala yang diuji, model/sesi pembuat
 2. **Temuan awal:** kondisi aktual, implementasi yang ada, yang belum ada, asumsi
 3. **Pendekatan teknis:** solusi, alternatif, alasan, dependensi dan risiko
 4. **Deliverable MVP:** deliverable, kriteria terima, di luar scope
 5. **Bukti PoC:** hipotesis, lingkungan, input dan prosedur, hasil yang diharapkan dan aktual
-6. **Hasil validasi:** per gate (verdict, test, expected, actual, bukti, sisa masalah)
+6. **Hasil validasi:** per gate (verdict, test, expected, actual, bukti, sisa masalah), plus apa yang **tidak** dibuktikan test itu. Gate yang dilewati wajib disertai alasan teknis
 7. **Perubahan:** file, apa dan kenapa, test yang dijalankan
 8. **Risiko dan keterbatasan:** cacat yang diketahui, asumsi belum terbukti, utang teknis
 9. **Penilaian akhir:** verdict, yang terbukti, yang belum terbukti

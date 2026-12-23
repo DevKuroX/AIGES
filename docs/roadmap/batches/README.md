@@ -68,7 +68,7 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 3. **Berjalan → Review:** PR dibuka, CI hijau, laporan ter-commit.
 4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan kecil diperbaiki auditor; temuan besar mengembalikan batch ke `Berjalan`.
 
-Agen **tidak pernah merge**.
+**Agen pembuat tidak pernah merge.** Merge dilakukan auditor yang bukan pembuat, sesuai [`../AUDIT.md`](../AUDIT.md) Bab 5.
 
 ## 5. Aturan kerja umum (berlaku untuk semua batch)
 
@@ -89,6 +89,7 @@ Agen **tidak pernah merge**.
 ## 6. Laporan
 
 - Ditulis ke `docs/reports/<ID>.md` dengan format **Task Report 10 bagian** (lihat [`_TEMPLATE.md`](_TEMPLATE.md)), lalu ikut di-commit di PR yang sama.
+- **SHA dasar** (`main` saat mulai) dan **SHA kepala** yang diuji wajib ditulis di Identitas task.
 - Isinya: perintah persis + potongan output, tabel angka, tabel mutasi, verdict per gate, nomor PR, temuan, hal yang belum terbukti, dan bukti kebersihan.
-- **Temuan baru diberi ID `<ID batch>-F<n>`** (mis. `P0A-01-F1`), sehingga batch yang berjalan paralel tidak bentrok nomor. Auditor memetakannya ke log temuan.
+- **Temuan baru diberi ID `<ID batch>-F<n>`** (mis. `P0A-01-F1`), sehingga batch yang berjalan paralel tidak bentrok nomor. Yang berupa **bug** dimasukkan ke [`docs/reports/bug_finding.md`](../../reports/bug_finding.md) di PR yang sama, oleh pembuat batch bila ia yang menemukannya.
 - Di chat agen cukup menulis ringkasan maksimal 10 baris plus path laporan.
