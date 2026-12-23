@@ -1242,8 +1242,8 @@ mod tests {
         let mut le_bom = vec![0xFF, 0xFE];
         le_bom.extend(utf16(&text, true));
         let nul_first = [b"\0\0bin\n\0".as_slice(), SECRET_LINE.as_bytes()].concat();
-        // Removing the NUL would glue the two strings into a different word.
-        let embedded = b"x\npwd\0password=\0SuperSecret99\0api_key: SuperSecret99\0".to_vec();
+        // Only splitting at the NUL finds this: without it the digits form a longer number.
+        let embedded = b"x\n9\x0031000999888\0".to_vec();
         for (name, bytes) in [
             ("le", le_bom),
             ("be", utf16(&text, false)),
@@ -1279,6 +1279,10 @@ mod tests {
         repo.commit("a.txt", b"clean\n");
         repo.commit("b.txt", b"clean\n");
         assert!(repo.scan(true).unwrap().findings.is_empty());
+        let err = collect_secret_findings(&repo.0, true, "no-such-ref", false, &[])
+            .err()
+            .unwrap();
+        assert!(err.contains("no-such-ref"), "{err}");
         fs::remove_file(repo.0.join("a.txt")).unwrap();
         let err = repo.scan(false).err().unwrap();
         assert!(err.contains("cannot scan 'a.txt'"), "{err}");
@@ -1288,7 +1292,6 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("does not exist"), "{err}");
-        assert!(collect_secret_findings(&repo.0, true, "no-such-ref", false, &[]).is_err());
     }
 
     #[test]
@@ -1402,7 +1405,10 @@ mod tests {
             std::process::id(),
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
-        assert!(audit_packaging_dirs(&root, &root.join("release")).is_err());
+        let err = audit_packaging_dirs(&root, &root.join("release"))
+            .err()
+            .unwrap();
+        assert!(err.contains("cannot list"), "{err}");
         fs::create_dir_all(root.join("release/sub")).unwrap();
         let err = audit_packaging_dirs(&root, &root.join("release"))
             .err()
