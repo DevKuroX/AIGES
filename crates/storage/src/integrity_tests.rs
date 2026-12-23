@@ -1,0 +1,1217 @@
+//! Regression tests for the storage audit (AUD-P0-STORAGE-*).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use aiges_domain::*;
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use rusqlite::{params, Connection};
+use rust_decimal_macros::dec;
+use serde_json::json;
+
+use crate::tests::{decision_ids, report, result, store_with_signal};
+use crate::*;
+
+fn t(s: &str) -> DateTime<Utc> {
+    utc_from_text(s).unwrap()
+}
+
+fn sec(s: i64) -> DateTime<Utc> {
+    Utc.timestamp_opt(1_800_000_000 + s, 0).unwrap()
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "aiges-integrity-{label}-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn db(&self) -> PathBuf {
+        self.0.join("aiges.sqlite")
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn count(conn: &Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+
+fn provenance(run: &str) -> ProvenanceRecord {
+    ProvenanceRecord {
+        run_id: run.into(),
+        pipeline_version: "test".into(),
+        origin_class: DataOriginClass::ReconstructedHistorical,
+        started_at: t("2026-12-15T10:00:00Z"),
+        artifact_count: 0,
+        canonical_digest_sha256: "x".into(),
+        explicit_limitations: vec![],
+    }
+}
+
+fn daily(close: Decimal, received_at: &str, available_at: Option<&str>) -> DailyBar {
+    let mut timestamps = TimestampSet::received(t(received_at));
+    timestamps.available_at = available_at.map(t);
+    DailyBar {
+        listing_id: ListingId::new("bei:IDX:BBCA:MB").unwrap(),
+        symbol: Symbol::new("BBCA").unwrap(),
+        isin: None,
+        segment: VenueSegment::new("MB").unwrap(),
+        trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+        prev_close: None,
+        open: None,
+        high: None,
+        low: None,
+        close,
+        change: None,
+        volume: None,
+        value: None,
+        frequency: None,
+        offer: None,
+        offer_volume: None,
+        bid: None,
+        bid_volume: None,
+        remarks: None,
+        adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+        availability: None,
+        availability_note: None,
+        data_quality: DataQuality::Fresh,
+        source_product: "src".into(),
+        source_file: "f".into(),
+        timestamps,
+    }
+}
+
+fn index(close: Decimal, received_at: &str) -> IndexBar {
+    IndexBar {
+        listing_id: ListingId::new("bei:IDX:COMPOSITE").unwrap(),
+        index_name: "Composite Index".into(),
+        trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+        prev_close: None,
+        open: None,
+        high: None,
+        low: None,
+        close,
+        change: None,
+        constituent_count: None,
+        volume: None,
+        value: None,
+        frequency: None,
+        market_cap: None,
+        source_product: "src".into(),
+        source_file: "f".into(),
+        timestamps: TimestampSet::received(t(received_at)),
+    }
+}
+
+fn ingest(
+    s: &mut SqliteMarketStore,
+    run: &str,
+    bars: &[DailyBar],
+    indices: &[IndexBar],
+) -> DomainResult<()> {
+    s.persist_ingestion(&provenance(run), &[], &[], bars, indices, &[], &[], &[])
+}
+
+fn artifact(id: &str) -> RawArtifact {
+    RawArtifact {
+        artifact_id: id.into(),
+        provider: "p".into(),
+        source_product: "bars_h1".into(),
+        file_name: "f".into(),
+        file_size_bytes: 1,
+        sha256_hex: id.into(),
+        origin_class: DataOriginClass::ReconstructedHistorical,
+        schema_version: "v1".into(),
+        received_at: t("2026-12-20T00:00:00Z"),
+        limitations: vec![],
+    }
+}
+
+fn eurusd() -> ListingId {
+    ListingId::new("exness:EXNESS:EURUSD").unwrap()
+}
+
+fn registration() -> InstrumentRegistration {
+    let id = CanonicalInstrumentId::new("FX:EURUSD").unwrap();
+    InstrumentRegistration {
+        instrument: CanonicalInstrument {
+            canonical_instrument_id: id.clone(),
+            market_class: MarketClass::Forex,
+            underlying: None,
+            external_ids: vec![],
+        },
+        listing: Listing {
+            listing_id: eurusd(),
+            canonical_instrument_id: id,
+            venue_id: VenueId::new("EXNESS").unwrap(),
+            provider_id: ProviderId::new("exness").unwrap(),
+            symbol: Symbol::new("EURUSD").unwrap(),
+            segment: None,
+            price_currency: CurrencyCode::new("USD").unwrap(),
+            settlement_currency: CurrencyCode::new("USD").unwrap(),
+            contract_type: ContractType::Cfd,
+            valid_from: None,
+            valid_to: None,
+        },
+        name: None,
+        equity: None,
+        delisting_or_maturity_date: None,
+        source_product: "bars_h1".into(),
+    }
+}
+
+/// H1 bar 2026-12-14 00:00-01:00, bid, available at its close.
+fn intraday(close: Decimal, quality: DataQuality, received_at: &str) -> Observation {
+    let mut timestamps = TimestampSet::received(t(received_at));
+    timestamps.valid_from = Some(t("2026-12-14T00:00:00Z"));
+    timestamps.valid_to = Some(t("2026-12-14T01:00:00Z"));
+    timestamps.available_at = timestamps.valid_to;
+    timestamps.event_time = Some(t("2026-12-14T00:59:59.999Z"));
+    timestamps.source_published_at = Some(t("2026-12-14T01:00:01Z"));
+    timestamps.source_time_raw = Some("1765674000000".into());
+    Observation {
+        listing_id: eurusd(),
+        kind: ObservationKind::Bar(BarObservation {
+            period: BarPeriod::new(BarPeriodUnit::Hour, 1).unwrap(),
+            price_basis: ObservationValue::present(BarPriceBasis::Bid),
+            adjustment_basis: ObservationValue::present(PriceAdjustmentBasis::RawUnadjusted),
+            open: ObservationValue::present(dec!(1.05)),
+            high: ObservationValue::present(dec!(1.10)),
+            low: ObservationValue::present(dec!(1.01)),
+            close: ObservationValue::present(close),
+            volume: ObservationValue::missing("none"),
+            volume_kind: ObservationValue::missing("none"),
+            turnover: ObservationValue::present(dec!(123)),
+            trade_count: ObservationValue::present(7),
+        }),
+        unit: ObservationValue::present(CurrencyCode::new("USD").unwrap()),
+        timestamps,
+        data_quality: quality,
+        availability: None,
+        availability_note: None,
+        raw_reference: ObservationValue::missing("none"),
+    }
+}
+
+fn page(
+    s: &mut SqliteMarketStore,
+    run: &str,
+    bar: Observation,
+) -> DomainResult<IntradayPagePersistOutcome> {
+    s.persist_intraday_page(
+        run,
+        "pv",
+        DataOriginClass::ReconstructedHistorical,
+        t("2026-12-20T00:00:00Z"),
+        &artifact(run),
+        &registration(),
+        "H1",
+        &[bar],
+        &[],
+        None,
+    )
+}
+
+fn decision(risk_decision: &str, rules: &str) -> EvaluatedResearchRecord {
+    serde_json::from_value(json!({
+        "research": {
+            "signal_id": "signal-1", "decision_time": "2021-01-18T09:00:00Z",
+            "listing_id": "bei:IDX:BBCA:MB", "symbol": "BBCA", "isin": null, "segment": "MB",
+            "decision_date": "2021-01-18", "engine_version": "e", "pattern_id": "p",
+            "pattern_version": "1", "profile_version": "pr",
+            "research_decision": ResearchDecision::SignalCandidate,
+            "abstain_reason": null, "candidate": null,
+            "supporting_evidence": [], "opposing_evidence": [],
+            "market_context": {"trade_date": "2021-01-18", "decision_time": "2021-01-18T09:00:00Z",
+                "ihsg_close": null, "ihsg_sma": null, "ihsg_regime": "insufficient_data",
+                "top_movers_derived": [], "context_note": ""}
+        },
+        "risk": {"risk_decision": risk_decision, "rules_version": rules, "rules_sha256": rules,
+            "cost_model_version": "c", "cost_model_sha256": "c", "equity_idr": "1",
+            "account_margin_cap_idr": "1", "allocated_capital_idr": "1",
+            "margin_utilization_pct": "1", "max_trade_risk_budget_idr": "1",
+            "planned_risk_idr": "1", "stressed_risk_idr": "1", "estimated_roundtrip_cost_idr": "1",
+            "net_tp_idr": "1", "net_rr": "1", "lot_size_calculated": "1", "shares_calculated": "1",
+            "reasons": []},
+        "event": {"event_decision": EventDecision::Clear, "trading_calendar_status": "x",
+            "macro_calendar_status": "x", "news_metadata_status": "x", "reasons": []},
+        "eligible_for_saksi_primary": risk_decision == "ALLOW",
+        "counterfactual_eligible": risk_decision != "ALLOW"
+    }))
+    .unwrap()
+}
+
+fn tick(ts: i64) -> StoredTick {
+    StoredTick {
+        receive_ts_us: ts,
+        event_ts_us: Some(ts - 1),
+        bid_pts: 108_000,
+        ask_pts: 108_010,
+    }
+}
+
+fn append(s: &mut SqliteMarketStore, dir: &Path, seg: &str, ts: &[i64]) -> DomainResult<u64> {
+    let ticks: Vec<_> = ts.iter().map(|x| tick(*x)).collect();
+    s.append_tick_frame(dir, seg, "EURUSD", "active", "live", 5, &ticks)
+}
+
+fn job(key: &str, max_attempts: u32) -> NewJob {
+    NewJob {
+        job_type: JobType::RunResearchBaseline,
+        scope: JobScope {
+            market: "m".into(),
+            instruments: vec!["EURUSD".into()],
+            team: "a".into(),
+            role: "r".into(),
+            priority: 0,
+            priority_reason: "p".into(),
+            requester: "u".into(),
+        },
+        input_refs: vec!["data:v1".into()],
+        idempotency_key: key.into(),
+        payload: json!({}),
+        scheduled_at: None,
+        deadline: None,
+        timeout_seconds: 60,
+        max_attempts,
+    }
+}
+
+/// Runs `action` while another connection holds the write lock, runs `sql`, and commits
+/// 300 ms later.
+fn while_other_writer_commits<T>(db: &Path, sql: &str, action: impl FnOnce() -> T) -> T {
+    let (db, sql) = (db.to_path_buf(), sql.to_string());
+    let (locked, wait_for_lock) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let other = Connection::open(db).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        other.execute_batch(&sql).unwrap();
+        locked.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    wait_for_lock.recv().unwrap();
+    let out = action();
+    writer.join().unwrap();
+    out
+}
+
+// --- STORAGE-01 decision records -----------------------------------------------------------
+
+#[test]
+fn ledger_rows_keep_the_exact_decision_they_used() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let cohort = SaksiCohort::PrimarySignalQuality;
+    let mut persist = |run: &str, d: &EvaluatedResearchRecord| {
+        let ids = s
+            .persist_research_evaluation(&[], std::slice::from_ref(d))
+            .unwrap();
+        let mut r = report();
+        r.manifest.run_id = run.to_string();
+        let results = [result(cohort, "2026-12-16T00:00:00Z")];
+        s.persist_saksi_run(&r, &results, &ids).unwrap();
+        ids["signal-1"].clone()
+    };
+    let allow = decision("ALLOW", "rules-A");
+    let reject = decision("REJECT", "rules-B");
+    let first = persist("run-1", &allow);
+    let second = persist("run-2", &reject);
+    let same_as_first = persist("run-3", &allow);
+
+    assert_ne!(first, second);
+    assert_eq!(first, same_as_first, "same content is the same record");
+    assert_eq!(count(&s.conn, "research_decision_records"), 2);
+    let used = |run: &str| {
+        s.load_ledger_decision(run, "signal-1", cohort.as_str())
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(used("run-1"), allow);
+    assert_eq!(used("run-2"), reject);
+    assert_eq!(used("run-3"), allow);
+}
+
+#[test]
+fn ledger_refuses_a_result_without_its_stored_decision() {
+    let mut s = store_with_signal();
+    let results = [result(
+        SaksiCohort::PrimarySignalQuality,
+        "2026-12-16T00:00:00Z",
+    )];
+    let missing = s.persist_saksi_run(&report(), &results, &BTreeMap::new());
+    assert!(missing.is_err());
+    let unknown = BTreeMap::from([("signal-1".to_string(), "decision-x".to_string())]);
+    assert!(s.persist_saksi_run(&report(), &results, &unknown).is_err());
+    let mut of_other_signal = decision("ALLOW", "rules-A");
+    of_other_signal.research.signal_id = "signal-2".into();
+    let other = s
+        .persist_research_evaluation(&[], &[of_other_signal])
+        .unwrap();
+    let swapped = BTreeMap::from([("signal-1".to_string(), other["signal-2"].clone())]);
+    assert!(s.persist_saksi_run(&report(), &results, &swapped).is_err());
+    assert_eq!(count(&s.conn, "saksi_runs"), 0);
+
+    // A retry that names another decision for the same run is not the same evidence.
+    s.persist_saksi_run(&report(), &results, &decision_ids())
+        .unwrap();
+    let other = s
+        .persist_research_evaluation(&[], &[decision("REJECT", "rules-B")])
+        .unwrap();
+    assert!(s.persist_saksi_run(&report(), &results, &other).is_err());
+}
+
+#[test]
+fn same_run_id_with_a_different_report_is_refused() {
+    let mut s = store_with_signal();
+    s.persist_saksi_run(&report(), &[], &decision_ids())
+        .unwrap();
+    let mut changed = report();
+    changed.golden_replay_digest_sha256 = "other".into();
+    let err = s
+        .persist_saksi_run(&changed, &[], &decision_ids())
+        .unwrap_err();
+    assert!(err.to_string().contains("different payload"), "{err}");
+}
+
+#[test]
+fn ledger_audit_counts_rows_without_signal_or_decision_record() {
+    let mut s = store_with_signal();
+    let results = [
+        result(SaksiCohort::PrimarySignalQuality, "2026-12-16T00:00:00Z"),
+        result(
+            SaksiCohort::PrimaryPortfolioConstrained,
+            "2026-12-16T00:00:00Z",
+        ),
+    ];
+    s.persist_saksi_run(&report(), &results, &decision_ids())
+        .unwrap();
+    let audit = |s: &SqliteMarketStore| s.audit_saksi_ledger_integrity("saksi-test").unwrap();
+    assert_eq!(audit(&s), (2, 0));
+    s.conn
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TRIGGER trg_research_decision_records_no_delete;
+             DELETE FROM research_decision_records;",
+        )
+        .unwrap();
+    assert_eq!(audit(&s), (2, 2), "decision record missing");
+    s.conn
+        .execute_batch(
+            "DROP TRIGGER trg_saksi_evidence_no_update;
+             UPDATE saksi_evidence_ledger SET decision_record_id = NULL;
+             DROP TRIGGER trg_evaluated_research_no_delete;
+             DELETE FROM evaluated_research_records;",
+        )
+        .unwrap();
+    assert_eq!(audit(&s), (2, 2), "signal missing");
+}
+
+// --- STORAGE-03/04/05/06/10/18 observations ------------------------------------------------
+
+#[test]
+fn daily_and_index_corrections_are_new_records_and_reads_are_point_in_time() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let (jan, feb) = ("2021-01-04T10:00:00Z", "2021-02-01T10:00:00Z");
+    let old = daily(dec!(100), jan, Some(jan));
+    let new = daily(dec!(90), feb, Some(feb));
+    ingest(
+        &mut s,
+        "r1",
+        std::slice::from_ref(&old),
+        &[index(dec!(6000), jan)],
+    )
+    .unwrap();
+    ingest(
+        &mut s,
+        "r2",
+        std::slice::from_ref(&new),
+        &[index(dec!(5900), feb)],
+    )
+    .unwrap();
+
+    let closes = |rows: Vec<DailyBar>| rows.iter().map(|b| b.close).collect::<Vec<_>>();
+    let as_of = |s: &SqliteMarketStore, at: &str| {
+        let bars = closes(s.load_daily_bars_as_of("src", t(at)).unwrap());
+        let ix = s.load_index_bars_as_of("Composite Index", t(at)).unwrap();
+        (bars, ix.iter().map(|b| b.close).collect::<Vec<_>>())
+    };
+    let current = |s: &SqliteMarketStore| closes(s.load_daily_bars_by_source("src").unwrap());
+    assert_eq!(current(&s), vec![dec!(90)]);
+    assert_eq!(
+        as_of(&s, "2021-01-05T00:00:00Z"),
+        (vec![dec!(100)], vec![dec!(6000)])
+    );
+    // The boundary itself is included.
+    assert_eq!(as_of(&s, feb), (vec![dec!(90)], vec![dec!(5900)]));
+    // Not available yet: not returned. The index bar has no available_at: returned as such.
+    assert_eq!(
+        as_of(&s, "2021-01-04T09:59:59Z"),
+        (vec![], vec![dec!(6000)])
+    );
+
+    let corrects: Vec<Option<i64>> = s
+        .conn
+        .prepare("SELECT corrects FROM daily_bars ORDER BY observation_id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(corrects, vec![None, Some(1)]);
+
+    // Ingesting either delivery again adds nothing and does not bring the old value back.
+    let summary = s.readback_summary().unwrap();
+    assert_eq!((summary.daily_bars_total, summary.index_bars_total), (1, 1));
+    ingest(&mut s, "r1", &[old], &[index(dec!(6000), jan)]).unwrap();
+    ingest(&mut s, "r2", &[new], &[index(dec!(5900), feb)]).unwrap();
+    assert_eq!(count(&s.conn, "daily_bars"), 2);
+    assert_eq!(count(&s.conn, "index_bars"), 2);
+    assert_eq!(current(&s), vec![dec!(90)]);
+    assert_eq!(
+        s.query_daily_bars_by_ticker("BBCA", 10).unwrap()[0].close,
+        dec!(90)
+    );
+
+    // A provider that returns to its first value is a further correction, not a duplicate.
+    let mar = "2021-03-01T10:00:00Z";
+    ingest(&mut s, "r3", &[daily(dec!(100), mar, Some(mar))], &[]).unwrap();
+    assert_eq!(count(&s.conn, "daily_bars"), 3);
+    assert_eq!(current(&s), vec![dec!(100)]);
+    // An unknown value that was received before the newest version cannot correct it.
+    let late = ingest(&mut s, "r4", &[daily(dec!(77), jan, Some(jan))], &[]);
+    assert!(late.is_err());
+    assert_eq!(count(&s.conn, "daily_bars"), 3);
+}
+
+#[test]
+fn same_symbol_of_two_listings_stays_separate() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let a = daily(dec!(100), "2021-01-04T10:00:00Z", None);
+    let mut b = a.clone();
+    b.listing_id = ListingId::new("bei:OTHER:BBCA:MB").unwrap();
+    b.close = dec!(55);
+    ingest(&mut s, "r1", &[a, b], &[]).unwrap();
+    assert_eq!(s.load_daily_bars_by_source("src").unwrap().len(), 2);
+}
+
+#[test]
+fn intraday_revision_is_recorded_and_read_from_the_time_it_was_received() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let (d20, d22) = ("2026-12-20T00:00:00Z", "2026-12-22T00:00:00Z");
+    let bar = |close, at| intraday(close, DataQuality::Fresh, at);
+    page(&mut s, "r1", bar(dec!(1.05), d20)).unwrap();
+    let digest = s.intraday_db_canonical_digest().unwrap();
+    let same = page(&mut s, "r2", bar(dec!(1.05), d22)).unwrap();
+    assert_eq!(
+        (
+            same.observations_inserted,
+            same.observations_corrected,
+            same.observations_duplicate_ignored
+        ),
+        (0, 0, 1)
+    );
+    assert_eq!(s.intraday_db_canonical_digest().unwrap(), digest);
+    let revised = page(&mut s, "r3", bar(dec!(1.09), d22)).unwrap();
+    assert_eq!(
+        (
+            revised.observations_inserted,
+            revised.observations_corrected,
+            revised.observations_duplicate_ignored
+        ),
+        (0, 1, 0)
+    );
+    assert_ne!(s.intraday_db_canonical_digest().unwrap(), digest);
+
+    let closes = |at: Option<&str>| -> Vec<Decimal> {
+        match at {
+            None => s.load_intraday_bars(&eurusd(), "H1"),
+            Some(at) => s.load_intraday_bars_as_of(&eurusd(), "H1", t(at)),
+        }
+        .unwrap()
+        .iter()
+        .map(|r| r.close)
+        .collect()
+    };
+    assert_eq!(closes(None), vec![dec!(1.09)]);
+    // `available_at` of the revision is still the bar close, but nobody had it before d22.
+    assert_eq!(closes(Some("2026-12-21T00:00:00Z")), vec![dec!(1.05)]);
+    assert_eq!(closes(Some(d22)), vec![dec!(1.09)]);
+    assert_eq!(closes(Some("2026-12-14T01:00:00Z")), vec![dec!(1.05)]);
+    assert!(closes(Some("2026-12-14T00:59:59Z")).is_empty());
+}
+
+/// A changed value in any provider field is a revision; a changed gap label is not.
+#[test]
+fn every_intraday_provider_field_can_show_a_revision() {
+    type Edit = fn(&mut BarObservation);
+    let edits: [(&str, Edit); 7] = [
+        ("open", |b| b.open = ObservationValue::present(dec!(1.06))),
+        ("high", |b| b.high = ObservationValue::present(dec!(1.2))),
+        ("low", |b| b.low = ObservationValue::missing("none")),
+        ("volume", |b| b.volume = ObservationValue::present(dec!(5))),
+        ("volume_kind", |b| {
+            b.volume_kind = ObservationValue::present(VolumeKind::Tick)
+        }),
+        ("turnover", |b| {
+            b.turnover = ObservationValue::present(dec!(124))
+        }),
+        ("trade_count", |b| {
+            b.trade_count = ObservationValue::present(8)
+        }),
+    ];
+    for (field, edit) in edits {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        let bar = |q| intraday(dec!(1.05), q, "2026-12-20T00:00:00Z");
+        page(&mut s, "r1", bar(DataQuality::Fresh)).unwrap();
+        let label = page(&mut s, "r2", bar(DataQuality::Gap)).unwrap();
+        assert_eq!(label.observations_duplicate_ignored, 1);
+        let mut changed = bar(DataQuality::Fresh);
+        let ObservationKind::Bar(b) = &mut changed.kind else {
+            unreachable!()
+        };
+        edit(b);
+        let out = page(&mut s, "r3", changed).unwrap();
+        assert_eq!(out.observations_corrected, 1, "{field} change was dropped");
+    }
+}
+
+#[test]
+fn intraday_round_trip_keeps_every_timestamp_and_field() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let bar = intraday(dec!(1.05), DataQuality::Fresh, "2026-12-20T00:00:00Z");
+    page(&mut s, "r1", bar.clone()).unwrap();
+    let row = s.load_intraday_bars(&eurusd(), "H1").unwrap().remove(0);
+    assert_eq!(row.event_time, bar.timestamps.event_time);
+    assert_eq!(row.source_published_at, bar.timestamps.source_published_at);
+    assert_eq!(row.source_time_raw, bar.timestamps.source_time_raw);
+    assert_eq!(row.received_at, bar.timestamps.received_at);
+    assert_eq!(row.available_at, bar.timestamps.available_at);
+    assert!(row.recorded_at.is_some());
+    assert_eq!(row.turnover, Some(dec!(123)));
+    assert_eq!(row.trade_count, Some(7));
+    // One text per origin class in every ingest path (STORAGE-21).
+    s.persist_ingestion(
+        &provenance("eod"),
+        &[artifact("a")],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    )
+    .unwrap();
+    for table in ["raw_artifacts", "ingestion_runs"] {
+        let kinds: i64 = s
+            .conn
+            .query_row(
+                &format!("SELECT COUNT(DISTINCT origin_class) FROM {table}"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kinds, 1, "{table}");
+    }
+}
+
+#[test]
+fn every_domain_data_quality_is_storable_intraday() {
+    for quality in [
+        DataQuality::Fresh,
+        DataQuality::Delayed,
+        DataQuality::Stale,
+        DataQuality::Gap,
+        DataQuality::Invalid,
+        DataQuality::Quarantined,
+        DataQuality::ProviderUnavailable,
+    ] {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        let bar = intraday(dec!(1.05), quality, "2026-12-20T00:00:00Z");
+        page(&mut s, "r1", bar).unwrap();
+        let rows = s.load_intraday_bars(&eurusd(), "H1").unwrap();
+        assert_eq!(rows.len(), 1, "{}", quality.as_str());
+        assert_eq!(rows[0].data_quality, quality);
+    }
+}
+
+#[test]
+fn corporate_action_published_after_the_decision_is_not_returned() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let action = |id: &str, available_at: Option<&str>| {
+        let mut timestamps = TimestampSet::received(t("2026-12-15T10:00:00Z"));
+        timestamps.available_at = available_at.map(t);
+        CorporateActionEvent {
+            form_code: "E0X3".into(),
+            form_name: "D".into(),
+            data_id: Some(id.into()),
+            data_version: 1,
+            correction_from: None,
+            canonical_instrument_id: CanonicalInstrumentId::new("IDX:BBCA").unwrap(),
+            symbol: Symbol::new("BBCA").unwrap(),
+            isin: None,
+            issuer_name: None,
+            issuer_status: None,
+            action_type: CorporateActionType::CashDividend,
+            raw_jenis_form: "Dividen Tunai".into(),
+            letter_number: None,
+            subject: None,
+            submit_datetime: None,
+            effective_date: None,
+            cum_date: None,
+            ex_date: None,
+            dps_datetime: None,
+            payment_date: None,
+            ratio_numerator: None,
+            ratio_denominator: None,
+            is_post_ex_revision: false,
+            source_product: "x".into(),
+            source_file: "x".into(),
+            timestamps,
+        }
+    };
+    let actions = [
+        action("known", Some("2021-01-04T00:00:00Z")),
+        action("later", Some("2021-01-04T00:00:01Z")),
+        action("unverified", None),
+    ];
+    s.persist_ingestion(&provenance("r"), &[], &[], &[], &[], &actions, &[], &[])
+        .unwrap();
+    let ids: Vec<_> = s
+        .load_corporate_actions_as_of(t("2021-01-04T00:00:00Z"))
+        .unwrap()
+        .into_iter()
+        .map(|a| (a.data_id.unwrap(), a.timestamps.available_at.is_some()))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            ("known".to_string(), true),
+            ("unverified".to_string(), false)
+        ]
+    );
+}
+
+// --- STORAGE-02/08/09/22 tick segments -----------------------------------------------------
+
+fn status(s: &SqliteMarketStore, seg: &str) -> String {
+    s.conn
+        .query_row(
+            "SELECT status FROM tick_segments WHERE segment_id = ?1",
+            params![seg],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn scan_detects_frames_lost_at_a_frame_boundary_empty_and_missing_files() {
+    let d = TempDir::new("scan");
+    let mut s = SqliteMarketStore::open(&d.db()).unwrap();
+    let mut boundary = 0;
+    for seg in ["boundary", "empty", "missing", "whole"] {
+        append(&mut s, &d.0, seg, &[1, 2]).unwrap();
+        let first = std::fs::metadata(d.0.join(format!("{seg}.atks"))).unwrap();
+        boundary = first.len();
+        append(&mut s, &d.0, seg, &[3, 4]).unwrap();
+    }
+    let cut = |seg: &str, len: u64| {
+        let path = d.0.join(format!("{seg}.atks"));
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_len(len).unwrap();
+    };
+    cut("boundary", boundary);
+    cut("empty", 0);
+    std::fs::remove_file(d.0.join("missing.atks")).unwrap();
+    let scan = s.scan_and_verify_tick_segments_on_startup(&d.0).unwrap();
+    assert_eq!(scan.segments_scanned, 4);
+    assert_eq!(scan.intact_segments, 1);
+    assert_eq!(
+        scan.truncated_or_corrupt_segments,
+        vec!["boundary", "empty", "missing"]
+    );
+    for seg in ["boundary", "empty", "missing"] {
+        assert_eq!(status(&s, seg), "TRUNCATED_RECOVERED");
+        assert!(append(&mut s, &d.0, seg, &[9]).is_err());
+    }
+    assert_eq!(status(&s, "whole"), "ACTIVE");
+    let records: i64 = s
+        .conn
+        .query_row(
+            "SELECT record_count FROM tick_segments WHERE segment_id = 'whole'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(records, 4);
+}
+
+/// Bytes the checksum does not cover (header time range) or that repeat valid frames.
+#[test]
+fn scan_detects_a_changed_header_time_range_and_a_repeated_frame() {
+    let d = TempDir::new("header");
+    let mut s = SqliteMarketStore::open(&d.db()).unwrap();
+    append(&mut s, &d.0, "header", &[1, 2]).unwrap();
+    append(&mut s, &d.0, "repeated", &[1, 2]).unwrap();
+    let path = d.0.join("header.atks");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[20] ^= 0xFF;
+    std::fs::write(&path, bytes).unwrap();
+    let path = d.0.join("repeated.atks");
+    let frame = std::fs::read(&path).unwrap();
+    let twice = [frame.clone(), frame].concat();
+    let (ticks, frames, corrupt) = verify_atks_bytes(&twice);
+    assert_eq!((ticks.len(), frames, corrupt), (2, 1, true));
+    std::fs::write(&path, twice).unwrap();
+    let scan = s.scan_and_verify_tick_segments_on_startup(&d.0).unwrap();
+    assert_eq!(scan.intact_segments, 0, "{scan:?}");
+}
+
+#[test]
+fn failed_index_write_leaves_no_bytes_and_the_retry_stays_readable() {
+    let d = TempDir::new("retry");
+    let mut s = SqliteMarketStore::open(&d.db()).unwrap();
+    let path = d.0.join("A.atks");
+    append(&mut s, &d.0, "A", &[1, 2]).unwrap();
+    let before = std::fs::metadata(&path).unwrap().len();
+    // The index refuses the frame after the file was already written.
+    s.conn
+        .execute_batch(
+            "CREATE TRIGGER fail_index BEFORE INSERT ON tick_frames
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    let err = append(&mut s, &d.0, "A", &[3, 4]).unwrap_err();
+    assert!(err.to_string().contains("disk full"), "{err}");
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), before);
+    s.conn.execute_batch("DROP TRIGGER fail_index").unwrap();
+    append(&mut s, &d.0, "A", &[3, 4]).unwrap();
+    append(&mut s, &d.0, "A", &[5, 6]).unwrap();
+    let (ticks, frames, corrupt) = read_atks_segment_file(&path).unwrap();
+    let times: Vec<_> = ticks.iter().map(|x| x.receive_ts_us).collect();
+    assert_eq!((times, frames, corrupt), (vec![1, 2, 3, 4, 5, 6], 3, false));
+    let scan = s.scan_and_verify_tick_segments_on_startup(&d.0).unwrap();
+    assert_eq!(scan.intact_segments, 1);
+}
+
+#[test]
+fn file_that_does_not_match_its_index_is_reported_and_never_appended_to() {
+    let d = TempDir::new("orphan");
+    let mut s = SqliteMarketStore::open(&d.db()).unwrap();
+    std::fs::write(d.0.join("torn.atks"), b"ATK2torn").unwrap();
+    append(&mut s, &d.0, "longer", &[1]).unwrap();
+    append(&mut s, &d.0, "donor", &[2]).unwrap();
+    // A complete, valid frame that the index never acknowledged.
+    let mut bytes = std::fs::read(d.0.join("longer.atks")).unwrap();
+    bytes.extend(std::fs::read(d.0.join("donor.atks")).unwrap());
+    assert!(!verify_atks_bytes(&bytes).2);
+    std::fs::write(d.0.join("longer.atks"), &bytes).unwrap();
+
+    for seg in ["torn", "longer"] {
+        let err = append(&mut s, &d.0, seg, &[3]).unwrap_err();
+        assert!(err.to_string().contains("refusing to append"), "{err}");
+    }
+    assert_eq!(std::fs::read(d.0.join("longer.atks")).unwrap(), bytes);
+    let scan = s.scan_and_verify_tick_segments_on_startup(&d.0).unwrap();
+    assert_eq!(scan.unindexed_files, vec!["torn.atks"]);
+    assert_eq!(scan.truncated_or_corrupt_segments, vec!["longer"]);
+    assert_eq!(scan.intact_segments, 1);
+}
+
+#[test]
+fn one_ledger_entry_protects_every_segment_it_references() {
+    let d = TempDir::new("refs");
+    let mut s = SqliteMarketStore::open(&d.db()).unwrap();
+    for seg in ["A", "B", "free"] {
+        append(&mut s, &d.0, seg, &[1]).unwrap();
+    }
+    for seg in ["A", "B", "B"] {
+        s.add_tick_ledger_ref("sig-1", seg, sec(0)).unwrap();
+    }
+    assert_eq!(count(&s.conn, "ledger_segment_refs"), 2);
+    for seg in ["A", "B"] {
+        let err = s.delete_tick_segment(&d.0, seg).unwrap_err();
+        assert!(matches!(err, DomainError::ValidationError(_)), "{err}");
+        assert!(d.0.join(format!("{seg}.atks")).exists());
+        // The database refuses it as well, without the check in code.
+        for table in ["tick_segments", "tick_frames"] {
+            let sql = format!("DELETE FROM {table} WHERE segment_id = '{seg}'");
+            let err = s.conn.execute(&sql, []).unwrap_err();
+            assert!(err.to_string().contains("referenced by evidence"), "{err}");
+        }
+    }
+    assert!(s
+        .conn
+        .execute("DELETE FROM ledger_segment_refs", [])
+        .is_err());
+    s.delete_tick_segment(&d.0, "free").unwrap();
+    assert!(!d.0.join("free.atks").exists());
+}
+
+// --- STORAGE-11/13/17 jobs and concurrency -------------------------------------------------
+
+#[test]
+fn accepted_cancellation_survives_crash_recovery() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let id = s.submit_job(&job("k", 3), sec(0)).unwrap().job.job_id;
+    s.claim_next_job(sec(1)).unwrap().unwrap();
+    assert_eq!(
+        s.request_cancel(&id, sec(2)).unwrap(),
+        CancelOutcome::CancelRequestedRunning
+    );
+    assert_eq!(s.recover_interrupted_running_jobs(sec(3)).unwrap(), 1);
+    let stored = s.get_job(&id).unwrap().unwrap();
+    assert_eq!(stored.status, JobStatus::Cancelled);
+    assert_eq!(stored.finished_at, Some(sec(3)));
+    let attempts = s.load_job_attempts(&id).unwrap();
+    assert_eq!(attempts[0].outcome, Some(AttemptOutcome::Cancelled));
+    assert!(s.claim_next_job(sec(4)).unwrap().is_none());
+}
+
+#[test]
+fn recovery_requeues_only_while_attempts_remain() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let id = s.submit_job(&job("k", 2), sec(0)).unwrap().job.job_id;
+    for (attempt, expected) in [(1, JobStatus::Queued), (2, JobStatus::TimedOut)] {
+        s.claim_next_job(sec(attempt)).unwrap().unwrap();
+        s.recover_interrupted_running_jobs(sec(attempt)).unwrap();
+        assert_eq!(s.get_job(&id).unwrap().unwrap().status, expected);
+    }
+}
+
+#[test]
+fn read_then_write_waits_for_another_writer_instead_of_failing() {
+    let d = TempDir::new("busy");
+    let mut s = SqliteMarketStore::open(&d.db()).unwrap();
+    let ids = s
+        .persist_research_evaluation(&[], &[decision("ALLOW", "rules-A")])
+        .unwrap();
+    let results = [result(
+        SaksiCohort::PrimarySignalQuality,
+        "2026-12-16T00:00:00Z",
+    )];
+    let sql = |v: &str| format!("INSERT INTO venues VALUES ('{v}')");
+    while_other_writer_commits(&d.db(), &sql("V1"), || {
+        s.persist_saksi_run(&report(), &results, &ids).unwrap()
+    });
+    while_other_writer_commits(&d.db(), &sql("V2"), || {
+        append(&mut s, &d.0, "A", &[1]).unwrap()
+    });
+    let bar = intraday(dec!(1.05), DataQuality::Fresh, "2026-12-20T00:00:00Z");
+    while_other_writer_commits(&d.db(), &sql("V3"), || page(&mut s, "r1", bar).unwrap());
+}
+
+#[test]
+fn team_changes_decide_on_the_state_inside_their_own_transaction() {
+    let d = TempDir::new("team");
+    let mut s = SqliteMarketStore::open(&d.db()).unwrap();
+    let team = TeamRecord {
+        team_id: "t".into(),
+        role: TeamRole::ResearchTeam,
+        market_class: MarketClass::Forex,
+        allowed_venues: vec!["EXNESS".into()],
+        allowed_instruments: vec!["EURUSD".into()],
+        permissions: vec![TeamPermission::RunResearch],
+        lifecycle: TeamLifecycle::Active,
+        rules_version: "r".into(),
+        max_concurrent_jobs: 1,
+        last_heartbeat_at: None,
+        registered_at: sec(0),
+        updated_at: sec(0),
+    };
+    s.register_team(&team, "a", "r").unwrap();
+    let sql = "UPDATE research_teams SET max_concurrent_jobs = 5";
+    while_other_writer_commits(&d.db(), sql, || {
+        s.update_team_limit("t", 2, "a", "r", sec(1)).unwrap()
+    });
+    let history = s.load_team_lifecycle_history("t").unwrap();
+    assert!(history.last().unwrap().reason.contains("5->2"));
+
+    let sql = "UPDATE research_teams SET lifecycle = 'retired'";
+    let revived = while_other_writer_commits(&d.db(), sql, || {
+        s.transition_team_lifecycle("t", TeamLifecycle::Active, "a", "r", sec(1))
+    });
+    let err = revived.expect_err("a retired team must stay retired");
+    assert!(err.to_string().contains("cannot transition back"), "{err}");
+    let stored = s.get_team("t").unwrap().unwrap();
+    assert_eq!(stored.lifecycle, TeamLifecycle::Retired);
+}
+
+// --- Migration 0009 on a populated 0008 database, and STORAGE-07 ---------------------------
+
+/// Rows in every table that 0009 rebuilds or protects, written with the 0008 schema.
+const ROWS_0008: &str = r#"
+INSERT INTO ingestion_runs VALUES ('run','v','ReconstructedHistorical','2026-12-20T00:00:00.000000Z',1,'','[]');
+INSERT INTO raw_artifacts VALUES ('art','run','p','bars_h1','f',1,'sha','ReconstructedHistorical','v','2026-12-20T00:00:00.000000Z','[]');
+INSERT INTO venues VALUES ('EXNESS');
+INSERT INTO providers VALUES ('exness');
+INSERT INTO canonical_instruments VALUES ('FX:EURUSD','forex',NULL,NULL,'[]');
+INSERT INTO listings (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
+    price_currency, settlement_currency, contract_type, source_product)
+VALUES ('exness:EXNESS:EURUSD','FX:EURUSD','EXNESS','exness','EURUSD','','USD','USD','cfd','bars_h1');
+INSERT INTO daily_bars (listing_id, symbol, venue_segment, trade_date, close, adjustment_basis, data_quality,
+    source_product, source_file, received_at, recorded_at)
+VALUES ('bei:IDX:BBCA:MB','BBCA','MB','2021-01-04','100','raw_unadjusted','FRESH','src','f',
+    '2021-01-04T10:00:00.000000Z','2021-01-04T10:00:00.000000Z');
+INSERT INTO index_bars (listing_id, index_name, trade_date, close, source_product, source_file, received_at, recorded_at)
+VALUES ('bei:IDX:COMPOSITE','Composite Index','2021-01-04','6000','src','f',
+    '2021-01-04T10:00:00.000000Z','2021-01-04T10:00:00.000000Z');
+INSERT INTO intraday_bars (listing_id, canonical_instrument_id, provider_id, venue_id, symbol, timeframe,
+    period_start, period_end, price_basis, open, high, low, close, data_quality, raw_run_id, raw_artifact_id,
+    received_at, source_product)
+VALUES ('exness:EXNESS:EURUSD','FX:EURUSD','exness','EXNESS','EURUSD','H1','2026-12-14T00:00:00.000000Z',
+    '2026-12-14T01:00:00.000000Z','bid','1.05','1.1','1.01','1.05','FRESH','run','art',
+    '2026-12-20T00:00:00.000000Z','bars_h1');
+INSERT INTO saksi_runs (run_id, simulator_version, engine_version, rules_version, cost_model_version,
+    data_origin_class, golden_replay_digest_sha256, manifest_json, report_json)
+VALUES ('old-run','sim','e','r','c','synthetic_fixture','d','{}','{}');
+INSERT INTO saksi_evidence_ledger (run_id, signal_id, cohort, lifecycle_final, listing_id, symbol, venue_segment,
+    decision_date, outcome, is_ambiguous, exposure_retained_while_suspended, lots, shares, gross_pnl_idr,
+    total_cost_idr, net_pnl_idr, planned_risk_idr, actual_simulated_risk_idr, bars_held, pre_signal_json, payload_json)
+VALUES ('old-run','signal-1','primary_signal_quality','x','bei:IDX:BBCA:MB','BBCA','MB','2021-01-18',
+    'stop_loss_hit',0,0,'1','100','-50','1','-51','50','50',5,'{}','{}');
+INSERT INTO tick_segments (segment_id, instrument, tier, data_label, point_digits, file_name, min_ts_us, max_ts_us,
+    record_count, frame_count)
+VALUES ('seg','EURUSD','active','live',5,'seg.atks',1,2,2,1);
+INSERT INTO tick_frames VALUES (1,'seg',0,100,1,2,2,'sha');
+INSERT INTO ledger_segment_refs VALUES ('sig-1','seg','2026-12-20T00:00:00.000000Z');
+INSERT INTO exit_events VALUES ('signal-1',1,'ev-1','exit-event-v1','i','v','r','{}','h','t');
+INSERT INTO exit_event_journal VALUES (7,'signal-1','ev-1',1,'exit-event-v1','{}','h','applied',NULL,NULL,NULL,'d',
+    '2026-12-20T00:00:00.000000Z');
+INSERT INTO exit_event_journal VALUES (8,'signal-1','ev-3',3,'exit-event-v1','{}','h','rejected','out_of_sequence',2,3,'d',
+    '2026-12-20T00:00:00.000000Z');
+INSERT INTO jobs (job_id, job_type, contract_version, scope_json, priority, input_refs_json, idempotency_key,
+    payload_hash_sha256, payload_json, created_at, timeout_seconds, max_attempts, status)
+VALUES ('job','run_research_baseline','v','{}',0,'[]','k','h','{}','t',1,1,'FAILED');
+INSERT INTO job_reports VALUES ('rep','job','p','v','{}','t','t','[]','[]','[]','[]','[]','r','h',NULL,'{}');
+INSERT INTO research_teams VALUES ('team','research_team','forex','[]','[]','[]','active','r',1,NULL,'t','t');
+INSERT INTO team_lifecycle_events VALUES (1,'team',NULL,'active','r','a','t');
+INSERT INTO job_admission_audit VALUES (1,'team','forex','EXNESS','[]','run_research','controller','u','admitted',NULL,'d','t');
+INSERT INTO shared_team_reports VALUES ('srep','v','team','forex','controller','t','t','h','{}');
+"#;
+
+/// A populated database at schema version 8, as an older binary left it.
+fn create_0008(dir: &TempDir) -> Connection {
+    let mut conn = Connection::open(dir.db()).unwrap();
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+        .unwrap();
+    migrations::migrate(&mut conn, &migrations::MIGRATIONS[..8]).unwrap();
+    let payload = serde_json::to_string(&decision("ALLOW", "rules-A")).unwrap();
+    conn.execute(
+        "INSERT INTO evaluated_research_records VALUES
+         ('signal-1','2021-01-18','bei:IDX:BBCA:MB','BBCA',NULL,'MB','e','p','1','pr',
+          'SIGNAL_CANDIDATE','ALLOW','CLEAR',1,0,'1','1','1','1','1',?1)",
+        params![payload],
+    )
+    .unwrap();
+    conn.execute_batch(ROWS_0008).unwrap();
+    conn
+}
+
+fn migrated_store(dir: &TempDir) -> SqliteMarketStore {
+    drop(create_0008(dir));
+    SqliteMarketStore::open(&dir.db()).unwrap()
+}
+
+/// Every table row as text, for the columns that schema version 8 had.
+fn dump(conn: &Connection, table: &str, columns: &[String]) -> Vec<String> {
+    let list = columns
+        .iter()
+        .map(|c| format!("quote({c})"))
+        .collect::<Vec<_>>()
+        .join("||'|'||");
+    conn.prepare(&format!("SELECT {list} FROM {table} ORDER BY 1"))
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn migration_0009_keeps_every_row_of_a_populated_0008_database() {
+    let dir = TempDir::new("migrate");
+    let tables_of = |conn: &Connection| -> Vec<String> {
+        conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table'
+             AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations' ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    let old = create_0008(&dir);
+    let mut before = Vec::new();
+    for table in tables_of(&old) {
+        let columns: Vec<String> = old
+            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let rows = dump(&old, &table, &columns);
+        before.push((table, columns, rows));
+    }
+    drop(old);
+    let store = SqliteMarketStore::open(&dir.db()).unwrap();
+    let mut compared = 0;
+    for (table, columns, rows) in before {
+        assert_eq!(rows, dump(&store.conn, &table, &columns), "{table}");
+        compared += rows.len();
+    }
+    assert!(compared >= 20, "only {compared} rows compared");
+    let problems = |pragma: &str| -> i64 {
+        store
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {pragma}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(problems("pragma_foreign_key_check"), 0);
+    assert_eq!(
+        problems("pragma_integrity_check WHERE integrity_check <> 'ok'"),
+        0
+    );
+    let stale: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE sql LIKE '%\\_v2%' ESCAPE '\\'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale, 0, "no reference to a temporary table name remains");
+    drop(store);
+    SqliteMarketStore::open(&dir.db()).unwrap();
+}
+
+#[test]
+fn migrated_rows_stay_unverified_and_can_be_corrected() {
+    let dir = TempDir::new("migrated-use");
+    let mut s = migrated_store(&dir);
+    let row = s.load_intraday_bars(&eurusd(), "H1").unwrap().remove(0);
+    assert_eq!(row.available_at, None, "availability is never guessed");
+    assert_eq!(
+        (row.event_time, row.turnover, row.recorded_at),
+        (None, None, None)
+    );
+    // An unverified bar is returned as unverified, but never before it closed.
+    let as_of = |s: &SqliteMarketStore, at: &str| {
+        s.load_intraday_bars_as_of(&eurusd(), "H1", t(at)).unwrap()
+    };
+    assert_eq!(as_of(&s, "2026-12-14T01:00:00Z").len(), 1);
+    assert!(as_of(&s, "2026-12-14T00:59:59Z").is_empty());
+    // Equal prices are a duplicate even though 0008 had no column for turnover.
+    let fresh = |close| intraday(close, DataQuality::Fresh, "2026-12-22T00:00:00Z");
+    let same = page(&mut s, "r2", fresh(dec!(1.05))).unwrap();
+    assert_eq!(same.observations_duplicate_ignored, 1);
+    let revised = page(&mut s, "r3", fresh(dec!(1.09))).unwrap();
+    assert_eq!(revised.observations_corrected, 1);
+    let feb = "2021-02-01T10:00:00Z";
+    ingest(
+        &mut s,
+        "r4",
+        &[daily(dec!(90), feb, None)],
+        &[index(dec!(5900), feb)],
+    )
+    .unwrap();
+    assert_eq!(count(&s.conn, "daily_bars"), 2);
+    assert_eq!(count(&s.conn, "index_bars"), 2);
+
+    // The old ledger row does not claim a decision record; equal content reuses the copy.
+    let old = s.load_ledger_decision("old-run", "signal-1", "primary_signal_quality");
+    assert_eq!(old.unwrap(), None);
+    let ids = s
+        .persist_research_evaluation(&[], &[decision("ALLOW", "rules-A")])
+        .unwrap();
+    assert_eq!(ids["signal-1"], "legacy:signal-1");
+    let ids = s
+        .persist_research_evaluation(&[], &[decision("REJECT", "rules-B")])
+        .unwrap();
+    assert_ne!(ids["signal-1"], "legacy:signal-1");
+    assert_eq!(count(&s.conn, "research_decision_records"), 2);
+    let journal = s
+        .conn
+        .query_row("SELECT MAX(journal_seq) FROM exit_event_journal", [], |r| {
+            r.get::<_, i64>(0)
+        });
+    assert_eq!(journal.unwrap(), 8);
+}
+
+/// STORAGE-07: UPDATE, DELETE and REPLACE are refused on every append-only table.
+#[test]
+fn append_only_tables_refuse_update_delete_and_replace() {
+    let dir = TempDir::new("append-only");
+    let s = migrated_store(&dir);
+    let pragma = |s: &SqliteMarketStore| -> i64 {
+        s.conn
+            .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(pragma(&s), 1);
+    assert_eq!(pragma(&SqliteMarketStore::open_in_memory().unwrap()), 1);
+    let tables: Vec<String> = s
+        .conn
+        .prepare(
+            "SELECT DISTINCT tbl_name FROM sqlite_master
+             WHERE type = 'trigger' AND sql LIKE '%is append-only%' AND sql LIKE '%BEFORE DELETE%'
+             ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        tables,
+        vec![
+            "daily_bars",
+            "evaluated_research_records",
+            "exit_event_journal",
+            "exit_events",
+            "index_bars",
+            "intraday_bars",
+            "job_admission_audit",
+            "job_reports",
+            "ledger_segment_refs",
+            "raw_artifacts",
+            "research_decision_records",
+            "saksi_evidence_ledger",
+            "saksi_runs",
+            "shared_team_reports",
+            "team_lifecycle_events",
+        ]
+    );
+    for table in tables {
+        let column: String = s
+            .conn
+            .query_row(
+                &format!("SELECT name FROM pragma_table_info('{table}') LIMIT 1"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for sql in [
+            format!("UPDATE {table} SET {column} = {column}"),
+            format!("DELETE FROM {table}"),
+            format!("INSERT OR REPLACE INTO {table} SELECT * FROM {table}"),
+        ] {
+            let err = s.conn.execute(&sql, []).unwrap_err().to_string();
+            assert!(err.contains("append-only"), "{sql}: {err}");
+        }
+    }
+}

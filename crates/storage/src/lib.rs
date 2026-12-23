@@ -12,7 +12,7 @@ use aiges_domain::{
 };
 use aiges_domain::{utc_from_text, utc_to_text};
 use chrono::{DateTime, NaiveDate, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, ToSql, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -160,6 +160,110 @@ fn evidence_payload_hash(payload_json: &str) -> DomainResult<String> {
     canonical_json_hash(&value)
 }
 
+/// Set on every connection. Without `recursive_triggers`, SQLite does not run the
+/// append-only `BEFORE DELETE` triggers for the delete inside `INSERT OR REPLACE`.
+const CONNECTION_PRAGMAS: &str = "PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON;";
+
+/// How an incoming observation relates to the stored versions of the same key.
+enum ObservationVersion {
+    First,
+    Correction { corrects: i64 },
+    Duplicate,
+}
+
+/// Classifies one incoming observation (ARCHITECTURE Bab 7.6). `versions` returns
+/// `(observation_id, received_at, same_values)` of the stored versions, newest first.
+/// Different values become a correction of the newest version and are never dropped.
+fn observation_version(
+    versions: &mut rusqlite::Statement<'_>,
+    key_and_values: &[&dyn ToSql],
+    received_at: &DateTime<Utc>,
+) -> DomainResult<ObservationVersion> {
+    let stored = versions
+        .query_map(key_and_values, |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })
+        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+    let Some((newest_id, newest_received_at, same_as_newest)) = stored.first() else {
+        return Ok(ObservationVersion::First);
+    };
+    let newest_received_at = parse_ts(newest_received_at)?;
+    let known_version = stored.iter().any(|(_, _, same)| *same);
+    // An older delivery that is ingested again adds nothing.
+    if *same_as_newest || (known_version && *received_at <= newest_received_at) {
+        return Ok(ObservationVersion::Duplicate);
+    }
+    if *received_at < newest_received_at {
+        return Err(DomainError::StorageError(format!(
+            "observation received at {} differs from every stored version, but version {newest_id} was received later ({}); refusing to record it as a correction",
+            utc_to_text(received_at),
+            utc_to_text(&newest_received_at)
+        )));
+    }
+    Ok(ObservationVersion::Correction {
+        corrects: *newest_id,
+    })
+}
+
+/// Appends the decision content unless the same content is already stored for the signal.
+/// Returns the id of the record that holds exactly this content.
+fn insert_decision_record(
+    conn: &Connection,
+    rec: &EvaluatedResearchRecord,
+    payload_json: &str,
+) -> DomainResult<String> {
+    let storage_err = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
+    let value =
+        serde_json::from_str(payload_json).map_err(|e| DomainError::StorageError(e.to_string()))?;
+    let hash = canonical_json_hash(&value)?;
+    let stored: Vec<(String, Option<String>, String)> = conn
+        .prepare_cached(
+            "SELECT record_id, payload_hash_sha256, payload_json FROM research_decision_records
+             WHERE signal_id = ?1 AND (payload_hash_sha256 = ?2 OR payload_hash_sha256 IS NULL)
+             ORDER BY record_seq",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map(params![rec.research.signal_id, hash], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect()
+        })
+        .map_err(storage_err)?;
+    for (record_id, stored_hash, stored_payload) in stored {
+        // Records copied by migration 0009 have no stored hash; compare their content.
+        let same = stored_hash.is_some()
+            || serde_json::from_str(&stored_payload)
+                .is_ok_and(|v| canonical_json_hash(&v).is_ok_and(|h| h == hash));
+        if same {
+            return Ok(record_id);
+        }
+    }
+    let record_id = format!("decision-{hash}");
+    conn.execute(
+        "INSERT INTO research_decision_records
+         (record_id, signal_id, research_decision, risk_decision, event_decision, payload_json,
+          payload_hash_sha256, recorded_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            record_id,
+            rec.research.signal_id,
+            rec.research.research_decision.as_str(),
+            rec.risk.risk_decision.as_str(),
+            rec.event.event_decision.as_str(),
+            payload_json,
+            hash,
+            utc_to_text(&Utc::now()),
+        ],
+    )
+    .map_err(storage_err)?;
+    Ok(record_id)
+}
+
 pub struct SqliteMarketStore {
     conn: Connection,
 }
@@ -202,7 +306,7 @@ impl SqliteMarketStore {
                 path.display()
             )));
         }
-        conn.execute_batch("PRAGMA foreign_keys = ON;")
+        conn.execute_batch(CONNECTION_PRAGMAS)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         migrations::migrate(&mut conn, migrations::MIGRATIONS)
             .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
@@ -212,7 +316,7 @@ impl SqliteMarketStore {
     pub fn open_in_memory() -> DomainResult<Self> {
         let mut conn =
             Connection::open_in_memory().map_err(|e| DomainError::StorageError(e.to_string()))?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")
+        conn.execute_batch(CONNECTION_PRAGMAS)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         migrations::migrate(&mut conn, migrations::MIGRATIONS)
             .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
@@ -233,7 +337,7 @@ impl SqliteMarketStore {
     ) -> DomainResult<()> {
         let tx = self
             .conn
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         // One storage instant for every record of this batch (ARCHITECTURE Bab 7.5 `recorded_at`).
         let recorded_now = Utc::now();
@@ -387,22 +491,70 @@ impl SqliteMarketStore {
         }
 
         {
+            let mut versions = tx
+                .prepare(
+                    "SELECT observation_id, received_at,
+                            (isin IS ?6 AND prev_close IS ?7 AND open IS ?8 AND high IS ?9 AND low IS ?10 AND
+                             close IS ?11 AND change IS ?12 AND volume IS ?13 AND value IS ?14 AND
+                             frequency IS ?15 AND offer IS ?16 AND offer_volume IS ?17 AND bid IS ?18 AND
+                             bid_volume IS ?19 AND remarks IS ?20 AND adjustment_basis IS ?21 AND
+                             availability IS ?22 AND availability_note IS ?23 AND data_quality IS ?24)
+                     FROM daily_bars
+                     WHERE source_product = ?1 AND trade_date = ?2 AND venue_segment = ?3 AND symbol = ?4 AND
+                       listing_id = ?5
+                     ORDER BY observation_id DESC",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let mut stmt = tx
                 .prepare(
-                    "INSERT OR REPLACE INTO daily_bars
+                    "INSERT INTO daily_bars
                      (symbol, isin, venue_segment, trade_date, prev_close, open, high, low,
                       close, change, volume, value, frequency, offer, offer_volume, bid, bid_volume,
                       remarks, adjustment_basis, availability, availability_note, data_quality,
                       source_product, source_file,
                       event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                      listing_id, source_time_raw, recorded_at)
+                      listing_id, source_time_raw, recorded_at, corrects)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                              ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
                              ?18, ?19, ?20, ?21, ?22, ?23, ?24,
-                             ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
+                             ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for b in daily_bars {
+                let corrects = match observation_version(
+                    &mut versions,
+                    params![
+                        b.source_product,
+                        b.trade_date.to_string(),
+                        b.segment.as_str(),
+                        b.symbol.as_str(),
+                        b.listing_id.as_str(),
+                        b.isin.as_ref().map(|i| i.as_str()),
+                        opt_dec_text(b.prev_close),
+                        opt_dec_text(b.open),
+                        opt_dec_text(b.high),
+                        opt_dec_text(b.low),
+                        dec_text(b.close),
+                        opt_dec_text(b.change),
+                        b.volume,
+                        opt_dec_text(b.value),
+                        b.frequency,
+                        opt_dec_text(b.offer),
+                        b.offer_volume,
+                        opt_dec_text(b.bid),
+                        b.bid_volume,
+                        b.remarks,
+                        b.adjustment_basis.as_str(),
+                        b.availability.map(|a| a.as_str()),
+                        b.availability_note,
+                        b.data_quality.as_str(),
+                    ],
+                    &b.timestamps.received_at,
+                )? {
+                    ObservationVersion::First => None,
+                    ObservationVersion::Correction { corrects } => Some(corrects),
+                    ObservationVersion::Duplicate => continue,
+                };
                 stmt.execute(params![
                     b.symbol.as_str(),
                     b.isin.as_ref().map(|i| i.as_str()),
@@ -437,25 +589,63 @@ impl SqliteMarketStore {
                     b.listing_id.as_str(),
                     b.timestamps.source_time_raw,
                     utc_to_text(&b.timestamps.recorded_at.unwrap_or(recorded_now)),
+                    corrects,
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
         }
 
         {
+            let mut versions = tx
+                .prepare(
+                    "SELECT observation_id, received_at,
+                            (prev_close IS ?5 AND open IS ?6 AND high IS ?7 AND low IS ?8 AND close IS ?9 AND
+                             change IS ?10 AND constituent_count IS ?11 AND volume IS ?12 AND value IS ?13 AND
+                             frequency IS ?14 AND market_cap IS ?15)
+                     FROM index_bars
+                     WHERE source_product = ?1 AND trade_date = ?2 AND index_name = ?3 AND
+                       listing_id = ?4
+                     ORDER BY observation_id DESC",
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let mut stmt = tx
                 .prepare(
-                    "INSERT OR REPLACE INTO index_bars
+                    "INSERT INTO index_bars
                      (index_name, trade_date, prev_close, open, high, low, close, change,
                       constituent_count, volume, value, frequency, market_cap, source_product, source_file,
                       event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                      listing_id, source_time_raw, recorded_at)
+                      listing_id, source_time_raw, recorded_at, corrects)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                              ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for ix in index_bars {
+                let corrects = match observation_version(
+                    &mut versions,
+                    params![
+                        ix.source_product,
+                        ix.trade_date.to_string(),
+                        ix.index_name,
+                        ix.listing_id.as_str(),
+                        opt_dec_text(ix.prev_close),
+                        opt_dec_text(ix.open),
+                        opt_dec_text(ix.high),
+                        opt_dec_text(ix.low),
+                        dec_text(ix.close),
+                        opt_dec_text(ix.change),
+                        ix.constituent_count,
+                        ix.volume,
+                        opt_dec_text(ix.value),
+                        ix.frequency,
+                        opt_dec_text(ix.market_cap),
+                    ],
+                    &ix.timestamps.received_at,
+                )? {
+                    ObservationVersion::First => None,
+                    ObservationVersion::Correction { corrects } => Some(corrects),
+                    ObservationVersion::Duplicate => continue,
+                };
                 stmt.execute(params![
                     ix.index_name,
                     ix.trade_date.to_string(),
@@ -481,6 +671,7 @@ impl SqliteMarketStore {
                     ix.listing_id.as_str(),
                     ix.timestamps.source_time_raw,
                     utc_to_text(&ix.timestamps.recorded_at.unwrap_or(recorded_now)),
+                    corrects,
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -632,10 +823,14 @@ impl SqliteMarketStore {
             raw_artifacts: count("SELECT COUNT(*) FROM raw_artifacts")?,
             instruments_total: count("SELECT COUNT(*) FROM listings")?,
             instruments_with_isin: count("SELECT COUNT(*) FROM listings WHERE isin IS NOT NULL")?,
-            daily_bars_total: count("SELECT COUNT(*) FROM daily_bars")?,
-            daily_bars_with_open: count("SELECT COUNT(*) FROM daily_bars WHERE open IS NOT NULL")?,
-            daily_bars_missing_open: count("SELECT COUNT(*) FROM daily_bars WHERE open IS NULL")?,
-            index_bars_total: count("SELECT COUNT(*) FROM index_bars")?,
+            daily_bars_total: count("SELECT COUNT(*) FROM daily_bars_current")?,
+            daily_bars_with_open: count(
+                "SELECT COUNT(*) FROM daily_bars_current WHERE open IS NOT NULL",
+            )?,
+            daily_bars_missing_open: count(
+                "SELECT COUNT(*) FROM daily_bars_current WHERE open IS NULL",
+            )?,
+            index_bars_total: count("SELECT COUNT(*) FROM index_bars_current")?,
             corporate_actions_total: count("SELECT COUNT(*) FROM corporate_action_events")?,
             corporate_actions_post_ex_revisions: count(
                 "SELECT COUNT(*) FROM corporate_action_events WHERE is_post_ex_revision = 1",
@@ -657,7 +852,7 @@ impl SqliteMarketStore {
             .prepare(
                 "SELECT source_product, trade_date, venue_segment, symbol, isin, open, high, low, close, volume,
                         availability, availability_note, data_quality
-                 FROM daily_bars
+                 FROM daily_bars_current
                  WHERE symbol = ?1
                  ORDER BY trade_date ASC, source_product ASC, venue_segment ASC
                  LIMIT ?2",
@@ -754,8 +949,8 @@ impl SqliteMarketStore {
                 .prepare(
                     "SELECT source_product, trade_date, venue_segment, symbol, open, high, low, close, volume,
                             COALESCE(isin,''), availability, availability_note, data_quality
-                     FROM daily_bars
-                     ORDER BY source_product, trade_date, venue_segment, symbol",
+                     FROM daily_bars_current
+                     ORDER BY source_product, trade_date, venue_segment, symbol, listing_id",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let rows = stmt
@@ -811,8 +1006,8 @@ impl SqliteMarketStore {
                 .conn
                 .prepare(
                     "SELECT source_product, trade_date, index_name, close
-                     FROM index_bars
-                     ORDER BY source_product, trade_date, index_name",
+                     FROM index_bars_current
+                     ORDER BY source_product, trade_date, index_name, listing_id",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let rows = stmt
@@ -869,7 +1064,31 @@ impl SqliteMarketStore {
         Ok(hex::encode(hasher.finalize()))
     }
 
+    /// Current view: the latest known version of every bar. Decisions at a past instant must
+    /// use [`Self::load_daily_bars_as_of`].
     pub fn load_daily_bars_by_source(&self, source_product: &str) -> DomainResult<Vec<DailyBar>> {
+        self.load_daily_bars(source_product, None)
+    }
+
+    /// Every bar in the version known at `decision_time` (ARCHITECTURE Bab 7.5, 7.6):
+    /// - a version with `available_at` later than `decision_time` is not returned;
+    /// - a correction counts from the instant it was received, so a decision before that sees
+    ///   the version it corrects;
+    /// - a version without `available_at` is returned with `available_at = None`
+    ///   (availability unverified; the caller must label it, never assume it).
+    pub fn load_daily_bars_as_of(
+        &self,
+        source_product: &str,
+        decision_time: DateTime<Utc>,
+    ) -> DomainResult<Vec<DailyBar>> {
+        self.load_daily_bars(source_product, Some(decision_time))
+    }
+
+    fn load_daily_bars(
+        &self,
+        source_product: &str,
+        as_of: Option<DateTime<Utc>>,
+    ) -> DomainResult<Vec<DailyBar>> {
         let mut stmt = self
             .conn
             .prepare(
@@ -879,14 +1098,21 @@ impl SqliteMarketStore {
                         source_product, source_file,
                         event_time, source_published_at, received_at, available_at, valid_from, valid_to,
                         listing_id, source_time_raw, recorded_at
-                 FROM daily_bars
-                 WHERE source_product = ?1
-                 ORDER BY symbol ASC, trade_date ASC",
+                 FROM daily_bars AS b
+                 WHERE source_product = ?1 AND observation_id = (
+                     SELECT MAX(v.observation_id) FROM daily_bars AS v
+                     WHERE v.source_product = b.source_product AND v.trade_date = b.trade_date
+                       AND v.venue_segment = b.venue_segment AND v.symbol = b.symbol
+                       AND v.listing_id = b.listing_id
+                       AND (?2 IS NULL OR
+                            ((v.available_at IS NULL OR v.available_at <= ?2)
+                             AND (v.corrects IS NULL OR v.received_at <= ?2))))
+                 ORDER BY symbol ASC, trade_date ASC, venue_segment ASC, listing_id ASC",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         let rows = stmt
-            .query_map(params![source_product], |r| {
+            .query_map(params![source_product, opt_ts(&as_of)], |r| {
                 let ticker_s: String = r.get(0)?;
                 let isin_s: Option<String> = r.get(1)?;
                 let board_s: String = r.get(2)?;
@@ -999,7 +1225,25 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    /// Current view; see [`Self::load_daily_bars_by_source`].
     pub fn load_index_bars_by_name(&self, index_name: &str) -> DomainResult<Vec<IndexBar>> {
+        self.load_index_bars(index_name, None)
+    }
+
+    /// Index bars as known at `decision_time`; same rules as [`Self::load_daily_bars_as_of`].
+    pub fn load_index_bars_as_of(
+        &self,
+        index_name: &str,
+        decision_time: DateTime<Utc>,
+    ) -> DomainResult<Vec<IndexBar>> {
+        self.load_index_bars(index_name, Some(decision_time))
+    }
+
+    fn load_index_bars(
+        &self,
+        index_name: &str,
+        as_of: Option<DateTime<Utc>>,
+    ) -> DomainResult<Vec<IndexBar>> {
         let mut stmt = self
             .conn
             .prepare(
@@ -1007,14 +1251,20 @@ impl SqliteMarketStore {
                         constituent_count, volume, value, frequency, market_cap, source_product, source_file,
                         event_time, source_published_at, received_at, available_at, valid_from, valid_to,
                         listing_id, source_time_raw, recorded_at
-                 FROM index_bars
-                 WHERE index_name = ?1
-                 ORDER BY trade_date ASC",
+                 FROM index_bars AS b
+                 WHERE index_name = ?1 AND observation_id = (
+                     SELECT MAX(v.observation_id) FROM index_bars AS v
+                     WHERE v.source_product = b.source_product AND v.trade_date = b.trade_date
+                       AND v.index_name = b.index_name AND v.listing_id = b.listing_id
+                       AND (?2 IS NULL OR
+                            ((v.available_at IS NULL OR v.available_at <= ?2)
+                             AND (v.corrects IS NULL OR v.received_at <= ?2))))
+                 ORDER BY trade_date ASC, source_product ASC, listing_id ASC",
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         let rows = stmt
-            .query_map(params![index_name], |r| {
+            .query_map(params![index_name, opt_ts(&as_of)], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -1189,13 +1439,28 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    /// Corporate actions that may be used at `decision_time`: an event whose `available_at` is
+    /// later is not returned; one without `available_at` stays labelled unverified (`None`).
+    pub fn load_corporate_actions_as_of(
+        &self,
+        decision_time: DateTime<Utc>,
+    ) -> DomainResult<Vec<CorporateActionEvent>> {
+        let mut events = self.load_corporate_actions()?;
+        events.retain(|e| {
+            e.timestamps
+                .available_at
+                .is_none_or(|at| at <= decision_time)
+        });
+        Ok(events)
+    }
+
     /// Persists one versioned venue calendar with provenance, days, and optional sessions.
     /// Calendar versions are immutable records: inserting a duplicate `calendar_id` fails
     /// instead of overwriting provenance.
     pub fn persist_venue_calendar(&mut self, calendar: &VenueCalendar) -> DomainResult<()> {
         let tx = self
             .conn
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         tx.execute(
             "INSERT INTO venue_calendars
@@ -1441,14 +1706,19 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    /// Persists profiles and decisions. Decisions are append-only and content-addressed: equal
+    /// content is the same record, different content for the same `signal_id` is a new record,
+    /// and nothing is replaced. Returns the record id of each `signal_id`, which
+    /// [`Self::persist_saksi_run`] stores in the ledger.
     pub fn persist_research_evaluation(
         &mut self,
         derivations: &[MarketProfileDerivation],
         records: &[EvaluatedResearchRecord],
-    ) -> DomainResult<()> {
+    ) -> DomainResult<BTreeMap<String, String>> {
+        let mut record_ids: BTreeMap<String, String> = BTreeMap::new();
         let tx = self
             .conn
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         {
@@ -1541,12 +1811,13 @@ impl SqliteMarketStore {
         {
             let mut stmt = tx
                 .prepare(
-                    "INSERT OR REPLACE INTO evaluated_research_records
+                    "INSERT INTO evaluated_research_records
                      (signal_id, decision_date, listing_id, symbol, isin, venue_segment, engine_version, pattern_id,
                       pattern_version, profile_version, research_decision, risk_decision, event_decision,
                       eligible_for_saksi_primary, counterfactual_eligible, planned_risk_idr,
                       stressed_risk_idr, allocated_capital_idr, net_tp_idr, net_rr, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                     ON CONFLICT(signal_id) DO NOTHING",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for rec in records {
@@ -1576,11 +1847,23 @@ impl SqliteMarketStore {
                     json
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let record_id = insert_decision_record(&tx, rec, &json)?;
+                if let Some(other) =
+                    record_ids.insert(rec.research.signal_id.clone(), record_id.clone())
+                {
+                    if other != record_id {
+                        return Err(DomainError::StorageError(format!(
+                            "two different decisions for signal_id={} in one evaluation",
+                            rec.research.signal_id
+                        )));
+                    }
+                }
             }
         }
 
         tx.commit()
-            .map_err(|e| DomainError::StorageError(e.to_string()))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        Ok(record_ids)
     }
 
     pub fn count_evaluated_research_records(&self) -> DomainResult<usize> {
@@ -1600,10 +1883,15 @@ impl SqliteMarketStore {
     /// as `DuplicateIdentical` and inserts nothing. The same identity with
     /// a different canonical payload hash is rejected; existing evidence is
     /// never replaced.
+    ///
+    /// `decision_record_ids` is the return value of [`Self::persist_research_evaluation`] for
+    /// the decisions this run simulated. Each ledger row stores the id of its exact decision
+    /// record; a result without one is refused.
     pub fn persist_saksi_run(
         &mut self,
         report: &SaksiReport,
         results: &[SaksiTradeResult],
+        decision_record_ids: &BTreeMap<String, String>,
     ) -> DomainResult<SaksiPersistOutcome> {
         let manifest_json = serde_json::to_string(&report.manifest)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1632,13 +1920,36 @@ impl SqliteMarketStore {
                     report.manifest.run_id, identity.0, identity.1
                 )));
             }
-            prepared_results.push((result, payload_json, payload_hash));
+            let record_id = decision_record_ids.get(&result.signal_id).ok_or_else(|| {
+                DomainError::StorageError(format!(
+                    "SAKSI result has no decision record: run_id={} signal_id={}",
+                    report.manifest.run_id, result.signal_id
+                ))
+            })?;
+            prepared_results.push((result, payload_json, payload_hash, record_id));
         }
 
         let tx = self
             .conn
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        for (result, _, _, record_id) in &prepared_results {
+            let belongs_to_signal: bool = tx
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM research_decision_records
+                                    WHERE record_id = ?1 AND signal_id = ?2)",
+                    params![record_id, result.signal_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            if !belongs_to_signal {
+                return Err(DomainError::StorageError(format!(
+                    "decision record '{record_id}' is not stored for signal_id={}",
+                    result.signal_id
+                )));
+            }
+        }
 
         let existing_run: Option<(String, String, Option<String>)> = tx
             .query_row(
@@ -1669,7 +1980,7 @@ impl SqliteMarketStore {
 
             let mut stmt = tx
                 .prepare(
-                    "SELECT signal_id, cohort, payload_json, payload_hash_sha256
+                    "SELECT signal_id, cohort, payload_json, payload_hash_sha256, decision_record_id
                      FROM saksi_evidence_ledger WHERE run_id = ?1",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
@@ -1680,13 +1991,22 @@ impl SqliteMarketStore {
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
                         row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
                     ))
                 })
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             let mut existing_hashes: BTreeMap<(String, String), String> = BTreeMap::new();
             for row in rows {
-                let (signal_id, cohort, payload_json, payload_hash) =
+                let (signal_id, cohort, payload_json, payload_hash, record_id) =
                     row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+                // NULL = written before migration 0009; the exact record is unknown.
+                if record_id.is_some() && record_id.as_ref() != decision_record_ids.get(&signal_id)
+                {
+                    return Err(DomainError::StorageError(format!(
+                        "SAKSI evidence already exists with a different decision record: run_id={} signal_id={signal_id}",
+                        report.manifest.run_id
+                    )));
+                }
                 let hash = match payload_hash {
                     Some(hash) => hash,
                     None => evidence_payload_hash(&payload_json)?,
@@ -1734,16 +2054,16 @@ impl SqliteMarketStore {
                       gross_pnl_idr, total_cost_idr, net_pnl_idr, planned_risk_idr,
                       actual_simulated_risk_idr, r_multiple_net, mfe_r, mae_r, bars_held,
                       tier2_skip_reason, tier2_snapshot_json, pre_signal_json, payload_json,
-                      payload_hash_sha256)
+                      payload_hash_sha256, decision_record_id)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                              ?10, ?11, ?12, ?13, ?14, ?15,
                              ?16, ?17, ?18, ?19,
                              ?20, ?21, ?22, ?23,
                              ?24, ?25, ?26, ?27, ?28,
-                             ?29, ?30, ?31, ?32, ?33)",
+                             ?29, ?30, ?31, ?32, ?33, ?34)",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            for (r, payload_json, payload_hash) in &prepared_results {
+            for (r, payload_json, payload_hash, record_id) in &prepared_results {
                 let pre_json = serde_json::to_string(&r.pre_signal_snapshot)
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
                 let tier2_snapshot_json = r
@@ -1793,6 +2113,7 @@ impl SqliteMarketStore {
                     pre_json,
                     payload_json,
                     payload_hash,
+                    record_id,
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
@@ -1804,7 +2125,8 @@ impl SqliteMarketStore {
     }
 
     /// Audits Evidence Ledger referential integrity (`PRD FR-SAKSI-07`):
-    /// returns `(ledger_rows, orphan_ledger_rows)`.
+    /// returns `(ledger_rows, orphan_ledger_rows)`. A row is an orphan when its signal or the
+    /// decision record it names is missing. Rows written before migration 0009 name no record.
     pub fn audit_saksi_ledger_integrity(&self, run_id: &str) -> DomainResult<(usize, usize)> {
         let total: i64 = self
             .conn
@@ -1819,15 +2141,49 @@ impl SqliteMarketStore {
             .query_row(
                 "SELECT COUNT(*) FROM saksi_evidence_ledger l
                  LEFT JOIN evaluated_research_records e ON l.signal_id = e.signal_id
-                 WHERE l.run_id = ?1 AND e.signal_id IS NULL",
+                 LEFT JOIN research_decision_records d
+                        ON l.decision_record_id = d.record_id AND l.signal_id = d.signal_id
+                 WHERE l.run_id = ?1
+                   AND (e.signal_id IS NULL
+                        OR (l.decision_record_id IS NOT NULL AND d.record_id IS NULL))",
                 params![run_id],
                 |r| r.get(0),
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         Ok((total as usize, orphans as usize))
     }
+
+    /// The exact decision one ledger row was built from (`FR-SAKSI-06`, `NFR-05`).
+    /// `None` when the row does not exist or was written before migration 0009, which did not
+    /// record the link; the decision is then unknown and is not guessed.
+    pub fn load_ledger_decision(
+        &self,
+        run_id: &str,
+        signal_id: &str,
+        cohort: &str,
+    ) -> DomainResult<Option<EvaluatedResearchRecord>> {
+        let payload: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT d.payload_json FROM saksi_evidence_ledger l
+                 JOIN research_decision_records d ON d.record_id = l.decision_record_id
+                 WHERE l.run_id = ?1 AND l.signal_id = ?2 AND l.cohort = ?3",
+                params![run_id, signal_id, cohort],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        payload
+            .map(|json| {
+                serde_json::from_str(&json)
+                    .map_err(|e| DomainError::StorageError(format!("corrupt decision record: {e}")))
+            })
+            .transpose()
+    }
 }
 
+#[cfg(test)]
+mod integrity_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1982,7 +2338,12 @@ mod tests {
         expected.timestamps.recorded_at = cas[0].timestamps.recorded_at;
         assert_eq!(cas[0], expected);
 
-        // Storage must fail closed on unknown contract values instead of defaulting.
+        // Storage must fail closed on unknown contract values instead of defaulting. Bars are
+        // append-only since migration 0009, so the corrupt value needs the trigger removed.
+        store
+            .conn
+            .execute_batch("DROP TRIGGER trg_daily_bars_no_update")
+            .unwrap();
         store
             .conn
             .execute("UPDATE daily_bars SET data_quality = 'BOGUS'", [])
@@ -2011,7 +2372,7 @@ mod tests {
         );
     }
 
-    fn summary(cohort: SaksiCohort) -> CohortSummary {
+    pub(crate) fn summary(cohort: SaksiCohort) -> CohortSummary {
         CohortSummary {
             cohort,
             candidates_total: 1,
@@ -2044,7 +2405,7 @@ mod tests {
         }
     }
 
-    fn report() -> SaksiReport {
+    pub(crate) fn report() -> SaksiReport {
         SaksiReport {
             manifest: SimulationManifest {
                 run_id: "saksi-test".to_string(),
@@ -2082,7 +2443,7 @@ mod tests {
         }
     }
 
-    fn result(cohort: SaksiCohort, received_at: &str) -> SaksiTradeResult {
+    pub(crate) fn result(cohort: SaksiCohort, received_at: &str) -> SaksiTradeResult {
         let date = NaiveDate::from_ymd_opt(2021, 1, 18).unwrap();
         SaksiTradeResult {
             signal_id: "signal-1".to_string(),
@@ -2163,7 +2524,7 @@ mod tests {
         }
     }
 
-    fn store_with_signal() -> SqliteMarketStore {
+    pub(crate) fn store_with_signal() -> SqliteMarketStore {
         let store = SqliteMarketStore::open_in_memory().unwrap();
         store
             .conn
@@ -2181,6 +2542,19 @@ mod tests {
             )
             .unwrap();
         store
+            .conn
+            .execute(
+                "INSERT INTO research_decision_records
+                 (record_id, signal_id, research_decision, risk_decision, event_decision, payload_json)
+                 VALUES ('decision-1', 'signal-1', 'SIGNAL_CANDIDATE', 'ALLOW', 'CLEAR', '{}')",
+                [],
+            )
+            .unwrap();
+        store
+    }
+
+    pub(crate) fn decision_ids() -> BTreeMap<String, String> {
+        BTreeMap::from([("signal-1".to_string(), "decision-1".to_string())])
     }
 
     #[test]
@@ -2195,7 +2569,9 @@ mod tests {
             ),
         ];
         assert_eq!(
-            store.persist_saksi_run(&report, &results).unwrap(),
+            store
+                .persist_saksi_run(&report, &results, &decision_ids())
+                .unwrap(),
             SaksiPersistOutcome::Inserted
         );
         let before: Vec<String> = {
@@ -2221,7 +2597,9 @@ mod tests {
             ),
         ];
         assert_eq!(
-            store.persist_saksi_run(&report, &replay).unwrap(),
+            store
+                .persist_saksi_run(&report, &replay, &decision_ids())
+                .unwrap(),
             SaksiPersistOutcome::DuplicateIdentical
         );
         assert_eq!(
@@ -2231,7 +2609,9 @@ mod tests {
 
         let mut changed = replay;
         changed[1].net_pnl_idr = dec!(-1);
-        assert!(store.persist_saksi_run(&report, &changed).is_err());
+        assert!(store
+            .persist_saksi_run(&report, &changed, &decision_ids())
+            .is_err());
 
         let after: Vec<String> = {
             let mut stmt = store
@@ -2339,7 +2719,8 @@ mod tests {
                 (5, "tick_recorder".to_string()),
                 (6, "tick_recorder_v2".to_string()),
                 (7, "exit_event".to_string()),
-                (8, "team_registry".to_string())
+                (8, "team_registry".to_string()),
+                (9, "storage_integrity".to_string())
             ]
         );
 
@@ -2352,7 +2733,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 8);
+        assert_eq!(count, 9);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2386,7 +2767,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 9, "rejected database must keep its version rows");
+        assert_eq!(rows, 10, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }
@@ -2456,6 +2837,7 @@ mod tests {
                     SaksiCohort::PrimarySignalQuality,
                     "2026-12-16T00:00:00Z",
                 )],
+                &decision_ids(),
             )
             .unwrap();
         for (sql, expected) in [
@@ -2622,7 +3004,9 @@ mod tests {
         r.net_pnl_idr = dec!(1_851.8518531);
         r.planned_risk_idr = dec!(50_000.000001);
         r.actual_simulated_risk_idr = dec!(0);
-        store.persist_saksi_run(&report, &[r]).unwrap();
+        store
+            .persist_saksi_run(&report, &[r], &decision_ids())
+            .unwrap();
 
         let (fill_type, fill_text, lots_type, lots_text, net_type, net_text): (
             String,

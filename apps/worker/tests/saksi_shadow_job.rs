@@ -255,3 +255,75 @@ fn explicit_decision_time_moves_with_each_date_of_the_range() {
     let too_early = format!("{end}T07:59:59Z");
     assert!(run(&mut store, start, Some(&too_early), EQUITY).is_err());
 }
+
+/// AUD-P0-STORAGE-01: a second run with other equity must not change the decisions the first
+/// ledger was built from.
+#[test]
+fn second_run_with_other_equity_keeps_the_decisions_of_the_first_ledger() {
+    let mut store = store();
+    let first = run_id(&run_decision_date(&mut store, EQUITY));
+    let second = run_id(&run_decision_date(&mut store, "1000000"));
+    let decision = |out: &Value, run: &str, cohort: &str| {
+        let signal = out["sample_filled_trades"][0]["signal_id"]
+            .as_str()
+            .unwrap();
+        store
+            .load_ledger_decision(run, signal, cohort)
+            .unwrap()
+            .unwrap()
+    };
+    let mut again = self::store();
+    let out = run_decision_date(&mut again, EQUITY);
+    let allowed = decision(&out, &first, "primary_signal_quality");
+    assert_eq!(allowed.risk.equity_idr, dec!(100000000));
+    assert!(allowed.eligible_for_saksi_primary);
+    let rejected = decision(&out, &second, "counterfactual_risk_rejected");
+    assert_eq!(rejected.risk.equity_idr, dec!(1000000));
+    assert!(!rejected.eligible_for_saksi_primary);
+}
+
+/// AUD-P0-STORAGE-04/10: decisions read the bars known at their own decision time, so a
+/// provider correction received later changes no decision.
+#[test]
+fn correction_received_after_the_decision_does_not_change_the_decision() {
+    let decisions = |correction_received_at: Option<&str>| {
+        let mut store = store();
+        if let Some(received_at) = correction_received_at {
+            let mut bars = store
+                .load_daily_bars_by_source("idx_equity_eod_professional")
+                .unwrap();
+            bars.retain(|b| b.trade_date == synthetic_decision_date());
+            for bar in &mut bars {
+                bar.close += dec!(1);
+                bar.timestamps.received_at = utc_from_text(received_at).unwrap();
+                bar.timestamps.recorded_at = None;
+            }
+            assert!(!bars.is_empty());
+            let run = aiges_domain::ProvenanceRecord {
+                run_id: "correction".to_string(),
+                pipeline_version: "test".to_string(),
+                origin_class: DataOriginClass::SyntheticFixture,
+                started_at: utc_from_text(received_at).unwrap(),
+                artifact_count: 0,
+                canonical_digest_sha256: String::new(),
+                explicit_limitations: vec![],
+            };
+            store
+                .persist_ingestion(&run, &[], &[], &bars, &[], &[], &[], &[])
+                .unwrap();
+        }
+        let out = run_decision_date(&mut store, EQUITY);
+        let id = run_id(&out);
+        let signal = out["sample_filled_trades"][0]["signal_id"]
+            .as_str()
+            .unwrap();
+        store
+            .load_ledger_decision(&id, signal, "primary_signal_quality")
+            .unwrap()
+            .unwrap()
+    };
+    let original = decisions(None);
+    // DECISION_TIME is 2026-12-18T00:00:00Z.
+    assert_eq!(decisions(Some("2026-12-18T00:00:01Z")), original);
+    assert_ne!(decisions(Some("2026-12-17T23:59:59Z")), original);
+}

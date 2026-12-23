@@ -603,7 +603,8 @@ impl SqliteMarketStore {
     /// Must only be called once on daemon startup after the single-instance OS lock has
     /// been acquired (guaranteeing no other writer/worker is executing those jobs).
     /// Jobs with remaining attempts (`attempt_count < max_attempts`) are requeued so
-    /// checkpointed jobs (such as `backfill_provider_bars`) resume automatically.
+    /// checkpointed jobs (such as `backfill_provider_bars`) resume automatically. A job with a
+    /// pending cancellation request becomes CANCELLED instead.
     pub fn recover_interrupted_running_jobs(&mut self, now: DateTime<Utc>) -> DomainResult<usize> {
         let tx = self
             .conn
@@ -628,7 +629,37 @@ impl SqliteMarketStore {
             if job.status != JobStatus::Running {
                 continue;
             }
-            if job.attempt_count < job.max_attempts {
+            // An accepted cancellation stays in force across a crash: never requeue the job.
+            let cancel_requested: bool = tx
+                .query_row(
+                    "SELECT cancel_requested FROM jobs WHERE job_id = ?1",
+                    params![job.job_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(|e| storage_err(e.to_string()))?;
+            if cancel_requested {
+                let reason = "cancelled: cancellation was requested before the daemon crash";
+                tx.execute(
+                    "UPDATE job_attempts
+                     SET finished_at = ?3, outcome = 'CANCELLED', error_message = ?4
+                     WHERE job_id = ?1 AND attempt_number = ?2 AND finished_at IS NULL",
+                    params![
+                        job.job_id.as_str(),
+                        job.attempt_count,
+                        utc_to_text(&now),
+                        reason
+                    ],
+                )
+                .map_err(|e| storage_err(e.to_string()))?;
+                tx.execute(
+                    "UPDATE jobs
+                     SET status = 'CANCELLED', finished_at = ?2, error_class = NULL,
+                         error_message = ?3, cancel_requested = 0
+                     WHERE job_id = ?1 AND status = 'RUNNING'",
+                    params![job.job_id.as_str(), utc_to_text(&now), reason],
+                )
+                .map_err(|e| storage_err(e.to_string()))?;
+            } else if job.attempt_count < job.max_attempts {
                 let reason = "interrupted by daemon crash; requeued on startup for resume";
                 tx.execute(
                     "UPDATE job_attempts

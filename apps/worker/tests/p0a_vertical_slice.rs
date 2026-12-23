@@ -458,7 +458,8 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
         evaluated.push(rec);
     }
 
-    s1.persist_research_evaluation(&derivations, &evaluated)
+    let decision_ids = s1
+        .persist_research_evaluation(&derivations, &evaluated)
         .unwrap();
     assert_eq!(
         s1.count_evaluated_research_records().unwrap(),
@@ -527,11 +528,13 @@ fn end_to_end_live_bei_samples_sqlite_roundtrip_and_reproducibility() {
     );
 
     assert_eq!(
-        s1.persist_saksi_run(&sim1.report, &sim1.results).unwrap(),
+        s1.persist_saksi_run(&sim1.report, &sim1.results, &decision_ids)
+            .unwrap(),
         aiges_storage::SaksiPersistOutcome::Inserted
     );
     assert_eq!(
-        s1.persist_saksi_run(&sim2.report, &sim2.results).unwrap(),
+        s1.persist_saksi_run(&sim2.report, &sim2.results, &decision_ids)
+            .unwrap(),
         aiges_storage::SaksiPersistOutcome::DuplicateIdentical
     );
     let (ledger_rows, orphans) = s1
