@@ -77,6 +77,22 @@ impl InstanceLock {
     }
 }
 
+/// Removes an `engine.stop` left behind by a previous process. Call it right after acquiring the
+/// lock: a stop request is addressed to the instance running at that moment, so a file that is
+/// older than this instance must not end it (AUD-P0-WORKER-10). A file that cannot be removed is
+/// an error, because the engine would otherwise exit immediately while looking healthy.
+pub fn clear_stale_stop_file(data_dir: &Path) -> Result<bool, String> {
+    let path = data_dir.join(STOP_FILE_NAME);
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!(
+            "failed to remove stale stop file '{}': {e}",
+            path.display()
+        )),
+    }
+}
+
 /// Reports whether a live engine instance currently holds the lock for `data_dir`.
 /// A missing or stale (unlocked) `engine.lock` file reports `false`.
 pub fn is_held(data_dir: &Path) -> bool {

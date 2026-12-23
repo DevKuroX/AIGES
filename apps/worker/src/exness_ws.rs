@@ -18,13 +18,37 @@ pub const EXNESS_WS_USER_AGENT: &str = "AIGES-Recorder/0.1";
 pub type ExnessWsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// Why a tick connection could not be established.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WsConnectError {
+    /// The provider answered the handshake with an HTTP 4xx status (counts as a strike).
+    Rejected(String),
+    /// Anything else: no route, refused, timeout, TLS, provider 5xx.
+    Network(String),
+}
+
+impl std::fmt::Display for WsConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rejected(m) | Self::Network(m) => f.write_str(m),
+        }
+    }
+}
+
+/// Request-building errors are local, not provider strikes.
+impl From<String> for WsConnectError {
+    fn from(message: String) -> Self {
+        Self::Network(message)
+    }
+}
+
 /// Connects to Exness `/ws/ticks` with Ed25519 signing headers and `exness-ws-protocol`,
 /// then sends the read-only `ticks` subscription payload.
 pub async fn connect_and_subscribe_ticks(
     access_point_https: &str,
     creds: &ExnessCredentials,
     instruments: &[String],
-) -> Result<(ExnessWsStream, Option<String>), String> {
+) -> Result<(ExnessWsStream, Option<String>), WsConnectError> {
     let path = format!("/v1/server-events/accounts/{}/ws/ticks", creds.account_id());
     let ws_base = access_point_https
         .replacen("https://", "wss://", 1)
@@ -69,9 +93,17 @@ pub async fn connect_and_subscribe_ticks(
         HeaderValue::from_str(&signed.sign).map_err(|e| e.to_string())?,
     );
 
-    let (mut stream, resp) = tokio_tungstenite::connect_async(req)
-        .await
-        .map_err(|e| format!("WS connect failed: {e}"))?;
+    let (mut stream, resp) = tokio_tungstenite::connect_async(req).await.map_err(|e| {
+        let message = format!("WS connect failed: {e}");
+        match e {
+            tokio_tungstenite::tungstenite::Error::Http(resp)
+                if resp.status().is_client_error() =>
+            {
+                WsConnectError::Rejected(message)
+            }
+            _ => WsConnectError::Network(message),
+        }
+    })?;
     let negotiated = resp
         .headers()
         .get("sec-websocket-protocol")
@@ -349,6 +381,23 @@ mod tests {
                 assert_eq!(rej.raw_ask.as_deref(), Some("1.08520"));
             }
             other => panic!("expected Rejected(crossed_quote), got {other:?}"),
+        }
+
+        // Zero bid -> Rejected (AUD-P0-WORKER M10)
+        let zero = json!({ "tick": { "instrument": "EURUSD", "bid": "0", "ask": "1.08520" } });
+        assert!(matches!(
+            parse_exness_ws_tick(&zero, rx_us, |_| Some(5)),
+            WsTickParseOutcome::Rejected(RejectedTick { ref reason, .. }) if reason == "non_positive_bid"
+        ));
+
+        // Epoch seconds, ms, us, and ns all mean the same instant (AUD-P0-WORKER M11)
+        for n in [
+            1_766_300_000i64,
+            1_766_300_000_000,
+            1_766_300_000_000_000,
+            1_766_300_000_000_000_000,
+        ] {
+            assert_eq!(normalize_unix_epoch_to_us(n), Some(1_766_300_000_000_000));
         }
 
         // Lossy decimal -> Rejected

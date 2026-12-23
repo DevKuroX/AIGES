@@ -54,6 +54,7 @@ pub fn run_binance_backfill_with_source(
         store,
         clock,
         last_heartbeat_written: job.last_heartbeat_at.unwrap_or_else(|| clock.now()),
+        stop: None,
     };
     match run_binance_backfill_inner(&mut rt, params, source, origin_class) {
         Ok(out) => Ok(out),

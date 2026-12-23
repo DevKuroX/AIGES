@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use aiges_data::providers::exness::{
@@ -106,6 +106,8 @@ pub struct BackfillProviderBarsParams {
 pub enum JobInterrupt {
     Cancelled,
     TimedOut,
+    /// The engine is stopping; the job is requeued while it has attempts left.
+    EngineStopping,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,7 +189,17 @@ pub fn execute_job(
     store: &mut SqliteMarketStore,
     clock: &dyn Clock,
 ) -> Result<JobRunOutput, JobExecutionError> {
-    match execute_job_inner(job, store, clock) {
+    execute_job_until_stopped(job, store, clock, None)
+}
+
+/// [`execute_job`] that also ends at the next checkpoint once `stop` is set.
+pub fn execute_job_until_stopped(
+    job: &JobContract,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+    stop: Option<&AtomicBool>,
+) -> Result<JobRunOutput, JobExecutionError> {
+    match execute_job_inner(job, store, clock, stop) {
         Ok(output) => Ok(output),
         Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
         Err(ExecError::Failed(message)) => Err(classify_failure(message)),
@@ -198,6 +210,7 @@ fn execute_job_inner(
     job: &JobContract,
     store: &mut SqliteMarketStore,
     clock: &dyn Clock,
+    stop: Option<&AtomicBool>,
 ) -> Result<JobRunOutput, ExecError> {
     let payload: aiges_domain::JobPayload = serde_json::from_str(&job.payload_json)?;
     if payload.job_type != job.job_type {
@@ -212,6 +225,7 @@ fn execute_job_inner(
         store,
         clock,
         last_heartbeat_written: job.last_heartbeat_at.unwrap_or_else(|| clock.now()),
+        stop,
     };
     rt.checkpoint()?;
     match job.job_type {
@@ -243,11 +257,16 @@ struct JobRuntime<'a> {
     store: &'a mut SqliteMarketStore,
     clock: &'a dyn Clock,
     last_heartbeat_written: DateTime<Utc>,
+    stop: Option<&'a AtomicBool>,
 }
 
 impl JobRuntime<'_> {
-    /// Cooperative checkpoint: observes cancellation, enforces deadline/timeout, and
-    /// refreshes the heartbeat at most once per second.
+    /// Cooperative checkpoint: observes cancellation, enforces deadline/timeout, observes an
+    /// engine stop, and refreshes the heartbeat at most once per second.
+    ///
+    /// `timeout_seconds` bounds the total run time of the attempt, not the pause between two
+    /// checkpoints. The claim sets the heartbeat of `self.job` to the start of this attempt,
+    /// while `started_at` keeps the first attempt; a retry must not inherit its lost time.
     fn checkpoint(&mut self) -> Result<(), ExecError> {
         let cancelled = self
             .store
@@ -263,8 +282,16 @@ impl JobRuntime<'_> {
             }
         }
         let timeout = Duration::seconds(i64::from(self.job.timeout_seconds));
-        if now - self.last_heartbeat_written > timeout {
+        let attempt_started = self
+            .job
+            .last_heartbeat_at
+            .or(self.job.started_at)
+            .unwrap_or(self.job.created_at);
+        if now - attempt_started > timeout {
             return Err(ExecError::Interrupted(JobInterrupt::TimedOut));
+        }
+        if self.stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
+            return Err(ExecError::Interrupted(JobInterrupt::EngineStopping));
         }
         if now - self.last_heartbeat_written >= Duration::seconds(1) {
             let updated = self
@@ -1279,6 +1306,7 @@ pub fn run_backfill_with_source(
         store,
         clock,
         last_heartbeat_written: job.last_heartbeat_at.unwrap_or_else(|| clock.now()),
+        stop: None,
     };
     match run_backfill_with_source_inner(
         &mut rt,
@@ -1694,57 +1722,64 @@ pub fn finish_job_result(
     clock: &dyn Clock,
 ) -> Result<FinishOutcome, String> {
     let now = clock.now();
-    let outcome =
-        match result {
-            Ok(output) => store.finish_attempt(
+    let outcome = match result {
+        Ok(output) => store.finish_attempt(
+            &job.job_id,
+            aiges_domain::AttemptOutcome::Succeeded,
+            None,
+            None,
+            Some(output.result_ref),
+            Some(&output.report),
+            now,
+        ),
+        Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => store.finish_attempt(
+            &job.job_id,
+            aiges_domain::AttemptOutcome::Cancelled,
+            None,
+            Some("cancelled cooperatively".to_string()),
+            None,
+            None,
+            now,
+        ),
+        Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => store.finish_attempt(
+            &job.job_id,
+            aiges_domain::AttemptOutcome::TimedOut,
+            None,
+            Some("job timed out at checkpoint".to_string()),
+            None,
+            None,
+            now,
+        ),
+        Err(JobExecutionError::Interrupted(JobInterrupt::EngineStopping)) => store.finish_attempt(
+            &job.job_id,
+            aiges_domain::AttemptOutcome::FailedTransient,
+            Some(ErrorClass::Transient),
+            Some("interrupted at checkpoint because the engine is stopping".to_string()),
+            None,
+            None,
+            now,
+        ),
+        Err(JobExecutionError::Failed { class, message }) => match class {
+            ErrorClass::Transient => store.finish_attempt(
                 &job.job_id,
-                aiges_domain::AttemptOutcome::Succeeded,
+                aiges_domain::AttemptOutcome::FailedTransient,
+                Some(ErrorClass::Transient),
+                Some(message),
                 None,
                 None,
-                Some(output.result_ref),
-                Some(&output.report),
                 now,
             ),
-            Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => store.finish_attempt(
+            ErrorClass::Permanent => store.finish_attempt(
                 &job.job_id,
-                aiges_domain::AttemptOutcome::Cancelled,
-                None,
-                Some("cancelled cooperatively".to_string()),
+                aiges_domain::AttemptOutcome::FailedPermanent,
+                Some(ErrorClass::Permanent),
+                Some(message),
                 None,
                 None,
                 now,
             ),
-            Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => store.finish_attempt(
-                &job.job_id,
-                aiges_domain::AttemptOutcome::TimedOut,
-                None,
-                Some("job timed out at checkpoint".to_string()),
-                None,
-                None,
-                now,
-            ),
-            Err(JobExecutionError::Failed { class, message }) => {
-                match class {
-                    ErrorClass::Transient => store.finish_attempt(
-                        &job.job_id,
-                        aiges_domain::AttemptOutcome::FailedTransient,
-                        Some(ErrorClass::Transient),
-                        Some(message),
-                        None,
-                        None,
-                        now,
-                    ),
-                    ErrorClass::Permanent => store.finish_attempt(
-                        &job.job_id,
-                        aiges_domain::AttemptOutcome::FailedPermanent,
-                        Some(ErrorClass::Permanent),
-                        Some(message),
-                        None,
-                        None,
-                        now,
-                    ),
-                    ErrorClass::Panic => {
-                        let panic_report = build_report(
+            ErrorClass::Panic => {
+                let panic_report = build_report(
                     job,
                     clock,
                     now,
@@ -1754,26 +1789,29 @@ pub fn finish_job_result(
                         format!("panic_message={message}"),
                     ],
                     vec![format!("job_id={}", job.job_id)],
-                    vec!["job panicked inside isolated worker boundary; daemon remained alive"
-                        .to_string()],
-                    vec!["attempt aborted by panic; no partial results committed as success"
-                        .to_string()],
+                    vec![
+                        "job panicked inside isolated worker boundary; daemon remained alive"
+                            .to_string(),
+                    ],
+                    vec![
+                        "attempt aborted by panic; no partial results committed as success"
+                            .to_string(),
+                    ],
                     vec![format!("job:{}", job.job_id)],
                 )
                 .map_err(|e| format!("failed to build panic report: {e:?}"))?;
-                        store.finish_attempt(
-                            &job.job_id,
-                            aiges_domain::AttemptOutcome::FailedPermanent,
-                            Some(ErrorClass::Panic),
-                            Some(message),
-                            Some(panic_report.report_id.clone()),
-                            Some(&panic_report),
-                            now,
-                        )
-                    }
-                }
+                store.finish_attempt(
+                    &job.job_id,
+                    aiges_domain::AttemptOutcome::FailedPermanent,
+                    Some(ErrorClass::Panic),
+                    Some(message),
+                    Some(panic_report.report_id.clone()),
+                    Some(&panic_report),
+                    now,
+                )
             }
-        };
+        },
+    };
     outcome.map_err(|e| e.to_string())
 }
 
@@ -1867,6 +1905,9 @@ pub fn run_cli_job(
         }
         Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => {
             Err("job timed out at checkpoint".to_string())
+        }
+        Err(JobExecutionError::Interrupted(JobInterrupt::EngineStopping)) => {
+            Err("job interrupted because the engine is stopping".to_string())
         }
         Err(JobExecutionError::Failed { message, .. }) => Err(message),
     }

@@ -174,7 +174,7 @@ pub enum ServiceControlAction {
 }
 
 /// Maps an SCM control event to the engine's clean-stop behaviour. `Stop` and `Shutdown`
-/// both request the existing clean stop (stop file consumed by the daemon loop); other
+/// both request the existing clean stop (in-memory flag observed by the daemon loop); other
 /// controls are not implemented.
 pub fn map_service_control(signal: ServiceControlSignal) -> ServiceControlAction {
     match signal {

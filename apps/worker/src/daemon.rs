@@ -7,8 +7,10 @@
 //! - claims QUEUED jobs in priority-FIFO order and executes them through the same job
 //!   runner as the CLI, running the synchronous core on `tokio::task::spawn_blocking`
 //!   (ADR-030: Tokio only in the I/O layer);
-//! - stops cleanly on Ctrl+C / SIGTERM (Unix) or when the `engine.stop` file appears in
-//!   the data directory, then releases the lock.
+//! - stops cleanly on Ctrl+C / SIGTERM (Unix), when the `engine.stop` file appears in the
+//!   data directory, or when the caller sets its stop flag (Windows Service), then releases
+//!   the lock. A stop also reaches the running job, which ends at its next checkpoint;
+//! - ignores an `engine.stop` left behind by a previous process.
 //!
 //! The same loop runs in console mode (`daemon`) and under the Windows Service
 //! (`service-run`, T0-18); the service passes a log callback so lifecycle and job events
@@ -22,14 +24,22 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aiges_domain::{Clock, ErrorClass, JobContract};
 use aiges_storage::SqliteMarketStore;
 
 use crate::clock::SystemClock;
-use crate::instance_lock::{InstanceLock, STOP_FILE_NAME};
-use crate::runner::{execute_job, finish_job_result, JobExecutionError, JobRunOutput};
+use crate::instance_lock::{clear_stale_stop_file, InstanceLock, STOP_FILE_NAME};
+use crate::runner::{
+    execute_job_until_stopped, finish_job_result, JobExecutionError, JobRunOutput,
+};
+
+/// How long a stop waits for the running job to reach a checkpoint. Shorter than the 30 s wait
+/// hint the service reports to the SCM.
+const STOP_GRACE: Duration = Duration::from_secs(20);
+/// How often a running job is supervised for a stop request.
+const STOP_POLL: Duration = Duration::from_millis(100);
 
 /// Callback receiving human-readable daemon events (console mode discards them; service
 /// mode appends them to `engine.log` with a UTC timestamp).
@@ -39,16 +49,24 @@ pub type DaemonLog<'a> = &'a (dyn Fn(&str) + Send + Sync);
 /// instance tries to run for the same data directory or when a fatal storage/runtime
 /// error occurs.
 pub fn run_daemon(data_dir: &Path, db_file: &str, poll_ms: u64) -> Result<(), String> {
-    run_daemon_with_log(data_dir, db_file, poll_ms, &|_| {})
+    run_daemon_with_log(
+        data_dir,
+        db_file,
+        poll_ms,
+        &|_| {},
+        Arc::new(AtomicBool::new(false)),
+    )
 }
 
 /// Same as [`run_daemon`], forwarding daemon events to `log` (used by the Windows Service
-/// to write its log file; console mode uses the no-op wrapper above).
+/// to write its log file; console mode uses the no-op wrapper above). Setting `stop_flag`
+/// requests a clean stop from inside this process, even before the loop has started.
 pub fn run_daemon_with_log(
     data_dir: &Path,
     db_file: &str,
     poll_ms: u64,
     log: DaemonLog<'_>,
+    stop_flag: Arc<AtomicBool>,
 ) -> Result<(), String> {
     log(&format!(
         "engine daemon starting (data_dir='{}', db_file='{}', poll_ms={})",
@@ -61,6 +79,9 @@ pub fn run_daemon_with_log(
         "instance lock acquired: '{}'",
         lock.path().display()
     ));
+    if clear_stale_stop_file(data_dir)? {
+        log("removed a stale stop file left by a previous engine process");
+    }
     let db_path = data_dir.join(db_file);
     let store = SqliteMarketStore::open(&db_path).map_err(|e| e.to_string())?;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -74,13 +95,24 @@ pub fn run_daemon_with_log(
         data_dir.to_path_buf(),
         poll_ms,
         log,
+        stop_flag,
     ));
-    drop(lock);
+    // Never wait here for a job thread that missed its checkpoint.
+    runtime.shutdown_background();
     match &result {
-        Ok(()) => log("engine daemon stopped; instance lock released"),
+        Ok(LoopEnd::Clean) => {
+            drop(lock);
+            log("engine daemon stopped; instance lock released");
+        }
+        Ok(LoopEnd::JobAbandoned) => {
+            // The job thread may still write to the database, so the lock must live exactly as
+            // long as this process.
+            std::mem::forget(lock);
+            log("engine daemon stopped; instance lock is held until the process exits");
+        }
         Err(err) => log(&format!("engine daemon error: {err}")),
     }
-    result
+    result.map(|_| ())
 }
 
 fn spawn_signal_listeners(stop_flag: Arc<AtomicBool>) {
@@ -118,20 +150,32 @@ fn extract_panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoopEnd {
+    Clean,
+    /// Stopped while a job was still running between two checkpoints.
+    JobAbandoned,
+}
+
 async fn daemon_loop(
     store: SqliteMarketStore,
     clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     poll_ms: u64,
     log: DaemonLog<'_>,
-) -> Result<(), String> {
+    stop_flag: Arc<AtomicBool>,
+) -> Result<LoopEnd, String> {
     daemon_loop_with_executor(
         store,
         clock,
         data_dir,
         poll_ms,
         log,
-        Arc::new(|job, store, clock| execute_job(job, store, clock)),
+        Arc::new(|job, store, clock, stop| {
+            execute_job_until_stopped(job, store, clock, Some(stop))
+        }),
+        stop_flag,
+        STOP_GRACE,
     )
     .await
 }
@@ -141,11 +185,13 @@ type JobExecutor = Arc<
             &JobContract,
             &mut SqliteMarketStore,
             &dyn Clock,
+            &AtomicBool,
         ) -> Result<JobRunOutput, JobExecutionError>
         + Send
         + Sync,
 >;
 
+#[allow(clippy::too_many_arguments)]
 async fn daemon_loop_with_executor(
     store: SqliteMarketStore,
     clock: Arc<dyn Clock>,
@@ -153,8 +199,9 @@ async fn daemon_loop_with_executor(
     poll_ms: u64,
     log: DaemonLog<'_>,
     executor: JobExecutor,
-) -> Result<(), String> {
-    let stop_flag = Arc::new(AtomicBool::new(false));
+    stop_flag: Arc<AtomicBool>,
+    stop_grace: Duration,
+) -> Result<LoopEnd, String> {
     spawn_signal_listeners(stop_flag.clone());
     let stop_file = data_dir.join(STOP_FILE_NAME);
     let mut store = store;
@@ -196,9 +243,15 @@ async fn daemon_loop_with_executor(
                 let job_for_exec = job.clone();
                 let clock_for_exec = clock.clone();
                 let executor_for_exec = executor.clone();
-                let joined = tokio::task::spawn_blocking(move || {
+                let stop_for_exec = stop_flag.clone();
+                let mut running = tokio::task::spawn_blocking(move || {
                     let result = match catch_unwind(AssertUnwindSafe(|| {
-                        executor_for_exec(&job_for_exec, &mut store, clock_for_exec.as_ref())
+                        executor_for_exec(
+                            &job_for_exec,
+                            &mut store,
+                            clock_for_exec.as_ref(),
+                            &stop_for_exec,
+                        )
                     })) {
                         Ok(res) => res,
                         Err(panic_payload) => Err(JobExecutionError::Failed {
@@ -207,8 +260,34 @@ async fn daemon_loop_with_executor(
                         }),
                     };
                     (store, result)
-                })
-                .await;
+                });
+                let mut stop_seen: Option<Instant> = None;
+                let joined = loop {
+                    tokio::select! {
+                        joined = &mut running => break joined,
+                        () = tokio::time::sleep(STOP_POLL) => {}
+                    }
+                    if !stop_flag.load(Ordering::SeqCst) && !stop_file.exists() {
+                        continue;
+                    }
+                    stop_flag.store(true, Ordering::SeqCst);
+                    let since = *stop_seen.get_or_insert_with(|| {
+                        log(&format!(
+                            "clean stop requested; waiting for job {} to reach a checkpoint",
+                            job.job_id
+                        ));
+                        Instant::now()
+                    });
+                    if since.elapsed() >= stop_grace {
+                        log(&format!(
+                            "job {} reached no checkpoint within {stop_grace:?}; stopping without \
+                             it, the next start recovers it like a crashed job",
+                            job.job_id
+                        ));
+                        let _ = std::fs::remove_file(&stop_file);
+                        return Ok(LoopEnd::JobAbandoned);
+                    }
+                };
                 let (mut returned_store, result) = match joined {
                     Ok(pair) => pair,
                     Err(join_err) => {
@@ -232,7 +311,7 @@ async fn daemon_loop_with_executor(
         }
     }
     let _ = std::fs::remove_file(&stop_file);
-    Ok(())
+    Ok(LoopEnd::Clean)
 }
 
 /// Requests a clean daemon stop by creating the stop file in the data directory.
@@ -293,7 +372,7 @@ mod tests {
         let ok_job = store.submit_job(&mk_job("ok-job", 1), now).unwrap().job;
 
         let dir_for_stop = dir.clone();
-        let executor: JobExecutor = Arc::new(move |job, _store, clock| {
+        let executor: JobExecutor = Arc::new(move |job, _store, clock, _stop| {
             if job.idempotency_key == "panic-job" {
                 panic!("simulated worker panic F-01");
             }
@@ -335,6 +414,8 @@ mod tests {
             10,
             &|_| {},
             executor,
+            Arc::new(AtomicBool::new(false)),
+            STOP_GRACE,
         ));
         assert!(
             res.is_ok(),
@@ -370,5 +451,186 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn plain_job(key: &str, timeout_seconds: u32, max_attempts: u32) -> NewJob {
+        NewJob {
+            job_type: JobType::VerifyReproducibility,
+            scope: JobScope {
+                market: "test".to_string(),
+                instruments: vec![],
+                team: "test".to_string(),
+                role: "supervision".to_string(),
+                priority: 0,
+                priority_reason: "test".to_string(),
+                requester: "test".to_string(),
+            },
+            input_refs: vec![],
+            idempotency_key: key.to_string(),
+            payload: serde_json::json!({ "dir": key }),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds,
+            max_attempts,
+        }
+    }
+
+    fn run_loop(
+        dir: &Path,
+        store: SqliteMarketStore,
+        executor: JobExecutor,
+        stop: Arc<AtomicBool>,
+        grace: Duration,
+    ) -> Result<LoopEnd, String> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let end = runtime.block_on(async {
+            let run = daemon_loop_with_executor(
+                store,
+                Arc::new(SystemClock),
+                dir.to_path_buf(),
+                10,
+                &|_| {},
+                executor,
+                stop,
+                grace,
+            );
+            tokio::time::timeout(Duration::from_secs(60), run).await
+        });
+        runtime.shutdown_background();
+        end.expect("daemon loop did not end")
+    }
+
+    /// AUD-P0-WORKER-19: the stop file must reach the job that is running right now, and the
+    /// interrupted job must be able to resume.
+    #[test]
+    fn stop_reaches_the_running_job_and_requeues_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("aiges.sqlite");
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        let now = chrono::Utc::now();
+        let retry = store.submit_job(&plain_job("retry", 60, 2), now).unwrap();
+        let data_dir = dir.path().to_path_buf();
+        let executor: JobExecutor = Arc::new(move |job, store, clock, stop| {
+            request_stop(&data_dir).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !stop.load(Ordering::SeqCst) {
+                assert!(Instant::now() < deadline, "stop never reached the job");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // The real runner must end at its first checkpoint.
+            execute_job_until_stopped(job, store, clock, Some(stop))
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let end = run_loop(dir.path(), store, executor, stop, Duration::from_secs(60));
+        assert_eq!(end, Ok(LoopEnd::Clean));
+        let store = SqliteMarketStore::open(&db).unwrap();
+        let job = store.get_job(&retry.job.job_id).unwrap().unwrap();
+        assert_eq!(job.status, JobStatus::Queued, "{job:?}");
+        assert!(job.error_message.unwrap().contains("engine is stopping"));
+        assert!(!dir.path().join(STOP_FILE_NAME).exists());
+    }
+
+    /// AUD-P0-WORKER-19: a job that never reaches a checkpoint cannot hold the engine.
+    #[test]
+    fn stop_does_not_wait_forever_for_a_job_without_checkpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("aiges.sqlite");
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        let job = store
+            .submit_job(&plain_job("stuck", 60, 2), chrono::Utc::now())
+            .unwrap()
+            .job;
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let blocked = std::sync::Mutex::new(blocked);
+        let executor: JobExecutor = Arc::new(move |_, _, _, stop| {
+            stop.store(true, Ordering::SeqCst);
+            let _ = blocked.lock().unwrap().recv();
+            Err(JobExecutionError::Failed {
+                class: ErrorClass::Permanent,
+                message: "released".to_string(),
+            })
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let end = run_loop(
+            dir.path(),
+            store,
+            executor,
+            stop,
+            Duration::from_millis(200),
+        );
+        assert_eq!(end, Ok(LoopEnd::JobAbandoned));
+        drop(release);
+
+        // The next start recovers the abandoned job (requeue) and runs it.
+        let store = SqliteMarketStore::open(&db).unwrap();
+        assert_eq!(
+            store.get_job(&job.job_id).unwrap().unwrap().status,
+            JobStatus::Running
+        );
+        let attempts = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = attempts.clone();
+        let executor: JobExecutor = Arc::new(move |job, _, _, stop| {
+            seen.lock().unwrap().push(job.attempt_count);
+            stop.store(true, Ordering::SeqCst);
+            Err(JobExecutionError::Failed {
+                class: ErrorClass::Permanent,
+                message: "second attempt".to_string(),
+            })
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let end = run_loop(dir.path(), store, executor, stop, STOP_GRACE);
+        assert_eq!(end, Ok(LoopEnd::Clean));
+        assert_eq!(*attempts.lock().unwrap(), vec![2]);
+    }
+
+    /// Queued jobs whose deadline has passed are closed by the loop, not executed.
+    #[test]
+    fn loop_reaps_expired_jobs_before_claiming() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("aiges.sqlite");
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        let now = chrono::Utc::now();
+        let mut expired = plain_job("expired", 60, 1);
+        expired.deadline = Some(now - chrono::Duration::seconds(5));
+        let created = now - chrono::Duration::seconds(60);
+        let expired = store.submit_job(&expired, created).unwrap().job;
+        let live = store.submit_job(&plain_job("live", 60, 1), now).unwrap();
+        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = ran.clone();
+        let executor: JobExecutor = Arc::new(move |job, _, _, stop| {
+            seen.lock().unwrap().push(job.job_id.clone());
+            stop.store(true, Ordering::SeqCst);
+            Err(JobExecutionError::Failed {
+                class: ErrorClass::Permanent,
+                message: "done".to_string(),
+            })
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        run_loop(dir.path(), store, executor, stop, STOP_GRACE).unwrap();
+        assert_eq!(*ran.lock().unwrap(), vec![live.job.job_id]);
+        let store = SqliteMarketStore::open(&db).unwrap();
+        assert_eq!(
+            store.get_job(&expired.job_id).unwrap().unwrap().status,
+            JobStatus::TimedOut
+        );
+    }
+
+    /// AUD-P0-WORKER-10: the Windows Service can be told to stop before the loop starts. That
+    /// request lives in memory, so clearing a stale stop file must not lose it.
+    #[test]
+    fn stop_flag_set_before_start_ends_the_daemon_and_stale_file_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        request_stop(dir.path()).unwrap();
+        let messages = std::sync::Mutex::new(Vec::new());
+        let log = |m: &str| messages.lock().unwrap().push(m.to_string());
+        let stop = Arc::new(AtomicBool::new(true));
+        run_daemon_with_log(dir.path(), "aiges.sqlite", 10, &log, stop).unwrap();
+        assert!(!dir.path().join(STOP_FILE_NAME).exists());
+        let messages = messages.into_inner().unwrap();
+        assert!(messages.iter().any(|m| m.contains("stale stop file")));
+        assert!(!crate::instance_lock::is_held(dir.path()));
     }
 }
