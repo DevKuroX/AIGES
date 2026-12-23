@@ -41,6 +41,10 @@ pub const REASON_GAP_PROFILE_UNAVAILABLE_OPEN_POSITION: &str =
 pub const REASON_INVALID_OPEN_POSITION_INPUTS: &str = "invalid_position_inputs";
 /// The day-start equity anchor does not belong to the current UTC trading day.
 pub const REASON_DAILY_ANCHOR_STALE: &str = "daily_anchor_stale";
+/// The account snapshot is older than its declared maximum age, or dated in the future.
+pub const REASON_ACCOUNT_SNAPSHOT_STALE: &str = "account_snapshot_stale";
+/// No cost model for the instrument, or one with a different contract size.
+pub const REASON_COST_MODEL_UNAVAILABLE: &str = "cost_model_unavailable";
 pub const REASON_AGGREGATE_RISK_CAPACITY_EXHAUSTED: &str = "aggregate_risk_capacity_exhausted";
 pub const REASON_STRESSED_AGGREGATE_BUDGET_EXHAUSTED: &str = "stressed_aggregate_budget_exhausted";
 pub const REASON_CLUSTER_LIMIT_EXCEEDED: &str = "cluster_exposure_limit_exceeded";
@@ -76,6 +80,22 @@ pub enum DailyLossStatus {
     Normal,
     SoftStop,
     HardStop,
+    /// The day-start anchor does not belong to today, so today's loss is not known.
+    Unknown,
+}
+
+/// Circuit-breaker state of one account for one UTC trading day. A stop that was hit stays
+/// hit until the next 00:00 UTC even when equity recovers (FR-RISK-04, OD-23b).
+///
+/// The caller persists `DailyLossAssessment::stop_state` after every evaluation (an equity
+/// update between proposals counts too), passes it back, and starts the next trading day
+/// with `DailyStopState::default()` together with `roll_daily_anchor`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailyStopState {
+    pub hard_stop_hit: bool,
+    pub soft_stop_hit: bool,
+    /// Owner decision to reopen today's soft stop; never overrides a hard stop.
+    pub soft_stop_reopened_by_owner: bool,
 }
 
 impl DailyLossStatus {
@@ -84,6 +104,7 @@ impl DailyLossStatus {
             Self::Normal => "normal",
             Self::SoftStop => "soft_stop",
             Self::HardStop => "hard_stop",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -102,107 +123,104 @@ pub struct DailyLossAssessment {
     pub hard_limit_amount: Decimal,
     pub remaining_hard_capacity: Decimal,
     pub status: DailyLossStatus,
-    pub soft_stop_reopened_by_owner: bool,
+    /// State after this evaluation, to be persisted by the caller.
+    pub stop_state: DailyStopState,
     pub reason_codes: Vec<String>,
     pub reasons: Vec<String>,
 }
 
-/// Evaluates the daily loss circuit breaker at `now_utc` (pure, OD-23a/b).
+/// Evaluates the daily loss circuit breaker at `now_utc` (pure, OD-23a/b). It never rolls the
+/// anchor: an anchor from another day gives `Unknown`, not a loss of zero.
 pub fn evaluate_daily_loss(
     trading_day: NaiveDate,
     equity_day_start: Decimal,
     now_utc: DateTime<Utc>,
     equity_now: Decimal,
     rules: &Tier1MasterRulesV2,
-    soft_stop_reopened_by_owner: bool,
+    stop_state: DailyStopState,
 ) -> DailyLossAssessment {
-    let (rolled_day, start) = roll_daily_anchor(trading_day, equity_day_start, now_utc, equity_now);
-    let day_start_utc = rolled_day
-        .and_hms_opt(0, 0, 0)
-        .expect("valid midnight")
-        .and_utc();
-    let mut reason_codes = Vec::new();
-    let mut reasons = Vec::new();
-
-    if start <= Decimal::ZERO {
-        reason_codes.push(REASON_DAILY_LOSS_HARD_STOP.to_string());
-        reasons.push(format!(
-            "day-start equity {start} is not positive; daily loss state cannot be validated (fail-closed)"
-        ));
-        return DailyLossAssessment {
-            trading_day: rolled_day,
-            day_start_utc,
-            equity_day_start: start,
-            equity_now,
-            current_loss: Decimal::ZERO,
-            current_loss_pct: Decimal::ONE,
-            soft_limit_amount: Decimal::ZERO,
-            hard_limit_amount: Decimal::ZERO,
-            remaining_hard_capacity: Decimal::ZERO,
-            status: DailyLossStatus::HardStop,
-            soft_stop_reopened_by_owner,
-            reason_codes,
-            reasons,
-        };
-    }
-
-    let current_loss = (start - equity_now).max(Decimal::ZERO);
-    let current_loss_pct = current_loss / start;
-    let soft_limit_amount = start * rules.soft_daily_loss_pct;
-    let hard_limit_amount = start * rules.hard_daily_loss_pct;
-    let remaining_hard_capacity = (hard_limit_amount - current_loss).max(Decimal::ZERO);
-
-    let status = if current_loss >= hard_limit_amount {
-        reason_codes.push(REASON_DAILY_LOSS_HARD_STOP.to_string());
-        reasons.push(format!(
-            "HARD daily loss limit breached: loss {} ({}%) >= hard limit {} ({}%) on trading day {} (00:00 UTC boundary); all new entries blocked until next 00:00 UTC",
-            current_loss.round_dp(4),
-            (current_loss_pct * Decimal::from(100)).round_dp(2),
-            hard_limit_amount.round_dp(4),
-            (rules.hard_daily_loss_pct * Decimal::from(100)).round_dp(2),
-            rolled_day
-        ));
-        DailyLossStatus::HardStop
-    } else if current_loss >= soft_limit_amount {
-        if soft_stop_reopened_by_owner {
-            reason_codes.push(REASON_SOFT_STOP_REOPENED_BY_OWNER.to_string());
-            reasons.push(format!(
-                "soft daily loss limit reached (loss {} >= {}), reopened by owner (OD-23b)",
-                current_loss.round_dp(4),
-                soft_limit_amount.round_dp(4)
-            ));
-            DailyLossStatus::Normal
-        } else {
-            reason_codes.push(REASON_DAILY_LOSS_SOFT_STOP.to_string());
-            reasons.push(format!(
-                "SOFT daily loss limit reached: loss {} ({}%) >= soft limit {} ({}%) on trading day {}; new entries blocked (reopenable by owner)",
-                current_loss.round_dp(4),
-                (current_loss_pct * Decimal::from(100)).round_dp(2),
-                soft_limit_amount.round_dp(4),
-                (rules.soft_daily_loss_pct * Decimal::from(100)).round_dp(2),
-                rolled_day
-            ));
-            DailyLossStatus::SoftStop
-        }
-    } else {
-        DailyLossStatus::Normal
-    };
-
-    DailyLossAssessment {
-        trading_day: rolled_day,
-        day_start_utc,
-        equity_day_start: start,
+    let mut out = DailyLossAssessment {
+        trading_day,
+        day_start_utc: trading_day
+            .and_hms_opt(0, 0, 0)
+            .expect("valid midnight")
+            .and_utc(),
+        equity_day_start,
         equity_now,
-        current_loss,
-        current_loss_pct,
-        soft_limit_amount,
-        hard_limit_amount,
-        remaining_hard_capacity,
-        status,
-        soft_stop_reopened_by_owner,
-        reason_codes,
-        reasons,
+        current_loss: Decimal::ZERO,
+        current_loss_pct: Decimal::ZERO,
+        soft_limit_amount: Decimal::ZERO,
+        hard_limit_amount: Decimal::ZERO,
+        remaining_hard_capacity: Decimal::ZERO,
+        status: DailyLossStatus::Unknown,
+        stop_state,
+        reason_codes: Vec::new(),
+        reasons: Vec::new(),
+    };
+    let today = trading_day_for(now_utc);
+    if trading_day != today {
+        // The caller must roll once with `roll_daily_anchor` at 00:00 UTC and persist it.
+        out.reason_codes.push(REASON_DAILY_ANCHOR_STALE.to_string());
+        out.reasons.push(format!(
+            "day-start equity belongs to trading day {trading_day}, not {today}; today's loss is unknown (fail-closed HALT)"
+        ));
+        return out;
     }
+    if equity_day_start <= Decimal::ZERO {
+        out.status = DailyLossStatus::HardStop;
+        out.current_loss_pct = Decimal::ONE;
+        out.reason_codes
+            .push(REASON_DAILY_LOSS_HARD_STOP.to_string());
+        out.reasons.push(format!(
+            "day-start equity {equity_day_start} is not positive; daily loss state cannot be validated (fail-closed)"
+        ));
+        return out;
+    }
+
+    let pct = |v: Decimal| (v * Decimal::from(100)).round_dp(2);
+    out.current_loss = (equity_day_start - equity_now).max(Decimal::ZERO);
+    out.current_loss_pct = out.current_loss / equity_day_start;
+    out.soft_limit_amount = equity_day_start * rules.soft_daily_loss_pct;
+    out.hard_limit_amount = equity_day_start * rules.hard_daily_loss_pct;
+    out.remaining_hard_capacity = (out.hard_limit_amount - out.current_loss).max(Decimal::ZERO);
+    out.stop_state.hard_stop_hit |= out.current_loss >= out.hard_limit_amount;
+    out.stop_state.soft_stop_hit |= out.current_loss >= out.soft_limit_amount;
+
+    let numbers = format!(
+        "loss now {} ({}%), soft limit {} ({}%), hard limit {} ({}%) on trading day {trading_day}",
+        out.current_loss.round_dp(4),
+        pct(out.current_loss_pct),
+        out.soft_limit_amount.round_dp(4),
+        pct(rules.soft_daily_loss_pct),
+        out.hard_limit_amount.round_dp(4),
+        pct(rules.hard_daily_loss_pct),
+    );
+    let (status, code, reason) = if out.stop_state.hard_stop_hit {
+        (
+            DailyLossStatus::HardStop,
+            REASON_DAILY_LOSS_HARD_STOP,
+            "HARD daily loss limit was hit today; all new entries blocked until next 00:00 UTC",
+        )
+    } else if out.stop_state.soft_stop_hit && !stop_state.soft_stop_reopened_by_owner {
+        (
+            DailyLossStatus::SoftStop,
+            REASON_DAILY_LOSS_SOFT_STOP,
+            "SOFT daily loss limit was hit today; new entries blocked (reopenable by owner)",
+        )
+    } else if out.stop_state.soft_stop_hit {
+        (
+            DailyLossStatus::Normal,
+            REASON_SOFT_STOP_REOPENED_BY_OWNER,
+            "soft daily loss limit was hit today and reopened by owner (OD-23b)",
+        )
+    } else {
+        out.status = DailyLossStatus::Normal;
+        return out;
+    };
+    out.status = status;
+    out.reason_codes.push(code.to_string());
+    out.reasons.push(format!("{reason}: {numbers}"));
+    out
 }
 
 /// Gap condition chosen for an instrument/position (OD-22d).
@@ -258,6 +276,11 @@ pub struct OpenPositionRisk {
     pub current_bid: Decimal,
     /// Current ask quote (exit side for a short position).
     pub current_ask: Decimal,
+    /// Time of the bid/ask quote.
+    pub quote_as_of_utc: DateTime<Utc>,
+    /// Maximum quote age. The caller sets it from the venue state: the last quote before a
+    /// scheduled close stays usable while that venue is closed.
+    pub quote_max_age_seconds: i64,
     /// Structural stop-loss; `None` means missing/unconfirmed (OD-23c).
     pub stop_loss: Option<Decimal>,
     /// Maximum remaining holding horizon from `decision_time` (conditional G and swap nights).
@@ -308,6 +331,9 @@ pub struct AccountPortfolioSnapshot {
     pub equity_day_start: Decimal,
     pub margin_used: Decimal,
     pub open_positions: Vec<OpenPositionRisk>,
+    /// Time equity, margin, and positions were read from the broker.
+    pub as_of_utc: DateTime<Utc>,
+    pub max_age_seconds: i64,
 }
 
 /// New proposal with its risk spec, venue, and maximum holding horizon.
@@ -326,8 +352,8 @@ pub struct PortfolioRiskRequest {
     pub account: AccountPortfolioSnapshot,
     /// Trading day of `equity_day_start` (UTC date; boundary 00:00 UTC, OD-23a).
     pub trading_day: NaiveDate,
-    /// Owner decision to reopen a soft stop (OD-23b); never overrides a hard stop.
-    pub soft_stop_reopened_by_owner: bool,
+    /// Persisted circuit-breaker state of `trading_day`.
+    pub daily_stop: DailyStopState,
 }
 
 /// Structured portfolio-level risk assessment (B-04a + B-04b in one result).
@@ -379,6 +405,34 @@ pub struct PortfolioRiskAssessment {
     pub tier1_baseline: Option<Tier1RiskAssessment>,
     pub reason_codes: Vec<String>,
     pub reasons: Vec<String>,
+}
+
+/// True when `as_of` is not in the future and at most `max_age_seconds` old.
+fn is_fresh(as_of: DateTime<Utc>, max_age_seconds: i64, now: DateTime<Utc>) -> bool {
+    as_of <= now && now - as_of <= Duration::seconds(max_age_seconds.max(0))
+}
+
+/// Cost models by canonical instrument. Swap, commission, and contract size differ per
+/// instrument, so a model is never reused for another one.
+pub type CostModels = BTreeMap<String, CostModel>;
+
+/// Model of `instrument` (case-insensitive) when its contract size matches the position/spec.
+fn cost_model_for<'a>(
+    models: &'a CostModels,
+    instrument: &str,
+    contract_size: Decimal,
+) -> Option<&'a CostModel> {
+    models
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(instrument))
+        .map(|(_, m)| m)
+        .filter(|m| m.contract_size == contract_size)
+}
+
+/// A forex pair needs both currencies, otherwise one side of its exposure is not counted.
+fn currencies_known(asset_class: MarketClass, base: Option<&str>, quote: &str) -> bool {
+    !quote.trim().is_empty()
+        && (asset_class != MarketClass::Forex || base.is_some_and(|b| !b.trim().is_empty()))
 }
 
 fn parse_hms_or_hm(raw: &str) -> Option<NaiveTime> {
@@ -608,13 +662,10 @@ pub fn select_effective_gap(
 }
 
 /// Number of rollover nights a position can be held over within `horizon_seconds`
-/// (ceil(horizon / 24h); 0 for a zero/negative horizon).
+/// (ceil(horizon / 24h)). A non-positive horizon is unknown or overdue, not "already closed":
+/// it counts at least one night, like the conservative cross-close G.
 pub fn nights_over_horizon(horizon_seconds: i64) -> u32 {
-    if horizon_seconds <= 0 {
-        0
-    } else {
-        (horizon_seconds as u64).div_ceil(86_400) as u32
-    }
+    u32::try_from(horizon_seconds.max(1).unsigned_abs().div_ceil(86_400)).unwrap_or(u32::MAX)
 }
 
 /// Debit swap cost per lot per night for `direction` (credit swap does not reduce stressed
@@ -706,7 +757,7 @@ pub fn evaluate_open_position(
     account_currency: &str,
     decision_time: DateTime<Utc>,
     rules: &Tier1MasterRulesV2,
-    cost_model: &CostModel,
+    cost_models: &CostModels,
     gap_profiles: &[GapProfileConfigV2],
     calendars: &[VenueCalendar],
     fx_rates: &[FxRateQuote],
@@ -728,13 +779,6 @@ pub fn evaluate_open_position(
         decision_time,
         fx_rates,
     );
-    let fx_cm2a = resolve_fx_rate(
-        &cost_model.account_currency,
-        account_currency,
-        decision_time,
-        fx_rates,
-    );
-
     let gap = select_effective_gap(
         &position.canonical_instrument,
         decision_time,
@@ -766,28 +810,61 @@ pub fn evaluate_open_position(
         reasons,
     };
 
-    let (Some((fx_q, _)), Some((fx_cm, _))) = (fx_q2a, fx_cm2a) else {
-        out.reason_codes
-            .push(REASON_FX_CONVERSION_UNAVAILABLE.to_string());
-        out.reasons.push(format!(
-            "no valid/fresh FX conversion for open position {} ({} -> {}) at {decision_time}",
-            position.canonical_instrument, position.quote_currency, account_currency
-        ));
-        return Ok(out);
-    };
-
     if position.lot_size <= Decimal::ZERO
         || position.contract_size <= Decimal::ZERO
-        || current_exit <= Decimal::ZERO
+        || position.current_bid <= Decimal::ZERO
+        || position.current_ask < position.current_bid
+        || !is_fresh(
+            position.quote_as_of_utc,
+            position.quote_max_age_seconds,
+            decision_time,
+        )
+        || !currencies_known(
+            position.asset_class,
+            position.base_currency.as_deref(),
+            &position.quote_currency,
+        )
     {
         out.reason_codes
             .push(REASON_INVALID_OPEN_POSITION_INPUTS.to_string());
         out.reasons.push(format!(
-            "invalid non-positive lot/contract/current price for open position {}",
+            "open position {}: lot, contract size, and bid/ask must be positive and uncrossed, the quote fresh, and both forex currencies known",
             position.canonical_instrument
         ));
         return Ok(out);
     }
+
+    let Some(cost_model) = cost_model_for(
+        cost_models,
+        &position.canonical_instrument,
+        position.contract_size,
+    ) else {
+        out.reason_codes
+            .push(REASON_COST_MODEL_UNAVAILABLE.to_string());
+        out.reasons.push(format!(
+            "no cost model with contract size {} for open position {}",
+            position.contract_size, position.canonical_instrument
+        ));
+        return Ok(out);
+    };
+    let fx_cm2a = resolve_fx_rate(
+        &cost_model.account_currency,
+        account_currency,
+        decision_time,
+        fx_rates,
+    );
+    let (Some((fx_q, _)), Some((fx_cm, _))) = (fx_q2a, fx_cm2a) else {
+        out.reason_codes
+            .push(REASON_FX_CONVERSION_UNAVAILABLE.to_string());
+        out.reasons.push(format!(
+            "no valid/fresh FX conversion for open position {} ({} and cost model currency {} -> {}) at {decision_time}",
+            position.canonical_instrument,
+            position.quote_currency,
+            cost_model.account_currency,
+            account_currency
+        ));
+        return Ok(out);
+    };
 
     out.notional_now = position.lot_size * position.contract_size * current_exit * fx_q;
 
@@ -894,7 +971,7 @@ fn dedup_push(codes: &mut Vec<String>, reasons: &mut Vec<String>, code: &str, re
 pub fn evaluate_portfolio_risk(
     request: &PortfolioRiskRequest,
     rules: &Tier1MasterRulesV2,
-    cost_model: &CostModel,
+    cost_models: &CostModels,
     gap_profiles: &[GapProfileConfigV2],
     calendars: &[VenueCalendar],
     fx_rates: &[FxRateQuote],
@@ -931,6 +1008,7 @@ pub fn evaluate_portfolio_risk(
     let mut stressed_open_total = Decimal::ZERO;
     let mut swap_open_total = Decimal::ZERO;
     let mut open_fx_missing = false;
+    let mut open_cost_model_missing = false;
     let mut open_profile_missing = false;
     let mut open_sl_missing = false;
     let mut open_inputs_invalid = false;
@@ -941,15 +1019,16 @@ pub fn evaluate_portfolio_risk(
             &account.account_currency,
             decision_time,
             rules,
-            cost_model,
+            cost_models,
             gap_profiles,
             calendars,
             fx_rates,
             mode,
         )?;
-        if bd.fx_quote_to_account.is_none() {
-            open_fx_missing = true;
-        }
+        let has = |code: &str| bd.reason_codes.iter().any(|c| c == code);
+        open_fx_missing |= has(REASON_FX_CONVERSION_UNAVAILABLE);
+        open_cost_model_missing |= has(REASON_COST_MODEL_UNAVAILABLE);
+        open_inputs_invalid |= has(REASON_INVALID_OPEN_POSITION_INPUTS);
         if bd.effective_gap.is_none() && !bd.sl_missing {
             open_profile_missing = true;
         } else if bd.sl_missing && bd.gap_profile_version.is_none() {
@@ -958,13 +1037,6 @@ pub fn evaluate_portfolio_risk(
         }
         if bd.sl_missing {
             open_sl_missing = true;
-        }
-        if bd
-            .reason_codes
-            .iter()
-            .any(|c| c == REASON_INVALID_OPEN_POSITION_INPUTS)
-        {
-            open_inputs_invalid = true;
         }
         forward_open_total += bd.forward_exposure;
         stressed_open_total += bd.stressed_exposure;
@@ -988,7 +1060,12 @@ pub fn evaluate_portfolio_risk(
         decision_time,
         equity_now,
         rules,
-        request.soft_stop_reopened_by_owner,
+        request.daily_stop,
+    );
+    let proposal_cost_model = cost_model_for(
+        cost_models,
+        &request.proposal.tier1.canonical_instrument,
+        request.proposal.spec.contract_size,
     );
 
     // 3. Effective gap for the proposal (OD-22c/22d/22e).
@@ -1075,8 +1152,8 @@ pub fn evaluate_portfolio_risk(
         rules_version: rules.version.clone(),
         rules_sha256: rules.sha256.clone(),
         rules_status: rules.status.clone(),
-        cost_model_version: cost_model.version.clone(),
-        cost_model_sha256: cost_model.sha256.clone(),
+        cost_model_version: proposal_cost_model.map_or_else(String::new, |m| m.version.clone()),
+        cost_model_sha256: proposal_cost_model.map_or_else(String::new, |m| m.sha256.clone()),
         gap_profile_refs: refs.into_values().collect(),
         daily_loss: daily_loss.clone(),
         open_positions: open_breakdowns.clone(),
@@ -1116,31 +1193,23 @@ pub fn evaluate_portfolio_risk(
         reasons: Vec::new(),
     };
 
-    // 5. Account-wide fail-closed precedence: stale daily anchor, daily circuit breaker,
-    //    unvalidated open position state (inputs / FX / gap profile / missing SL).
-    let today = trading_day_for(decision_time);
-    if request.trading_day != today {
-        // Rolling here would silently set today's loss to zero on every call. The caller must
-        // roll once with `roll_daily_anchor` at 00:00 UTC and persist the result.
+    // 5. Account-wide fail-closed precedence: stale snapshot, daily circuit breaker (including
+    //    a stale day anchor), then unvalidated open positions (inputs / cost model / FX /
+    //    gap profile / missing SL).
+    if !is_fresh(account.as_of_utc, account.max_age_seconds, decision_time) {
         out.decision = RiskDecision::Halt;
         dedup_push(
             &mut out.reason_codes,
             &mut out.reasons,
-            REASON_DAILY_ANCHOR_STALE,
+            REASON_ACCOUNT_SNAPSHOT_STALE,
             format!(
-                "day-start equity belongs to trading day {}, not {today}; today's loss is unknown (fail-closed HALT)",
-                request.trading_day
+                "account snapshot of {} is older than {} s or in the future at {decision_time} (fail-closed HALT)",
+                account.as_of_utc, account.max_age_seconds
             ),
         );
         return Ok(out);
     }
-    if daily_loss.status == DailyLossStatus::HardStop {
-        out.decision = RiskDecision::Halt;
-        out.reason_codes = daily_loss.reason_codes.clone();
-        out.reasons = daily_loss.reasons.clone();
-        return Ok(out);
-    }
-    if daily_loss.status == DailyLossStatus::SoftStop {
+    if daily_loss.status != DailyLossStatus::Normal {
         out.decision = RiskDecision::Halt;
         out.reason_codes = daily_loss.reason_codes.clone();
         out.reasons = daily_loss.reasons.clone();
@@ -1152,7 +1221,17 @@ pub fn evaluate_portfolio_risk(
             &mut out.reason_codes,
             &mut out.reasons,
             REASON_INVALID_OPEN_POSITION_INPUTS,
-            "an open position has a non-positive lot, contract size, or price; its exposure is unknown (fail-closed HALT)".to_string(),
+            "an open position has invalid or stale inputs; its exposure is unknown (fail-closed HALT)".to_string(),
+        );
+        return Ok(out);
+    }
+    if open_cost_model_missing {
+        out.decision = RiskDecision::Halt;
+        dedup_push(
+            &mut out.reason_codes,
+            &mut out.reasons,
+            REASON_COST_MODEL_UNAVAILABLE,
+            "an open position has no matching cost model; its swap and exit cost are unknown (fail-closed HALT)".to_string(),
         );
         return Ok(out);
     }
@@ -1201,6 +1280,19 @@ pub fn evaluate_portfolio_risk(
             );
         }
     }
+    let Some(cost_model) = proposal_cost_model else {
+        out.decision = RiskDecision::Reject;
+        dedup_push(
+            &mut out.reason_codes,
+            &mut out.reasons,
+            REASON_COST_MODEL_UNAVAILABLE,
+            format!(
+                "no cost model with contract size {} for proposal {}",
+                request.proposal.spec.contract_size, request.proposal.tier1.canonical_instrument
+            ),
+        );
+        return Ok(out);
+    };
     let Some(proposal_gap) = proposal_gap else {
         out.decision = RiskDecision::Reject;
         dedup_push(
@@ -1221,7 +1313,7 @@ pub fn evaluate_portfolio_risk(
         sha256: proposal_gap.profile_sha256.clone(),
         status: proposal_gap.profile_status.clone(),
         valid_from: decision_time,
-        valid_to: decision_time,
+        valid_to: decision_time + Duration::seconds(1),
         recorded_at: decision_time,
         instruments: vec![GapProfileEntry {
             canonical_instrument: request.proposal.tier1.canonical_instrument.clone(),
