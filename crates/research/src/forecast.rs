@@ -24,6 +24,12 @@ use aiges_domain::{
 };
 use chrono::{DateTime, Utc};
 
+/// Families whose name ends in `_gate` (`event_gate`, `invalidation_gate`) hold gates only and
+/// never vote; every other family holds forecasts only (PRD Bab 7.6).
+fn is_gate_family(family: &str) -> bool {
+    family.ends_with("_gate")
+}
+
 /// Validates a set of source declarations against the versioned combination config (fail-closed).
 pub fn validate_source_declarations(
     declarations: &[SourceDeclaration],
@@ -56,6 +62,12 @@ pub fn validate_source_declarations(
                 scale_min,
                 scale_max,
             } => {
+                if is_gate_family(&decl.family) {
+                    return Err(DomainError::ValidationError(format!(
+                        "source '{}' declares a forecast in gate-only family '{}'",
+                        decl.id, decl.family
+                    )));
+                }
                 if definition.trim().is_empty() {
                     return Err(DomainError::ValidationError(format!(
                         "forecast source '{}' must declare a non-empty definition",
@@ -71,14 +83,21 @@ pub fn validate_source_declarations(
                         decl.id
                     )));
                 }
-                if *scale_min < config.scale_min || *scale_max > config.scale_max {
+                // Equal family weights only mean something when every source uses one scale.
+                if *scale_min != config.scale_min || *scale_max != config.scale_max {
                     return Err(DomainError::ValidationError(format!(
-                        "forecast source '{}' scale [{scale_min}, {scale_max}] exceeds config scale [{}, {}]",
+                        "forecast source '{}' scale [{scale_min}, {scale_max}] must equal config scale [{}, {}]",
                         decl.id, config.scale_min, config.scale_max
                     )));
                 }
             }
             SourceOutputContract::Gate { rule_id } => {
+                if !is_gate_family(&decl.family) {
+                    return Err(DomainError::ValidationError(format!(
+                        "source '{}' declares a gate in forecast family '{}'",
+                        decl.id, decl.family
+                    )));
+                }
                 if rule_id.trim().is_empty() {
                     return Err(DomainError::ValidationError(format!(
                         "gate source '{}' must declare a non-empty rule_id",
@@ -145,9 +164,9 @@ pub fn combine_forecasts_and_gates(
                 fv.source_id, fv.family, decl.family
             )));
         }
-        if fv.decision_time > decision_time {
+        if fv.decision_time != decision_time {
             return Err(DomainError::ValidationError(format!(
-                "forecast source '{}' has decision_time {} after evaluation decision_time {} (look-ahead)",
+                "forecast source '{}' has decision_time {} but evaluation decision_time is {} (look-ahead or stale)",
                 fv.source_id, fv.decision_time, decision_time
             )));
         }
@@ -194,6 +213,12 @@ pub fn combine_forecasts_and_gates(
                     g.source_id
                 )));
             }
+        }
+        if g.decision_time != decision_time {
+            return Err(DomainError::ValidationError(format!(
+                "gate '{}' ({}) has decision_time {} but evaluation decision_time is {} (look-ahead or stale)",
+                g.source_id, g.rule_id, g.decision_time, decision_time
+            )));
         }
         if g.reason.trim().is_empty() {
             return Err(DomainError::ValidationError(format!(
@@ -268,8 +293,25 @@ pub fn combine_forecasts_and_gates(
         });
     }
 
+    // A declared forecast source without a value must not silently leave the average: no net
+    // forecast is computed from a partial set (AUD-P0-RESEARCH-03).
+    let silent_sources: Vec<&str> = decl_map
+        .values()
+        .filter(|d| matches!(d.output, SourceOutputContract::Forecast { .. }))
+        .map(|d| d.id.as_str())
+        .filter(|id| !seen_forecast_sources.contains(id))
+        .collect();
+
     let family_count = family_breakdowns.len();
-    if family_count == 0 {
+    if family_count == 0 || !silent_sources.is_empty() {
+        let abstain_reason = if silent_sources.is_empty() {
+            "no forecast values supplied".to_string()
+        } else {
+            format!(
+                "insufficient data: no forecast value from declared source(s): {}",
+                silent_sources.join(", ")
+            )
+        };
         return Ok(ForecastCombinationOutput {
             config_version: config.version.clone(),
             config_sha256: config.sha256.clone(),
@@ -278,12 +320,12 @@ pub fn combine_forecasts_and_gates(
             decision: CombinedDecision::Abstain,
             direction: None,
             net_forecast: Decimal::ZERO,
-            family_count: 0,
+            family_count,
             family_breakdowns,
             gate_size_multiplier: Decimal::ONE,
             regime_sizing,
             gate_outcomes: sorted_gates,
-            abstain_reason: Some("no forecast values supplied".to_string()),
+            abstain_reason: Some(abstain_reason),
             counterfactual: None,
             supporting_evidence: vec![],
             opposing_evidence: vec![],
@@ -675,6 +717,7 @@ mod tests {
             status: GateStatus::Reduce,
             size_multiplier: Some(dec!(0.5)),
             reason: "spread above normal band".to_string(),
+            decision_time: t0(),
         };
         let pass_gate = GateOutcome {
             source_id: "event_cal".to_string(),
@@ -682,6 +725,7 @@ mod tests {
             status: GateStatus::Pass,
             size_multiplier: None,
             reason: "no macro event in window".to_string(),
+            decision_time: t0(),
         };
         let regime = RegimeSizingContext {
             regime_label: "trending_low_vol".to_string(),
@@ -720,6 +764,7 @@ mod tests {
             status: GateStatus::Block,
             size_multiplier: None,
             reason: "FOMC announcement within lockout window".to_string(),
+            decision_time: t0(),
         };
         let out = combine_forecasts_and_gates(
             &decls,
@@ -774,6 +819,7 @@ mod tests {
                 status: GateStatus::Reduce,
                 size_multiplier: Some(dec!(0.75)),
                 reason: "elevated vol".to_string(),
+                decision_time: t0(),
             },
             GateOutcome {
                 source_id: "g_a".to_string(),
@@ -781,6 +827,7 @@ mod tests {
                 status: GateStatus::Pass,
                 size_multiplier: None,
                 reason: "ok".to_string(),
+                decision_time: t0(),
             },
         ];
         let gates_b: Vec<_> = gates_a.iter().rev().cloned().collect();
@@ -809,5 +856,158 @@ mod tests {
         // Out-of-scale forecast -> Err
         let oos_fv = fv("ewmac", "trend_following", dec!(21));
         assert!(combine_forecasts_and_gates(&decls, &[oos_fv], &[], None, &c, t0()).is_err());
+    }
+
+    fn gate(source_id: &str, rule_id: &str, status: GateStatus, m: Option<Decimal>) -> GateOutcome {
+        GateOutcome {
+            source_id: source_id.to_string(),
+            rule_id: rule_id.to_string(),
+            status,
+            size_multiplier: m,
+            reason: "unit test".to_string(),
+            decision_time: t0(),
+        }
+    }
+
+    /// Long candidate (+10) with the given gate declarations and outcomes.
+    fn with_gates(
+        gate_decls: &[SourceDeclaration],
+        gates: &[GateOutcome],
+    ) -> DomainResult<ForecastCombinationOutput> {
+        let mut decls = vec![forecast_decl("ewmac", "trend_following")];
+        decls.extend_from_slice(gate_decls);
+        let fvs = [fv("ewmac", "trend_following", dec!(10))];
+        combine_forecasts_and_gates(&decls, &fvs, gates, None, &cfg(), t0())
+    }
+
+    /// AUD-P0-RESEARCH-03: a silent forecast source abstains instead of leaving the average.
+    #[test]
+    fn declared_forecast_without_value_abstains_and_names_the_source() {
+        let decls = [
+            forecast_decl("ewmac", "trend_following"),
+            forecast_decl("fx_carry", "carry"),
+        ];
+        let fvs = [fv("ewmac", "trend_following", dec!(8))];
+        let out = combine_forecasts_and_gates(&decls, &fvs, &[], None, &cfg(), t0()).unwrap();
+        assert_eq!(out.decision, CombinedDecision::Abstain);
+        assert_eq!(out.direction, None);
+        assert_eq!(
+            out.abstain_reason.as_deref(),
+            Some("insufficient data: no forecast value from declared source(s): fx_carry")
+        );
+        let none = combine_forecasts_and_gates(&decls, &[], &[], None, &cfg(), t0()).unwrap();
+        assert_eq!(
+            none.abstain_reason.as_deref(),
+            Some("insufficient data: no forecast value from declared source(s): ewmac, fx_carry")
+        );
+    }
+
+    /// AUD-P0-RESEARCH-04: calendar / verified-fact families are gates and never vote.
+    #[test]
+    fn forecast_declared_in_a_gate_family_is_rejected() {
+        for family in ["event_gate", "invalidation_gate"] {
+            let err = validate_source_declarations(&[forecast_decl("cal", family)], &cfg())
+                .expect_err("gate family must not emit a forecast");
+            assert!(err.to_string().contains("gate-only family"), "{err}");
+        }
+        assert!(
+            validate_source_declarations(&[forecast_decl("x", "external_candidate")], &cfg())
+                .is_ok()
+        );
+        let err = validate_source_declarations(&[gate_decl("cal", "carry", "r")], &cfg())
+            .expect_err("forecast family must not hold a gate");
+        assert!(err.to_string().contains("forecast family"), "{err}");
+    }
+
+    /// AUD-P0-RESEARCH-05: equal weights need one scale; both ends are checked.
+    #[test]
+    fn forecast_scale_must_equal_config_scale() {
+        for (min, max) in [
+            (dec!(-1), dec!(1)),
+            (dec!(-20), dec!(10)),
+            (dec!(-10), dec!(20)),
+        ] {
+            let mut d = forecast_decl("fx_carry", "carry");
+            d.output = SourceOutputContract::Forecast {
+                definition: "carry".to_string(),
+                scale_min: min,
+                scale_max: max,
+            };
+            assert!(
+                validate_source_declarations(&[d], &cfg()).is_err(),
+                "[{min}, {max}] accepted"
+            );
+        }
+    }
+
+    /// AUD-P0-RESEARCH-06: values and gate outcomes of another instant are not reused.
+    #[test]
+    fn stale_or_future_forecast_and_gate_are_rejected() {
+        let decls = [forecast_decl("ewmac", "trend_following")];
+        let gate_decls = [gate_decl("cal", "event_gate", "cpi")];
+        assert!(with_gates(&gate_decls, &[gate("cal", "cpi", GateStatus::Pass, None)]).is_ok());
+        for other in ["2026-12-20T11:59:59Z", "2026-12-20T12:00:01Z"] {
+            let other = utc_from_text(other).unwrap();
+            let mut f = fv("ewmac", "trend_following", dec!(10));
+            f.decision_time = other;
+            assert!(
+                combine_forecasts_and_gates(&decls, &[f], &[], None, &cfg(), t0()).is_err(),
+                "forecast of {other} accepted"
+            );
+            let mut g = gate("cal", "cpi", GateStatus::Pass, None);
+            g.decision_time = other;
+            assert!(
+                with_gates(&gate_decls, &[g]).is_err(),
+                "gate outcome of {other} accepted"
+            );
+        }
+    }
+
+    /// Mutations M01-M04: REDUCE multipliers compound and malformed gate outcomes are refused.
+    #[test]
+    fn gate_outcomes_compound_and_malformed_ones_are_rejected() {
+        let decls = [
+            gate_decl("a", "event_gate", "ra"),
+            gate_decl("b", "event_gate", "rb"),
+        ];
+        let a = gate("a", "ra", GateStatus::Reduce, Some(dec!(0.5)));
+        let b = gate("b", "rb", GateStatus::Reduce, Some(dec!(0.4)));
+        let out = with_gates(&decls, &[a.clone(), b.clone()]).unwrap();
+        assert_eq!(out.gate_size_multiplier, dec!(0.20));
+
+        for m in [dec!(0), dec!(-0.5), dec!(1.5)] {
+            let bad = gate("a", "ra", GateStatus::Reduce, Some(m));
+            assert!(with_gates(&decls, &[bad, b.clone()]).is_err(), "{m}");
+        }
+        assert!(with_gates(&decls, &[a.clone(), a.clone(), b.clone()]).is_err());
+        // Correct outcomes plus one that reports a rule the source never declared.
+        let wrong_rule = gate("a", "other_rule", GateStatus::Pass, None);
+        assert!(with_gates(&decls, &[a, b, wrong_rule]).is_err());
+    }
+
+    /// Mutations M05-M06: reported family must match, and regime context must be usable.
+    #[test]
+    fn family_mismatch_and_invalid_regime_are_rejected() {
+        let decls = [forecast_decl("ewmac", "trend_following")];
+        assert!(combine_forecasts_and_gates(
+            &decls,
+            &[fv("ewmac", "carry", dec!(10))],
+            &[],
+            None,
+            &cfg(),
+            t0()
+        )
+        .is_err());
+        for (label, m) in [("", dec!(1)), ("trend", dec!(0)), ("trend", dec!(-1))] {
+            let regime = RegimeSizingContext {
+                regime_label: label.to_string(),
+                size_multiplier: m,
+            };
+            let fvs = [fv("ewmac", "trend_following", dec!(10))];
+            assert!(
+                combine_forecasts_and_gates(&decls, &fvs, &[], Some(regime), &cfg(), t0()).is_err(),
+                "regime '{label}' x{m} accepted"
+            );
+        }
     }
 }

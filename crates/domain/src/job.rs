@@ -54,8 +54,16 @@ fn valid_id_char(c: char) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct JobId(String);
+
+impl TryFrom<String> for JobId {
+    type Error = DomainError;
+
+    fn try_from(raw: String) -> DomainResult<Self> {
+        Self::new(&raw)
+    }
+}
 
 impl JobId {
     pub fn new(raw: &str) -> DomainResult<Self> {
@@ -650,5 +658,15 @@ mod tests {
         ] {
             assert!(terminal.is_terminal());
         }
+    }
+
+    /// AUD-P0-RESEARCH-19: `JobId` read from JSON is validated like `JobId::new`.
+    #[test]
+    fn job_id_deserialization_is_validated() {
+        assert!(serde_json::from_str::<JobId>("\"\"").is_err());
+        assert!(serde_json::from_str::<JobId>("\"has space\"").is_err());
+        let id = JobId::new("job-1").unwrap();
+        assert_eq!(serde_json::to_string(&id).unwrap(), "\"job-1\"");
+        assert_eq!(serde_json::from_str::<JobId>("\"job-1\"").unwrap(), id);
     }
 }

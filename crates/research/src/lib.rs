@@ -2,9 +2,9 @@ use aiges_domain::{
     DailyBar, DataWindow, Decimal, DerivedMarketMetrics, DerivedMetric, Direction, DomainResult,
     EntryMode, EvidenceItem, IndexBar, Isin, ListingId, MarketContextSnapshot, MarketProfile,
     MarketProfileDerivation, MarketProfileSpec, MarketRegimeState, PointInTime, ResearchCandidate,
-    ResearchDecision, ResearchOutput, Symbol, TopMoverSnapshotItem, VenueSegment,
+    ResearchDecision, ResearchOutput, Symbol, TimestampSet, TopMoverSnapshotItem, VenueSegment,
     ATR_PCT_FORMULA_VERSION, AVG_DAILY_VALUE_IDR_FORMULA_VERSION,
-    ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
+    ESTIMATED_SPREAD_BPS_ASSUMED_FORMULA_VERSION, ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
 };
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal_macros::dec;
@@ -26,8 +26,18 @@ pub const BASELINE_PATTERN_VERSION: &str = strategy::IDX_PULLBACK_LIMIT_V1_VERSI
 const MIN_LOOKBACK_BARS: usize = 10;
 const MIN_AVG_DAILY_VALUE_IDR: Decimal = dec!(5_000_000_000); // 5B IDR/day liquid filter
 
+/// The one point-in-time rule for every bar reader in this crate (ARCHITECTURE Bab 7.5):
+/// records known to be unavailable or invalid at `decision_time` are never used. Records whose
+/// availability is unknown stay usable; the caller must label them as unverified.
+fn usable_at(timestamps: &TimestampSet, decision_time: DateTime<Utc>) -> bool {
+    match timestamps.point_in_time(decision_time) {
+        PointInTime::Available | PointInTime::AvailabilityUnverified => true,
+        PointInTime::NotYetAvailable | PointInTime::OutsideValidity => false,
+    }
+}
+
 /// Builds the shared P0 market context strictly from bars with `trade_date <= decision_date`
-/// (zero look-ahead): IHSG regime + derived Top Mover snapshot (`context_only = true`).
+/// that are usable at `decision_time` (zero look-ahead): IHSG regime + derived Top Mover snapshot (`context_only = true`).
 pub fn build_market_context(
     decision_date: NaiveDate,
     decision_time: DateTime<Utc>,
@@ -36,9 +46,13 @@ pub fn build_market_context(
 ) -> MarketContextSnapshot {
     let mut hist: Vec<&IndexBar> = ihsg_bars
         .iter()
-        .filter(|b| b.trade_date <= decision_date)
+        .filter(|b| b.trade_date <= decision_date && usable_at(&b.timestamps, decision_time))
         .collect();
     hist.sort_by_key(|b| b.trade_date);
+    let unverified_index_bars = hist
+        .iter()
+        .filter(|b| b.timestamps.available_at.is_none())
+        .count();
 
     let ihsg_close = hist.last().map(|b| b.close);
     let ihsg_sma = if hist.len() >= MIN_LOOKBACK_BARS {
@@ -63,6 +77,7 @@ pub fn build_market_context(
         .iter()
         .filter(|b| {
             b.trade_date == decision_date
+                && usable_at(&b.timestamps, decision_time)
                 && !b.has_known_availability_block()
                 && !b.has_data_quality_block()
                 && b.value.unwrap_or(Decimal::ZERO) >= MIN_AVG_DAILY_VALUE_IDR
@@ -103,12 +118,15 @@ pub fn build_market_context(
         ihsg_sma,
         ihsg_regime,
         top_movers_derived,
-        context_note: "IHSG from BEI IX; Top Mover derived from owned bars (context_only=true, never triggers entry).".to_string(),
+        context_note: format!(
+            "IHSG from BEI IX; Top Mover derived from owned bars (context_only=true, never triggers entry). availability_unverified_index_bars={unverified_index_bars}"
+        ),
     }
 }
 
 /// Derives an effective-dated Market Profile **specification** (from versioned
-/// config) plus observed/derived metrics strictly from historical bars `<= decision_date`.
+/// config) plus observed/derived metrics strictly from historical bars `<= decision_date`
+/// that are usable at `decision_time` (`recorded_at` is only a label, never a filter).
 ///
 /// Observed values (`avg_daily_value_idr`, `atr_pct`, `estimated_spread_bps`) are
 /// derived series carrying their data window, UTC `recorded_at`, and formula version;
@@ -123,6 +141,7 @@ pub fn derive_market_profile(
     isin: Option<Isin>,
     bars: &[DailyBar],
     decision_date: NaiveDate,
+    decision_time: DateTime<Utc>,
     has_unverified_corporate_action: bool,
     recorded_at: DateTime<Utc>,
 ) -> MarketProfileDerivation {
@@ -130,6 +149,7 @@ pub fn derive_market_profile(
         .iter()
         .filter(|b| {
             b.trade_date <= decision_date
+                && usable_at(&b.timestamps, decision_time)
                 && !b.has_known_availability_block()
                 && !b.has_data_quality_block()
         })
@@ -156,12 +176,13 @@ pub fn derive_market_profile(
         },
     };
 
-    let vals: Vec<Decimal> = window.iter().filter_map(|b| b.value).collect();
-    let avg_daily_value_idr = if vals.is_empty() {
-        None
-    } else {
-        Some(vals.iter().sum::<Decimal>() / Decimal::from(vals.len() as u32))
-    };
+    // Missing turnover is unknown liquidity: one gap in the window makes the average unknown.
+    let avg_daily_value_idr = window
+        .iter()
+        .map(|b| b.value)
+        .collect::<Option<Vec<Decimal>>>()
+        .filter(|vals| !vals.is_empty())
+        .map(|vals| vals.iter().sum::<Decimal>() / Decimal::from(vals.len() as u32));
 
     let ranges: Vec<Decimal> = window
         .iter()
@@ -189,10 +210,14 @@ pub fn derive_market_profile(
             _ => None,
         })
         .collect();
-    let estimated_spread_bps = if spreads.is_empty() {
-        dec!(25) // conservative fallback bps when quote spread unavailable
+    // Without any quote the 25 bps is an assumption and is labelled as one, not as observed.
+    let (estimated_spread_bps, spread_formula) = if spreads.is_empty() {
+        (dec!(25), ESTIMATED_SPREAD_BPS_ASSUMED_FORMULA_VERSION)
     } else {
-        spreads.iter().sum::<Decimal>() / Decimal::from(spreads.len() as u32)
+        (
+            spreads.iter().sum::<Decimal>() / Decimal::from(spreads.len() as u32),
+            ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
+        )
     };
 
     let profile = MarketProfile::from_spec(
@@ -225,7 +250,7 @@ pub fn derive_market_profile(
             value: Some(estimated_spread_bps),
             window: data_window,
             recorded_at,
-            formula_version: ESTIMATED_SPREAD_BPS_FORMULA_VERSION.to_string(),
+            formula_version: spread_formula.to_string(),
         },
     };
     MarketProfileDerivation { profile, derived }
@@ -259,20 +284,15 @@ pub(crate) fn evaluate_idx_pullback(ctx: &ResearchContext<'_>) -> DomainResult<R
     // (ARCHITECTURE Bab 7.5). Records known to be unavailable are dropped; records whose
     // availability is unknown are kept but reported as opposing evidence, never as verified.
     let decision_time = context.decision_time;
-    let mut unverified = 0usize;
     let mut hist: Vec<&DailyBar> = bars_all
         .iter()
-        .filter(|b| b.trade_date <= decision_date)
-        .filter(|b| match b.timestamps.point_in_time(decision_time) {
-            PointInTime::Available => true,
-            PointInTime::AvailabilityUnverified => {
-                unverified += 1;
-                true
-            }
-            PointInTime::NotYetAvailable | PointInTime::OutsideValidity => false,
-        })
+        .filter(|b| b.trade_date <= decision_date && usable_at(&b.timestamps, decision_time))
         .collect();
     hist.sort_by_key(|b| b.trade_date);
+    let unverified = hist
+        .iter()
+        .filter(|b| b.timestamps.available_at.is_none())
+        .count();
 
     let mut supporting = Vec::new();
     let mut opposing = Vec::new();
@@ -297,6 +317,23 @@ pub(crate) fn evaluate_idx_pullback(ctx: &ResearchContext<'_>) -> DomainResult<R
             context,
             ResearchDecision::AbstainInsufficientData,
             "bars belong to a different listing than the MarketProfile",
+            supporting,
+            opposing,
+        ));
+    }
+
+    // Two bars for one trade date: which revision is right is unknown, so neither is chosen.
+    if hist.windows(2).any(|w| w[0].trade_date == w[1].trade_date) {
+        return Ok(abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            "more than one bar for the same trade_date",
             supporting,
             opposing,
         ));
@@ -413,6 +450,22 @@ pub(crate) fn evaluate_idx_pullback(ctx: &ResearchContext<'_>) -> DomainResult<R
         ));
     }
 
+    let Some(avg_val) = derived.avg_daily_value_idr.value else {
+        return Ok(abstain_output(
+            signal_id,
+            ticker.clone(),
+            isin,
+            board,
+            decision_date,
+            profile,
+            context,
+            ResearchDecision::AbstainInsufficientData,
+            "traded value missing in the liquidity window",
+            supporting,
+            opposing,
+        ));
+    };
+
     let window = &active_hl[active_hl.len() - MIN_LOOKBACK_BARS..];
 
     // --- LAYER 1: MARKET REGIME ---
@@ -495,7 +548,6 @@ pub(crate) fn evaluate_idx_pullback(ctx: &ResearchContext<'_>) -> DomainResult<R
         .map(|b| b.high.unwrap_or(b.close) - b.low.unwrap_or(b.close))
         .sum::<Decimal>()
         / Decimal::from(window.len() as u32);
-    let avg_val = derived.avg_daily_value_idr.value.unwrap_or(Decimal::ZERO);
 
     if avg_val >= MIN_AVG_DAILY_VALUE_IDR {
         supporting.push(EvidenceItem {
@@ -892,6 +944,7 @@ mod tests {
             Some(Isin::new("ID1000109507").unwrap()),
             &bars,
             decision_date,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -944,6 +997,7 @@ mod tests {
             None,
             &bars,
             d,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -992,6 +1046,7 @@ mod tests {
             None,
             &bars,
             decision_date,
+            decision_time,
             false,
             test_recorded_at(),
         );
@@ -1056,6 +1111,7 @@ mod tests {
             None,
             &bars,
             decision_date,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -1131,6 +1187,7 @@ mod tests {
                 None,
                 &bars,
                 decision_date,
+                test_recorded_at(),
                 false,
                 test_recorded_at(),
             );
@@ -1213,6 +1270,7 @@ mod tests {
                 None,
                 &bars,
                 decision_date,
+                test_recorded_at(),
                 false,
                 test_recorded_at(),
             );
@@ -1275,6 +1333,7 @@ mod tests {
             None,
             &clean,
             decision_date,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -1313,6 +1372,7 @@ mod tests {
                 None,
                 &poisoned,
                 decision_date,
+                test_recorded_at(),
                 false,
                 test_recorded_at(),
             );
@@ -1364,6 +1424,7 @@ mod tests {
             None,
             &bars,
             decision_date,
+            recorded_at,
             false,
             recorded_at,
         );
@@ -1432,18 +1493,20 @@ mod tests {
             None,
             &no_quotes,
             decision_date,
+            recorded_at,
             false,
             recorded_at,
         );
         assert_eq!(fallback.derived.estimated_spread_bps.value, Some(dec!(25)));
         assert_eq!(fallback.derived.estimated_spread_bps.window, window);
+        fallback.derived.validate().unwrap();
         assert_eq!(
             fallback.derived.estimated_spread_bps.recorded_at,
             recorded_at
         );
         assert_eq!(
             fallback.derived.estimated_spread_bps.formula_version,
-            ESTIMATED_SPREAD_BPS_FORMULA_VERSION
+            aiges_domain::ESTIMATED_SPREAD_BPS_ASSUMED_FORMULA_VERSION
         );
     }
 
@@ -1504,6 +1567,7 @@ mod tests {
             None,
             &bars,
             decision_date,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -1559,6 +1623,7 @@ mod tests {
             None,
             &bars,
             decision_date,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -1627,6 +1692,7 @@ mod tests {
             None,
             &bars,
             decision_date,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -1664,6 +1730,7 @@ mod tests {
             None,
             bars,
             decision_date,
+            test_recorded_at(),
             false,
             test_recorded_at(),
         );
@@ -1764,5 +1831,236 @@ mod tests {
         let above = eval_bars(&mk(dec!(34_250)), decision_date);
         assert_eq!(above.research_decision, ResearchDecision::SignalCandidate);
         assert_eq!(above.candidate.unwrap().take_profit_gross, dec!(34_250));
+    }
+
+    /// 11 daily bars ending on 2021-01-14 that form a valid 2.78%..3.6% pullback setup.
+    fn pullback_series(value: Option<Decimal>) -> Vec<DailyBar> {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        [
+            33_000, 33_000, 33_200, 33_500, 34_000, 34_500, 35_000, 35_500, 36_000, 35_600, 35_000,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let c = Decimal::from(c);
+            let mut b = mk_bar(
+                base + Duration::days(i as i64),
+                c,
+                c + dec!(300),
+                c - dec!(300),
+                dec!(0),
+            );
+            b.value = value;
+            b
+        })
+        .collect()
+    }
+
+    fn eval_at(
+        bars: &[DailyBar],
+        ihsg: &[IndexBar],
+        decision_time: DateTime<Utc>,
+    ) -> (ResearchOutput, DerivedMarketMetrics) {
+        let decision_date = NaiveDate::from_ymd_opt(2021, 1, 14).unwrap();
+        let ticker = Symbol::new("BBCA").unwrap();
+        let d = derive_market_profile(
+            &test_spec(),
+            lid(),
+            ticker.clone(),
+            None,
+            bars,
+            decision_date,
+            decision_time,
+            false,
+            decision_time,
+        );
+        let ctx = build_market_context(decision_date, decision_time, ihsg, bars);
+        let out = eval_registered(
+            &ticker,
+            None,
+            &mb(),
+            bars,
+            decision_date,
+            &d.profile,
+            &d.derived,
+            &ctx,
+        )
+        .unwrap();
+        (out, d.derived)
+    }
+
+    fn decision_instant() -> DateTime<Utc> {
+        aiges_domain::utc_from_text("2021-01-14T10:00:00Z").unwrap()
+    }
+
+    fn index_bars(closes: &[Decimal]) -> Vec<IndexBar> {
+        let base = NaiveDate::from_ymd_opt(2021, 1, 4).unwrap();
+        closes
+            .iter()
+            .enumerate()
+            .map(|(i, close)| IndexBar {
+                listing_id: ListingId::new("bei:IDX:COMPOSITE").unwrap(),
+                index_name: "Composite Index".to_string(),
+                trade_date: base + Duration::days(i as i64),
+                prev_close: None,
+                open: None,
+                high: None,
+                low: None,
+                close: *close,
+                change: None,
+                constituent_count: None,
+                volume: None,
+                value: None,
+                frequency: None,
+                market_cap: None,
+                source_product: "test".to_string(),
+                source_file: "test.txt".to_string(),
+                timestamps: TimestampSet::received(decision_instant()),
+            })
+            .collect()
+    }
+
+    /// AUD-P0-RESEARCH-01: a bar published after `decision_time` must not feed the liquidity
+    /// metric that decides the setup.
+    #[test]
+    fn derived_metrics_ignore_bars_not_yet_available_at_decision_time() {
+        let t = decision_instant();
+        let mut bars = pullback_series(Some(dec!(1_000_000_000)));
+        for b in &mut bars {
+            b.timestamps.available_at = Some(t);
+        }
+        // Bar of day 1 carries a huge value but is only published one second later.
+        bars[1].value = Some(dec!(900_000_000_000));
+        bars[1].timestamps.available_at = Some(t + Duration::seconds(1));
+        let (out, derived) = eval_at(&bars, &[], t);
+        assert_eq!(
+            derived.avg_daily_value_idr.value,
+            Some(dec!(1_000_000_000)),
+            "look-ahead bar entered avg_daily_value_idr"
+        );
+        assert_eq!(out.research_decision, ResearchDecision::AbstainNoSetup);
+        // One second later the same bar is available and counts again.
+        let (_, later) = eval_at(&bars, &[], t + Duration::seconds(1));
+        assert_eq!(later.avg_daily_value_idr.value, Some(dec!(90_900_000_000)));
+        // Outside its validity window a bar is not usable either.
+        bars[1].timestamps.available_at = Some(t);
+        bars[1].timestamps.valid_to = Some(t - Duration::seconds(1));
+        assert_eq!(
+            eval_at(&bars, &[], t).1.avg_daily_value_idr.value,
+            Some(dec!(1_000_000_000))
+        );
+    }
+
+    /// AUD-P0-RESEARCH-01: bars whose availability is unverified stay usable and labelled.
+    #[test]
+    fn unverified_availability_bars_stay_usable_and_labelled() {
+        let bars = pullback_series(Some(dec!(50_000_000_000)));
+        let (out, derived) = eval_at(&bars, &[], decision_instant());
+        assert_eq!(derived.avg_daily_value_idr.window.bars_considered, 10);
+        assert_eq!(out.research_decision, ResearchDecision::SignalCandidate);
+        assert!(out
+            .opposing_evidence
+            .iter()
+            .any(|e| e.observed_value == "availability_unverified_bars=11"));
+    }
+
+    /// AUD-P0-RESEARCH-01: index regime and Top Mover snapshot are point-in-time too, and an
+    /// index bar dated after `decision_date` is never used.
+    #[test]
+    fn market_context_ignores_future_or_not_yet_available_bars() {
+        let t = decision_instant();
+        let decision_date = NaiveDate::from_ymd_opt(2021, 1, 14).unwrap();
+        let mut closes = vec![dec!(6000); 10];
+        closes.push(dec!(9000)); // decision-day index bar
+        let mut ihsg = index_bars(&closes);
+        ihsg[10].timestamps.available_at = Some(t + Duration::seconds(1));
+        let mut movers = pullback_series(Some(dec!(50_000_000_000)));
+        movers[10].timestamps.available_at = Some(t + Duration::seconds(1));
+
+        let ctx = build_market_context(decision_date, t, &ihsg, &movers);
+        assert_eq!(ctx.ihsg_close, Some(dec!(6000)));
+        assert_eq!(ctx.ihsg_regime, MarketRegimeState::Ranging);
+        assert!(ctx.top_movers_derived.is_empty());
+
+        let ctx = build_market_context(decision_date, t + Duration::seconds(1), &ihsg, &movers);
+        assert_eq!(ctx.ihsg_close, Some(dec!(9000)));
+        assert_eq!(ctx.top_movers_derived.len(), 1);
+        // Index bars without a verified `available_at` are used but counted in the note.
+        assert!(ctx
+            .context_note
+            .ends_with("availability_unverified_index_bars=10"));
+
+        // Unverified availability, but dated tomorrow: still look-ahead.
+        let yesterday = decision_date - Duration::days(1);
+        let ctx = build_market_context(yesterday, t, &index_bars(&closes), &[]);
+        assert_eq!(ctx.ihsg_close, Some(dec!(6000)));
+        assert_eq!(ctx.ihsg_regime, MarketRegimeState::Ranging);
+    }
+
+    /// AUD-P0-RESEARCH-08: missing turnover is unknown liquidity, never averaged away.
+    #[test]
+    fn missing_turnover_is_insufficient_data_not_liquidity() {
+        let mut bars = pullback_series(Some(dec!(50_000_000_000)));
+        bars[5].value = None;
+        let (out, derived) = eval_at(&bars, &[], decision_instant());
+        assert_eq!(derived.avg_daily_value_idr.value, None);
+        assert_eq!(
+            out.research_decision,
+            ResearchDecision::AbstainInsufficientData
+        );
+        assert!(out.candidate.is_none());
+    }
+
+    /// AUD-P0-RESEARCH-22: two bars for one trade date are ambiguous; the result must not
+    /// depend on which one happens to come last.
+    #[test]
+    fn duplicate_trade_date_abstains_regardless_of_input_order() {
+        let mut bars = pullback_series(Some(dec!(50_000_000_000)));
+        let mut revision = bars[10].clone();
+        revision.close = dec!(35_500);
+        bars.push(revision);
+        let mut reversed = bars.clone();
+        reversed.reverse();
+        for input in [bars, reversed] {
+            let (out, _) = eval_at(&input, &[], decision_instant());
+            assert_eq!(
+                out.research_decision,
+                ResearchDecision::AbstainInsufficientData
+            );
+            assert_eq!(
+                out.abstain_reason.as_deref(),
+                Some("more than one bar for the same trade_date")
+            );
+        }
+    }
+
+    /// Setup conditions of IDX_PULLBACK_LIMIT_V1 that no test covered (mutations M14-M16).
+    #[test]
+    fn setup_requires_liquidity_pullback_band_and_no_severe_headwind() {
+        let t = decision_instant();
+        let ok = pullback_series(Some(dec!(5_000_000_000)));
+        assert_eq!(
+            eval_at(&ok, &[], t).0.research_decision,
+            ResearchDecision::SignalCandidate
+        );
+        let thin = pullback_series(Some(dec!(4_999_999_999)));
+        assert_eq!(
+            eval_at(&thin, &[], t).0.research_decision,
+            ResearchDecision::AbstainNoSetup
+        );
+        // Prior swing high far above the close: pullback above 8%.
+        let mut deep = ok.clone();
+        deep[8].high = Some(dec!(38_100));
+        assert_eq!(
+            eval_at(&deep, &[], t).0.research_decision,
+            ResearchDecision::AbstainNoSetup
+        );
+        // Index 5% below its earlier level is more than 3% below the 10-day SMA.
+        let mut closes = vec![dec!(6000); 10];
+        closes.push(dec!(5700));
+        assert_eq!(
+            eval_at(&ok, &index_bars(&closes), t).0.research_decision,
+            ResearchDecision::AbstainNoSetup
+        );
     }
 }

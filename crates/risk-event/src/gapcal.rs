@@ -470,7 +470,7 @@ mod tests {
             gap_calibration_quantile(),
             GAP_CALIBRATION_MIN_OBSERVATIONS,
         );
-        let recorded_at = base_time();
+        let recorded_at = outcome.instrument.data_period_end;
         let profile = GapProfileConfigV2 {
             version: aiges_domain::config::GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION.to_string(),
             sha256: String::new(),

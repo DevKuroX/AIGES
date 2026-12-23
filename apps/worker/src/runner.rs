@@ -746,6 +746,7 @@ fn run_research_baseline(
             isin.clone(),
             &t_bars,
             decision_date,
+            decision_time,
             false,
             decision_time,
         );
@@ -1025,6 +1026,7 @@ fn run_saksi_shadow(
                 isin.clone(),
                 t_bars,
                 decision_date,
+                decision_time,
                 false,
                 decision_time,
             );

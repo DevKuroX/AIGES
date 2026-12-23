@@ -333,9 +333,9 @@ pub fn validate_job_admission(
         };
     }
 
-    // A job must name what it researches; an empty list would otherwise skip the instrument
-    // scope check below entirely (fail-open, auditor PR #64).
-    if req.instruments.is_empty() {
+    // A job must name what it researches; an empty list (or a blank name under a `*` scope)
+    // would otherwise skip the instrument scope check below entirely (fail-open, auditor PR #64).
+    if req.instruments.is_empty() || req.instruments.iter().any(|i| i.trim().is_empty()) {
         return JobAdmissionDecision::Rejected {
             reason_code: ADMISSION_REJECT_INSTRUMENT.to_string(),
             detail: format!("job for team '{}' names no instrument", team.team_id),
@@ -819,5 +819,47 @@ mod tests {
         no_hash.payload_hash_sha256 = hash;
         no_hash.sources.clear();
         assert!(no_hash.validate().is_err());
+    }
+
+    /// AUD-P0-RESEARCH-21: a wildcard scope still needs a named instrument.
+    #[test]
+    fn blank_instrument_is_rejected_even_with_wildcard_scope() {
+        let mut team = fx_team();
+        team.allowed_instruments = vec!["*".to_string()];
+        let mut req = base_req();
+        assert_eq!(
+            validate_job_admission(Some(&team), 0, &req),
+            JobAdmissionDecision::Admitted
+        );
+        req.instruments = vec!["EURUSD".to_string(), "  ".to_string()];
+        assert!(matches!(
+            validate_job_admission(Some(&team), 0, &req),
+            JobAdmissionDecision::Rejected { reason_code, .. }
+                if reason_code == ADMISSION_REJECT_INSTRUMENT
+        ));
+    }
+
+    /// Mutation M19: only an explicit OPEN runs live research.
+    #[test]
+    fn scheduler_never_runs_on_halt_maintenance_or_reopening() {
+        for availability in [
+            Availability::HaltSuspended,
+            Availability::Maintenance,
+            Availability::Reopening,
+        ] {
+            let clock = MarketClockAssessment {
+                availability: Some(availability),
+                calendar_status: "closed_venue_state".to_string(),
+                calendar_id: None,
+                calendar_version: None,
+                calendar_source: None,
+                calendar_source_status: None,
+                reason: None,
+            };
+            assert!(matches!(
+                schedule_team_work(&fx_team(), &clock, ts("2026-12-20T12:00:00Z")),
+                ScheduleDecision::Defer { .. }
+            ));
+        }
     }
 }

@@ -61,7 +61,8 @@ pub const EVENT_GATE_EXPLORATORY_P0_VERSION: &str = "event-gate-exploratory-p0-v
 pub const EVENT_GATE_EXPLORATORY_P0_STATUS: &str = "exploratory_p0_event_gate";
 pub const EVENT_GATE_EXPLORATORY_P0_SOURCE: &str = "config/event_gate.idx_exploratory_v0_1.toml";
 /// Owner-maintained venue holiday config for venues without provider holiday feeds (`F-34`).
-pub const VENUE_HOLIDAYS_EXNESS_FX_VERSION: &str = "exness_fx_holidays_v0.1";
+pub const VENUE_HOLIDAYS_EXNESS_FX_VERSION: &str = "exness_fx_holidays_v0.2";
+pub const VENUE_HOLIDAYS_EXNESS_FX_VENUE_ID: &str = "EXNESS_FX";
 pub const VENUE_HOLIDAYS_OWNER_SOURCE: &str = "owner_config_unverified";
 
 /// Canonical text of a config document: LF line endings, no trailing whitespace,
@@ -592,10 +593,11 @@ pub fn load_market_profile_spec_from_str(content: &str) -> DomainResult<MarketPr
         )));
     }
     let session_timezone = required(raw.session_timezone, "session_timezone")?;
-    if session_timezone.trim().is_empty() {
-        return Err(DomainError::ValidationError(
-            "config field 'session_timezone' must not be empty".to_string(),
-        ));
+    // Every accepted market profile version is IDX, which trades in Jakarta time by definition.
+    if session_timezone != "Asia/Jakarta" {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'session_timezone' must be 'Asia/Jakarta' for IDX, got '{session_timezone}'"
+        )));
     }
     let daily_price_limit_pct = match raw.daily_price_limit_pct {
         None => None,
@@ -776,6 +778,8 @@ struct RawVenueHolidayConfig {
     source: Option<String>,
     source_url: Option<String>,
     accessed_utc: Option<String>,
+    valid_from: Option<String>,
+    valid_to: Option<String>,
     holidays: Option<Vec<RawVenueHolidayEntry>>,
 }
 
@@ -790,10 +794,10 @@ pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueH
         )));
     }
     let venue_id = required(raw.venue_id, "venue_id")?;
-    if venue_id.trim().is_empty() {
-        return Err(DomainError::ValidationError(
-            "config field 'venue_id' must be non-empty".to_string(),
-        ));
+    if venue_id != VENUE_HOLIDAYS_EXNESS_FX_VENUE_ID {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'venue_id' must be '{VENUE_HOLIDAYS_EXNESS_FX_VENUE_ID}' for version '{version}', got '{venue_id}'"
+        )));
     }
     let source = required(raw.source, "source")?;
     if source != VENUE_HOLIDAYS_OWNER_SOURCE {
@@ -813,7 +817,22 @@ pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueH
             "config field 'accessed_utc' must be YYYY-MM-DD, got '{accessed_utc}'"
         )));
     }
+    let window_date = |field: &str, value: Option<String>| -> DomainResult<chrono::NaiveDate> {
+        let text = required(value, field)?;
+        chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").map_err(|err| {
+            DomainError::ValidationError(format!(
+                "config field '{field}' must be YYYY-MM-DD, got '{text}': {err}"
+            ))
+        })
+    };
+    let valid_from = window_date("valid_from", raw.valid_from)?;
+    let valid_to = window_date("valid_to", raw.valid_to)?;
     let raw_entries = required(raw.holidays, "holidays")?;
+    if raw_entries.is_empty() {
+        return Err(DomainError::ValidationError(
+            "config field 'holidays' must list at least one holiday".to_string(),
+        ));
+    }
     let mut holidays = Vec::with_capacity(raw_entries.len());
     for (idx, item) in raw_entries.into_iter().enumerate() {
         let date_s = required(item.date, &format!("holidays[{idx}].date"))?;
@@ -830,6 +849,11 @@ pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueH
                 "holidays[{idx}].reason must be '{HOLIDAY_OWNER_CONFIG_REASON}', got '{reason}'"
             )));
         }
+        if date < valid_from || date > valid_to {
+            return Err(DomainError::ValidationError(format!(
+                "holidays[{idx}].date {date} is outside the config window {valid_from}..{valid_to}"
+            )));
+        }
         holidays.push(VenueHolidayEntry {
             date,
             name,
@@ -844,6 +868,8 @@ pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueH
         source,
         source_url,
         accessed_utc,
+        valid_from,
+        valid_to,
         holidays,
     })
 }
@@ -1048,7 +1074,8 @@ pub fn load_gap_profile_config_from_str(content: &str) -> DomainResult<GapProfil
             &format!("instruments[{idx}].gap_price"),
             &required(item.gap_price, &format!("instruments[{idx}].gap_price"))?,
         )?;
-        require_non_negative(&format!("instruments[{idx}].gap_price"), gap_price)?;
+        // Missing data is expressed by leaving the instrument out, never by G = 0 (FR-RISK-19).
+        require_positive(&format!("instruments[{idx}].gap_price"), gap_price)?;
         let methodology = required(item.methodology, &format!("instruments[{idx}].methodology"))?;
         if methodology.trim().is_empty() {
             return Err(DomainError::ValidationError(format!(
@@ -1510,6 +1537,8 @@ fn parse_gap_quantiles(
             "{label}: quantiles must be monotonic p50 <= p95 <= p99 <= max"
         )));
     }
+    // G is the p99 price; G = 0 would silently remove the gap stress (FR-RISK-19).
+    require_positive(&format!("{label}.p99_price"), p99_price)?;
     Ok(Some(GapQuantiles {
         observations,
         p50_price,
@@ -1550,9 +1579,10 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
         ));
     }
     let quantile = parse_decimal("quantile", &required(raw.quantile, "quantile")?)?;
-    if quantile <= Decimal::ZERO || quantile >= Decimal::ONE {
+    // `GapQuantiles::gap` always returns the p99 price, so any other label would be false.
+    if quantile != dec!(0.99) {
         return Err(DomainError::ValidationError(format!(
-            "gap profile v2 'quantile' must be in (0, 1), got {quantile}"
+            "gap profile v2 'quantile' must be 0.99 (G = p99), got {quantile}"
         )));
     }
     let min_observations = required(raw.min_observations, "min_observations")?;
@@ -1562,11 +1592,9 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
         ));
     }
     // OD-22e (ROADMAP K-10): a calibrated profile is the 99% quantile of >= 100 observations.
-    if status == GAP_PROFILE_STATUS_CALIBRATED_OD22
-        && (quantile != dec!(0.99) || min_observations < 100)
-    {
+    if status == GAP_PROFILE_STATUS_CALIBRATED_OD22 && min_observations < 100 {
         return Err(DomainError::ValidationError(format!(
-            "gap profile v2 status '{status}' requires quantile 0.99 and min_observations >= 100, got {quantile} and {min_observations}"
+            "gap profile v2 status '{status}' requires min_observations >= 100, got {min_observations}"
         )));
     }
     let methodology = required(raw.methodology, "methodology")?;
@@ -1625,6 +1653,11 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
         if data_period_end < data_period_start {
             return Err(DomainError::ValidationError(format!(
                 "{label}: data_period_end must be >= data_period_start"
+            )));
+        }
+        if data_period_end > recorded_at {
+            return Err(DomainError::ValidationError(format!(
+                "{label}: data_period_end ({data_period_end}) must be <= recorded_at ({recorded_at})"
             )));
         }
         let intra_session = parse_gap_quantiles(
@@ -2206,7 +2239,7 @@ leverage = "100"
     #[test]
     fn repo_venue_holidays_config_loads_with_hash_and_rejects_unknown_fields() {
         const HOLIDAYS_TOML: &str =
-            include_str!("../../../config/venue_holidays.exness_fx_v0_1.toml");
+            include_str!("../../../config/venue_holidays.exness_fx_v0_2.toml");
         let cfg = load_venue_holidays_config_from_str(HOLIDAYS_TOML)
             .expect("repo venue holidays config must load");
         assert_eq!(cfg.version, VENUE_HOLIDAYS_EXNESS_FX_VERSION);
@@ -2308,7 +2341,7 @@ canonical_instrument = "EURUSD"
 point_digits = 5
 bars_used = 1000
 data_period_start = "2019-03-25T09:00:00Z"
-data_period_end = "2026-12-18T21:00:00Z"
+data_period_end = "2026-11-30T21:00:00Z"
 
 [instruments.intra_session]
 observations = 900
@@ -2425,5 +2458,125 @@ max_price = "0.00600"
         assert!(
             validate_gap_profile_mode(&calibrated.status, GapProfileAccessMode::Production).is_ok()
         );
+    }
+
+    /// AUD-P0-RESEARCH-02: a loaded holiday config must actually apply to the venue.
+    #[test]
+    fn venue_holidays_config_rejects_empty_list_and_other_venue() {
+        const HOLIDAYS_TOML: &str =
+            include_str!("../../../config/venue_holidays.exness_fx_v0_2.toml");
+        let head = HOLIDAYS_TOML.split("[[holidays]]").next().unwrap();
+        let empty = format!("{head}\nholidays = []\n");
+        let err = load_venue_holidays_config_from_str(&empty).unwrap_err();
+        assert!(err.to_string().contains("at least one holiday"), "{err}");
+        let other = HOLIDAYS_TOML.replace("\"EXNESS_FX\"", "\"NYSE\"");
+        assert_ne!(other, HOLIDAYS_TOML);
+        let err = load_venue_holidays_config_from_str(&other).unwrap_err();
+        assert!(err.to_string().contains("venue_id"), "{err}");
+
+        // The window is explicit, required, and holds every listed holiday.
+        let cfg = load_venue_holidays_config_from_str(HOLIDAYS_TOML).unwrap();
+        let day = |s: &str| s.parse::<chrono::NaiveDate>().unwrap();
+        assert!(cfg.covers_date(day("2026-12-20")) && cfg.covers_date(day("2027-03-25")));
+        assert!(!cfg.covers_date(day("2026-12-19")) && !cfg.covers_date(day("2027-03-26")));
+        for (from, to) in [
+            ("valid_to = \"2027-03-25\"\n", ""),
+            ("valid_from = \"2026-12-20\"\n", ""),
+            ("valid_to = \"2027-03-25\"", "valid_to = \"2026-12-31\""),
+            ("valid_from = \"2026-12-20\"", "valid_from = \"2026-12-26\""),
+        ] {
+            let bad = HOLIDAYS_TOML.replace(from, to);
+            assert_ne!(bad, HOLIDAYS_TOML);
+            assert!(load_venue_holidays_config_from_str(&bad).is_err(), "{to}");
+        }
+    }
+
+    /// AUD-P0-RESEARCH-07: a calibrated profile never yields G = 0 and never claims data from
+    /// after it was recorded. Also mutation M12 (duplicate instrument).
+    #[test]
+    fn gap_profile_v2_rejects_zero_gap_future_data_and_duplicates() {
+        let calibrated = GAP_V2_SYNTHETIC_TOML.replace(
+            GAP_PROFILE_STATUS_SYNTHETIC_TEST,
+            GAP_PROFILE_STATUS_CALIBRATED_OD22,
+        );
+        load_gap_profile_v2_from_str(&calibrated).unwrap();
+
+        // The label must match what `gap()` returns (p99), whatever the status.
+        for toml in [GAP_V2_SYNTHETIC_TOML, &calibrated] {
+            let mislabelled = toml.replace("quantile = \"0.99\"", "quantile = \"0.50\"");
+            assert_ne!(mislabelled, toml);
+            let err = load_gap_profile_v2_from_str(&mislabelled).unwrap_err();
+            assert!(err.to_string().contains("quantile"), "{err}");
+        }
+
+        let mut zero = calibrated.clone();
+        for p in ["0.00020", "0.00080", "0.00200"] {
+            zero = zero.replace(&format!("\"{p}\""), "\"0\"");
+        }
+        let err = load_gap_profile_v2_from_str(&zero).unwrap_err();
+        assert!(err.to_string().contains("p99_price"), "{err}");
+
+        let boundary = calibrated.replace("2026-11-30T21:00:00Z", "2026-12-01T00:00:00Z");
+        load_gap_profile_v2_from_str(&boundary).unwrap();
+        let future = calibrated.replace("2026-11-30T21:00:00Z", "2026-12-01T00:00:01Z");
+        let err = load_gap_profile_v2_from_str(&future).unwrap_err();
+        assert!(err.to_string().contains("recorded_at"), "{err}");
+
+        let entry = &calibrated[calibrated.find("[[instruments]]").unwrap()..];
+        let twice = format!("{calibrated}\n{}", entry.replace("EURUSD", "eurusd"));
+        let err = load_gap_profile_v2_from_str(&twice).unwrap_err();
+        assert!(err.to_string().contains("more than once"), "{err}");
+    }
+
+    /// AUD-P0-RESEARCH-07: "missing" is the only way to say no gap data; zero is not a gap.
+    #[test]
+    fn gap_profile_v1_rejects_zero_gap_price() {
+        const GAP_TOML: &str = include_str!("../../../config/gap_profile.synthetic_test_v0_1.toml");
+        let zero = GAP_TOML.replace("gap_price = \"0.0020\"", "gap_price = \"0\"");
+        assert_ne!(zero, GAP_TOML);
+        assert!(load_gap_profile_config_from_str(&zero).is_err());
+    }
+
+    /// Mutation M13: every v0.2 limit lands in its own field (all values distinct).
+    #[test]
+    fn tier1_master_rules_v2_maps_every_limit_to_its_own_field() {
+        let toml = RULES_V2_TOML
+            .replace(
+                "max_effective_leverage = \"10.0\"",
+                "max_effective_leverage = \"11\"",
+            )
+            .replace(
+                "max_gross_exposure_pct = \"10.0\"",
+                "max_gross_exposure_pct = \"12\"",
+            )
+            .replace(
+                "max_asset_class_exposure_pct = \"10.0\"",
+                "max_asset_class_exposure_pct = \"13\"",
+            );
+        let r = load_tier1_master_rules_v2_from_str(&toml).unwrap();
+        assert_eq!(r.max_trade_risk_pct, dec!(0.01));
+        assert_eq!(r.max_margin_utilization_pct, dec!(0.30));
+        assert_eq!(r.min_net_rr, dec!(1.50));
+        assert_eq!(r.max_effective_leverage, dec!(11));
+        assert_eq!(r.stressed_budget_multiplier_m, dec!(2));
+        assert_eq!(r.max_gross_exposure_pct, dec!(12));
+        assert_eq!(r.max_instrument_exposure_pct, dec!(5));
+        assert_eq!(r.max_currency_exposure_pct, dec!(6));
+        assert_eq!(r.max_asset_class_exposure_pct, dec!(13));
+        assert_eq!(r.max_cluster_exposure_pct, dec!(4));
+        let v1 = r.to_v1();
+        assert_eq!(v1.max_instrument_exposure_pct, dec!(5));
+        assert_eq!(v1.max_currency_exposure_pct, dec!(6));
+        assert_eq!(v1.max_gross_exposure_pct, dec!(12));
+        assert_eq!(v1.max_asset_class_exposure_pct, dec!(13));
+    }
+
+    /// AUD-P0-RESEARCH-18: IDX trades in Jakarta time by definition.
+    #[test]
+    fn idx_market_profile_rejects_foreign_or_fictional_timezone() {
+        for tz in ["Mars/Phobos", "America/New_York"] {
+            let bad = PROFILE_TOML.replace("Asia/Jakarta", tz);
+            assert!(load_market_profile_spec_from_str(&bad).is_err(), "{tz}");
+        }
     }
 }
