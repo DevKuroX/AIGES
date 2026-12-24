@@ -63,8 +63,8 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 9. **Jalur asli** (keputusan owner 25 Des 2026, dari `AUD-P0-SAKSI-01`). Berlaku untuk PR yang mengubah job, CLI, atau modul yang dipanggilnya:
    - auditor menjalankan job atau CLI yang asli dari awal sampai akhir, termasuk job yang memakai kode yang diubah walau file job itu sendiri tidak berubah;
    - ada test yang menjalankan job asli dan mencocokkan **angka hasilnya** dengan nilai yang dihitung terpisah (mis. jumlah TP, SL, dan tidak terisi). `SUCCEEDED` atau replay yang sama persis tidak cukup, karena hasil yang salah juga bisa diulang sama persis;
-   - data yang dicari tetapi tidak ketemu membuat job gagal, atau tercatat dengan alasan dan terhitung di hasil. Tidak pernah diganti nilai kosong tanpa jejak;
-   - setiap "belum diverifikasi" atau test yang dilewati di PR dan laporan punya ID temuan di `bug_finding.md`, atau menunjuk batch yang sudah memuat pekerjaannya.
+   - data yang wajib ada tetapi tidak ketemu membuat job gagal. Tidak pernah diganti nilai kosong atau dihitung sebagai hasil pasar (mis. `unfilled_expired`);
+   - setiap "belum diverifikasi" atau test yang dilewati di PR dan laporan punya ID temuan di `bug_finding.md`, atau menunjuk batch yang sudah memuat pekerjaannya. Butir ini berlaku untuk semua PR.
 
    Kode lama diperiksa saat ada PR yang menyentuhnya; butir ini tidak menahan batch lain.
 

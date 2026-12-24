@@ -55,6 +55,7 @@ Keputusan owner 2.2: jam lokal tidak dikoreksi otomatis. Aturan `F-46`: 401 di-r
    - `daily_calendar_refresh_keeps_reading_ticks_and_retries_failures`: tunggu sampai BTCUSD punya minimal 2 kalender, dihitung dengan cara yang sama.
 
    Menambah `sleep` atau menaikkan angka 4 menjadi 5 bukan perbaikan.
+8. **Bukti jalur asli** ([`../AUDIT.md`](../AUDIT.md) Bab 3 butir 9): angka job backfill dijaga `apps/worker/tests/a06_exness_backfill.rs` (dijalankan, tidak diubah). Jalur kliennya dibuktikan test server tiruan di `client.rs` dan Gate C.
 
 ## 5. PoC, test, dan uji mutasi
 
