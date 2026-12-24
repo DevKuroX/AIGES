@@ -64,6 +64,13 @@ pub struct RecorderTiming {
     pub stable_after: Duration,
     /// Delay before retrying instruments whose daily calendar refresh failed.
     pub calendar_retry: Duration,
+    /// A provider that answers pings has lost the connection when it stays silent this long
+    /// after one.
+    pub pong_timeout: Duration,
+    /// Quiet majors are normal: P0A-01 measured up to 121 s between AUDUSD ticks in the Asian
+    /// session. On a live connection only this many `gap_threshold_seconds` without a tick, for
+    /// one instrument or for the whole feed, is recorded as `GAP`.
+    pub silence_factor: i32,
 }
 
 impl Default for RecorderTiming {
@@ -75,6 +82,8 @@ impl Default for RecorderTiming {
             strike_cooldown: Duration::from_secs(900),
             stable_after: Duration::from_secs(30),
             calendar_retry: Duration::from_secs(600),
+            pong_timeout: Duration::from_secs(10),
+            silence_factor: 20,
         }
     }
 }
@@ -86,12 +95,6 @@ impl RecorderTiming {
             .min(self.backoff_max)
     }
 }
-
-/// A single instrument may stay quiet for this many `gap_threshold_seconds` while the rest of
-/// the feed is alive before the silence is recorded as `GAP`. Quiet majors are normal: P0A-01
-/// measured up to 121 s between AUDUSD ticks in the Asian session, so the feed-level threshold
-/// (15 s) cannot be applied per instrument.
-const INSTRUMENT_SILENCE_FACTOR: i64 = 20;
 
 pub type ConditionFetcher =
     Arc<dyn Fn(&str) -> Result<serde_json::Value, String> + Send + Sync + 'static>;
@@ -346,13 +349,15 @@ fn holiday_overlay_for<'a>(
     asset_class: InstrumentAssetClass,
     holiday_cfg: Option<&'a VenueHolidayConfig>,
 ) -> Result<Option<&'a VenueHolidayConfig>, String> {
-    if asset_class != InstrumentAssetClass::ForexMajor {
+    // Crypto trades through holidays. Everything else (majors, crosses, metals, indices) would
+    // otherwise be reported OPEN on a day the provider is closed.
+    if asset_class == InstrumentAssetClass::CryptoCfd {
         return Ok(None);
     }
     match holiday_cfg {
         Some(cfg) => Ok(Some(cfg)),
         None => Err(format!(
-            "BLOCKED: forex major '{sym}' requires a venue holiday config (F-34/F-40); \
+            "BLOCKED: '{sym}' requires a venue holiday config (F-34/F-40); \
              pass --holidays-config or run from the repo root so config/venue_holidays.exness_fx_v0_2.toml is found"
         )),
     }
@@ -613,6 +618,7 @@ pub fn record_restart_gaps(
     max_unflushed_ms: u64,
 ) -> Result<usize, String> {
     let mut counters = GapEventCounters::default();
+    let recorded = store.load_tick_gap_events().map_err(|e| e.to_string())?;
     for entry in entries {
         let Some(last_ts_us) = store
             .latest_verified_tick_receive_ts_us(&entry.instrument, segments_dir)
@@ -620,9 +626,16 @@ pub fn record_restart_gaps(
         else {
             continue;
         };
-        let Some(gap_start) = DateTime::<Utc>::from_timestamp_micros(last_ts_us) else {
+        let Some(last_tick) = DateTime::<Utc>::from_timestamp_micros(last_ts_us) else {
             continue;
         };
+        // An earlier restart without a new tick already recorded the time up to its own start.
+        let gap_start = recorded
+            .iter()
+            .filter(|e| e.instrument == entry.instrument)
+            .filter_map(|e| aiges_domain::utc_from_text(&e.end_utc).ok())
+            .filter(|end| *end <= restart_utc)
+            .fold(last_tick, DateTime::max);
         if restart_utc <= gap_start {
             continue;
         }
@@ -718,7 +731,11 @@ struct FeedOutage {
 /// Tracks when the feed was last proven alive. An outage starts at that instant and ends at the
 /// first tick afterwards (or when every subscribed market is closed again).
 struct FeedMonitor {
+    /// Last tick, or last moment every market was closed.
     alive_at: DateTime<Utc>,
+    /// Last message of any kind on a connection that has already delivered a tick. Messages
+    /// arrive in order, so no tick sent before it was lost.
+    link_at: Option<DateTime<Utc>>,
     connected_at: DateTime<Utc>,
     outage: Option<FeedOutage>,
     last_tick: BTreeMap<String, DateTime<Utc>>,
@@ -728,6 +745,7 @@ impl FeedMonitor {
     fn new(entries: &[WatchlistEntry], now: DateTime<Utc>) -> Self {
         Self {
             alive_at: now,
+            link_at: None,
             connected_at: now,
             outage: None,
             last_tick: entries
@@ -739,8 +757,9 @@ impl FeedMonitor {
 
     fn begin_outage(&mut self, is_disconnect: bool, reason: String) {
         if self.outage.is_none() {
+            let link_at = self.link_at.filter(|_| is_disconnect);
             self.outage = Some(FeedOutage {
-                start: self.alive_at,
+                start: link_at.map_or(self.alive_at, |at| at.max(self.alive_at)),
                 is_disconnect,
                 reason,
             });
@@ -1034,11 +1053,16 @@ pub fn run_price_recorder_with(
         // Consecutive failed connects or short-lived connections; drives the backoff.
         let mut failures = 0u32;
         let feed_threshold = chrono::Duration::seconds(params.config.gap_threshold_seconds.max(1));
-        let instrument_threshold = feed_threshold * INSTRUMENT_SILENCE_FACTOR as i32;
+        // One limit for a single instrument and for the whole feed (see `silence_factor`).
+        let silence_limit = feed_threshold * timing.silence_factor;
+        let ping_after = feed_threshold.to_std().unwrap_or_default();
         let silent_reason = format!(
             "feed silent for more than {} s",
-            feed_threshold.num_seconds()
+            silence_limit.num_seconds()
         );
+        // Learned from the provider: without pongs, a dead connection only shows as silence.
+        let mut peer_answers_pings = false;
+        let mut last_pass = clock.now();
         let mut feed = FeedMonitor::new(&registered_entries, now_utc);
         let mut next_feed_check = Instant::now();
         let mut refresh_pending: Vec<WatchlistEntry> = Vec::new();
@@ -1092,7 +1116,7 @@ pub fn run_price_recorder_with(
                             inst,
                             *at,
                             feed.alive_at,
-                            instrument_threshold,
+                            silence_limit,
                             &calendars,
                             &mut gap_counters,
                         )?;
@@ -1153,7 +1177,11 @@ pub fn run_price_recorder_with(
                 }
             };
             feed.connected_at = clock.now();
+            feed.link_at = None;
             let connected = Instant::now();
+            let mut link_heard = connected;
+            let mut ping_sent: Option<Instant> = None;
+            let mut ping_now = true;
 
             loop {
                 if stop.requested() {
@@ -1177,7 +1205,21 @@ pub fn run_price_recorder_with(
                     break;
                 }
 
-                match tokio::time::timeout(Duration::from_millis(500), stream.next()).await {
+                let received =
+                    tokio::time::timeout(Duration::from_millis(500), stream.next()).await;
+                // Before the message counts as a sign of life: the machine may have slept.
+                let pass = clock.now();
+                if pass - last_pass > feed_threshold {
+                    begin_outage!(true, "recorder was not reading the feed".to_string());
+                }
+                last_pass = pass;
+                if matches!(&received, Ok(Some(Ok(m))) if !m.is_close()) {
+                    link_heard = Instant::now();
+                    ping_sent = None;
+                    feed.link_at = feed.link_at.map(|_| clock.now());
+                }
+                match received {
+                    Ok(Some(Ok(Message::Pong(_)))) => peer_answers_pings = true,
                     Ok(Some(Ok(Message::Text(txt)))) => {
                         let received_at = clock.now();
                         let receive_ts_us = received_at.timestamp_micros();
@@ -1188,13 +1230,14 @@ pub fn run_price_recorder_with(
                             if outcome == WsTickParseOutcome::IgnoredNonTick {
                                 non_tick_messages_total += 1;
                             } else {
-                                if received_at - feed.alive_at > feed_threshold {
-                                    // Slow start or a suspended machine: the silence ended
-                                    // before the periodic check below could see it.
+                                if received_at - feed.alive_at > silence_limit {
+                                    // The silence ended before the periodic check below
+                                    // could see it.
                                     begin_outage!(false, silent_reason.clone());
                                 }
                                 end_outage!(received_at);
                                 feed.mark_alive(received_at);
+                                feed.link_at = Some(received_at);
                             }
                             if sample_tick_field_structure.is_none()
                                 && matches!(outcome, WsTickParseOutcome::Accepted { .. })
@@ -1223,7 +1266,7 @@ pub fn run_price_recorder_with(
                                         &inst,
                                         prev,
                                         received_at,
-                                        instrument_threshold,
+                                        silence_limit,
                                         &calendars,
                                         &mut gap_counters,
                                     )?;
@@ -1273,8 +1316,23 @@ pub fn run_price_recorder_with(
                     Err(_) | Ok(Some(Ok(_))) => {}
                 }
 
-                // Feed-level silence (AUD-P0-WORKER-01): a half-open connection or a stuck
-                // provider sends neither ticks nor a close frame.
+                // Feed-level silence (AUD-P0-WORKER-01). A quiet market and a dead connection
+                // look the same, so a ping decides: closing a healthy connection on a quiet
+                // market would itself lose ticks.
+                if ping_now || (ping_sent.is_none() && link_heard.elapsed() >= ping_after) {
+                    ping_now = false;
+                    ping_sent = Some(Instant::now());
+                    let ping = stream.send(Message::Ping(Vec::new().into()));
+                    let _ = tokio::time::timeout(Duration::from_secs(1), ping).await;
+                }
+                if peer_answers_pings
+                    && ping_sent.is_some_and(|at| at.elapsed() >= timing.pong_timeout)
+                {
+                    disconnects_total += 1;
+                    failures = failures.saturating_add(1);
+                    begin_outage!(true, "WS connection dead: ping not answered".to_string());
+                    break;
+                }
                 if Instant::now() >= next_feed_check {
                     next_feed_check = Instant::now() + Duration::from_millis(500);
                     let now = clock.now();
@@ -1288,8 +1346,10 @@ pub fn run_price_recorder_with(
                     if kinds.iter().all(|k| *k == FeedEventKind::Closed) {
                         // Connected and nothing is expected: silence is normal.
                         end_outage!(now);
-                        feed.mark_alive(now);
-                    } else if feed.silent_for(now) > feed_threshold {
+                        if ping_sent.is_none() || !peer_answers_pings {
+                            feed.mark_alive(now);
+                        }
+                    } else if feed.silent_for(now) > silence_limit {
                         begin_outage!(false, silent_reason.clone());
                         if kinds.contains(&FeedEventKind::Gap) {
                             disconnects_total += 1;
@@ -1422,7 +1482,7 @@ pub fn run_price_recorder_with(
                     inst,
                     *at,
                     now,
-                    instrument_threshold,
+                    silence_limit,
                     &calendars,
                     &mut gap_counters,
                 )?;
@@ -2028,12 +2088,15 @@ mod tests {
         assert_eq!(n, 2);
         assert_eq!(store.load_tick_gap_events().unwrap().len(), 2);
 
-        // Without a calendar the loss is still visible, but never claimed as OPEN.
-        let n = record_restart_gaps(&mut store, &seg_dir, entries, monday, &[], 5_000).unwrap();
+        // Without a calendar the loss is still visible, but never claimed as OPEN. It starts
+        // where the previous restart ended.
+        let tuesday = monday + chrono::Duration::days(1);
+        let n = record_restart_gaps(&mut store, &seg_dir, entries, tuesday, &[], 5_000).unwrap();
         assert_eq!(n, 0);
         let rows = store.load_tick_gap_events().unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[2].event_kind, "DEFERRED_NO_PROVIDER");
+        assert_eq!(rows[2].start_utc, aiges_domain::utc_to_text(&monday));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

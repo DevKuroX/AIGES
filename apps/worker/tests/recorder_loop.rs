@@ -10,7 +10,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use aiges_data::providers::exness::ExnessCredentials;
-use aiges_data::recorder::RecorderConfig;
+use aiges_data::recorder::{
+    classify_feed_interruption, exness_instrument_venue_id, RecorderConfig,
+};
 use aiges_domain::{utc_from_text, Clock};
 use aiges_storage::{SqliteMarketStore, TickGapEventRow};
 use aiges_worker::instance_lock::STOP_FILE_NAME;
@@ -65,8 +67,16 @@ enum Act {
     Forbid,
     /// One tick, then a close frame.
     TickThenClose,
-    /// One tick per instrument, then nothing at all.
+    /// One tick per instrument, then nothing but answers to pings.
     TickThenSilent,
+    /// Answers one ping, sends one tick, then the peer is gone without closing anything.
+    HalfOpen,
+    /// One `BTCUSD` tick per interval; answers pings.
+    Slow(Duration),
+    /// Ticks for this long, then a close frame.
+    StreamFor(Duration),
+    /// One tick, answers to pings for this long, then the connection drops.
+    PongsFor(Duration),
     /// An error reply to the subscribe message, then nothing at all.
     RejectSubscribe,
     /// One tick, then drop the connection and refuse new ones for this long.
@@ -169,6 +179,10 @@ async fn serve(tcp: tokio::net::TcpStream, act: Act) {
     let Some(Ok(Message::Text(sub))) = ws.next().await else {
         return;
     };
+    if let Act::HalfOpen = act {
+        assert!(matches!(ws.next().await, Some(Ok(Message::Ping(_)))));
+        ws.flush().await.unwrap();
+    }
     let sub: Value = serde_json::from_str(&sub).unwrap();
     let first: Vec<Message> = sub["subscribe"]["instruments"]
         .as_array()
@@ -192,6 +206,35 @@ async fn serve(tcp: tokio::net::TcpStream, act: Act) {
         }
         // Let the client read the tick before the connection dies.
         Act::Outage(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+        Act::HalfOpen => std::future::pending().await,
+        Act::Slow(every) => {
+            let mut due = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            loop {
+                tokio::select! {
+                    _ = due.tick() => {
+                        if ws.send(tick("BTCUSD")).await.is_err() {
+                            return;
+                        }
+                    }
+                    got = ws.next() => {
+                        if !matches!(got, Some(Ok(_))) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        Act::PongsFor(len) => {
+            let _ = tokio::time::timeout(len, async { while let Some(Ok(_)) = ws.next().await {} })
+                .await;
+        }
+        Act::StreamFor(len) => {
+            let until = Instant::now() + len;
+            while Instant::now() < until && ws.send(tick("BTCUSD")).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let _ = ws.close(None).await;
+        }
         Act::Stream => {
             while ws.send(tick("BTCUSD")).await.is_ok() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -226,6 +269,8 @@ fn fast() -> RecorderTiming {
         strike_cooldown: Duration::from_millis(1_500),
         stable_after: Duration::from_secs(30),
         calendar_retry: Duration::from_millis(100),
+        pong_timeout: Duration::from_secs(1),
+        silence_factor: 20,
     }
 }
 
@@ -236,6 +281,8 @@ struct Setup {
     flush_interval_ms: u64,
     strikes: u32,
     fetch: ConditionFetcher,
+    /// Use the committed FX holiday config.
+    holidays: bool,
 }
 
 impl Default for Setup {
@@ -247,6 +294,7 @@ impl Default for Setup {
             flush_interval_ms: 50,
             strikes: 10,
             fetch: always(condition("enabled")),
+            holidays: false,
         }
     }
 }
@@ -254,6 +302,10 @@ impl Default for Setup {
 fn one_second_silence() -> Setup {
     Setup {
         gap_threshold_seconds: 1,
+        timing: RecorderTiming {
+            silence_factor: 1,
+            ..fast()
+        },
         ..Default::default()
     }
 }
@@ -282,7 +334,13 @@ fn record(
         },
         duration_sec: 120,
         simulate_disconnects: 0,
-        holidays_config: None,
+        holidays_config: setup.holidays.then(|| {
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../config/venue_holidays.exness_fx_v0_2.toml"
+            )
+            .into()
+        }),
         summary_out: None,
     };
     // Obviously fake identity (account "1"): the server never checks it.
@@ -721,4 +779,262 @@ fn missing_or_impossible_point_digits_are_rejected() {
             "{bad}: {result:?}"
         );
     }
+}
+
+/// Connections and gap rows after a peer that vanished without closing the connection.
+fn after_half_open(cond: Value) -> (usize, Vec<TickGapEventRow>) {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |n| match n {
+        1 => Act::HalfOpen,
+        _ => Act::TickThenSilent,
+    });
+    // The silence limit is 20 s here, so only the unanswered ping can end the connection.
+    let rec = start(
+        &server,
+        &clock,
+        Setup {
+            gap_threshold_seconds: 1,
+            fetch: always(cond),
+            ..Default::default()
+        },
+    );
+    let begun = Instant::now();
+    wait_until("reconnect", || server.connections() >= 2);
+    assert!(begun.elapsed() < Duration::from_secs(15));
+    std::thread::sleep(Duration::from_secs(3)); // the second connection answers pings
+    let (_, events, _) = rec.stop();
+    (server.connections(), events)
+}
+
+/// AUD-P0-WORKER-01: an unanswered ping proves the connection dead, whatever the calendar says.
+#[test]
+fn dead_connection_is_replaced_in_open_closed_and_deferred_markets() {
+    let (connections, events) = after_half_open(condition("enabled"));
+    assert_eq!(connections, 2);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].event_kind, "PROVIDER_UNAVAILABLE");
+
+    let (connections, events) = after_half_open(condition("trading_disabled"));
+    assert_eq!(connections, 2);
+    assert!(
+        events.iter().all(|e| e.event_kind == "CLOSED"),
+        "{events:?}"
+    );
+
+    let mut no_calendar = condition("enabled");
+    no_calendar
+        .as_object_mut()
+        .unwrap()
+        .remove("trade_sessions");
+    let (connections, events) = after_half_open(no_calendar);
+    assert_eq!(connections, 2);
+    assert!(
+        events
+            .iter()
+            .all(|e| e.event_kind == "DEFERRED_NO_PROVIDER"),
+        "{events:?}"
+    );
+}
+
+/// A quiet market is not a dead feed: cutting the connection would itself lose ticks.
+#[test]
+fn slow_but_healthy_feed_keeps_its_connection_and_every_tick() {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |_| Act::Slow(Duration::from_millis(2_500)));
+    let rec = start(
+        &server,
+        &clock,
+        Setup {
+            gap_threshold_seconds: 1,
+            ..Default::default()
+        },
+    );
+    std::thread::sleep(Duration::from_secs(11));
+    let (summary, events, _) = rec.stop();
+    assert_eq!(server.connections(), 1, "{summary:?}");
+    assert!(events.is_empty(), "{events:?}");
+    // One tick on subscribe, then one every 2.5 s.
+    assert!(summary.ticks_recorded_per_instrument["BTCUSD"].total_ticks >= 4);
+}
+
+#[test]
+fn a_stable_connection_resets_the_backoff() {
+    let clock = ShiftedClock::new();
+    let up = Duration::from_millis(600);
+    let server = Server::start(clock.clone(), move |n| match n {
+        1..=4 => Act::TickThenClose,
+        5 => Act::StreamFor(up),
+        _ => Act::Stream,
+    });
+    let rec = start(
+        &server,
+        &clock,
+        Setup {
+            timing: RecorderTiming {
+                backoff_base: Duration::from_millis(200),
+                backoff_max: Duration::from_secs(60),
+                stable_after: Duration::from_millis(200),
+                ..fast()
+            },
+            ..Default::default()
+        },
+    );
+    wait_until("six connections", || server.connections() >= 6);
+    let _ = rec.stop();
+    let at = server.accepted.lock().unwrap().clone();
+    // Without the reset the fifth failure waits 3.2 s.
+    let waited = at[5] - at[4];
+    assert!(waited < up + Duration::from_millis(2_500), "{waited:?}");
+}
+
+#[test]
+fn stop_is_not_held_up_by_the_strike_pause() {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |_| Act::Forbid);
+    let rec = start(
+        &server,
+        &clock,
+        Setup {
+            strikes: 1,
+            timing: RecorderTiming {
+                strike_cooldown: Duration::from_secs(900),
+                ..fast()
+            },
+            ..Default::default()
+        },
+    );
+    wait_until("rejected handshake", || server.connections() >= 1);
+    std::thread::sleep(Duration::from_millis(500));
+    let (_, _, took) = rec.stop();
+    assert!(took < Duration::from_secs(15), "stop took {took:?}");
+}
+
+fn forex_condition() -> Value {
+    let mut cond = condition("enabled");
+    cond["category"] = json!("Forex");
+    cond["point_digits"] = json!(5);
+    cond
+}
+
+/// The owner's holiday list covers crosses too, and survives the daily calendar refresh.
+#[test]
+fn holidays_stay_closed_for_majors_and_crosses_after_the_daily_refresh() {
+    let clock = ShiftedClock::new();
+    clock.advance(utc_from_text("2026-12-23T23:59:57Z").unwrap() - clock.now());
+    let server = Server::start(clock.clone(), |_| Act::Stream);
+    let mut rec = start(
+        &server,
+        &clock,
+        Setup {
+            instruments: vec!["EURUSD", "EURGBP"],
+            fetch: always(forex_condition()),
+            holidays: true,
+            ..Default::default()
+        },
+    );
+    rec.wait("refreshed calendars", |rec| {
+        rec.store().load_venue_calendars().unwrap().len() >= 4
+    });
+    let calendars = rec.store().load_venue_calendars().unwrap();
+    rec.stop();
+    let christmas = utc_from_text("2026-12-25T10:00:00Z").unwrap();
+    for instrument in ["EURUSD", "EURGBP"] {
+        let venue = exness_instrument_venue_id(instrument);
+        let (kind, why) = classify_feed_interruption(&venue, christmas, &calendars, false);
+        assert_eq!(kind.as_str(), "CLOSED", "{instrument}: {why}");
+        let own = calendars.iter().filter(|c| c.venue_id == venue);
+        assert_eq!(own.count(), 2, "one calendar per day for {instrument}");
+    }
+}
+
+/// Restarts without a single new tick must not record the same hours twice.
+#[test]
+fn repeated_restarts_record_each_hour_once() {
+    let clock = ShiftedClock::new();
+    let dir = data_dir();
+    let run = |act: Act, ready: &dyn Fn(&Server) -> bool| {
+        let server = Server::start(clock.clone(), move |_| act);
+        let (path, url, clock) = (dir.path().to_path_buf(), server.url.clone(), clock.clone());
+        let handle = std::thread::spawn(move || record(&path, url, clock, Setup::default()));
+        wait_until("run", || ready(&server));
+        std::fs::write(dir.path().join(STOP_FILE_NAME), b"stop\n").unwrap();
+        handle.join().unwrap().unwrap();
+    };
+    let store = || SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
+    run(Act::Stream, &|_| {
+        store()
+            .latest_verified_tick_receive_ts_us("BTCUSD", &dir.path().join("ticks"))
+            .unwrap()
+            .is_some()
+    });
+    let first = clock.now();
+    for _ in 0..3 {
+        clock.advance(chrono::Duration::hours(1));
+        run(Act::Hang, &|server| server.connections() >= 1);
+    }
+    let mut spans: Vec<_> = store()
+        .load_tick_gap_events()
+        .unwrap()
+        .iter()
+        .map(span)
+        .collect();
+    spans.sort();
+    assert!(spans.len() >= 3, "{spans:?}");
+    assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "{spans:?}");
+    let total = spans
+        .iter()
+        .fold(chrono::Duration::zero(), |sum, (from, to)| {
+            sum + (*to - *from)
+        });
+    let elapsed = clock.now() - first;
+    assert!(
+        (total - elapsed).abs() < chrono::Duration::seconds(30),
+        "recorded {total}, elapsed {elapsed}"
+    );
+}
+
+/// Ticks arrive in order, so an answered ping proves that nothing sent before it was lost: the
+/// gap of a later disconnect starts there, not at the last tick.
+#[test]
+fn a_gap_starts_at_the_last_sign_of_life() {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |n| match n {
+        1 => Act::PongsFor(Duration::from_secs(5)),
+        _ => Act::Stream,
+    });
+    let mut rec = start(
+        &server,
+        &clock,
+        Setup {
+            gap_threshold_seconds: 1,
+            ..Default::default()
+        },
+    );
+    rec.wait("first tick", |rec| rec.last_tick("BTCUSD").is_some());
+    let first = rec.last_tick("BTCUSD").unwrap();
+    rec.wait("gap row", |rec| !rec.events().is_empty());
+    let (_, events, _) = rec.stop();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let (from, _) = span(&events[0]);
+    assert!(
+        from - first >= chrono::Duration::seconds(2),
+        "{first} {from}"
+    );
+}
+
+/// The machine slept or the process stalled: that time is a gap even though the connection and
+/// the ticks after it look healthy.
+#[test]
+fn a_stalled_recorder_records_the_time_it_was_not_reading() {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |_| Act::Stream);
+    let mut rec = start(&server, &clock, Setup::default());
+    rec.wait("first tick", |rec| rec.last_tick("BTCUSD").is_some());
+    clock.advance(chrono::Duration::seconds(60)); // threshold 30 s, silence limit 600 s
+    rec.wait("gap row", |rec| !rec.events().is_empty());
+    let (_, events, _) = rec.stop();
+    assert_eq!(server.connections(), 1);
+    assert_eq!(events.len(), 1, "{events:?}");
+    let (from, to) = span(&events[0]);
+    assert!(to - from >= chrono::Duration::seconds(60), "{from} -> {to}");
 }
