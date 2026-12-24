@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Low: boleh digabung dengan task kecil lain saat dilengkapi.
 
+**Rekonsiliasi 24 Des 2026:** batch ini juga memuat desain heatmap keyakinan sinyal (`FR-SAKSI-23`, bagian P0-C).
+
 ## 1. MVP
 
 - **Masalah / tujuan:** C-09 laporan counterfactual per gerbang dan per asal instrumen. Isi task dan acceptance ada di ROADMAP (C-09) dan PRD (§2); tidak disalin ke sini.

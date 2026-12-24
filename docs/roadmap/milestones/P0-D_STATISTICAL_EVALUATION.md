@@ -26,7 +26,7 @@ Satu laporan statistik terkunci untuk satu kombinasi strategi × adapter jalur m
 
 ## 5. Entry criteria
 
-- M-P0-C lulus kedua gerbangnya.
+- Evaluasi statistik (D-03 dan seterusnya) baru berjalan sesudah M-P0-C lulus kedua gerbangnya (PRD 13.3 butir 2). Penyusunan protokol D-02 boleh mulai saat D-01 dan B-11 `Selesai` (K-16).
 - Protokol pra-registrasi (hipotesis, baseline pembanding, jendela in/out-of-sample, metode CI, koreksi multiple testing, threshold) dikunci dan di-hash sebelum evaluasi.
 
 ## 6. Task

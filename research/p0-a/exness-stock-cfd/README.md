@@ -76,3 +76,40 @@ Catatan: `trade_sessions` berisi jadwal mingguan (mis. `Thu 00:55:00–02:04:59`
 3. Gunakan pacing per method pada limiter Exness (`P0A-04-F2`) sebelum menjalankan backfill apa pun.
 4. Uji ulang `stock-cfd-probe` (biaya 346 request, ±3 menit, 0× 429) setelah akun/entitlement berubah; verdict butir 3–7 akan terisi otomatis.
 5. Jangan mengandalkan array `trade_sessions` non-kosong sebagai bukti sesi (`P0A-04-F3`); gunakan jendela `enabled` dan bandingkan dengan sesi reguler US (DST Maret/November).
+
+---
+
+## 6. Investigasi `trading_disabled` (24 Des 2026, baca saja)
+
+Atas keputusan owner K-17. Tidak ada akun dibuat, tidak ada order. Sumber: konektor Exness baca-saja, dokumentasi API, dan Exness Help Center.
+
+**Kesimpulan: penyebab belum terbukti.** Akun aktif dan empat instrumen non-saham yang dicek (EURUSD, US500, XAUUSD, BTCUSD) bisa diperdagangkan, sedangkan saham mati. Jenis akun `Standard` bukan alasan yang didukung dokumen resmi. Pembacaan 24 Des dilakukan lewat konektor dan tidak disimpan sebagai file mentah di repo.
+
+| Dugaan | Bukti | Hasil |
+|---|---|---|
+| Akun dinonaktifkan atau close-only | `account_status = active`, `trade_mode = enabled` di tingkat akun | **Disingkirkan** |
+| Izin baca konektor kurang | Kondisi EURUSD, US500, XAUUSD, BTCUSD terbaca dengan izin yang sama dan semuanya `enabled` | **Disingkirkan** untuk kondisi instrumen |
+| Bursa US sedang tutup | Seluruh sesi mingguan saham `trading_disabled`, termasuk sesi 14:40–20:44 UTC. Kalau hanya sedang tutup, sesi bukanya akan `enabled` seperti pada US500 | **Disingkirkan** |
+| Jenis akun `Standard` tidak punya saham | [Help Center](https://get.exness.help/hc/en-us/articles/17854435814428-Stocks): saham tersedia di Standard, Pro, Raw Spread, dan Zero; yang tidak punya hanya Standard Cent | **Tidak didukung dokumen.** Saran lama untuk membuat akun Pro ditarik |
+| Platform akun | Help Center: saham ada di Exness Terminal, MT5, dan MT4; 18 simbol hanya di MT5 (termasuk TSM). Akun berbasis platform Exness juga tercantum punya saham. API tidak menyebut platform akun ini | **Belum terjawab** |
+| Entitas atau wilayah akun | Help Center hanya mengecualikan entitas Yordania (Exness Limited Jordan Ltd). API tidak menyebut entitas akun | **Belum terjawab** |
+| Khusus server demo ini (`sg4.3.trial.std`) | Data saham tetap dirawat: swap AAPL berubah dari `-6.2/-4.7` (22 Des) ke `-6.3/-5.5` (24 Des), dan jadwal 24 Des ikut dipotong. Hanya mode dagangnya yang mati. Halaman Help Center tidak membahas demo | **Dugaan terkuat, belum terbukti** |
+| Instrumen dimatikan sementara oleh Exness | [Help Center](https://get.exness.help/hc/en-us/articles/360013352479--Trade-is-disabled-error): instrumen bisa dimatikan dan diminta dicoba lagi nanti. Statusnya sama pada 22, 23, dan 24 Des, untuk 103 dari 103 saham pada pengukuran penuh | **Mungkin, belum terbukti** |
+
+Candle dijawab `404`/`4000` untuk H1 (22 Des) dan D1 (TSM, 24 Des), padahal simbolnya ada di daftar instrumen. Dokumentasi API menyebut sebagian metode tidak tersedia saat `trade_mode = trading_disabled`, tanpa merinci metodenya. Jadi daftar instrumen bukan bukti datanya bisa diambil.
+
+### Langkah owner (tanpa akun baru)
+
+1. **Personal Area:** catat tiga hal dari akun demo ini: jenis akun, platform (Exness, MT5, atau MT4), dan nama entitas Exness di bagian bawah halaman atau di perjanjian klien.
+2. **Exness Terminal**, akun demo yang sama, hari kerja 14:40–20:40 UTC (21:40–03:40 WIB): buka AAPL. Catat apakah harga bergerak dan tombol order aktif. Jangan kirim order.
+3. **Support Exness**, kirim pesan ini:
+
+> On my demo account (Standard, server group `sg4.3.trial.std`), all stock CFDs return `trade_mode: trading_disabled` from the Trading API, and `getCandleHistory` returns 404 / code 4000. Forex, metals, indices and crypto work. Is this caused by the demo server, the account platform, or my account's entity? Which account configuration gives API access to US stock CFD quotes and candle history?
+
+### Cara membaca hasilnya
+
+| Hasil | Arti | Lanjutan |
+|---|---|---|
+| Langkah 2 aktif, API tetap mati | Batasan di API, bukan di akun | Jawaban support menentukan |
+| Langkah 2 juga mati | Batasan di server demo, platform, atau entitas | Bandingkan dengan langkah 1 dan jawaban support |
+| Support menyebut konfigurasi yang benar | Penyebab terbukti | Owner memutuskan soal akun; ulangi `stock-cfd-probe`, lalu P0A-05 dilengkapi |

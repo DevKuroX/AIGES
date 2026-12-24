@@ -21,7 +21,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 1. MVP
 
 - **Masalah / tujuan:** D-03 block bootstrap, walk-forward, koreksi multiple testing. Isi task dan acceptance ada di ROADMAP (D-03) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** D-02
+- **Dependensi (harus `Selesai` di STATUS):** D-02, C-05 (PRD 13.3 butir 2: Technical PASS dan Simulation Assumption Validity lulus lebih dulu)
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-D_STATISTICAL_EVALUATION.md`](../milestones/P0-D_STATISTICAL_EVALUATION.md).
 

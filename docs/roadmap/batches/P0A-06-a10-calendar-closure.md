@@ -18,12 +18,12 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
 
-**Dari audit fase P0:** config libur FX v0.2 berlaku sampai 25 Maret 2027 dan menunggu konfirmasi owner. Tambahkan peringatan sebelum jendelanya habis (`AUD-P0-RESEARCH-23`), batasi panjang jendela, dan tolak tanggal libur ganda (`AUD-P0-RESEARCH-24`). Samakan venue listing Exness (`EXNESS_OTC`) dengan venue kalender (`EXNESS:<simbol>`), supaya hari libur mengunci Event Gate (`AUD-P0-DATA-14`).
+**Rekonsiliasi 24 Des 2026:** batch ini tinggal memuat kalender ekonomi dan `WARM_UP`. `AUD-P0-RESEARCH-23`, `-24`, `F-27`, `F-42` (sisa), `P0A-03-F4`, dan kalender crypto pindah ke P0A-20; `AUD-P0-DATA-14` pindah ke P0A-15. Temuan yang ditutup di sini: `F-06` (Medium; `WARM_UP` ada di ARCHITECTURE 7.3 tetapi belum ada di kode). Sesuai FR-EVENT-09, durasinya diukur dulu dari rekaman P0A-08.
 
 ## 1. MVP
 
-- **Masalah / tujuan:** A-10 penutup: kalender crypto dan kalender ekonomi. Isi task dan acceptance ada di ROADMAP (A-10) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** A-07 (venue crypto)
+- **Masalah / tujuan:** A-10 penutup: kalender ekonomi dan `WARM_UP`. Isi task dan acceptance ada di ROADMAP (A-10) dan PRD (§2); tidak disalin ke sini.
+- **Dependensi (harus `Selesai` di STATUS):** P0A-20; P0A-08 (hanya untuk ukuran `WARM_UP`)
 - **Keputusan owner yang dibutuhkan:** OD-06 (sumber kalender/berita per pasar)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-A_DATA_FOUNDATION.md`](../milestones/P0-A_DATA_FOUNDATION.md).
 

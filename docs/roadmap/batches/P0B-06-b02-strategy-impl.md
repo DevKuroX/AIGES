@@ -8,8 +8,8 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/research/, docs/reports/P0B-06.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
-| Migrasi | tidak |
+| Touches | crates/research/, crates/domain/src/decision.rs, crates/domain/src/exit_event.rs, crates/risk-event/src/tier1.rs, crates/storage/, apps/worker/src/runner.rs, docs/reports/P0B-06.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Migrasi | ya |
 | Paralel dengan | — |
 | Branch | feat/p0b-06-b02-strategy-impl |
 | Laporan | docs/reports/P0B-06.md |
@@ -18,12 +18,12 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
-**Dari audit fase P0:** Satukan dua enum `ExitKind` sebelum strategi memakai exit (`AUD-P0-RESEARCH-20`).
+**Dari audit fase P0:** Satukan dua enum `ExitKind` sebelum strategi memakai exit (`AUD-P0-RESEARCH-20`). Tulis dan uji aturan nomor urut event exit di sisi penerbit (`AUD-P0-RESEARCH-12`, masih dugaan): usul auditor, nomor hanya naik sesudah event diterima, jadi event kedaluwarsa diterbitkan ulang dengan nomor yang sama. Registri trial (`FR-RESEARCH-23`) wajib aktif sebelum backtest pertama.
 
 ## 1. MVP
 
 - **Masalah / tujuan:** B-02 implementasi strategi awal di registry. Isi task dan acceptance ada di ROADMAP (B-02) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** B-01, T0-13
+- **Dependensi (harus `Selesai` di STATUS):** B-01, B-11, T0-13, P0A-15, P0A-16, P0A-21
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
 

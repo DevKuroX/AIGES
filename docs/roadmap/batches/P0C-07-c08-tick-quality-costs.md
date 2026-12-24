@@ -21,8 +21,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 ## 1. MVP
 
 - **Masalah / tujuan:** C-08 kualitas tick, celah feed, biaya terobservasi/estimasi + sweep swap. Isi task dan acceptance ada di ROADMAP (C-08) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** C-01
-- **Keputusan owner yang dibutuhkan:** OD-22
+- **Dependensi (harus `Selesai` di STATUS):** C-01, P0A-08 (rekaman tick nyata)
+- **Keputusan owner yang dibutuhkan:** — (OD-22 sudah diputuskan, K-10). Swap historis tetap estimasi berlabel (`F-11`)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 
 ## 2. Wajib dibaca

@@ -6,9 +6,9 @@
 |---|---|
 | Produk | AIGES |
 | Jenis dokumen | Product Requirements Document (PRD) |
-| Versi | 0.17 |
+| Versi | 0.18 |
 | Status | **APPROVED — baseline dokumen v2 + keputusan owner 20 Des 2026 (`OD-01` ditutup dengan keterbatasan) + keputusan owner K-1..K-6 (Android client, profil koneksi, akun MT5 tanpa penyimpanan kredensial oleh AIGES, MCP allowlist, klasifikasi eksekusi; `FR-PLAT-06`, `FR-BOT-28`; `OD-16` ditutup).** v0.13 disetujui owner 18 Desember 2026 dan dikunci di baseline v1. v0.14 menerapkan keputusan owner dari seri diskusi 18 Desember 2026 (Lampiran C). v0.15 menerapkan perintah penyelarasan owner 20 Desember 2026: 16 ide fitur jadi requirement (`FR-DATA-12`–`14`, `FR-RESEARCH-23`, `FR-EVENT-09`, `FR-SAKSI-23`–`25`, `FR-RISK-22`–`25`, `FR-BOT-25`–`27`, `FR-UX-07`) dan penyempurnaan metodologi `SP-03`/Bab 12.4 (Lampiran D), dikunci sebagai baseline v2 (`RULES.md` Bab 9). v0.16: mencatat penutupan `OD-01` dengan keterbatasan berlabel (Bab 15.2 & 15.4) atas keputusan owner 20 Des 2026; tanpa requirement atau fitur baru. |
-| Tanggal | 20 Desember 2026 (v0.13 disetujui 18 Desember 2026; v0.14 diselaraskan 18 Desember 2026; v0.15 diselaraskan 20 Desember 2026; v0.16 keputusan owner `OD-01` 20 Desember 2026; v0.17 keputusan owner K-1..K-6 20 Desember 2026) |
+| Tanggal | 20 Desember 2026 (v0.13 disetujui 18 Desember 2026; v0.14 diselaraskan 18 Desember 2026; v0.15 diselaraskan 20 Desember 2026; v0.16 keputusan owner `OD-01` 20 Desember 2026; v0.17 keputusan owner K-1..K-6 20 Desember 2026; v0.18 keputusan owner K-16..K-18 24 Desember 2026) |
 | Lisensi produk | Proprietary — distribusi binary (lihat `LICENSE`) |
 | Otoritas | Source of truth produk. `ARCHITECTURE.md`, `roadmap/ROADMAP.md`, `roadmap/milestones/`, dan `design.md` diturunkan dari dokumen ini dan tidak boleh bertentangan dengannya. |
 
@@ -1000,7 +1000,7 @@ Penjabaran operasional, status, dan evidence per milestone berada di `roadmap/RO
 | **Demo / canary** | Hanya untuk versi engine yang memenuhi kontrak promosi. | Bab 12.5 |
 | **Live** | Tujuan akhir produk, hanya dibuka setelah gerbang demo/canary lolos dan master rules final ditetapkan pengguna. Live tidak pernah dibuka otomatis. | Bab 12.5 |
 
-Fase P0 tidak dibuka sebelum bukti sub-gerbang sebelumnya tercatat. Fase tidak membatasi cakupan pasar: pendalaman bertahap tidak boleh ditafsirkan sebagai penguncian pasar atau pengabaian pasar yang adapter-nya belum siap.
+Sub-gerbang P0 tidak dinyatakan lulus sebelum bukti sub-gerbang sebelumnya tercatat. Task di sub-gerbang berikutnya boleh mulai saat dependensi teknisnya terpenuhi, tanpa menunggu semua kelas pasar (keputusan owner K-16, 24 Des 2026); setiap sub-gerbang tetap lulus hanya bila seluruh kriterianya terpenuhi. Fase tidak membatasi cakupan pasar: pendalaman bertahap tidak boleh ditafsirkan sebagai penguncian pasar atau pengabaian pasar yang adapter-nya belum siap.
 
 ### 13.3 Aturan progresi
 
@@ -1120,6 +1120,9 @@ Daftar ini mencatat keputusan beserta alasannya agar tidak dibuka ulang saat cod
 | MT5 multi-akun hybrid: mode Managed (instance per akun; instalasi yang ada atau portable di data dir AIGES per OS) dan mode Attach (sinkron dari terminal yang sudah login, tanpa membaca file akun MT5); enable Algo Trading lewat bridge dengan approve gate; batas instance per mesin dari PoC-11 (K-4, 20 Des 2026) | Efisien untuk banyak akun di VPS dan tidak merepotkan pengguna yang sudah memakai MT5 | `FR-BOT-28`, `FR-BOT-27`, PoC-11 |
 | MCP MT5 sebagai kanal data opsional: allowlist tools baca (deny-by-default), tools order hanya lewat gerbang, versi server MCP dikunci, cara memperoleh API key di VPS dibuktikan di PoC-11 (K-5, 20 Des 2026) | Server MCP pihak ketiga punya banyak tools termasuk order; deny-by-default menjaga invarian jalur order | `FR-BOT-27`, PoC-11 |
 | Klasifikasi eksekusi task (risiko Critical/High/Low, mode Single/Paralel, kelas agen A/B/C) dicatat di ROADMAP Bab 4.9; pemetaan kelas ke nama model ditentukan owner di luar repo (K-6, 20 Des 2026) | Memilih kekuatan agen sesuai risiko tanpa mengikat repo ke nama model yang bisa berganti | ROADMAP Bab 4.9 |
+| Task P0 boleh mulai saat dependensi teknisnya terpenuhi, tanpa menunggu semua kelas pasar; milestone tetap lulus hanya bila seluruh kriteria terima terpenuhi (K-16, 24 Des 2026) | Saham yang terhalang di provider menahan seluruh riset forex, padahal tidak ada ketergantungan teknis. Aturan progresi Bab 13.3 tidak berubah | Bab 13.2, ROADMAP 3.3 dan 3.5 |
+| CFD saham global tetap scope P0 dan tidak diganti indeks; penyebab `trading_disabled` diselidiki sebelum membuat akun baru (K-17, 24 Des 2026) | Mengganti kelas aset mengubah scope; penyebabnya belum diketahui | `FR-EVIDENCE-01`, `A-08`, ROADMAP 3.5 |
+| Tahap demo memakai milestone resmi P2-E5 (batch P25-01); tidak ada definisi "Demo Release" lain (K-18, 24 Des 2026) | Satu definisi demo dengan gerbang promosi yang sudah ada | Bab 12.5, ROADMAP 3.5 |
 
 ---
 

@@ -26,7 +26,7 @@ Run SAKSI atas sinyal M-P0-B menghasilkan laporan expectancy setelah biaya untuk
 
 ## 5. Entry criteria
 
-- M-P0-A dan M-P0-B lulus.
+- Task boleh mulai saat dependensi teknisnya `Selesai` (K-16). M-P0-C dinyatakan lulus hanya sesudah M-P0-A dan M-P0-B lulus.
 - Kontrak asumsi fill, latency, slippage, dan model biaya berversi terdokumentasi (PRD `SAKSI-C01` s.d. `C15`, diselaraskan v0.14).
 - Suite uji sintetis yang berlaku terkunci dengan expected result dari evaluator referensi (C-07).
 

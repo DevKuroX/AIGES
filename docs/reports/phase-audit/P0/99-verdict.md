@@ -100,7 +100,7 @@ Semua angka di atas dari data sintetis atau server lokal, kecuali baris terakhir
 
 ## 8. Keputusan yang dibutuhkan dari owner
 
-1. **K-7:** pengganti CFD saham US, misalnya indeks US yang aktif di akun ini, atau akun/provider lain. Memakai indeks mengubah scope.
+1. **K-7:** ~~pengganti CFD saham US, misalnya indeks US yang aktif di akun ini, atau akun/provider lain.~~ Dicabut 24 Des 2026: CFD saham global tetap scope dan penyebab `trading_disabled` diselidiki dulu (K-17, ROADMAP 3.5).
 2. **OD-17 dan OD-21:** spesifikasi strategi awal.
 3. **`P0B-02-A2`:** dikerjakan sekarang atau ditunda resmi ke P0B-11.
 4. **Jendela libur** 20 Des 2026 s.d. 25 Maret 2027, dan pemakaiannya untuk semua instrumen selain crypto.
@@ -108,5 +108,7 @@ Semua angka di atas dari data sintetis atau server lokal, kecuali baris terakhir
 6. **OD-06, OD-08, O-13, dan `AUD-P0-RISK-15`** sebelum batch masing-masing dimulai.
 
 ## 9. Rekomendasi milestone berikutnya
+
+> Digantikan 24 Des 2026 oleh K-16 dan K-17 (ROADMAP 3.5). Urutan kerja yang berlaku ada di [`STATUS.md`](../../../roadmap/STATUS.md). Paragraf di bawah disimpan sebagai catatan saat verdict dibuat.
 
 Tetap di **P0-A**. Urutannya: owner memutuskan K-7 → P0A-07 (payload mentah, registry, lalu ingest ulang ke DB baru) → P0A-08 (recorder live, crypto, ukur ulang K-P10) → gerbang P0-A. P0-B tidak dibuka sebelum gerbang itu lulus.

@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
 
+**Rekonsiliasi 24 Des 2026:** syarat hukum yang dibuka lagi di gerbang ini: ToS Exness (`F-14`), ToS Binance (`P0A-02-F1`, K-9), dan status izin Binance di Indonesia (`P0A-02-F4`).
+
 ## 1. MVP
 
 - **Masalah / tujuan:** P2-E4 server lisensi, rilis bertanda tangan, EULA. Isi task dan acceptance ada di ROADMAP (P2-E4) dan PRD (§2); tidak disalin ke sini.

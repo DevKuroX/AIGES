@@ -21,7 +21,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 1. MVP
 
 - **Masalah / tujuan:** B-01 spesifikasi tertulis strategi awal. Isi task dan acceptance ada di ROADMAP (B-01) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** M-P0-A
+- **Dependensi (harus `Selesai` di STATUS):** A-01, A-05, A-06 (semula M-P0-A; K-16)
 - **Keputusan owner yang dibutuhkan:** OD-17 (spesifikasi final; arah EWMAC 16/64), OD-21
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
 

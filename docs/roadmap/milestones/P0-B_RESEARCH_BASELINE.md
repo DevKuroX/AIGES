@@ -3,7 +3,7 @@
 | Atribut | Nilai |
 |---|---|
 | Fase | P0-B |
-| Status | **NOT STARTED** |
+| Status | **BERJALAN** — B-04, B-09, B-10 Selesai; gerbang belum dinilai |
 | Dependensi milestone | M-P0-A |
 | Acuan | PRD Bab 7.2–7.8, 8.3–8.5, 8.7, 8.8, 13.2 · ARCHITECTURE Bab 5.2, 9, 10 |
 
@@ -26,7 +26,7 @@ Untuk satu waktu keputusan, engine menghasilkan snapshot Discovery tiga kelas, R
 
 ## 5. Entry criteria
 
-- M-P0-A lulus.
+- Task boleh mulai saat dependensi teknisnya `Selesai` (K-16). M-P0-B dinyatakan lulus hanya sesudah M-P0-A lulus.
 - Spesifikasi tertulis 1–2 strategi awal dikunci versinya sebelum dijalankan.
 - Konfigurasi berversi: registry, master rules uji, model biaya per provider.
 

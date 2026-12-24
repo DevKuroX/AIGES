@@ -22,7 +22,8 @@ Aturan tambahan:
 
 - Risiko batch tidak boleh lebih rendah dari risiko task tertinggi di dalamnya.
 - Kelas C tidak boleh menyentuh migrasi, Risk, SAKSI, jalur order, atau secret.
-- Batch hanya berisi task yang semua dependensinya `Selesai` (ROADMAP 3.3 #4), kecuali deviasi yang tertulis di batch dan disetujui owner.
+- Batch hanya berisi task yang semua dependensi **teknisnya** `Selesai` (ROADMAP 3.3 #4, K-16), kecuali deviasi yang tertulis di batch dan disetujui owner. Milestone atau kelas pasar lain yang belum lulus bukan alasan menahan task yang tidak memakainya.
+- Batch yang butuh tindakan owner (hadir di PC, keputusan, akses) menuliskannya di baris **Prasyarat owner** atau **Keputusan owner yang dibutuhkan**, dan daftarnya ada di STATUS Bab "Prasyarat owner". `Siap` berarti definisinya lengkap dan dependensi teknisnya terpenuhi; bila prasyaratnya berbunyi "wajib sebelum mulai", agen tidak mulai sebelum owner memenuhinya.
 - Task yang menunggu keputusan owner tidak dibuat batch-nya sampai keputusan ada.
 
 - Epic XL (P1-E*, P2-E*) dipecah menjadi beberapa batch per bagian (mis. `P14-01`..`P14-04` untuk P1-E4), sesuai ROADMAP 3.3 #3. Pemecahan Draft saat ini mengikuti milestone P1/P2 dan difinalkan saat fase itu dibuka.

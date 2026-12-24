@@ -18,12 +18,12 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
-**Dari audit fase P0:** simpan payload mentah halaman API (`AUD-P0-DATA-12`) sebelum ingest ulang histori; ambil mata uang kuotasi dari `quote_currency` provider dan batasi forex ke kode ISO (`AUD-P0-DATA-10`). Beri kunci alami untuk corporate action, trading state, dan karantina supaya ingest ulang tidak menggandakan baris (`AUD-P0-STORAGE-15`); tolak versi migrasi yang bolong saat DB dibuka (`AUD-P0-STORAGE-23`).
+**Rekonsiliasi 24 Des 2026:** temuan yang semula ditaruh di sini punya batch sendiri: `AUD-P0-DATA-12` → P0A-11, `AUD-P0-DATA-10` → P0A-17, `AUD-P0-STORAGE-15` → P0A-18, `AUD-P0-STORAGE-23` → P0B-12, `AUD-P0-STORAGE-21` dan `-26` → P0A-16. Batch ini juga memuat desain skor kesehatan provider (`FR-DATA-12`, bagian P0-A).
 
 ## 1. MVP
 
 - **Masalah / tujuan:** A-09 Registry dan Market Profile berversi tiga kelas. Isi task dan acceptance ada di ROADMAP (A-09) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** A-06, A-07, A-08
+- **Dependensi (harus `Selesai` di STATUS):** A-06, P0A-17. Bagian forex dan crypto boleh mulai tanpa saham (K-16). Bagian saham dan `Selesai`-nya A-09 menunggu A-08
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-A_DATA_FOUNDATION.md`](../milestones/P0-A_DATA_FOUNDATION.md).
 

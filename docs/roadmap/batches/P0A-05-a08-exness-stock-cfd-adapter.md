@@ -21,8 +21,11 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 ## 1. MVP
 
 - **Masalah / tujuan:** backfill dan normalisasi CFD saham US lewat adapter Exness yang sudah ada (A-06) ke kontrak universal, dengan label kelas aset saham, sesi saham, dan label bias survivorship.
-- **Dependensi (harus `Selesai` di STATUS):** A-03 (batch P0A-04)
+- **Dependensi (harus `Selesai` di STATUS):** A-06, dan data CFD saham bisa diambil (`P0A-04-F1` tertutup). A-03 (batch P0A-04) memberi daftar simbol
 - **Keputusan owner yang dibutuhkan:** daftar simbol saham awal (dari rekomendasi P0A-04)
+- **Prasyarat owner:** langkah 1–3 di [`research/p0-a/exness-stock-cfd/README.md`](../../../research/p0-a/exness-stock-cfd/README.md) Bab 6 (cek akun, cek terminal, tanya support Exness). Tidak ada akun demo baru sebelum penyebab `trading_disabled` diketahui (K-17)
+- **Temuan yang ditutup:** `P0A-04-F1` (High), `P0A-04-F3` (Low: jendela sesi hanya dari entri `enabled`, bukan dari panjang array)
+- **Di luar scope:** mengganti saham dengan indeks US (K-17)
 - **Kriteria terima:** acceptance FR-EVIDENCE-01 untuk kelas saham; digest stabil seperti A-06.
 
 ## 2. Wajib dibaca

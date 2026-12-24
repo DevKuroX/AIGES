@@ -20,6 +20,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 **Dari audit fase P0:** harness perbandingan jalur EA/TCP dan Python sudah ada di [`research/poc/mt5-bridge/`](../../../research/poc/mt5-bridge/README.md), hanya baca. Transport sudah diukur dengan terminal tiruan. Pengukuran di terminal asli belum dijalankan.
 
+**Rekonsiliasi 24 Des 2026:** kesamaan feed demo dan real (`F-15`, Medium) diukur di sini, karena butuh akun real.
+
 ## 1. MVP
 
 - **Masalah / tujuan:** PoC-06, PoC-07, PoC-11 bridge MT5 (latensi Windows/Linux, multi-akun). Isi task dan acceptance ada di ROADMAP (PoC-06, PoC-07, PoC-11) dan PRD (§2); tidak disalin ke sini.
