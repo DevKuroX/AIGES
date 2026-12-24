@@ -39,6 +39,8 @@ Bagian ini mengikuti PRD, bukan prototipe:
 | Kartu sinyal ringkas | Field wajib PRD 7.10. Field yang belum tersedia ditulis tidak ada |
 | Heatmap hari × jam, sampel di tooltip | Regime × sesi × strategi dengan sampel dan ketidakpastian di sel (`FR-SAKSI-23`), termasuk akhir pekan untuk crypto |
 | Posisi bot hanya di Bots | Ikut di Positions dengan kolom asal, setelah layarnya digambar |
+| Peringatan tiket tidak memuat net RR, exposure, stres, dan cluster; tanpa stop loss baru diperingatkan di dialog | Semua batas `FR-BOT-29` butir a tampil di kotak peringatan |
+| "Save SL/TP" menerima stop loss yang dilebarkan | Diperingatkan, dan ditolak saat kill switch aktif (`FR-BOT-29` butir c) |
 | Penolakan order manual hanya untuk kill switch | Semua kondisi `FR-BOT-29` butir b |
 | Batas rugi harian dihitung dari akun manual saja | Dari equity akun, termasuk posisi bot (`FR-RISK-04`) |
 | Biaya, leverage, dan batas risiko tetap | Dari konfigurasi berversi dan akun |

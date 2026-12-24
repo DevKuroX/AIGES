@@ -70,7 +70,9 @@ const equity = () => H.S.account ? H.S.account.account.equity : 10000;
 // yang menahan entry baru untuk semua bot
 const blocked = () => ST.kill ? 'Kill switch aktif' : dayLoss() >= RULES.hard ? 'Batas rugi harian tercapai' : dayLoss() >= RULES.soft ? 'Rugi harian di atas 3%, entry baru ditahan' : !ST.w.res ? 'Research dimatikan' : !ST.w.exe ? 'Executor dimatikan' : ST.level === 0 ? 'Level L0: mencatat saja' : ST.level === 1 ? 'Level L1: sinyal saja' : '';
 let blockT = 0;
+const syncBlock = () => { const b = blocked(); if (b && !blockT) blockT = now(); if (!b) blockT = 0; };
 async function calc(B) {
+  syncBlock();
   if (ST.frozen[B.id]) return;
   const d = await H.S.be.candles({ symbol: B.sym, tf: B.tf, limit: { '15m': 2880, '30m': 1440, '1h': 720 }[B.tf] });
   const g = gate(B.sym).v === 'LOCKOUT' ? now() - 900 : 0, s = Math.min(ST.stop[B.id] || Infinity, blockT || Infinity, g || Infinity), was = ST.res[B.id];
@@ -83,12 +85,13 @@ const log = (B, what, px, R) => { ST.log.unshift({ t: now(), b: B.id, what, px, 
 function freeze(B, why) { const r = ST.res[B.id]; ST.on[B.id] = 0; ST.frozen[B.id] = 1; delete ST.stop[B.id]; if (r && r.open) { const p = r.open, R = openR(r); r.T.push({ ...p, t1: now(), out: r.px, R, why }); r.open = null; log(B, why, r.px, R); } else log(B, 'Bot dimatikan'); }
 function start(B) { ST.on[B.id] = 1; delete ST.stop[B.id]; delete ST.frozen[B.id]; log(B, 'Bot dijalankan'); return calc(B); }
 function toggle(B) {
-  if (ST.kill && (!live(B) || ST.stop[B.id])) return H.toast('Kill switch masih aktif', 'Lepas dulu di menu Risk sebelum menjalankan bot.', 'warn');
+  if (ST.kill && live(B) && ST.res[B.id] && ST.res[B.id].open) return dialog(`Tutup posisi ${B.name}?`, `Posisi ${I(B.sym).symbol} sekarang ${sg(openPct(ST.res[B.id]), 2)}. Bot tidak bisa membuka posisi baru sampai kill switch dilepas.`, [['Batal', '', null], ['Tutup sekarang', 'red', () => { freeze(B, 'Ditutup manual'); paint(); }]]);
+  if (ST.kill) return H.toast('Kill switch masih aktif', 'Lepas dulu di menu Risk sebelum menjalankan bot.', 'warn');
   if (!live(B) || ST.stop[B.id]) return start(B).then(paint);
   const r = ST.res[B.id]; if (!r || !r.open) { freeze(B, 'Bot dimatikan'); return paint(); }
   dialog(`${B.name} masih memegang posisi`, `Posisi ${r.open.d > 0 ? 'beli' : 'jual'} ${I(B.sym).symbol} sekarang ${sg(openPct(r), 2)}.`, [['Batal', '', null], ['Tutup sekarang', 'red', () => { freeze(B, 'Ditutup manual'); paint(); }], ['Tunggu selesai, lalu berhenti', 'pri', () => { ST.stop[B.id] = now(); paint(); }]]);
 }
-function setBlock() { const b = blocked(); if (b && !blockT) blockT = now(); if (!b) blockT = 0; Promise.all(BOTS.map(calc)).then(paint); }
+function setBlock() { Promise.all(BOTS.map(calc)).then(paint); }
 // Berhenti tanpa menutup posisi: posisi bot tetap dijaga stop loss (FR-RISK-04, FR-RISK-11).
 const holdAll = (why) => { for (const B of BOTS) if (live(B)) { const r = ST.res[B.id]; if (r && r.open) { ST.stop[B.id] = now(); log(B, why); } else freeze(B, why); } paint(); };
 const stopAll = (why) => { for (const B of BOTS) if (live(B)) freeze(B, why); paint(); };
@@ -279,7 +282,7 @@ function codeAll() { const d = $('det'); d.innerHTML = `<div class="hd"><div><h2
 function full() {
   if (ST.kill) return H.toast('Kill switch masih aktif', 'Lepas dulu di menu Risk.', 'warn');
   if (auto()) return sure('Matikan full auto?', 'Semua bot berhenti dan posisi bot ditutup di harga sekarang. Posisi manual kamu tidak ikut ditutup.', 'Stop all', () => stopAll('Full auto dimatikan'));
-  ST.level = 3; ST.w = { disc: 1, res: 1, exe: 1 }; blockT = 0; Promise.all(BOTS.filter((B) => !live(B) || ST.stop[B.id]).map(start)).then(paint); H.toast('Full auto menyala', 'Semua worker jalan di akun demo.');
+  ST.level = 3; ST.w = { disc: 1, res: 1, exe: 1 }; Promise.all(BOTS.filter((B) => !live(B) || ST.stop[B.id]).map(start)).then(paint); H.toast('Full auto menyala', 'Semua worker jalan di akun demo.');
 }
 
 // ---------- kejadian ----------
@@ -324,7 +327,7 @@ return {
     H = h; ST.dayEq = equity(); ST.w.res = 1; await Promise.all(H.S.instruments.map((i) => read(i.id))); await Promise.all(BOTS.map((B) => calc(B)));
     for (const B of BOTS) if (!live(B)) { ST.res[B.id].open = null; ST.frozen[B.id] = 1; }
     activity(); H.renderTicket(); paint(); nav(); let n = 0;
-    setInterval(async () => { if (document.hidden) return; n++; const B = BOTS[n % BOTS.length]; await calc(B); if (n % 5 === 0 && ST.w.res && ST.w.disc) { await Promise.all(H.S.instruments.map((i) => read(i.id))); if (ST.side === 'sigPane' && !$('sigPane').contains(document.activeElement)) side.sig(); if (['signals', 'risk', 'events'].includes(ST.view) && !$('ov').contains(document.activeElement)) paint(); } if (dayLoss() >= RULES.hard && !ST.kill && BOTS.some(live)) { holdAll('Batas rugi harian'); H.toast('Batas rugi harian tercapai', 'Semua bot dihentikan. Posisinya tetap dijaga stop loss.', 'err'); } live_(); if ($('det').open && ST.det) mini($('detC'), bot(ST.det), ST.res[ST.det], innerWidth < 700 ? 50 : 110); }, 900);
+    setInterval(async () => { if (document.hidden) return; n++; const B = BOTS[n % BOTS.length]; await calc(B); if (n % 5 === 0 && ST.w.res && ST.w.disc) { await Promise.all(H.S.instruments.map((i) => read(i.id))); if (ST.side === 'sigPane' && !$('sigPane').contains(document.activeElement)) side.sig(); if (['signals', 'risk', 'events'].includes(ST.view) && !$('ov').contains(document.activeElement)) paint(); } if (dayLoss() >= RULES.hard && !ST.kill && BOTS.some(active)) { holdAll('Batas rugi harian'); H.toast('Batas rugi harian tercapai', 'Semua bot dihentikan. Posisinya tetap dijaga stop loss.', 'err'); } live_(); if ($('det').open && ST.det) mini($('detC'), bot(ST.det), ST.res[ST.det], innerWidth < 700 ? 50 : 110); }, 900);
   },
 };
 })();

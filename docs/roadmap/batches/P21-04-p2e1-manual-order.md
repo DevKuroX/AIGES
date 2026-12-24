@@ -51,7 +51,7 @@ _Rincian lain diisi saat batch naik ke Siap._
 ## 5. Test dan uji mutasi
 
 - Mutasi wajib: bot, worker, AI, atau MCP meminta token `MANUAL`, dan persetujuan L2 yang mengaku `MANUAL`, harus ditolak dan tercatat.
-- Mutasi wajib: order manual saat kill switch aktif, equity tidak valid, data basi, atau rekonsiliasi mismatch harus ditolak; menutup posisi saat kill switch aktif tetap berhasil.
+- Mutasi wajib: order manual saat kill switch aktif, equity tidak valid, data basi, atau rekonsiliasi mismatch harus ditolak; menutup posisi pada semua kondisi itu tetap berhasil. Melebarkan stop loss saat kill switch aktif ditolak.
 - Akun live terkunci sampai bukti demo tercatat.
 - Mutasi wajib: order bot dengan pelanggaran yang sama tetap ditolak.
 - Order manual di atas batas terkirim hanya setelah peringatannya ditampilkan dan dikonfirmasi.
