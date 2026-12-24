@@ -41,7 +41,7 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 | 1 | P0B-11 | P0A-12 |
 | 2 | P0A-11 | P0B-10 |
 | 3 | P0B-12 | P0A-17 |
-| 4 | P0B-13 | P0A-13 (owner di PC) |
+| 4 | P0B-13 | P0A-13 (bagian service: owner di PC, tidak ada sesi agen lain) |
 | 5 | P0A-18 | P0B-09 |
 | 6 | P0A-19, lalu P0A-21 | P0A-16 |
 
@@ -71,7 +71,7 @@ P0A-14 kapan saja saat owner bisa hadir ±2,5 jam. Gelombang 5 dan 6 masih `Draf
 | [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto: Binance (riset) + CFD crypto Exness (venue) | A-07 | High | Selesai | — |
 | [P0A-04](batches/P0A-04-a03-exness-stock-cfd-validation.md) | A-03 validasi CFD saham US Exness | A-03 | High | Selesai | — |
 | [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | A-06; data saham bisa diambil (`P0A-04-F1`); **prasyarat owner:** cek akun, cek terminal, tanya support (K-17) |
-| [P0A-06](batches/P0A-06-a10-calendar-closure.md) | Kalender ekonomi, `WARM_UP`, dan metadata berita | A-10, A-13 | High | Draft | P0A-17, P0A-08 (ukuran `WARM_UP`), A-09 (berita); keputusan: OD-06, OD-14 |
+| [P0A-06](batches/P0A-06-a10-calendar-closure.md) | Kalender ekonomi, `WARM_UP`, dan metadata berita | A-10, A-13 | High | Draft | P0A-17, P0A-08 (ukuran `WARM_UP`), P0A-07 bagian forex dan crypto (berita); keputusan: OD-06, OD-14 |
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, P0A-17; bagian saham menunggu A-08 |
 | [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, P0A-14, P0B-13, P0A-19; bagian saham menunggu A-08; prasyarat owner: PC menyala |
 | [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Selesai | — |
@@ -316,7 +316,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | C-06 | Evidence operasional dua kelas non-mendalam | High · Paralel · B | Belum mulai | P0C-06 | — | Belum bisa mulai: menunggu C-03 dan jalur operasional tiga kelas (A-07, A-08, A-09, B-03, B-05) |
 | C-07 | Suite uji sintetis tiga kelompok dan evaluator referensi independen | — | Sebagian | P0C-04 | `tests/saksi_reference/` | Desain v1 terkunci + evaluator Python tersedia; implementasi Rust yang cocok 100% dikerjakan di C-01..C-04 (ditutup lewat batch P0C-04) |
 | C-08 | Kualitas tick, celah feed, dan pemisahan biaya terobservasi/estimasi… | High · Paralel · B | Belum mulai | P0C-07 | — | Belum bisa mulai: menunggu C-01 dan rekaman tick P0A-08 |
-| C-09 | Laporan counterfactual per gerbang dan per asal instrumen | Low · Paralel · C | Belum mulai | P0C-07 | — | Belum bisa mulai: menunggu C-03 dan C-08 |
+| C-09 | Laporan counterfactual per gerbang dan per asal instrumen | Low · Paralel · C | Belum mulai | P0C-07 | — | Belum bisa mulai: menunggu C-03; dikerjakan sebatch dengan C-08 |
 
 ### P0-D — Statistical Evaluation
 

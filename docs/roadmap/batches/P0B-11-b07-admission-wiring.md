@@ -27,7 +27,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0B-11.md`.
 - **Dependensi:** T0-16 (`Selesai`). Dependensi lama ke B-02 dihapus: dua jenis job riset sudah ada.
 - **Prasyarat owner:** Tidak ada. PoC memakai DB sementara.
-- **Di luar scope:** Token attempt (P0B-13), pemeriksaan ulang tim saat job diambil, UI, dan jalur order.
+- **Di luar scope:** Mengubah siklus status job, token attempt (P0B-13), pemeriksaan ulang tim saat job diambil, UI, dan jalur order.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
   1. Reproduksi di atas dengan `--team nobody-registered`: 3 ditolak, 0 baris di `jobs`, 3 baris audit `team_not_registered`. Tanpa `--team`: perintah gagal dengan pesan yang menyebut `--team`, 0 baris di `jobs`, dan tidak ada baris audit karena tidak ada tim yang bisa dicatat.
@@ -36,7 +36,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
   4. Key, payload, cakupan, dan versi input sama mengembalikan job yang ada tanpa baris audit baru.
   5. Job ingest, backfill, dan verifikasi berperilaku sama seperti sebelumnya.
   6. DB versi 0009 berisi job lama naik versi tanpa kehilangan baris.
-  7. Key sama dengan pasar, instrumen, tim, atau `input_refs` berbeda → `IdempotencyConflict`, tidak ada job baru. Test p14 di `STORAGE.md` lulus.
+  7. Key sama dengan pasar, instrumen, tim, atau `input_refs` berbeda → `IdempotencyConflict`, tidak ada job baru. Terbukti juga lewat CLI: key sama, `--team` berbeda, dua tim aktif.
   8. Job lama (`job-contract-v1`) yang dikirim ulang dengan jenis dan parameter sama tetap dikenali, tidak menjadi konflik.
 
 ## 2. Wajib dibaca
@@ -58,7 +58,7 @@ K-6 (migrasi DB = Critical, kelas A). K-24 (kunci sama dengan isi berbeda ditola
 7. Daemon: job riset dengan `team_id` `NULL` (antrean lama) diakhiri `FAILED_PERMANENT` dengan alasan `job_not_admitted`, tidak dieksekusi.
 8. Test lama yang mengirim job riset lewat jalur tanpa tim boleh disesuaikan **hanya** pada penyiapannya: daftarkan dan aktifkan tim, tambahkan `--team`, atau ganti jenis job di fixture antrean umum. Asersinya tidak dilonggarkan. Yang diketahui kena: `t0_18_service.rs`, `saksi_shadow_job.rs`, `t0_16_engine_host.rs`, fixture di `jobs.rs` dan `integrity_tests.rs`, dan jumlah migrasi di `crates/storage/src/lib.rs`.
 9. `WORKER-21`: `scope.market` diturunkan dari isi job. Job BEI `idx_equity`; Binance `crypto`; Exness lewat klasifikasi instrumen yang sudah ada; yang tidak dikenal ditulis `unclassified`.
-10. `STORAGE-19` (K-24): naikkan `JOB_CONTRACT_VERSION` ke `job-contract-v2`. Hash v2 memuat jenis job, parameter, `scope.market`, `scope.instruments` (diurutkan), `scope.team`, dan `input_refs` (diurutkan). `requester`, `role`, dan prioritas tidak ikut. Saat key sudah ada, bandingkan memakai rumus versi baris yang tersimpan: baris v1 dengan hash v1, baris v2 dengan hash v2. Baris lama tidak ditulis ulang.
+10. `STORAGE-19` (K-24): naikkan `JOB_CONTRACT_VERSION` ke `job-contract-v2`. Hash v2 memuat jenis job, parameter, `scope.market`, `scope.instruments` (diurutkan), `scope.team`, dan `input_refs` (diurutkan). `requester`, `role`, dan prioritas tidak ikut. Saat key sudah ada, bandingkan memakai rumus versi baris yang tersimpan: baris v1 dengan hash v1, baris v2 dengan hash v2. Baris lama tidak ditulis ulang. Kedua jalur CLI sekarang menulis tetap `team: "research"` (`main.rs:807`, `runner.rs:1842`): untuk job riset `scope.team` = `team_id` dan `scope.instruments` = `["*"]`, dan fungsi penerimaan menolak bila berbeda. Pindahkan p14 (`STORAGE.md`) ke fungsi penerimaan baru, karena `submit_job` menolak job riset (butir 5), lalu buat satu test per field: pasar, instrumen, tim, `input_refs`.
 
 ## 5. PoC, test, dan uji mutasi
 
@@ -72,7 +72,8 @@ K-6 (migrasi DB = Critical, kelas A). K-24 (kunci sama dengan isi berbeda ditola
 | M4 | Audit tidak ditulis saat ditolak | test audit |
 | M5 | `submit_job` menerima job riset | test jalan pintas |
 | M6 | Daemon menjalankan `team_id` `NULL` | test antrean lama |
-| M7 | Hapus tim atau `input_refs` dari hash v2 | p14 |
+| M7 | Hapus satu field dari hash v2, diulang untuk pasar, instrumen, tim, dan `input_refs` | test per field |
+| M9 | `scope.team` kembali ditulis tetap `"research"` | test CLI dua tim |
 | M8 | Bandingkan baris v1 dengan hash v2 | test job lama |
 
 ## 6. Validation gates

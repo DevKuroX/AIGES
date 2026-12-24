@@ -25,7 +25,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 ## 1. MVP
 
 - **Masalah / tujuan:** A-10 penutup (kalender ekonomi dan `WARM_UP`) dan A-13 metadata berita. Isi task dan acceptance ada di ROADMAP (A-10, A-13) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** P0A-17; P0A-08 (hanya untuk ukuran `WARM_UP`); A-09 (hanya untuk metadata berita)
+- **Dependensi (harus `Selesai` di STATUS):** P0A-17; P0A-08 (hanya untuk ukuran `WARM_UP`); P0A-07 bagian forex dan crypto (K-16; hanya untuk metadata berita)
 - **Keputusan owner yang dibutuhkan:** OD-06 (sumber kalender/berita per pasar), OD-14 (berita wajib atau opsional)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-A_DATA_FOUNDATION.md`](../milestones/P0-A_DATA_FOUNDATION.md).
 

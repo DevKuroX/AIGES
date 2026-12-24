@@ -26,7 +26,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** Celah bukti PoC-7 di laporan baseline (belum ada bukti upgrade di DB nyata); `F-64` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, alat baca-saja `db_inspect`, dan laporan `docs/reports/P0A-13.md`.
 - **Dependensi:** T0-15, T0-16 (`Selesai`).
-- **Prasyarat owner:** PC menyala. Kedua DB asli berada di PC owner. Tidak ada DB yang dihapus tanpa izin owner. Untuk bagian B: owner hadir di PC, menjalankan langkah yang butuh Administrator, dan mengizinkan restart OS.
+- **Prasyarat owner:** PC menyala. Kedua DB asli berada di PC owner. Tidak ada DB yang dihapus tanpa izin owner. **Wajib sebelum mulai bagian B:** owner hadir di PC, menjalankan langkah yang butuh Administrator, dan mengizinkan restart OS; tidak ada sesi agen atau proses `aiges-worker` lain di PC, karena langkahnya mematikan proses itu dan me-restart PC. Hanya bagian A yang boleh paralel.
 - **Di luar scope:** Mengubah kode produksi atau migrasi, menghapus DB lama, ingest ulang.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
