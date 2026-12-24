@@ -16,7 +16,7 @@
 |---|---|---|---|
 | DATA | FAIL | **BLOCKED** | Pengganti saham US (K-7) belum dipilih; ingest ulang untuk digest baru belum jalan |
 | STORAGE | FAIL | **INCONCLUSIVE** | Upgrade DB asli dan listrik padam belum diuji |
-| WORKER | FAIL | **INCONCLUSIVE** | `P0B-02-A2` (High, entri lama) masih Open; recorder baru belum pernah live; PoC-02 di PC belum diulang |
+| WORKER | FAIL | **INCONCLUSIVE** | `P0B-02-A2` (High, entri lama) masih Open; recorder baru belum pernah live; langkah a–e PoC-02 di PC belum dijalankan |
 | RESEARCH | PASS WITH LIMITATIONS (tidak sah) | **INCONCLUSIVE** | OD-17 belum diputuskan; gerbang P0-B belum jalan |
 | RISK | PASS WITH LIMITATIONS (tidak sah) | **INCONCLUSIVE** | Risk universal belum dipanggil jalur produksi (`AUD-P0-RISK-16`) |
 | SAKSI | FAIL | **INCONCLUSIVE** | C-01 s.d. C-06 belum mulai; simulator Rust belum dicocokkan dengan suite acuan |
