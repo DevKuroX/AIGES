@@ -71,6 +71,7 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 6. Aksesibilitas dasar: label untuk kontrol, urutan fokus keyboard, kontras teks.
 7. Tidak ada secret, token pairing, atau kredensial broker yang tampil atau tersimpan di client (ARCHITECTURE Bab 3, K-3).
 8. Profil koneksi (`FR-PLAT-06`): tanpa base URL hardcode; loopback, LAN, Tailscale, dan domain VPS teruji.
+9. Skill UI wajib (K-19, [`.agent/skills/README.md`](../../.agent/skills/README.md)): berlaku untuk semua pekerjaan UI, termasuk PoC dan prototipe di luar `apps/client/`. Laporan batch memuat keluaran `impeccable detect --json --no-config` dan Delivery Gate `antislop` per butir. Auditor menjalankan ulang keduanya. Tanpa bukti itu PR dikembalikan; `NOT RUN` dari pembuat berarti PR belum boleh merge sampai auditor menjalankannya.
 
 ## 5. Keputusan
 

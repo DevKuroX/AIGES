@@ -29,6 +29,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 - PRD: FR-BOT-14, FR-BOT-15, FR-BOT-21, FR-UX-02, FR-UX-05, FR-UX-07
 - ARCHITECTURE: docs/design.md
+- Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
 - ROADMAP: P1-E4; milestone [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
 

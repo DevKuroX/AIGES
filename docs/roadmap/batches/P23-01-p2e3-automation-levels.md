@@ -29,6 +29,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 - PRD: FR-UX-02, FR-UX-03
 - ARCHITECTURE: ARCHITECTURE Bab 10, 12
+- Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
 - ROADMAP: P2-E3; milestone [`milestones/P2_EXECUTION.md`](../milestones/P2_EXECUTION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
 
