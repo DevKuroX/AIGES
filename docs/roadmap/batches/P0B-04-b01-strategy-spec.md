@@ -34,7 +34,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-- Bar harian: K-26. Jalur pembuktian pertama: `OD-01`. EWMAC 16/64 harian: kandidat baseline (`OD-17`, arah 18 Des 2026).
+- Bar harian: K-26 (penegasan owner sedang diminta). Jalur pembuktian pertama: `OD-01`. EWMAC 16/64 harian: kandidat baseline (`OD-17`, arah 18 Des 2026).
 - 25 Des 2026, **APPROVED WITH LIMITATIONS**: proposal boleh masuk repo; parameter strategi dan penguncian fase belum disetujui.
 - Proposal dan status tiap parameter (`LOCKED`, `PROPOSED`, `UNVERIFIED`): [`ewmac-16-64-proposal.md`](../../research/strategies/ewmac-16-64-proposal.md).
 

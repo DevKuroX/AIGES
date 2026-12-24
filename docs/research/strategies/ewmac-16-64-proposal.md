@@ -40,7 +40,7 @@ Pilihan owner di kartu tanya 25 Des (SL 4 ATR, tunggu tren berbalik, biaya terma
 | Harga keputusan dan simulasi | Keputusan memakai harga yang diketahui saat itu; simulasi memakai harga terbaru | `LOCKED` | K-27 |
 | Timeout | Wajib ada sebagai batas atas | `LOCKED` (nilainya belum) | `FR-RISK-15`, `SAKSI-C09` |
 
-K-26 dan K-27 tercatat di ROADMAP dari jawaban owner 25 Des 2026. Penegasannya sedang diminta; bila owner menyebutnya kandidat, kedua baris itu turun menjadi `PROPOSED`.
+K-26 dan K-27 tercatat di ROADMAP dari jawaban owner 25 Des 2026. Penegasannya sedang diminta; bila owner menyebutnya kandidat, kedua baris itu turun menjadi `PROPOSED`. K-25 (kalender libur, Bab 6) juga menunggu penegasan yang sama.
 
 ### 3.2 Kandidat strategi
 
