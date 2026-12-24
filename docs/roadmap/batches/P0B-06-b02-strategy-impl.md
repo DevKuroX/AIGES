@@ -20,6 +20,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 **Dari audit fase P0:** Satukan dua enum `ExitKind` sebelum strategi memakai exit (`AUD-P0-RESEARCH-20`). Tulis dan uji aturan nomor urut event exit di sisi penerbit (`AUD-P0-RESEARCH-12`, masih dugaan): usul auditor, nomor hanya naik sesudah event diterima, jadi event kedaluwarsa diterbitkan ulang dengan nomor yang sama. Registri trial (`FR-RESEARCH-23`) wajib aktif sebelum backtest pertama.
 
+**Penyambungan (`AUD-P0-RESEARCH-26`):** job asli memanggil penggabungan forecast B-09 (`combine_forecasts_and_gates`) dan mencatat event exit B-10 (`record_exit_event`). Dibuktikan dengan test yang menjalankan job itu dan mencocokkan angka hasilnya ([`../AUDIT.md`](../AUDIT.md) Bab 3 butir 9).
+
 ## 1. MVP
 
 - **Masalah / tujuan:** B-02 implementasi strategi awal di registry. Isi task dan acceptance ada di ROADMAP (B-02) dan PRD (§2); tidak disalin ke sini.

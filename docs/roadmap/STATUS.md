@@ -7,9 +7,9 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 - **Laporan** setiap batch ter-commit di [`docs/reports/`](../reports/README.md).
 - **Diperbarui di setiap PR.** Batch yang mengubah status task wajib memperbarui barisnya di sini (dan kolom status/evidence ROADMAP). CI `roadmap-status` gagal bila ada task ROADMAP tanpa baris, status tidak sah, alasan kosong, atau status di sini berbeda dengan kata pertama sel status ROADMAP.
 
-**Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu.
+**Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu. `Selesai` dengan Alasan diawali **Modul saja** berarti kodenya lengkap dan teruji, tetapi belum dipanggil job mana pun ([`batches/README.md`](batches/README.md) Bab 4).
 
-Terakhir disinkronkan: 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
+Terakhir disinkronkan: 25 Des 2026 (label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
 
 ## Ringkasan
 
@@ -25,6 +25,8 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | P1 — Expansion | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | P2 — Execution | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | PoC wajib | 4 | 2 | 0 | 4 | 0 | 0 | 1 |
+
+Dari 3 task P0-B yang `Selesai`, ketiganya (B-04, B-09, B-10) masih **Modul saja**.
 
 ## Rencana batch (0 → live)
 
@@ -288,13 +290,13 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-01 | Spesifikasi tertulis 1–2 strategi awal, dikunci versinya | Critical · Single · A | Menunggu keputusan | P0B-04 | — | OD-17 (spesifikasi strategi final; arah EWMAC 16/64 sudah ada) dan OD-21. Tidak lagi menunggu M-P0-A (K-16) |
 | B-02 | Implementasi strategi awal di registry | Critical · Single · A | Belum mulai | P0B-06 | — | Belum bisa mulai: menunggu B-01, B-11, P0A-15, P0A-16, dan P0A-21 |
 | B-03 | Market Discovery: snapshot prioritas/non-prioritas, Top Mover, evalua… | High · Paralel · B | Belum mulai | P0B-08 | — | Belum bisa mulai: menunggu P0A-07 dan rumus Discovery (OD-17) |
-| B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical · Single · A | Selesai | P0B-03, P0B-14 | PR #58, PR #70; `docs/reports/P0B-03.md`; `docs/reports/P0B-03-audit.md`; `docs/reports/legacy/2026-12-21-b04a-risk-tier1.md`; `config/master_rules.tier1_exploratory_v0_2.toml`; `config/gap_profile.exness_fx_h1_v0_1.toml` | Selesai sebagai modul murni. Belum dipanggil jalur produksi: batas rugi harian, risiko gabungan, cluster, dan stres baru berlaku sesudah P0C-02 (`AUD-P0-RISK-16`) |
+| B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical · Single · A | Selesai | P0B-03, P0B-14 | PR #58, PR #70; `docs/reports/P0B-03.md`; `docs/reports/P0B-03-audit.md`; `docs/reports/legacy/2026-12-21-b04a-risk-tier1.md`; `config/master_rules.tier1_exploratory_v0_2.toml`; `config/gap_profile.exness_fx_h1_v0_1.toml` | **Modul saja.** Belum dipanggil jalur produksi: batas rugi harian, risiko gabungan, cluster, dan stres baru berlaku sesudah P0C-02 (`AUD-P0-RISK-16`) |
 | B-05 | Event Gate per profile | High · Paralel · B | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu P0A-15 dan P0A-20; bagian kalender ekonomi menunggu OD-06 |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Belum mulai | P0B-10 | — | B-04 sudah Selesai; batch P0B-10 `Siap` |
 | B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Sebagian | P0B-02, P0B-11, P0B-15 | `docs/reports/P0B-02.md` | Registry, validasi penerimaan, penjadwalan, dan kontrak laporan sudah ada dan teruji, tetapi gerbang penerimaan belum dipanggil di jalur `submit-job`/daemon dan jumlah job aktif per tim belum dihitung dari tabel `jobs` (belum ada `team_id`). Disambung di batch P0B-11 (`Siap`) |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Belum bisa mulai: menunggu B-02 |
-| B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Selesai | P0B-01 | `docs/reports/P0B-01.md` | — |
-| B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | — |
+| B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Selesai | P0B-01 | `docs/reports/P0B-01.md` | **Modul saja.** Penggabungan forecast belum dipanggil job mana pun; disambung di P0B-06 (`AUD-P0-RESEARCH-26`) |
+| B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | **Modul saja.** Pencatatan event exit belum dipanggil job mana pun; disambung di P0B-06, dan dieksekusi SAKSI di P0C-01 (`AUD-P0-RESEARCH-26`) |
 | B-11 | Dokumen pra-registrasi baseline: parameter, universe, periode IS/OOS,… | Critical · Single · A | Belum mulai | P0B-05 | — | Belum bisa mulai: menunggu B-01 |
 
 ### P0-C — SAKSI

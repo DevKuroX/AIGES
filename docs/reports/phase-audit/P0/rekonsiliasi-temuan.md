@@ -44,7 +44,7 @@ Laporan percakapan sebelumnya sempat menyebut "sekitar 57 batch, 7 Selesai" dan 
 | P0A-06 | `F-06` |
 | P0A-08 | `AUD-P0-WORKER-05`, `-18`, `-23`, `-28`, `-34`, `AUD-P0-SAKSI-12`, `P0A-02-F2` |
 | P0A-11 | `AUD-P0-DATA-12` |
-| P0A-12 | `P0A-03-F2`, `P0A-04-F2`, `F-33` |
+| P0A-12 | `P0A-03-F2`, `P0A-04-F2`, `F-33`, `AUD-P0-WORKER-36` |
 | P0A-13 | `F-64` |
 | P0A-14 | `AUD-P0-WORKER-33`, `F-16` |
 | P0A-15 | `AUD-P0-DATA-14` |
@@ -54,7 +54,7 @@ Laporan percakapan sebelumnya sempat menyebut "sekitar 57 batch, 7 Selesai" dan 
 | P0A-19 | `AUD-P0-WORKER-30`, `AUD-P0-WORKER-35` |
 | P0A-20 | `AUD-P0-RESEARCH-23`, `-24`, `F-08`, `F-27`, `F-42` (sisa), `P0A-03-F4` |
 | P0A-21 | `F-10` |
-| P0B-06 | `AUD-P0-RESEARCH-12` (dugaan), `AUD-P0-RESEARCH-20` |
+| P0B-06 | `AUD-P0-RESEARCH-12` (dugaan), `AUD-P0-RESEARCH-20`, `-26` |
 | P0B-11 | `P0B-02-A2`, `AUD-P0-WORKER-21` |
 | P0B-12 | `AUD-P0-STORAGE-14`, `-23`, `-25`, `-29` |
 | P0B-13 | `AUD-P0-STORAGE-12`, `-20`, `AUD-P0-WORKER-29` |
@@ -78,6 +78,31 @@ Tanpa batch: `F-07` (Low, sisa: `tracing` sudah `ACCEPTED` tetapi belum dipakai;
 - **Reproduksi:** belum ada; test bergantung pada waktu nyata satu detik.
 - **Dugaan:** koneksi lebih dulu dianggap putus sebelum batas diam tercapai, karena runner lambat. Belum terbukti, dan bisa juga cacat recorder.
 - **Dampak:** CI merah tanpa perubahan kode; bila penyebabnya recorder, jenis gap di data bisa salah.
+
+### Tambahan 25 Des 2026: `AUD-P0-WORKER-36`
+
+- **Expected:** test lulus bila recorder menyimpan satu kalender per hari per instrumen, dan gagal bila tidak.
+- **Actual:** CI Ubuntu di `main` `6a7b234` gagal: `one calendar per day for EURGBP`, `left: 1 right: 2`. PR #87 tidak mengubah kode Rust, dan CI PR itu hijau. Percobaan kedua di SHA yang sama hijau.
+- **Akar masalah:** test menunggu 4 kalender di seluruh DB. Migrasi 0002 sudah mengisi satu kalender IDX, sehingga syarat terpenuhi saat baru 3 kalender Exness tersimpan. Kalender EURGBP hari kedua belum ada ketika test membaca. `daily_calendar_refresh_keeps_reading_ticks_and_retries_failures` punya cacat yang sama: 1 kalender IDX + 1 kalender awal sudah memenuhi syarat 2.
+- **Reproduksi** (Linux, `6a7b234`, perubahan sementara di worktree terpisah):
+
+| Keadaan | Test EURUSD/EURGBP | Test BTCUSD |
+|---|---|---|
+| Kode asli, 24 kali (12 di antaranya CPU penuh) | lulus | tidak diulang |
+| Jeda 300 ms sebelum tiap kalender disimpan | gagal, pesan sama dengan CI | lulus |
+| Jeda sama, syarat tunggu dihitung per instrumen | lulus | lulus |
+| Refresh harian tidak menyimpan kalender | gagal | **lulus (salah)** |
+| Refresh tidak menyimpan, syarat tunggu per instrumen | gagal | gagal |
+
+- **Dampak:** CI merah tanpa perubahan kode, dan kegagalan menyimpan kalender hari kedua tidak terlihat di test BTCUSD. Recorder sendiri benar.
+- **Tidak dibuktikan:** `AUD-P0-WORKER-35` punya sebab yang sama. Test itu tidak memakai kalender hari kedua, jadi tetap `INCONCLUSIVE`.
+
+### Tambahan 25 Des 2026: `AUD-P0-RESEARCH-26`
+
+- **Expected:** STATUS membedakan modul yang teruji dari fitur yang sudah dipakai mesin.
+- **Actual:** B-09 dan B-10 tertulis `Selesai` tanpa keterangan. Pencarian di `apps/` dan `crates/` menunjukkan `combine_forecasts_and_gates` dan `record_exit_event` hanya dipanggil test.
+- **Dampak:** tidak ada hasil yang salah. Risikonya, status dibaca seolah penggabungan sinyal dan event exit sudah berjalan.
+- **Usulan fix:** disambung di P0B-06; sampai itu STATUS menulis **Modul saja**.
 
 ## 4. Temuan lama yang sudah tertutup
 
