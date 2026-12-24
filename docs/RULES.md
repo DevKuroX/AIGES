@@ -30,7 +30,8 @@ Dokumen ini mengatur cara kerja. Dokumen ini tidak menggantikan PRD atau ARCHITE
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Modul, engine, tech stack, workflow, pipeline, batas sistem | Source of truth teknis |
 | [`RULES.md`](RULES.md) | Aturan kerja dan governance | Mengikat cara bekerja |
 | [`AGENTS.md`](../AGENTS.md) | Navigasi dan instruksi coding agent | Entry point agent |
-| [`design.md`](design.md) | Kontrak visual UI dan panduan pengguna per halaman | Source of truth UI, tunduk pada PRD/ARCHITECTURE |
+| [`ui/reference/`](ui/reference/README.md) + [`design.md`](design.md) | Prototipe UI yang jalan, peta panel, dan aturan tampilan (K-20) | Source of truth UI, tunduk pada PRD/ARCHITECTURE |
+| [`PRODUCT.md`](PRODUCT.md) | Konteks produk untuk skill UI | Ringkasan PRD, bukan sumber requirement |
 | [`ROADMAP.md`](roadmap/ROADMAP.md) & `roadmap/milestones/` | Posisi proyek, urutan kerja, traceability requirement ke pemilik dan milestone, evidence | Representasi operasional, tunduk pada PRD/ARCHITECTURE |
 | `dev-notes/` | Catatan teknis kerja: audit kode, temuan, rencana perbaikan | Pendukung, bukan source of truth |
 | Dokumen pendukung | Bukti, inventarisasi, analisis, hasil uji | Bukan source of truth |
@@ -124,7 +125,7 @@ Hasil PoC dari sandbox atau lingkungan non-target berstatus `Sebagian` sampai di
 - Data yang dipakai wajib identitas, kualitas, kalender/availability, dan biaya/spread relevan yang dapat diaudit; mid-only tidak cukup untuk klaim setelah biaya.
 - Berita/sentimen hanya konteks/hipotesis sampai terbukti menambah nilai out-of-sample.
 - Market Discovery/Top Mover hanya prioritas penelitian beralasan, mencatat non-prioritas, dan bukan pemicu entry/mengejar harga.
-- Risk control tidak boleh dilewati modul, worker, UI, AI, atau MCP.
+- Risk control tidak boleh dilewati modul, worker, UI, AI, atau MCP. Order manual pengguna tetap dinilai dan dicatat; pelanggaran batasnya berupa peringatan, sedangkan kill switch dan keadaan tidak aman tetap menolak (K-21, K-23, `FR-BOT-29`).
 - Master Rules berada di atas Asset/Account Rules dan Bot Rules.
 - Bot boleh memperketat batas, tidak boleh melonggarkan master rules.
 - Provider tidak diasumsikan memiliki karakteristik, biaya, dan kemampuan yang sama. Adapter wajib menyatakan capability/keterbatasan; observasi yang tidak disediakan tidak diestimasi seolah data asli, dan `null` dibedakan dari `not_applicable` beralasan.
@@ -138,7 +139,7 @@ Hasil PoC dari sandbox atau lingkungan non-target berstatus `Sebagian` sampai di
 - Master rules, model biaya, dan Market Profile dibaca dari konfigurasi berversi, bukan konstanta di kode (ADR-032).
 - Satu pipeline kanonis berlaku; diagram data/Research/modul adalah rincian tahap yang sama. ADR aktif hanya `PROPOSED`, `ACCEPTED`, `SUPERSEDED`, `DEPRECATED`, atau `REJECTED`; requirement aktif hanya bergantung pada ADR `ACCEPTED`.
 - NFR Tier 1 `REQUIRED` sejak P0, Tier 2 `PHASE_GATED`, Tier 3 `SCALE_TRIGGERED`, dan `VERIFIED` hanya dengan evidence acceptance. Target numerik tanpa dossier pengukuran hanya proposed.
-- Master/Beginner memakai satu Research Engine/evidence yang sama dan tidak membuka bypass Event/Risk/order.
+- Satu tampilan untuk semua pengguna, tanpa mode Master/Beginner (K-22). Cara pakai per tahap dan full-auto memakai Research Engine/evidence yang sama dan tidak membuka bypass Event/Risk/order bagi bot.
 
 ## 6. Protokol pelaksanaan task
 

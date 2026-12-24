@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prototipe AIGES</title>
+<link rel="stylesheet" href="opentick.css">
+<link rel="stylesheet" href="aiges.css">
+</head>
+<body data-m="chart">
+<header>
+  <div class="brand"><i>◢</i><span>AIGES</span></div>
+  <div class="sym">
+    <button class="sym-btn" id="symBtn"><span id="symName">BTCUSD</span><span class="mono" id="symLast">—</span><span class="pill" id="symChg">0.00%</span>▾</button>
+    <div class="menu" id="symMenu"></div>
+  </div>
+  <span class="pill bid" id="hdrBid">—</span><span class="pill ask" id="hdrAsk">—</span>
+  <div class="sep"></div>
+  <div class="tfs" id="tfs"></div>
+  <div class="sep"></div>
+  <div class="sym">
+    <button class="hbtn" id="indBtn">ƒx Indicators ▾</button>
+    <div class="menu ind-menu" id="indMenu"></div>
+  </div>
+  <button class="hbtn" id="replayBtn" title="Bar replay">⟲ Replay</button>
+  <div class="spacer"></div>
+  <nav class="tfs ai-nav" id="nav" aria-label="AIGES"><button data-v="bots">Bots <span id="nBots"></span></button><button data-v="signals">Signals</button><button data-v="saksi">SAKSI</button><button data-v="events">Events</button><button data-v="risk">Risk</button></nav>
+  <button class="mode" id="mode" data-v="system">DEMO</button>
+  <span class="eq" id="hdrEq">Equity —</span>
+</header>
+<main>
+  <nav class="rail" id="rail"></nav>
+  <section class="chart-wrap" id="chartWrap">
+    <canvas id="chart"></canvas>
+    <div class="float-tools" id="floatTools"></div>
+    <div class="hint" id="hint"></div>
+    <div class="replay-bar" id="replayBar" title="Replay moves the chart only: orders, positions and alerts keep using the current prices.">
+      <span class="muted" id="rpLabel" style="margin-right:6px">Replay</span>
+      <button id="rpPlay" title="Play / pause">▶</button>
+      <button id="rpStep" title="Step forward">⏭</button>
+      <span id="rpSpeeds"></span>
+      <button id="rpPick" title="Choose a new start bar">⇤ Start</button>
+      <button id="rpExit" title="Exit replay">✕</button>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="tabs" id="sideTabs">
+      <button data-p="ticket" class="on">Order</button><button data-p="domPane">Depth</button><button data-p="watch">Watchlist</button><button data-p="sigPane">Signal</button><button data-p="botPane">Bots</button>
+    </div>
+    <div class="pane on" id="ticket">
+      <div class="ticket">
+        <div class="head"><span>NEW ORDER</span><span class="mono" id="tkSym">BTCUSD</span></div>
+        <div class="bs">
+          <button class="buy on" id="tkBuy"><small>BUY</small><span id="tkAsk">—</span></button>
+          <button class="sell" id="tkSell"><small>SELL</small><span id="tkBid">—</span></button>
+        </div>
+        <div>
+          <div class="lbl">Order type</div>
+          <div class="seg" id="tkKinds"><button data-k="MARKET" class="on">MARKET</button><button data-k="LIMIT">LIMIT</button><button data-k="STOP">STOP</button><button data-k="STOP_LIMIT">STOP LMT</button></div>
+        </div>
+        <div id="tkPriceRow" style="display:none">
+          <div class="two">
+            <div id="tkStopBox"><div class="lbl">Stop price</div><input id="tkStop" inputmode="decimal" placeholder="0.00" /></div>
+            <div id="tkLimitBox"><div class="lbl">Limit price</div><input id="tkLimit" inputmode="decimal" placeholder="0.00" /></div>
+          </div>
+        </div>
+        <div>
+          <div class="lbl">Volume (units)</div>
+          <div class="field"><button id="tkMinus">−</button><input id="tkQty" inputmode="decimal" value="0.1" /><button id="tkPlus">+</button></div>
+          <div class="presets" id="tkPresets"></div>
+        </div>
+        <div class="two">
+          <div><div class="lbl">Take profit</div><input id="tkTp" inputmode="decimal" placeholder="Optional" /></div>
+          <div><div class="lbl">Stop loss</div><input id="tkSl" inputmode="decimal" placeholder="Optional" /></div>
+        </div>
+        <div><div class="lbl">Size from risk</div><div class="presets ai-risk" id="tkRisk"><button data-r="0.25">0.25%</button><button data-r="0.5">0.5%</button><button data-r="1">1%</button></div></div>
+        <div class="summary mono">
+          <div><span>Notional</span><span id="tkNotional">—</span></div>
+          <div><span>Margin required (100×)</span><span id="tkMargin">—</span></div>
+          <div><span>Commission (0.01%)</span><span id="tkFee">—</span></div>
+          <div><span>Free margin</span><span id="tkFree">—</span></div>
+          <div><span>Loss at stop loss</span><span id="tkLoss">—</span></div>
+        </div>
+        <div class="ai-lim" id="tkWarn" role="status" hidden></div>
+        <button class="submit buy" id="tkSubmit">Buy</button>
+        <div class="msg" id="tkMsg"></div>
+      </div>
+    </div>
+    <div class="pane" id="domPane"><div class="dom" id="dom"></div></div>
+    <div class="pane watch" id="watch"></div>
+    <div class="pane" id="sigPane"></div>
+    <div class="pane" id="botPane"></div>
+  </aside>
+  <div class="ai-quick bs"><button class="sell on" data-side="SHORT"><small>SELL</small><span id="qBid">—</span></button><button class="buy on" data-side="LONG"><small>BUY</small><span id="qAsk">—</span></button></div>
+</main>
+<footer>
+  <div class="ftop">
+    <div class="tabs" id="botTabs">
+      <button data-p="bPos" class="on">Positions <span id="nPos"></span></button><button data-p="bOrd">Orders <span id="nOrd"></span></button><button data-p="bHist">History</button><button data-p="bFills">Fills</button><button data-p="bAlerts">Alerts <span id="nAl"></span></button><button data-p="bBots">Bot activity</button>
+    </div>
+    <div class="acct">
+      <span><b>Balance</b><span id="aBal">—</span></span><span><b>Equity</b><span id="aEq">—</span></span><span><b>Margin</b><span id="aMar">—</span></span><span><b>Free</b><span id="aFree">—</span></span><span><b>Unrealized</b><span id="aUn">—</span></span><span><b>Realized</b><span id="aRe">—</span></span>
+      <button class="act" id="resetAcct" title="Back to $10,000">Reset</button>
+    </div>
+  </div>
+  <div class="pane on" id="bPos"></div><div class="pane" id="bOrd"></div><div class="pane" id="bHist"></div><div class="pane" id="bFills"></div><div class="pane" id="bAlerts"></div><div class="pane" id="bBots"></div>
+</footer>
+<section class="ai-ov" id="ov" aria-labelledby="ovT" hidden></section>
+<nav class="ai-mnav" id="mnav" aria-label="Menu utama"><button data-m="chart" class="on"><svg viewBox="0 0 20 20"><path d="M5 4v12M5 7h0M10 3v13M15 6v10"/><path d="M3.500 7h3v5h-3zM8.500 6h3v6h-3zM13.500 9h3v4h-3z" fill="currentColor"/></svg>Chart</button><button data-m="order"><svg viewBox="0 0 20 20"><path d="M4 7h11l-3-3M16 13H5l3 3"/></svg>Order</button><button data-v="bots"><svg viewBox="0 0 20 20"><rect x="4" y="7" width="12" height="9" rx="2"/><path d="M10 7V4M8 11v1M12 11v1"/></svg>Bots</button><button data-m="pos"><svg viewBox="0 0 20 20"><path d="M4 5h12M4 10h12M4 15h8"/></svg>Positions</button><button data-v="menu"><svg viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h12"/></svg>Menu</button></nav>
+<dialog class="ai-dlg" id="dlg"></dialog>
+<dialog class="ai-dlg ai-det" id="det" aria-labelledby="detT"></dialog>
+<div class="toasts" id="toasts" role="status"></div>
+<script src="engine.js"></script>
+<script src="aiges.js"></script>
+<script src="terminal.js"></script>
+</body>
+</html>

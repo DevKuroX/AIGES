@@ -5,10 +5,10 @@
 | Atribut | Nilai |
 |---|---|
 | Dokumen | System Architecture |
-| Versi | 0.17 |
-| Status | **Baseline dokumen v2 + keputusan owner 20 Des 2026 (`ADR-035` desktop Windows ACCEPTED, `TO-06` interim) + keputusan owner K-1..K-6 (batas kepercayaan kredensial MT5, profil koneksi, Android client, MCP allowlist).** v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). v0.16 mencatat penerimaan parsial `ADR-035` (desktop Windows) dan lokasi interim `TO-06`. ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 headless/`TO-02`, ADR-036) adalah gerbang fase dan menunggu keputusan owner |
+| Versi | 0.18 |
+| Status | **Baseline dokumen v2 + keputusan owner 20 Des 2026 (`ADR-035` desktop Windows ACCEPTED, `TO-06` interim) + keputusan owner K-1..K-6 (batas kepercayaan kredensial MT5, profil koneksi, Android client, MCP allowlist).** v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). v0.16 mencatat penerimaan parsial `ADR-035` (desktop Windows) dan lokasi interim `TO-06`. v0.18 menambah ADR-039 (order manual, K-21, K-23) dan acuan UI K-20. ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 headless/`TO-02`, ADR-036) adalah gerbang fase dan menunggu keputusan owner |
 | Tanggal | 20 Desember 2026 |
-| Mengikuti | [`PRD.md`](PRD.md) v0.18 |
+| Mengikuti | [`PRD.md`](PRD.md) v0.19 |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
 
 ### Porsi dokumen
@@ -148,7 +148,7 @@ Item bertanda `[P1]`/`[P2]` belum ada di kode dan dibuat pada fasenya. Nama `app
 | `api` (P1) | Tipe request/response/event Engine API dan versinya | Berisi logika keputusan |
 | `execution` (P2) | Adapter eksekusi, state machine order, idempotency, rekonsiliasi | Membuat keputusan trading; menerima order tanpa token Risk |
 | `apps/worker` | Composition root, job runner, scheduler, Bot Engine Manager, Engine API server, lisensi client (P2) | Mengubah ResearchSignal atau keputusan Event/Risk |
-| `apps/desktop` (P1) | Presentasi, interaksi, approval lewat Engine API | Mengakses database atau logika internal; jalur order sendiri |
+| `apps/desktop` (P1) | Presentasi, interaksi, approval, dan order manual lewat Engine API (`FR-BOT-29`) | Mengakses database atau logika internal; mengirim order tanpa lewat Engine API |
 
 ### 4.3 Aturan dependensi
 
@@ -231,17 +231,17 @@ Kategori endpoint:
 | Kategori | Contoh | Catatan |
 |---|---|---|
 | Query | Status engine, job, Discovery snapshot, Research Report, Signal Card, laporan SAKSI | Read-only |
-| Command | Start/stop bot, ubah level otomasi, approve/koreksi (`FR-UX-04`), ubah master rules | Setiap command tercatat di ledger dengan identitas perangkat dan pengguna |
+| Command | Start/stop bot, ubah level otomasi, approve/koreksi (`FR-UX-04`), order manual (`FR-BOT-29`), ubah master rules | Setiap command tercatat di ledger dengan identitas perangkat dan pengguna |
 | Event stream | Heartbeat, job selesai, sinyal baru, perubahan status Event/Risk, notifikasi momen (L1) | Push ke client |
 
-Command yang memengaruhi risiko (master rules, level otomasi, approval L2) divalidasi ulang di engine; client tidak pernah dianggap tepercaya. Tauri IPC hanya dipakai di dalam aplikasi desktop untuk antarmuka webview ↔ proses Tauri, bukan untuk mengakses engine.
+Command yang memengaruhi risiko (master rules, level otomasi, approval L2, order manual) divalidasi ulang di engine; client tidak pernah dianggap tepercaya. Tauri IPC hanya dipakai di dalam aplikasi desktop untuk antarmuka webview ↔ proses Tauri, bukan untuk mengakses engine.
 
 ### 6.2 Client Tauri 2
 
 - Satu codebase Tauri 2 untuk Windows, Linux, dan Android (`FR-PLAT-03`).
 - Client menyimpan token akses engine dan profil koneksi (`FR-PLAT-06`) di penyimpanan aman platform; tidak menyimpan kredensial broker.
 - Android: client penuh setara desktop, tanpa engine (`OD-16` ditutup, K-1); notifikasi latar belakang lewat layanan push (PoC-04).
-- Kontrak visual mengikuti [`design.md`](design.md); framework frontend adalah `OD-07` (ADR-012 `PROPOSED`).
+- Kontrak visual mengikuti prototipe di [`ui/reference/`](ui/reference/README.md) dan [`design.md`](design.md) (K-20); framework frontend adalah `OD-07` (ADR-012 `PROPOSED`).
 
 ---
 
@@ -602,6 +602,7 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 | ADR-036 | Lisensi client, server lisensi, dan update bertanda tangan | PROPOSED (P2) |
 | ADR-037 | SQLite WAL satu writer, migrasi berversi, Evidence Ledger berbentuk hash chain | ACCEPTED |
 | ADR-038 | Evaluator referensi independen untuk suite uji sintetis SAKSI | ACCEPTED |
+| ADR-039 | Order manual lewat pipeline order yang sama, pelanggaran batas sebagai peringatan | ACCEPTED |
 
 ### 16.3 Ringkasan ADR aktif
 
@@ -615,7 +616,7 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 
 **ADR-026 — Kontrak data universal.** Identitas berlapis, observasi spesifik sumber, availability terpisah dari kualitas data, profile berversi, lapisan raw/normalized/derived, point-in-time, capability eksplisit (Bab 7). Kode yang dibentuk untuk IDX tidak otomatis patuh; lihat dev note audit.
 
-**ADR-027 — Pipeline, NFR, Master/Beginner.** Satu pipeline kanonis (PRD 7.1); NFR bertahap (PRD Bab 9); mode Master/Beginner di atas satu engine.
+**ADR-027 — Pipeline, NFR, Master/Beginner.** Satu pipeline kanonis (PRD 7.1); NFR bertahap (PRD Bab 9); cara pakai per tahap dan full-auto di atas satu engine dan satu tampilan (K-22; judul ADR memakai istilah lama).
 
 **ADR-028 — Engine daemon dan client.** Engine berjalan sebagai service OS independen dari UI; semua client, termasuk desktop lokal, memakai Engine API yang sama. Alasan: engine 24/7, client Android dan remote, dan menghindari penulisan ulang saat UI berpindah perangkat. Alternatif Tauri in-process (core di dalam proses UI) ditolak karena engine akan mati saat UI ditutup dan tidak dapat diakses dari perangkat lain.
 
@@ -638,6 +639,8 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 **ADR-037 — Penyimpanan (ACCEPTED 18 Des 2026).** WAL, satu writer, migrasi berversi buatan sendiri, ledger hash chain (Bab 8). Hash chain tetap diimplementasikan sesuai fase `FR-SAKSI-16` (P1). Owner memilih migrasi buatan sendiri dibanding pustaka pihak ketiga (`rusqlite_migration`, `refinery`); pilihan ini tidak menambah dependensi.
 
 **ADR-038 — Evaluator referensi SAKSI (ACCEPTED 18 Des 2026, keputusan O-8).** Expected result suite sintetis dihitung oleh evaluator Python terpisah (standard library, Decimal/integer, tanpa mengimpor kode SAKSI) yang punya test sendiri dan uji mutasi. Expected result tidak diedit manual; perubahan aturan atau fixture menjalankan ulang evaluator. Keterbatasan: evaluator dan SAKSI dapat ditulis agent yang sama, sehingga salah tafsir kontrak yang sama dapat masuk ke keduanya; mitigasinya evaluator ditulis lebih dulu dari teks kontrak dan expected result deterministik ditinjau owner. Alternatif menulis expected result dengan tangan ditolak karena angka turunan mudah salah dan tidak dapat dihitung ulang.
+
+**ADR-039 — Order manual (ACCEPTED 24 Des 2026, K-21 dan K-23).** Order manual (`FR-BOT-29`) memakai Engine API, Risk Engine, Event Gate, token otorisasi, state machine, dan ledger yang sama dengan order bot. Titik masuknya `ManualOrderRequest` dari client, bukan `ResearchOutput`; hash permintaan itu menggantikan hash keputusan di token (`FR-RISK-10`). Verdict dipisah dua: **pelanggaran batas** (`REJECT` karena rules, `LOCKOUT`) menjadi peringatan yang wajib ditampilkan, dikonfirmasi, dan dicatat; **keadaan tidak aman** (`HALT` karena kill switch atau equity/exposure tidak valid, dan penolakan operasional di `FR-BOT-29` butir b) tetap menolak. Untuk asal bot, semuanya menolak. Asal `MANUAL` ditentukan engine dari jenis command, tidak dari isian client; persetujuan L2 atas proposal bot tetap berasal bot. Worker, AI, dan MCP tidak punya izin atas command ini. Alternatif jalur order langsung dari UI ke broker ditolak karena melewati ledger, rekonsiliasi, dan perlindungan order ganda.
 
 ---
 

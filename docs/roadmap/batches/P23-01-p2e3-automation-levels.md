@@ -1,4 +1,4 @@
-# Batch P23-01 — P2-E3 level otomasi L2–L3 dan full-auto Beginner
+# Batch P23-01 — P2-E3 level otomasi L2–L3 dan full-auto
 
 | Field | Nilai |
 |---|---|
@@ -20,15 +20,16 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 1. MVP
 
-- **Masalah / tujuan:** P2-E3 level otomasi L2–L3 dan full-auto Beginner. Isi task dan acceptance ada di ROADMAP (P2-E3) dan PRD (§2); tidak disalin ke sini.
+- **Masalah / tujuan:** P2-E3 level otomasi L2–L3 dan full-auto. Isi task dan acceptance ada di ROADMAP (P2-E3) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** P2-E1
-- **Keputusan owner yang dibutuhkan:** —
+- **Keputusan owner yang dibutuhkan:** Prototipe layar persetujuan L2 dan setup full-auto disetujui (K-20)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P2_EXECUTION.md`](../milestones/P2_EXECUTION.md).
 
 ## 2. Wajib dibaca
 
 - PRD: FR-UX-02, FR-UX-03
 - ARCHITECTURE: ARCHITECTURE Bab 10, 12
+- **Acuan UI wajib (K-20):** [`docs/ui/reference/`](../../ui/reference/README.md), [`design.md`](../../design.md), [`PRODUCT.md`](../../PRODUCT.md)
 - Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
 - ROADMAP: P2-E3; milestone [`milestones/P2_EXECUTION.md`](../milestones/P2_EXECUTION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
@@ -43,7 +44,9 @@ _Diisi saat batch naik ke Siap._
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+- Mutasi wajib: proposal bot yang disetujui di L2 tetap berasal bot; pelanggaran batas ditolak, bukan diperingatkan (`FR-BOT-29` butir d).
+
+_Rincian lain diisi saat batch naik ke Siap._
 
 ## 6. Validation gates
 

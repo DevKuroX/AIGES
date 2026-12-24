@@ -16,7 +16,7 @@ File ini adalah titik masuk wajib bagi coding agent. Isinya navigasi, bukan sali
 - Dokumen terkunci sebagai baseline dokumen v2 ([`docs/RULES.md`](docs/RULES.md) Bab 9). Jangan mengubah isinya tanpa keputusan owner.
 - **Kondisi aktual = kode dan test di `main`** (keputusan owner K-13, 22 Des 2026). Dokumen adalah referensi: PRD/ARCHITECTURE menyatakan perilaku yang dituju, bukan bukti bahwa sesuatu sudah ada. Kalau kode dan dokumen berbeda, catat selisihnya sebagai temuan dan laporkan; jangan mengasumsikan salah satunya benar. Slice IDX lama dari sebelum Tahap 0 hanya test regresi, bukan acuan desain.
 - **Keputusan owner adalah otoritas arah dan aturan repo.** Periksa konflik atau duplikasi, lalu selaraskan secara sederhana; jangan menambah gerbang baru tanpa izin owner.
-- **Pekerjaan UI wajib memakai dua skill di repo: `impeccable` dan `antislop`** (keputusan owner K-19). Baca [`.agent/skills/README.md`](.agent/skills/README.md) sebelum menyentuh tampilan, teks UI, atau prototipe. PR UI tanpa bukti pemakaiannya dikembalikan.
+- **Pekerjaan UI wajib memakai dua skill di repo: `impeccable` dan `antislop`** (keputusan owner K-19). **Tampilan disalin dari prototipe di [`docs/ui/reference/`](docs/ui/reference/README.md), tidak dikarang** (K-20). Baca [`.agent/skills/README.md`](.agent/skills/README.md) sebelum menyentuh tampilan, teks UI, atau prototipe. PR UI tanpa bukti pemakaiannya dikembalikan.
 - AIGES adalah perangkat lunak proprietary (`LICENSE`). Data mentah atau berlisensi dari provider tidak di-commit.
 
 ## Instruksi session pertama
@@ -43,7 +43,9 @@ Jangan menganggap ringkasan percakapan sebagai sumber kebenaran. Verifikasi ke d
 | [`docs/reports/`](docs/reports/README.md) | Laporan setiap batch (ter-commit) |
 | [`docs/roadmap/AUDIT.md`](docs/roadmap/AUDIT.md) | Protokol audit setiap PR batch dan audit fase (siapa, checklist, mutasi, UI, kapan merge, verdict) |
 | [`docs/roadmap/milestones/`](docs/roadmap/milestones/) | Per fase: tujuan, MVP, task, boleh/tidak boleh, deliverable, PoC, validasi, gerbang |
-| [`docs/design.md`](docs/design.md) | Kontrak visual UI dan panduan pengguna per halaman (semua platform) |
+| [`docs/ui/reference/`](docs/ui/reference/README.md) | Prototipe UI yang jalan: source of truth tampilan |
+| [`docs/design.md`](docs/design.md) | Peta panel UI ke requirement dan aturan tampilan (semua platform) |
+| [`docs/PRODUCT.md`](docs/PRODUCT.md) | Konteks produk untuk skill UI (ringkasan PRD) |
 | [`docs/RULES.md`](docs/RULES.md) | Aturan kerja dan governance |
 | [`docs/dev-notes/`](docs/dev-notes/) | Audit kode dan catatan teknis kerja |
 | [`docs/research/`](docs/research/) | Riset dan inventaris historis; dapat memakai penomoran PRD lama (peta di PRD Lampiran A) |
@@ -64,7 +66,7 @@ Dokumen turunan merujuk ID PRD dan tidak menyalin isi requirement.
 | Evaluasi statistik | PRD Bab 12.4–12.5 + [`P0-D_STATISTICAL_EVALUATION.md`](docs/roadmap/milestones/P0-D_STATISTICAL_EVALUATION.md) |
 | Engine runtime / API / client | PRD Bab 7.11, 8.9 + ARCHITECTURE Bab 5–6 |
 | Adapter provider / eksekusi | PRD Bab 8.7, 11 + ARCHITECTURE Bab 12 + [`P2_EXECUTION.md`](docs/roadmap/milestones/P2_EXECUTION.md) |
-| UI/UX | PRD Bab 7.9–7.10 + ARCHITECTURE Bab 6.2 + `docs/design.md` + **wajib** skill `impeccable` dan `antislop` di [`.agent/skills/`](.agent/skills/README.md) (K-19) |
+| UI/UX | PRD Bab 7.9–7.10 + ARCHITECTURE Bab 6.2 + [`docs/ui/reference/`](docs/ui/reference/README.md) + `docs/design.md` + `docs/PRODUCT.md` + **wajib** skill `impeccable` dan `antislop` di [`.agent/skills/`](.agent/skills/README.md) (K-19) |
 | Testing | Acceptance di PRD + milestone terkait + RULES Bab 4 |
 | Refactoring | ARCHITECTURE + dev note audit + RULES |
 | Dokumentasi | RULES Bab 2 (porsi dokumen) + dokumen sumber yang relevan |
@@ -98,7 +100,7 @@ Daftar lengkap ada di [`docs/RULES.md`](docs/RULES.md) Bab 5. Ringkasnya:
 - Research Signal bukan perintah eksekusi; ABSTAIN adalah hasil sah.
 - Technical PASS, Simulation Assumption Validity, dan Statistical PASS adalah gerbang berbeda; simulasi bukan bukti edge pasar nyata.
 - Tidak ada look-ahead, survivorship, data leakage, atau multiple-testing bias.
-- Tidak ada jalur order yang melewati Event Gate, Risk Engine, dan token otorisasi.
+- Tidak ada jalur order yang melewati Event Gate, Risk Engine, dan token otorisasi. Untuk order manual pengguna, pelanggaran batas menjadi peringatan, sedangkan kill switch tetap menolak (`FR-BOT-29`); untuk bot semuanya mengikat.
 - Tidak ada data yang dikarang; ketiadaan data dinyatakan eksplisit.
 - Secret tidak disimpan sebagai teks biasa.
 
