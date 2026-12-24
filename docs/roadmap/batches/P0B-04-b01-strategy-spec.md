@@ -34,15 +34,40 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+- Bar harian: K-26 (penegasan owner sedang diminta). Jalur pembuktian pertama: `OD-01`. EWMAC 16/64 harian: kandidat baseline (`OD-17`, arah 18 Des 2026).
+- 25 Des 2026, **APPROVED WITH LIMITATIONS**: proposal boleh masuk repo; parameter strategi dan penguncian fase belum disetujui.
+- Proposal dan status tiap parameter (`LOCKED`, `PROPOSED`, `UNVERIFIED`): [`ewmac-16-64-proposal.md`](../../research/strategies/ewmac-16-64-proposal.md).
+
+**Batch ini tetap `Draft`.** Yang menahannya:
+
+| Yang terbuka | Dari siapa |
+|---|---|
+| Konfirmasi tertulis setiap baris `PROPOSED` (Bab 3.2 proposal) dan definisi biaya (Bab 4 proposal, `OD-21`) | Owner |
+| Bukti swap-free, model swap estimasi untuk histori, dan konfigurasi swap utama | Owner; bukti lewat akun demo, lalu akun real sebelum live |
+| Pengecualian uji mutasi (Bab 5) dan butir mutasi di Gate D | Owner |
+| Sisa `OD-17`: rumus Discovery, keluarga sinyal, lima lapisan | Owner |
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+Dikerjakan sesudah semua baris di Bab 3 tertutup:
+
+1. Ubah proposal menjadi spesifikasi berversi `ewmac-16-64-v1.md` di folder yang sama. Setiap parameter merujuk keputusan owner yang mengonfirmasinya; tidak ada baris `PROPOSED` tersisa.
+2. Estimasi yang masih `UNVERIFIED` tetap berlabel begitu dan tidak menjadi syarat lulus.
+3. Spesifikasi memuat semua unsur `FR-RESEARCH-05`: pembentukan, konfirmasi, invalidasi, parameter, kondisi tidak berlaku, horizon, dan data.
+4. Serahkan daftar parameter ke B-11 untuk diberi hash.
+
+**Larangan:** membuka histori harga, memilih parameter dari hasil, mengubah kode, atau mengisi ambang `OD-08`.
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+Batch ini hanya dokumen, jadi tidak ada kode untuk dimutasi. README mewajibkan uji mutasi untuk batch Critical; **pengecualian ini usulan dan butuh persetujuan owner** sebelum batch naik ke `Siap`. Usulan gantinya, pemeriksa independen:
+
+| # | Pemeriksaan |
+|---|---|
+| R1 | Setiap baris `LOCKED` punya rujukan keputusan owner atau requirement yang benar-benar menyatakannya |
+| R2 | Skrip di Lampiran proposal dijalankan ulang dan angkanya sama |
+| R3 | Tidak ada angka yang berasal dari histori harga |
+| R4 | Aturan entry, exit, SL, timeout, dan biaya bisa dihitung tanpa tafsiran tambahan |
 
 ## 6. Validation gates
 
