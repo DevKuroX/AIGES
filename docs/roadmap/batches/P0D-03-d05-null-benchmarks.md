@@ -1,14 +1,14 @@
-# Batch P0D-03 — D-05 benchmark nol: random entry dan buy-and-hold ber-vol-target
+# Batch P0D-03 — D-05 benchmark nol dan D-04 laporan statistik
 
 | Field | Nilai |
 |---|---|
 | ID | P0D-03 |
 | Status | Draft |
-| Task | D-05 |
+| Task | D-04, D-05 |
 | Risiko | High |
-| Mode | Paralel |
+| Mode | Single |
 | Kelas agen | B |
-| Touches | crates/saksi-stats/src/benchmarks.rs, docs/reports/P0D-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/saksi-stats/src/benchmarks.rs, crates/saksi-stats/src/stats_report.rs, crates/saksi-stats/src/lib.rs, apps/worker/src/runner.rs, apps/worker/tests/, docs/reports/P0D-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0d-03-d05-null-benchmarks |
@@ -18,18 +18,20 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
 
+**Gabungan (25 Des 2026):** memuat P0D-04 lama. Laporan statistik (D-04) wajib membandingkan dengan dua benchmark nol (`SP-03`), tetapi batch lama tidak mencantumkan D-05 sebagai dependensinya.
+
 ## 1. MVP
 
-- **Masalah / tujuan:** D-05 benchmark nol: random entry dan buy-and-hold ber-vol-target. Isi task dan acceptance ada di ROADMAP (D-05) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** D-02, C-05 (PRD 13.3 butir 2)
+- **Masalah / tujuan:** D-05 benchmark nol: random entry dan buy-and-hold ber-vol-target, lalu D-04 laporan statistik dan keputusan PASS/INCONCLUSIVE/FAIL. Isi task dan acceptance ada di ROADMAP (D-04, D-05) dan PRD (§2); tidak disalin ke sini.
+- **Dependensi (harus `Selesai` di STATUS):** D-02, D-03, C-05 (PRD 13.3 butir 2)
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-D_STATISTICAL_EVALUATION.md`](../milestones/P0-D_STATISTICAL_EVALUATION.md).
 
 ## 2. Wajib dibaca
 
-- PRD: SP-03
+- PRD: SP-01..SP-08, FR-EVIDENCE-03
 - ARCHITECTURE: —
-- ROADMAP: D-05; milestone [`milestones/P0-D_STATISTICAL_EVALUATION.md`](../milestones/P0-D_STATISTICAL_EVALUATION.md)
+- ROADMAP: D-04, D-05; milestone [`milestones/P0-D_STATISTICAL_EVALUATION.md`](../milestones/P0-D_STATISTICAL_EVALUATION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
 
 ## 3. Keputusan owner yang berlaku

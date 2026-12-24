@@ -8,7 +8,7 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/research/src/discovery.rs, apps/worker/src/discovery_job.rs, docs/reports/P0B-08.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/research/src/discovery.rs, crates/research/src/lib.rs, crates/domain/src/job.rs, apps/worker/src/discovery_job.rs, apps/worker/src/lib.rs, apps/worker/src/runner.rs, apps/worker/src/main.rs, apps/worker/tests/, docs/reports/P0B-08.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0b-08-b03-market-discovery |

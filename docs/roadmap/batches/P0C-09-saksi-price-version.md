@@ -26,7 +26,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-24` (Medium; usul High menunggu owner), `AUD-P0-STORAGE-27` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0C-09.md`.
 - **Dependensi:** P0A-11 (`Selesai`; nomor migrasi dan `runner.rs`).
-- **Prasyarat owner:** Keputusan aturan versi harga. Saran auditor: keputusan memakai harga yang diketahui saat itu, simulasi memakai harga terbaru, dan run campuran ditandai serta tidak sah sebagai bukti.
+- **Prasyarat owner:** Tidak ada (aturan versi harga sudah diputuskan, K-27).
 - **Di luar scope:** Model fill (P0C-01).
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
@@ -40,11 +40,11 @@ PRD FR-SAKSI-06, FR-SAKSI-07, NFR-05; `docs/reports/phase-audit/P0/verifikasi/ST
 
 ## 3. Keputusan owner yang berlaku
 
-—
+K-27: keputusan memakai harga yang diketahui saat itu, simulasi memakai harga terbaru, dan run yang mencampur dua versi ditandai serta tidak sah sebagai bukti.
 
 ## 4. Pekerjaan
 
-1. Terapkan aturan yang diputuskan owner.
+1. Terapkan aturan K-27.
 2. Simpan versi harga di hasil run.
 3. Muat bar sekali per run.
 

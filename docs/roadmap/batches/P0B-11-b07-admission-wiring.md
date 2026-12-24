@@ -1,4 +1,4 @@
-# Batch P0B-11 — B-07 penutup: gerbang penerimaan job di antrean
+# Batch P0B-11 — B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar
 
 | Field | Nilai |
 |---|---|
@@ -10,30 +10,34 @@
 | Kelas agen | A |
 | Touches | crates/domain/src/job.rs, crates/storage/migrations/, crates/storage/src/migrations.rs, crates/storage/src/jobs.rs, crates/storage/src/teams.rs, crates/storage/src/lib.rs, crates/storage/src/integrity_tests.rs, apps/worker/src/main.rs, apps/worker/src/daemon.rs, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/tests/t0_16_engine_host.rs, apps/worker/tests/t0_18_service.rs, apps/worker/tests/saksi_shadow_job.rs, apps/worker/tests/json_contract.rs, apps/worker/tests/b07_job_admission.rs, docs/reports/P0B-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya |
-| Paralel dengan | P0A-12, P0A-13, P0A-15, P0B-10 |
+| Paralel dengan | P0A-12, P0A-13, P0B-10 |
 | Branch | fix/p0b-11-b07-admission-wiring |
 | Laporan | docs/reports/P0B-11.md |
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru.
+
+**Gabungan (25 Des 2026):** memuat P0B-15 lama (isi payload idempotency). Task-nya sama (B-07), fungsi dan filenya sama, dan tanpa bagian itu job tim lain dengan kunci yang sama akan dianggap job yang sudah ada.
 
 ## 1. MVP
 
 - **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
 - **Tujuan:** Job riset hanya bisa masuk antrean lewat tim yang terdaftar, aktif, dan berizin (FR-BOT-04). Penolakan selalu tercatat.
 - **Masalah:** `admit_research_job` (`crates/storage/src/teams.rs:349`) tidak punya pemanggil di luar test. Reproduksi 24 Des 2026: DB tanpa tim, `submit-job --job-type run_research_baseline --requester nobody-registered` tiga kali dengan key berbeda menghasilkan 3 job `QUEUED` dan 0 baris `job_admission_audit`.
-- **Temuan yang ditutup:** `P0B-02-A2` (High), `AUD-P0-WORKER-21` (Low)
+- **Temuan yang ditutup:** `P0B-02-A2` (High), `AUD-P0-WORKER-21` (Low), `AUD-P0-STORAGE-19` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0B-11.md`.
 - **Dependensi:** T0-16 (`Selesai`). Dependensi lama ke B-02 dihapus: dua jenis job riset sudah ada.
 - **Prasyarat owner:** Tidak ada. PoC memakai DB sementara.
-- **Di luar scope:** Payload idempotency (`AUD-P0-STORAGE-19`), token attempt (P0B-13), pemeriksaan ulang tim saat job diambil, UI, dan jalur order.
+- **Di luar scope:** Token attempt (P0B-13), pemeriksaan ulang tim saat job diambil, UI, dan jalur order.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
   1. Reproduksi di atas dengan `--team nobody-registered`: 3 ditolak, 0 baris di `jobs`, 3 baris audit `team_not_registered`. Tanpa `--team`: perintah gagal dengan pesan yang menyebut `--team`, 0 baris di `jobs`, dan tidak ada baris audit karena tidak ada tim yang bisa dicatat.
   2. Tim paused, salah kelas pasar, salah venue, atau tanpa izin ditolak dengan `reason_code` yang tepat.
   3. Dua proses mengirim bersamaan ke tim ber-batas 1: tepat satu diterima.
-  4. Key dan payload sama mengembalikan job yang ada tanpa baris audit baru.
+  4. Key, payload, cakupan, dan versi input sama mengembalikan job yang ada tanpa baris audit baru.
   5. Job ingest, backfill, dan verifikasi berperilaku sama seperti sebelumnya.
   6. DB versi 0009 berisi job lama naik versi tanpa kehilangan baris.
+  7. Key sama dengan pasar, instrumen, tim, atau `input_refs` berbeda → `IdempotencyConflict`, tidak ada job baru. Test p14 di `STORAGE.md` lulus.
+  8. Job lama (`job-contract-v1`) yang dikirim ulang dengan jenis dan parameter sama tetap dikenali, tidak menjadi konflik.
 
 ## 2. Wajib dibaca
 
@@ -41,7 +45,7 @@ PRD FR-BOT-01, 02, 04, 05; ARCHITECTURE Bab 5.2, ADR-037; `docs/reports/P0B-02.m
 
 ## 3. Keputusan owner yang berlaku
 
-K-6 (migrasi DB = Critical, kelas A). Tidak ada keputusan baru yang dibutuhkan.
+K-6 (migrasi DB = Critical, kelas A). K-24 (kunci sama dengan isi berbeda ditolak).
 
 ## 4. Pekerjaan
 
@@ -54,6 +58,7 @@ K-6 (migrasi DB = Critical, kelas A). Tidak ada keputusan baru yang dibutuhkan.
 7. Daemon: job riset dengan `team_id` `NULL` (antrean lama) diakhiri `FAILED_PERMANENT` dengan alasan `job_not_admitted`, tidak dieksekusi.
 8. Test lama yang mengirim job riset lewat jalur tanpa tim boleh disesuaikan **hanya** pada penyiapannya: daftarkan dan aktifkan tim, tambahkan `--team`, atau ganti jenis job di fixture antrean umum. Asersinya tidak dilonggarkan. Yang diketahui kena: `t0_18_service.rs`, `saksi_shadow_job.rs`, `t0_16_engine_host.rs`, fixture di `jobs.rs` dan `integrity_tests.rs`, dan jumlah migrasi di `crates/storage/src/lib.rs`.
 9. `WORKER-21`: `scope.market` diturunkan dari isi job. Job BEI `idx_equity`; Binance `crypto`; Exness lewat klasifikasi instrumen yang sudah ada; yang tidak dikenal ditulis `unclassified`.
+10. `STORAGE-19` (K-24): naikkan `JOB_CONTRACT_VERSION` ke `job-contract-v2`. Hash v2 memuat jenis job, parameter, `scope.market`, `scope.instruments` (diurutkan), `scope.team`, dan `input_refs` (diurutkan). `requester`, `role`, dan prioritas tidak ikut. Saat key sudah ada, bandingkan memakai rumus versi baris yang tersimpan: baris v1 dengan hash v1, baris v2 dengan hash v2. Baris lama tidak ditulis ulang.
 
 ## 5. PoC, test, dan uji mutasi
 
@@ -67,6 +72,8 @@ K-6 (migrasi DB = Critical, kelas A). Tidak ada keputusan baru yang dibutuhkan.
 | M4 | Audit tidak ditulis saat ditolak | test audit |
 | M5 | `submit_job` menerima job riset | test jalan pintas |
 | M6 | Daemon menjalankan `team_id` `NULL` | test antrean lama |
+| M7 | Hapus tim atau `input_refs` dari hash v2 | p14 |
+| M8 | Bandingkan baris v1 dengan hash v2 | test job lama |
 
 ## 6. Validation gates
 

@@ -4,6 +4,8 @@
 
 Tidak ada temuan yang dihapus atau diturunkan severity-nya. Tidak ada kode yang berubah.
 
+**Catatan 25 Des 2026:** delapan batch P0 di dokumen ini sudah dilebur (K-28). P0A-15 → P0A-12, P0A-20 → P0A-17, P0A-09 → P0A-06, T0X-01 → P0A-13, P0B-15 → P0B-11, P0C-05 → P0C-06, P0C-08 → P0C-07, P0D-04 → P0D-03. Tabel di bawah adalah keadaan 24 Des; tujuan yang berlaku ada di `bug_finding.md` dan STATUS.
+
 ## 1. Jumlah batch
 
 Dihitung dari field `Status` tiap file di `docs/roadmap/batches/`.
