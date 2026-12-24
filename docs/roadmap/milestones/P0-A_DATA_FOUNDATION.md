@@ -3,7 +3,7 @@
 | Atribut | Nilai |
 |---|---|
 | Fase | P0-A |
-| Status | **NOT STARTED** — sampel/probe lama saja |
+| Status | **BERJALAN** — gerbang belum lulus; verdict audit fase P0: `BLOCKED` ([`99-verdict.md`](../../reports/phase-audit/P0/99-verdict.md)) |
 | Dependensi milestone | Tidak ada (gerbang pembuka); Tahap 0 penyelarasan kode (APPROVED) dikerjakan lebih dulu ([`ROADMAP.md`](../ROADMAP.md) Bab 4.1) |
 | Acuan | PRD Bab 8.1, 8.2, 8.4, 8.9, 9, 10, 13.2 · ARCHITECTURE Bab 5, 7, 8, 10.4 |
 

@@ -18,7 +18,7 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
-**Dari audit fase P0:** Attempt lama tidak boleh menutup attempt baru (`AUD-P0-STORAGE-12`); dua proses yang membuka DB baru bersamaan harus sama-sama berhasil (`AUD-P0-STORAGE-14`); satu baris antrean rusak tidak boleh menghentikan daemon (`AUD-P0-STORAGE-20`). Owner memutuskan isi payload idempotency (`AUD-P0-STORAGE-19`). Tutup juga `AUD-P0-WORKER-21`, `AUD-P0-WORKER-29`, dan `AUD-P0-STORAGE-25`.
+**Dari audit fase P0:** Attempt lama tidak boleh menutup attempt baru (`AUD-P0-STORAGE-12`); dua proses yang membuka DB baru bersamaan harus sama-sama berhasil (`AUD-P0-STORAGE-14`); satu baris antrean rusak tidak boleh menghentikan daemon (`AUD-P0-STORAGE-20`). Owner memutuskan isi payload idempotency (`AUD-P0-STORAGE-19`). Tutup juga `AUD-P0-WORKER-21`, `AUD-P0-WORKER-29`, dan `AUD-P0-STORAGE-25`. Tutup `AUD-P0-STORAGE-29` dan `-30`.
 
 ## 1. MVP
 
