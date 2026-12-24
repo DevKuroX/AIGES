@@ -10,7 +10,7 @@
 | Kelas agen | B |
 | Touches | crates/risk-event/src/signal_card.rs, crates/risk-event/src/lib.rs, crates/risk-event/Cargo.toml, Cargo.lock, docs/reports/P0B-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-13, P0A-14, P0A-15 |
+| Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-12, P0A-13, P0A-14 |
 | Branch | feat/p0b-10-b06-trade-proposal |
 | Laporan | docs/reports/P0B-10.md |
 
@@ -73,6 +73,7 @@ Akun baru default L1. Tidak ada jalur order di P0.
 
 ## 7. Selesai bila
 
+- B-06 ditulis `Selesai` dengan label **Modul saja**; kartu disambung ke job asli di P0B-06.
 - Semua gate `PASS`. Gate yang tidak bisa dijalankan ditulis `BLOCKED` beserta alasannya, bukan `PASS`.
 - Baris task di STATUS dan ROADMAP diperbarui sesuai bukti.
 - Temuan baru dan usul status temuan lama ditulis di laporan. Auditor yang memperbarui `bug_finding.md` sesudah memverifikasi sendiri.

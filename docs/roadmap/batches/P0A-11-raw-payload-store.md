@@ -10,7 +10,7 @@
 | Kelas agen | A |
 | Touches | crates/storage/migrations/, crates/storage/src/, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/tests/a06_exness_backfill.rs, apps/worker/tests/aud_p0_data_backfill.rs, apps/worker/tests/raw_payload_store.rs, docs/reports/P0A-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya |
-| Paralel dengan | P0A-12, P0A-13, P0A-15, P0B-10 |
+| Paralel dengan | P0A-12, P0A-13, P0B-10 |
 | Branch | feat/p0a-11-raw-payload-store |
 | Laporan | docs/reports/P0A-11.md |
 

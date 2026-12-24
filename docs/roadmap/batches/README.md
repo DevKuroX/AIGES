@@ -15,7 +15,7 @@ Risiko, mode, dan kelas agen setiap task berasal dari [`ROADMAP.md`](../ROADMAP.
 | Risiko task | Isi batch | Mode | Kelas agen | Gate wajib | Bukti tambahan |
 |---|---|---|---|---|---|
 | **Critical** | **Tepat 1 task** (task L/XL dipecah menjadi sub-batch, mis. B-04a/B-04b) | Single | A | A, B, C (bila ada asumsi teknis), D, E, F | Uji mutasi wajib; audit independen auditor sebelum merge |
-| **High** | 1 task, atau 2 task kecil yang saling terkait | Single atau Paralel | B (atau A) | A, B, D, E, F | Uji mutasi untuk logika baru |
+| **High** | 1 task, atau 2 task yang bisa dikerjakan bersama tanpa memperbesar scope (K-28). PoC yang membuktikan task itu ikut task-nya | Single atau Paralel | B (atau A) | A, B, D, E, F | Uji mutasi untuk logika baru |
 | **Low / Medium kecil** | 2–5 task kecil yang terkait, digabung | Paralel | C (atau B) | A, D, F | — |
 
 Aturan tambahan:

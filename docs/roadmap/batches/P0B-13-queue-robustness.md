@@ -10,7 +10,7 @@
 | Kelas agen | A |
 | Touches | crates/storage/src/jobs.rs, apps/worker/src/daemon.rs, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/src/instance_lock.rs, apps/worker/tests/t0_16_engine_host.rs, apps/worker/tests/p0b13_queue.rs, docs/reports/P0B-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-12, P0A-15, P0B-10 |
+| Paralel dengan | P0A-12, P0A-13, P0B-10 |
 | Branch | fix/p0b-13-queue-robustness |
 | Laporan | docs/reports/P0B-13.md |
 

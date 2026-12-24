@@ -10,7 +10,7 @@
 | Kelas agen | A |
 | Touches | crates/storage/src/migrations.rs, crates/storage/src/lib.rs, crates/storage/src/integrity_tests.rs, docs/reports/P0B-12.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-12, P0A-13, P0A-15, P0B-10 |
+| Paralel dengan | P0A-12, P0A-13, P0A-17, P0B-10 |
 | Branch | fix/p0b-12-db-first-open |
 | Laporan | docs/reports/P0B-12.md |
 

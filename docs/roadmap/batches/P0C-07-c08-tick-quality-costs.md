@@ -1,14 +1,14 @@
-# Batch P0C-07 — C-08 kualitas tick, celah feed, biaya terobservasi/estimasi + sweep swap
+# Batch P0C-07 — C-08 kualitas tick dan biaya, C-09 laporan counterfactual
 
 | Field | Nilai |
 |---|---|
 | ID | P0C-07 |
 | Status | Draft |
-| Task | C-08 |
+| Task | C-08, C-09 |
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/saksi-stats/src/costs.rs, docs/reports/P0C-07.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/saksi-stats/src/costs.rs, crates/saksi-stats/src/counterfactual.rs, crates/saksi-stats/src/lib.rs, apps/worker/src/runner.rs, apps/worker/tests/, docs/reports/P0C-07.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0c-07-c08-tick-quality-costs |
@@ -18,18 +18,20 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
 
+**Gabungan (25 Des 2026):** memuat P0C-08 lama (C-09 dan desain heatmap keyakinan sinyal `FR-SAKSI-23`, bagian P0-C). Keduanya analisis di atas hasil SAKSI yang sudah jadi. C-09 semula kelas C, padahal kelas C dilarang menyentuh SAKSI; sekarang kelas B.
+
 ## 1. MVP
 
-- **Masalah / tujuan:** C-08 kualitas tick, celah feed, biaya terobservasi/estimasi + sweep swap. Isi task dan acceptance ada di ROADMAP (C-08) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** C-01, P0A-08 (rekaman tick nyata)
+- **Masalah / tujuan:** C-08 kualitas tick, celah feed, biaya terobservasi/estimasi + sweep swap, dan C-09 laporan counterfactual per gerbang dan per asal instrumen. Isi task dan acceptance ada di ROADMAP (C-08, C-09) dan PRD (§2); tidak disalin ke sini.
+- **Dependensi (harus `Selesai` di STATUS):** C-01, C-03, P0A-08 (rekaman tick nyata)
 - **Keputusan owner yang dibutuhkan:** — (OD-22 sudah diputuskan, K-10). Swap historis tetap estimasi berlabel (`F-11`)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 
 ## 2. Wajib dibaca
 
-- PRD: FR-SAKSI-20, FR-SAKSI-21, SAKSI-C08, SAKSI-C14
+- PRD: FR-SAKSI-03, FR-SAKSI-05, FR-SAKSI-20, FR-SAKSI-21, FR-SAKSI-23, FR-RESEARCH-21, SAKSI-C08, SAKSI-C10, SAKSI-C14
 - ARCHITECTURE: ARCHITECTURE Bab 11
-- ROADMAP: C-08; milestone [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md)
+- ROADMAP: C-08, C-09; milestone [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
 
 ## 3. Keputusan owner yang berlaku
