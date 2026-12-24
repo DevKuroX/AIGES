@@ -18,7 +18,7 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
 
-**Dari audit fase P0:** config libur FX v0.2 berlaku sampai 25 Maret 2027 dan menunggu konfirmasi owner. Tambahkan peringatan sebelum jendelanya habis (`AUD-P0-RESEARCH-23`), batasi panjang jendela, dan tolak tanggal libur ganda (`AUD-P0-RESEARCH-24`).
+**Dari audit fase P0:** config libur FX v0.2 berlaku sampai 25 Maret 2027 dan menunggu konfirmasi owner. Tambahkan peringatan sebelum jendelanya habis (`AUD-P0-RESEARCH-23`), batasi panjang jendela, dan tolak tanggal libur ganda (`AUD-P0-RESEARCH-24`). Samakan venue listing Exness (`EXNESS_OTC`) dengan venue kalender (`EXNESS:<simbol>`), supaya hari libur mengunci Event Gate (`AUD-P0-DATA-14`).
 
 ## 1. MVP
 

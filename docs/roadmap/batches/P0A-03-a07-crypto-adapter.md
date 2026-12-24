@@ -22,6 +22,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 **Paralel dengan P0A-04:** path tidak bertumpuk, tetapi akun Exness sama. Jangan menjalankan backfill Exness bersamaan dengan probe REST P0A-04.
 
+**Pengecualian (audit fase P0):** batch ini `Selesai` karena sudah di-merge dan diaudit, padahal Gate E (digest regresi forex) FAIL. Penyebabnya, `P0A-03-F1`, sudah diperbaiki di PR #78. Digest baseline baru menunggu ingest ulang di PC, jadi task A-07 tetap `Sebagian`.
+
 ## 1. MVP
 
 - **Masalah:** keputusan owner 21 Des 2026 (ROADMAP 3.5, K-8 dan K-9):
