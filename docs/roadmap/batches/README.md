@@ -69,6 +69,8 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 3. **Berjalan → Review:** PR dibuka, CI hijau, laporan ter-commit.
 4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan kecil diperbaiki auditor; temuan besar mengembalikan batch ke `Berjalan`.
 
+**Selesai tapi belum dipakai mesin.** Task yang modulnya sudah lengkap dan teruji tetapi belum dipanggil job, CLI, atau daemon ditulis `Selesai` dengan Alasan diawali **Modul saja**, lalu menyebut batch yang akan memanggilnya. Bila belum ada batch yang memanggilnya, atau acceptance task itu sendiri meminta perilaku di jalur nyata, statusnya `Sebagian` (contoh: B-07). Keputusan owner 25 Des 2026.
+
 **Agen pembuat tidak pernah merge.** Merge dilakukan auditor yang bukan pembuat, sesuai [`../AUDIT.md`](../AUDIT.md) Bab 5.
 
 ## 5. Aturan kerja umum (berlaku untuk semua batch)
@@ -78,6 +80,7 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 - Ubah **hanya** path di `Touches`. Kalau perlu menyentuh path lain, berhenti dan laporkan.
 - Batch UI menyalin tampilan dari prototipe [`docs/ui/reference/`](../../ui/reference/README.md) (K-20). Layar yang tidak ada di sana: berhenti dan laporkan.
 - Batch yang menyentuh UI wajib memakai skill `impeccable` dan `antislop` di [`.agent/skills/`](../../../.agent/skills/README.md) dan melampirkan buktinya di laporan (K-19).
+- Batch yang mengubah job, CLI, atau modul yang dipanggilnya wajib punya test yang menjalankan job asli dan mencocokkan angka hasilnya, bukan hanya `SUCCEEDED`. Data yang tidak ketemu tidak pernah diganti nilai kosong tanpa jejak. Setiap "belum diverifikasi" diberi ID temuan ([`../AUDIT.md`](../AUDIT.md) Bab 3 butir 9).
 - Tidak ada endpoint order di batch P0 dan P1; di P2 hanya batch yang menyebutnya. Secret, nomor akun, dan data mentah provider tidak dicetak dan tidak di-commit. Pemindai A-12 di CI akan gagal.
 - JANGAN sentuh `docs/dev-notes/2026-12-18-project-audit.md` (untracked milik owner).
 - Build dengan `CARGO_INCREMENTAL=0`. Uji mutasi di worktree `%TEMP%\aiges-mut-<ID>` dengan `CARGO_TARGET_DIR` di `%TEMP%`, lalu hapus. Tidak ada log di `target/`.

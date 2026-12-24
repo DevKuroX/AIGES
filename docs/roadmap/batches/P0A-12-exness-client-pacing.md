@@ -8,7 +8,7 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/data/src/providers/exness/client.rs, crates/data/src/providers/exness/rate_limiter.rs, apps/worker/examples/exness_condition_probe.rs, docs/reports/P0A-12.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/data/src/providers/exness/client.rs, crates/data/src/providers/exness/rate_limiter.rs, apps/worker/examples/exness_condition_probe.rs, apps/worker/tests/recorder_loop.rs, docs/reports/P0A-12.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-13 |
 | Branch | fix/p0a-12-exness-client-pacing |
@@ -21,7 +21,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
 - **Tujuan:** Penyebab 401/1001 yang mematikan job terbukti dan diperbaiki sejauh aturan yang berlaku, dan permintaan beruntun tidak memicu HTTP 429.
 - **Masalah:** Satu job `ETHUSD` gagal permanen pada 401 kode 1001 dengan selisih jam −974 ms dan laporan `auth_1001_retries=0`. Terpisah dari itu, run tanpa jeda memicu 61 dan 62 kali 429, sedangkan run dengan jeda 0. Pembatas di kode belum punya jeda antar permintaan.
-- **Temuan yang ditutup:** `P0A-03-F2` (Medium), `P0A-04-F2` (Medium), `F-33` (Low)
+- **Temuan yang ditutup:** `P0A-03-F2` (Medium), `P0A-04-F2` (Medium), `F-33` (Low), `AUD-P0-WORKER-36` (Medium, hanya test)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-12.md`.
 - **Dependensi:** A-06 (`Selesai`).
 - **Prasyarat owner:** Untuk Gate C: PC menyala, Tailscale aktif, dan kredensial demo di Windows Credential Manager. Coding tidak menunggu ini.
@@ -32,6 +32,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
   2. Dengan jam tiruan, tidak ada dua permintaan lebih rapat dari jeda minimum, termasuk permintaan pertama sesudah diam.
   3. 401/1001 yang dikenali di-retry satu kali dengan tanda tangan baru; yang kedua gagal dengan jumlah retry dan selisih jam di pesannya. 401 kode lain gagal pada percobaan pertama.
   4. `F-33` ditautkan ke `P0A-03-F2` hanya bila buktinya sama.
+  5. Kedua test kalender di `recorder_loop.rs` menunggu kalender instrumennya sendiri, dan M5 serta M6 terbukti.
 
 ## 2. Wajib dibaca
 
@@ -49,6 +50,11 @@ Keputusan owner 2.2: jam lokal tidak dikoreksi otomatis. Aturan `F-46`: 401 di-r
 4. Pembatas: jeda minimum per operasi dan global = `window / effective_limit`, dihitung dari batas yang dikembalikan `GET /limits`. Dua test di `rate_limiter.rs` (`headroom_caps_effective_limit_at_75_percent_and_blocks_excess` dan `global_account_rate_applies_across_operations`) meminta tiga slot pada saat yang sama, jadi waktunya boleh disesuaikan. Keduanya tetap harus membuktikan batas per jendela dan batas global bersama.
 5. Alat PoC `apps/worker/examples/exness_condition_probe.rs`: hanya GET, memakai `ExnessBlockingClient` produksi dan `aiges_worker::exness_credentials`, memastikan akunnya demo sebelum permintaan lain, berhenti pada 429 kelima, dan tidak mencetak nomor akun. PoC di Bab 5 memakai alat ini, bukan crate PoC lama yang pembatasnya sudah berjeda.
 6. Pesan kegagalan membawa jumlah retry dan 429, supaya hitungan tidak hilang.
+7. **Test kalender recorder (`AUD-P0-WORKER-36`, commit terpisah, tanpa mengubah recorder).** Dua test di `apps/worker/tests/recorder_loop.rs` menunggu jumlah **semua** kalender di DB, padahal migrasi 0002 sudah mengisi satu kalender IDX. Ganti syarat tunggunya, jangan asersinya:
+   - `holidays_stay_closed_for_majors_and_crosses_after_the_daily_refresh`: tunggu sampai EURUSD **dan** EURGBP masing-masing punya minimal 2 kalender, dihitung per `venue_id` (`exness_instrument_venue_id`);
+   - `daily_calendar_refresh_keeps_reading_ticks_and_retries_failures`: tunggu sampai BTCUSD punya minimal 2 kalender, dihitung dengan cara yang sama.
+
+   Menambah `sleep` atau menaikkan angka 4 menjadi 5 bukan perbaikan.
 
 ## 5. PoC, test, dan uji mutasi
 
@@ -60,6 +66,9 @@ Keputusan owner 2.2: jam lokal tidak dikoreksi otomatis. Aturan `F-46`: 401 di-r
 | M2 | Hapus jeda global | test jeda global |
 | M3 | Retry semua 401 | test 401 kode lain |
 | M4 | Jumlah retry tidak ditulis di pesan kegagalan | test pesan |
+| M5 | Refresh harian di `recorder_runner.rs` tidak menyimpan kalender (sementara, tidak di-commit) | kedua test kalender. Sebelum perbaikan, test BTCUSD tetap hijau |
+
+**M6, kebalikan mutasi:** tambahkan jeda 300 ms sebelum tiap kalender disimpan saat refresh harian (sementara, tidak di-commit). Sebelum perbaikan, test EURUSD/EURGBP gagal dengan `left: 1 right: 2`; sesudahnya lulus.
 
 ## 6. Validation gates
 
