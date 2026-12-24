@@ -18,7 +18,7 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
-**Dari audit fase P0:** simpan payload mentah halaman API (`AUD-P0-DATA-12`) sebelum ingest ulang histori; ambil mata uang kuotasi dari `quote_currency` provider dan batasi forex ke kode ISO (`AUD-P0-DATA-10`).
+**Dari audit fase P0:** simpan payload mentah halaman API (`AUD-P0-DATA-12`) sebelum ingest ulang histori; ambil mata uang kuotasi dari `quote_currency` provider dan batasi forex ke kode ISO (`AUD-P0-DATA-10`). Beri kunci alami untuk corporate action, trading state, dan karantina supaya ingest ulang tidak menggandakan baris (`AUD-P0-STORAGE-15`); tolak versi migrasi yang bolong saat DB dibuka (`AUD-P0-STORAGE-23`).
 
 ## 1. MVP
 

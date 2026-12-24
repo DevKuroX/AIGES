@@ -19,7 +19,7 @@ pub use strategy::{
     IdxPullbackLimitV1, ResearchContext, SignalFamily, Strategy, StrategySpec,
 };
 
-pub const ENGINE_VERSION: &str = "aiges-research-v0.1.0";
+pub const ENGINE_VERSION: &str = "aiges-research-v0.2.0";
 pub const BASELINE_PATTERN_ID: &str = strategy::IDX_PULLBACK_LIMIT_V1_ID;
 pub const BASELINE_PATTERN_VERSION: &str = strategy::IDX_PULLBACK_LIMIT_V1_VERSION;
 

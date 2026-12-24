@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
+**Dari audit fase P0:** Satukan dua enum `ExitKind` sebelum strategi memakai exit (`AUD-P0-RESEARCH-20`).
+
 ## 1. MVP
 
 - **Masalah / tujuan:** B-02 implementasi strategi awal di registry. Isi task dan acceptance ada di ROADMAP (B-02) dan PRD (§2); tidak disalin ke sini.

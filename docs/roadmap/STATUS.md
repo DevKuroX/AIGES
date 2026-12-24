@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu.
 
-Terakhir disinkronkan: 22 Des 2026 (audit PR #70 dan penyelarasan dokumen terhadap kode, ROADMAP 3.5 K-13).
+Terakhir disinkronkan: 24 Des 2026 (audit fase P0, [`phase-audit/P0/`](../reports/phase-audit/P0/)).
 
 ## Ringkasan
 
@@ -18,7 +18,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | Fase | Selesai | Sebagian | Berjalan | Belum mulai | Menunggu keputusan | Terhalang | Tidak diperlukan |
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 5 | 5 | 0 | 3 | 0 | 0 | 0 |
+| P0-A — Data Foundation | 5 | 5 | 0 | 2 | 1 | 0 | 0 |
 | P0-B — Research Baseline | 3 | 1 | 0 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 8 | 0 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
@@ -45,9 +45,9 @@ Rencana paralel yang sudah dideklarasikan: **P0A-03 ‖ P0A-04** (path terpisah;
 |---|---|---|---|---|---|
 | [P0A-01](batches/P0A-01-a11-live-forex.md) | Bukti live A-11 (forex 7 major saat pasar buka) | A-11 | Critical | Selesai | A-06, PoC-10 |
 | [P0A-02](batches/P0A-02-a02-binance-poc.md) | A-02 PoC Binance read-only | A-02 | High | Selesai | Tahap 0 |
-| [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto: Binance (riset) + CFD crypto Exness (venue) | A-07 | High | Review | — |
-| [P0A-04](batches/P0A-04-a03-exness-stock-cfd-validation.md) | A-03 validasi CFD saham US Exness | A-03 | High | Review | — |
-| [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | A-03 (P0A-04) |
+| [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto: Binance (riset) + CFD crypto Exness (venue) | A-07 | High | Selesai | — |
+| [P0A-04](batches/P0A-04-a03-exness-stock-cfd-validation.md) | A-03 validasi CFD saham US Exness | A-03 | High | Selesai | — |
+| [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | keputusan: pengganti K-7 (CFD saham US mati di akun ini, `P0A-04-F1`) |
 | [P0A-06](batches/P0A-06-a10-calendar-closure.md) | A-10 penutup: kalender crypto dan kalender ekonomi | A-10 | High | Draft | A-07 (venue crypto); keputusan: OD-06 (sumber kalender/berita per pasar) |
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, A-07, A-08 |
 | [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, A-07, A-08 |
@@ -225,12 +225,12 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 |---|---|---|---|---|---|---|
 | A-01 | Validasi provider forex (lisensi, bid/ask, gap, DST, biaya) terhadap… | — | Selesai | — | PoC-05 README | — |
 | A-02 | Validasi venue/provider crypto | Low · Paralel · C | Selesai | P0A-02 | `docs/reports/P0A-02.md`; `research/poc/binance-api/README.md` | — |
-| A-03 | Validasi provider saham: CFD saham US Exness (K-7) | Low · Paralel · C | Sebagian | P0A-04 | `docs/reports/P0A-04.md`; `research/p0-a/exness-stock-cfd/README.md`; `research/p0-a/exness-stock-cfd/summary.json` | Batch P0A-04 (Review): 103 instrumen kategori `Stocks` ada di akun demo Standard, tetapi 103/103 `trading_disabled` (0 sesi `enabled`) dan `getCandleHistory` 5 simbol likuid (`AAPL, MSFT, NVDA, AMZN, TSLA`) mengembalikan `404 MARKET_INSTRUMENT_NOT_FOUND` → butir 3 (kedalaman), 4 (sesi vs bursa US), 5 (bid/ask/spread) FAIL; 6 INCONCLUSIVE; 7 NOT RUN; butir 1, 2, 8 (346 req, 0× 429 setelah pacing), 9 PASS. Blocker P0A-05 (`P0A-04-F1`) |
+| A-03 | Validasi provider saham: CFD saham US Exness (K-7) | Low · Paralel · C | Sebagian | P0A-04 | `docs/reports/P0A-04.md`; `research/p0-a/exness-stock-cfd/README.md`; `research/p0-a/exness-stock-cfd/summary.json` | Batch P0A-04 selesai dan sudah diaudit. Audit fase P0 mengulang cek lewat konektor (24 Des 2026): semua saham US tetap `trading_disabled`, jadi ini batas provider dan menunggu keputusan owner soal K-7: 103 instrumen kategori `Stocks` ada di akun demo Standard, tetapi 103/103 `trading_disabled` (0 sesi `enabled`) dan `getCandleHistory` 5 simbol likuid (`AAPL, MSFT, NVDA, AMZN, TSLA`) mengembalikan `404 MARKET_INSTRUMENT_NOT_FOUND` → butir 3 (kedalaman), 4 (sesi vs bursa US), 5 (bid/ask/spread) FAIL; 6 INCONCLUSIVE; 7 NOT RUN; butir 1, 2, 8 (346 req, 0× 429 setelah pacing), 9 PASS. Blocker P0A-05 (`P0A-04-F1`) |
 | A-04 | PoC-05 kapabilitas data dan eksekusi Exness Trader API | — | Sebagian | — | PoC-05 README | Aksi owner, bukan batch coding: ToS Exness Trader API belum dikonfirmasi (F-14); uji revisi data (#6) belum terukur |
 | A-05 | Pilih instrumen contoh dan adapter jalur mendalam (arah owner: forex… | — | Selesai | — | PRD 15.4 | — |
 | A-06 | Adapter forex | Critical · Single · A | Selesai | — | PR #51; bukti limiter `docs/reports/legacy/2026-12-21-a11-live-forex.md` | — |
-| A-07 | Adapter crypto: Binance (riset) + CFD crypto Exness (venue) | High · Paralel · B | Sebagian | P0A-03 | `docs/reports/P0A-03.md`; branch `feat/p0a-03-a07-crypto-adapter` | Batch P0A-03 (`Review`): Gate A, B, C, D, F PASS; **Gate E FAIL** — digest kanonis `EURUSD` H1 tidak lagi identik baseline A-06 (`c696b8a6…` → `8a832aeb…`) karena regresi `main` `41580ec` (`serde_json` `arbitrary_precision`; `P0A-03-F1`), terbukti juga pada `main` `a1b498e`; A-07 `Selesai` menunggu batch perbaikan `P0A-03-F1`. Adapter Binance Spot + registrasi Exness per kategori (`AUD-2212-1` ditutup) + label recorder `live_crypto_cfd` selesai; bukti live: Binance 81.820 bar/simbol (0× 429, digest identik 2 DB, rerun 0 duplikat), Exness `BTCUSD`/`ETHUSD` 67.893 bar berpasangan (0× 429, digest identik 2 DB); temuan `P0A-03-F2` (401/1001 clock-skew gagal PERMANEN), `F3` (spread pips crypto), `F4` (kalender crypto A-10) |
-| A-08 | Adapter saham (CFD saham US Exness) | High · Paralel · B | Belum mulai | P0A-05 | — | Belum bisa mulai: menunggu A-03 (P0A-04) |
+| A-07 | Adapter crypto: Binance (riset) + CFD crypto Exness (venue) | High · Paralel · B | Sebagian | P0A-03 | `docs/reports/P0A-03.md`; branch `feat/p0a-03-a07-crypto-adapter` | `P0A-03-F1` sudah diperbaiki di kode (PR #78). Yang tersisa: digest baseline baru dari ingest ulang ke DB baru di PC, sesudah payload mentah disimpan (`AUD-P0-DATA-12`, P0A-07). Catatan saat batch: Gate A, B, C, D, F PASS; **Gate E FAIL** — digest kanonis `EURUSD` H1 tidak lagi identik baseline A-06 (`c696b8a6…` → `8a832aeb…`) karena regresi `main` `41580ec` (`serde_json` `arbitrary_precision`; `P0A-03-F1`), terbukti juga pada `main` `a1b498e`; A-07 `Selesai` menunggu batch perbaikan `P0A-03-F1`. Adapter Binance Spot + registrasi Exness per kategori (`AUD-2212-1` ditutup) + label recorder `live_crypto_cfd` selesai; bukti live: Binance 81.820 bar/simbol (0× 429, digest identik 2 DB, rerun 0 duplikat), Exness `BTCUSD`/`ETHUSD` 67.893 bar berpasangan (0× 429, digest identik 2 DB); temuan `P0A-03-F2` (401/1001 clock-skew gagal PERMANEN), `F3` (spread pips crypto), `F4` (kalender crypto A-10) |
+| A-08 | Adapter saham (CFD saham US Exness) | High · Paralel · B | Menunggu keputusan | P0A-05 | — | CFD saham US di akun Exness ini tidak bisa diperdagangkan dan tidak punya histori (`P0A-04-F1`). Owner perlu memilih pengganti K-7 |
 | A-09 | Registry dan Market Profile berversi tiga kelas | Critical · Single · A | Belum mulai | P0A-07 | — | Belum bisa mulai: menunggu A-07 dan A-08 |
 | A-10 | Kalender/availability per venue atau deferred_no_provider | High · Paralel · B | Sebagian | P0A-06 | PR #55, #56 | Kalender venue crypto menunggu A-07 (P0A-03) dan kalender ekonomi menunggu OD-06 |
 | A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingkat, buffer sebelum sinyal, kapasitas watchlist, format lossless dan retensi sesuai hasil PoC-10; ulang PoC-01 dan PoC-08 di perangkat target | Critical · Single · A | Sebagian | P0A-01, P0A-10, P0A-08 | PR #54, #55, #56, #67; `docs/reports/P0A-01.md`; `docs/reports/P0A-10.md`; `docs/reports/P0A-10-audit.md`; `research/p0-a/price-recorder-live/summary-london.json`; `kp10-london.json` | Batch P0A-10 (Review; PR #67 merged `41580ec` + fix audit `dcaf04e`): `P0A-01-F1`/`F2` diperbaiki dan diverifikasi live London–NY overlap 61 mnt (disetujui owner, `2026-12-21T14:49:42Z..15:50:43Z`): `23.707` tick, **0 ditolak (0,00%)**, `0%` `missing_event_ts`, 2× disconnect + 14 gap, crash/restart 14/14 segmen utuh + 7 restart gap. **K-P10 #3 median PASS `4,006 GB/thn`, p95 FAIL `6,867 GB/thn` > 6** (`P0A-10-F4`, diterima owner dengan basis median, K-15); `A-11` tetap Sebagian sampai P0A-08 (crypto/saham) |

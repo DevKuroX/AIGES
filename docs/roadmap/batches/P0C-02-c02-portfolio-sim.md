@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
+**Dari audit fase P0:** Panggil Risk universal B-04 dari jalur produksi, termasuk batas rugi harian dan stres gabungan (`AUD-P0-RISK-16`). Owner memilih definisi forward exposure: dengan atau tanpa setengah spread (`AUD-P0-RISK-15`).
+
 ## 1. MVP
 
 - **Masalah / tujuan:** C-02 portfolio simulation minimum. Isi task dan acceptance ada di ROADMAP (C-02) dan PRD (§2); tidak disalin ke sini.

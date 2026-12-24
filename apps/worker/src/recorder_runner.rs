@@ -731,11 +731,9 @@ struct FeedOutage {
 /// Tracks when the feed was last proven alive. An outage starts at that instant and ends at the
 /// first tick afterwards (or when every subscribed market is closed again).
 struct FeedMonitor {
-    /// Last tick, or last moment every market was closed.
+    /// Last tick, or last moment every market was closed. Answered pings do not count: they
+    /// prove the connection, not that the provider is still sending ticks.
     alive_at: DateTime<Utc>,
-    /// Last message of any kind on a connection that has already delivered a tick. Messages
-    /// arrive in order, so no tick sent before it was lost.
-    link_at: Option<DateTime<Utc>>,
     connected_at: DateTime<Utc>,
     outage: Option<FeedOutage>,
     last_tick: BTreeMap<String, DateTime<Utc>>,
@@ -745,7 +743,6 @@ impl FeedMonitor {
     fn new(entries: &[WatchlistEntry], now: DateTime<Utc>) -> Self {
         Self {
             alive_at: now,
-            link_at: None,
             connected_at: now,
             outage: None,
             last_tick: entries
@@ -757,9 +754,8 @@ impl FeedMonitor {
 
     fn begin_outage(&mut self, is_disconnect: bool, reason: String) {
         if self.outage.is_none() {
-            let link_at = self.link_at.filter(|_| is_disconnect);
             self.outage = Some(FeedOutage {
-                start: link_at.map_or(self.alive_at, |at| at.max(self.alive_at)),
+                start: self.alive_at,
                 is_disconnect,
                 reason,
             });
@@ -1177,7 +1173,6 @@ pub fn run_price_recorder_with(
                 }
             };
             feed.connected_at = clock.now();
-            feed.link_at = None;
             let connected = Instant::now();
             let mut link_heard = connected;
             let mut ping_sent: Option<Instant> = None;
@@ -1216,7 +1211,6 @@ pub fn run_price_recorder_with(
                 if matches!(&received, Ok(Some(Ok(m))) if !m.is_close()) {
                     link_heard = Instant::now();
                     ping_sent = None;
-                    feed.link_at = feed.link_at.map(|_| clock.now());
                 }
                 match received {
                     Ok(Some(Ok(Message::Pong(_)))) => peer_answers_pings = true,
@@ -1237,7 +1231,6 @@ pub fn run_price_recorder_with(
                                 }
                                 end_outage!(received_at);
                                 feed.mark_alive(received_at);
-                                feed.link_at = Some(received_at);
                             }
                             if sample_tick_field_structure.is_none()
                                 && matches!(outcome, WsTickParseOutcome::Accepted { .. })
@@ -1351,14 +1344,11 @@ pub fn run_price_recorder_with(
                         }
                     } else if feed.silent_for(now) > silence_limit {
                         begin_outage!(false, silent_reason.clone());
-                        if kinds.contains(&FeedEventKind::Gap) {
-                            disconnects_total += 1;
-                            failures = failures.saturating_add(1);
-                            let _ =
-                                tokio::time::timeout(Duration::from_secs(1), stream.close(None))
-                                    .await;
-                            break;
-                        }
+                        disconnects_total += 1;
+                        failures = failures.saturating_add(1);
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(1), stream.close(None)).await;
+                        break;
                     }
                 }
 

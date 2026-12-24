@@ -1055,6 +1055,24 @@ fn migration_0009_keeps_every_row_of_a_populated_0008_database() {
         .unwrap()
     };
     let old = create_0008(&dir);
+    // Every column of the rebuilt bar tables holds a value, so a dropped column cannot hide
+    // behind a NULL. Columns with a CHECK take the first value the schema accepts.
+    for table in ["daily_bars", "index_bars", "intraday_bars"] {
+        let columns: Vec<String> = old
+            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for c in columns {
+            let sql = format!("UPDATE {table} SET {c} = ?1 WHERE {c} IS NULL");
+            let filled = [format!("old {c}"), "OPEN".into(), "tick".into()]
+                .iter()
+                .any(|v| old.execute(&sql, params![v]).is_ok());
+            assert!(filled, "no accepted value for {table}.{c}");
+        }
+    }
     let mut before = Vec::new();
     for table in tables_of(&old) {
         let columns: Vec<String> = old

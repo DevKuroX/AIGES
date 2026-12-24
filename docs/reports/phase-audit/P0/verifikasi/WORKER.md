@@ -1,4 +1,6 @@
-**VERDICT: DO NOT MERGE** — PR #81, commit `92dfb1ef`. Two blockers.
+**VERDICT: MERGE** — PR #81, commit `b89bc74c` (re-verified 2026-12-24, see the last section). No blocker, provided CI is green on Windows.
+
+The text up to "Re-verification" describes the first check of `92dfb1ef`, which was DO NOT MERGE (B1, B2).
 
 I did not write this code. The author's claims were treated as unproven. Linux only; no real provider was contacted.
 
@@ -80,3 +82,65 @@ The survivors are test gaps, not faults in the current code. V05, V09, V11 and V
 - **Possible Windows test failure:** `outage_longer_than_the_strike_threshold_...` needs at least 3 failed connects in 2.5 s. On Windows a refused local connection can take about 2 s, so it may fail there. This is from general knowledge, not tested. The author's newer commit `3da5860` says it handles slow refused connects on Windows; I did not verify it.
 - Real Exness behaviour: price on subscribe, pings, rejection format, holiday hours, runs over several days.
 - How often all 7 majors together are silent for 15 s.
+
+# Re-verification — 2026-12-24, commit `b89bc74c`
+
+**MERGE. No blocker found.** I reviewed `git diff 92dfb1e HEAD`. I did not write this code. Linux only, no real provider.
+
+## Earlier findings
+
+| ID | Result | Evidence |
+|---|---|---|
+| B1 | Closed | Production defaults, 300 s, my own server: 15 of 15 ticks (one per 20 s) and 39 of 39 (AUDUSD-like), 1 connection each, 0 gap rows. Same as with the silence check off |
+| B2 | Closed | `secret-scan --ref HEAD`: 0 findings, exit code 0 |
+| N1 | Closed for a provider that answers pings; open otherwise (R1) | The PR's half-open test passes for open, closed and deferred markets |
+| N2 | Closed | 25 Dec 2026: EURUSD and EURGBP both `CLOSED`, 1 connection, no reconnect (h1) |
+| N3 | Closed | A new test catches the overlay being dropped in the refresh (W16) or limited to majors (W15) |
+| N4 | Closed | 3 restarts without a tick: 6 rows, 0 overlaps (r1) |
+
+## Attacks on the new logic
+
+| Case | Result |
+|---|---|
+| **Known losses:** random closes, drops and half-open links, 8 seeds, 25 s each | Every tick sent to a live link was recorded, no overlaps. 160 of 162 lost ticks were inside a gap row. The other 2 came just before the stop, on a dead link not yet detected |
+| Stop with an undetected dead link, then restart | The next start records the loss: 0 uncovered (a9) |
+| Ping storm | None. At most one ping per quiet period; 1 ping in 20 s on a busy feed |
+| Provider never pongs, open market | Connection kept, no ticks lost |
+| Pong late but inside the limit | Connection kept. Beyond the limit: 1 reconnect |
+| Provider pongs but sends no ticks | Reconnects at the silence limit, one gap row for the whole time |
+| Dead link while the market opens (3 variants) | Gap starts at the opening; 0 uncovered ticks |
+| Backoff and strike pauses longer than the stall limit | One row, no false stall |
+| Database locked for 4 s | No gap row, recording continues |
+| Random runs with forward clock jumps | 0 overlaps, 0 negative rows |
+| Ping send blocked | By reading only: limited to 1 s, errors show up at the next read |
+
+## Remaining findings (non-blocking)
+
+| # | Severity | Finding | Location |
+|---|---|---|---|
+| R1 | Medium | **A dead link is still never replaced if the provider never answers pings and the calendar is `DEFERRED`.** Probe a8: 61 of 67 ticks lost on 1 connection, recorded as `DEFERRED_NO_PROVIDER`. It depends on whether Exness answers pings, which is unknown. If it does not, an open market also needs 300 s to notice a dead link. **Check this in the first live run.** Fix: reconnect at the silence limit for `DEFERRED` too | `recorder_runner.rs`, `kinds.contains(&FeedEventKind::Gap)` |
+| R2 | Medium | **A gap can start too late when pongs come from a gateway while the tick source is stuck.** Probe a3: ticks stopped for 10 s, then the link dropped; the row covers only the last 1 s. With defaults up to 300 s can stay unrecorded. A pong proves the link works, not that the source is sending. Starting at the last tick would overstate the gap but hide nothing | `begin_outage`, `link_at` |
+| R3 | Low | A provider that answers the first ping and then only sends ticks is cut after each quiet period (a1: 8 connections in 20 s with short test limits). This breaks the WebSocket standard, so it is unlikely | `peer_answers_pings` |
+| R4 | Low | The recorder now refuses to start for any non-crypto instrument if no holiday config is found. This fails safely, but it is new for crosses, metals and indices | `holiday_overlay_for` |
+| R5 | Low | The copy in `docs/reports/phase-audit/P0/verifikasi/WORKER.md` still shows the old verdict and lacks this section | docs |
+
+N5 to N9 are unchanged and listed as deferred in `bug_finding.md` (WORKER-28, 29).
+
+## Mutations: 16 on the new code, 6 killed, 10 survived
+
+- **Killed:** W01 pong limit ignored; W08 stall time never updated; W09 stall check too late; W10 whole-feed limit back to 15 s; W15 and W16 holiday overlay.
+- **Survived:** W02 pong limit applied to a provider that never ponged; W03 only pongs count as life; W04 and W05 `link_at` set before a tick or kept across connections; W06 silent feed starts at `link_at`; W07 closed market always counts as alive; W11 restart start mixes instruments; W12 restart start accepts rows ending in the future; W13 ping storm; W14 no ping at connect.
+
+The survivors are test gaps; the current code is correct in these places. W02, W06, W11 and W13 are the most useful to cover: W02 brings B1 back for a provider without pongs, W06 and W11 can hide losses.
+
+## What I ran
+
+- `cargo test -p aiges-worker --locked`: 128 passed, 0 failed. `cargo fmt --check` and `cargo clippy -p aiges-worker` clean. Other crates not run.
+- `recorder_loop` (20 tests): 3 times idle (37 s) and 3 times with 6 busy loops on 2 cores (39 to 40 s), all passed.
+- Probes: `verify-worker-probes/vwk_probe.rs` (version for the first check: `vwk_probe_92dfb1e.rs`). All mutations restored, worktree clean at `b89bc74c`.
+
+## Not proven
+
+- Windows: CI must be green there.
+- Real Exness: whether it answers pings, and whether a gateway answers them for the tick source (R1, R2).
+- Runs over several days.

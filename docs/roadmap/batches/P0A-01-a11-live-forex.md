@@ -49,7 +49,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 1. **Preflight:** DNS (README Bab 5), `Get-PSDrive C`, Market Clock `EXNESS:EURUSD` = OPEN, main terbaru. Build release dengan `CARGO_INCREMENTAL=0`.
 2. **Rekam:**
    ```
-   record-ticks --active EURUSD,GBPUSD,USDJPY,USDCHF,AUDUSD,USDCAD,NZDUSD --max-active 7 --max-discovery 2 --duration-sec 3660 --simulate-disconnects 2 --holidays-config config\venue_holidays.exness_fx_v0_1.toml --summary-out research\p0-a\price-recorder-live\summary.json
+   record-ticks --active EURUSD,GBPUSD,USDJPY,USDCHF,AUDUSD,USDCAD,NZDUSD --max-active 7 --max-discovery 2 --duration-sec 3660 --simulate-disconnects 2 --holidays-config config\venue_holidays.exness_fx_v0_2.toml --summary-out research\p0-a\price-recorder-live\summary.json
    ```
    Data dir baru: `%LOCALAPPDATA%\AIGES\p0a\recorder-live-fx`. Sesuaikan nama flag dengan `--help` binary kalau berbeda, dan catat perintah persisnya.
 3. **Crash:** setelah run, jalankan ulang lalu kill paksa 1× (`Stop-Process -Force`). Restart, lalu buktikan segmen baru dibuka dan segmen lama tetap terbaca (F-37).
