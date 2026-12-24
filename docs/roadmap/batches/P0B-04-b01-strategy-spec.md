@@ -43,7 +43,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 | Yang terbuka | Dari siapa |
 |---|---|
 | Konfirmasi tertulis setiap baris `PROPOSED` (Bab 3.2 proposal) dan definisi biaya (Bab 4 proposal, `OD-21`) | Owner |
-| Bukti swap-free, atau keputusan memakai swap penuh | Owner, lewat akun demo |
+| Bukti swap-free, model swap estimasi untuk histori, dan konfigurasi swap utama | Owner; bukti lewat akun demo, lalu akun real sebelum live |
+| Pengecualian uji mutasi (Bab 5) dan butir mutasi di Gate D | Owner |
 | Sisa `OD-17`: rumus Discovery, keluarga sinyal, lima lapisan | Owner |
 
 ## 4. Pekerjaan
@@ -59,7 +60,7 @@ Dikerjakan sesudah semua baris di Bab 3 tertutup:
 
 ## 5. Test dan uji mutasi
 
-Batch ini hanya dokumen, jadi uji mutasi tidak berlaku. Gantinya, pemeriksa independen:
+Batch ini hanya dokumen, jadi tidak ada kode untuk dimutasi. README mewajibkan uji mutasi untuk batch Critical; **pengecualian ini usulan dan butuh persetujuan owner** sebelum batch naik ke `Siap`. Usulan gantinya, pemeriksa independen:
 
 | # | Pemeriksaan |
 |---|---|

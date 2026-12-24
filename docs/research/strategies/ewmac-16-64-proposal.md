@@ -34,44 +34,46 @@ Pilihan owner di kartu tanya 25 Des (SL 4 ATR, tunggu tren berbalik, biaya terma
 | Jalur pembuktian pertama | Forex major: EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF, NZDUSD | `LOCKED` | `OD-01` |
 | Sumber histori | Bar H1 bid/ask Exness, mulai 2019-03-25 | `LOCKED` | `OD-01` |
 | Bar harian | Dibentuk dari H1, batas 00:00 UTC, jam Minggu masuk Senin | `LOCKED` | K-26 |
-| Waktu keputusan | Hanya sesudah bar selesai | `LOCKED` | `FR-RESEARCH-04` |
+| Larangan look-ahead | Keputusan pada candle close atau titik keputusan eksplisit yang tidak memakai data masa depan | `LOCKED` | `FR-RESEARCH-04` |
 | Model order dan fill | Limit sampai expiry, latency, SL dulu bila ambigu, exit sinyal sebagai event | `LOCKED` | `SAKSI-C01` s.d. `C04`, `SAKSI-C11` |
 | Besar posisi | Risk Engine; SL tidak digeser supaya muat | `LOCKED` | `FR-RISK-02`, `FR-RISK-06` |
 | Harga keputusan dan simulasi | Keputusan memakai harga yang diketahui saat itu; simulasi memakai harga terbaru | `LOCKED` | K-27 |
 | Timeout | Wajib ada sebagai batas atas | `LOCKED` (nilainya belum) | `FR-RISK-15`, `SAKSI-C09` |
 
+K-26 dan K-27 tercatat di ROADMAP dari jawaban owner 25 Des 2026. Penegasannya sedang diminta; bila owner menyebutnya kandidat, kedua baris itu turun menjadi `PROPOSED`.
+
 ### 3.2 Kandidat strategi
 
 | Aturan | Nilai kandidat | Status | Catatan |
 |---|---|---|---|
-| Sinyal | EMA(16) − EMA(64) pada bar harian | `PROPOSED` | Arah owner 18 Des; kandidat baseline awal |
+| Sinyal | EMA(16) − EMA(64) dari penutupan mid harian. α = 2 / (N + 1); nilai awal = penutupan pertama | `PROPOSED` | Arah owner 18 Des; kandidat baseline awal |
+| Waktu keputusan | 00:00 UTC hari bursa berikutnya sesudah bar selesai, menurut kalender venue. Sinyal dan event exit terbit dengan timestamp itu | `PROPOSED` | Bar Jumat diputuskan Senin 00:00 UTC; bar sebelum libur diputuskan pada hari bursa pertama sesudahnya. Pasar sudah buka saat sinyal terbit (`SAKSI-C06`), dan event exit terisi pada quote pertama sesudahnya (`SAKSI-C11`) |
 | Posisi | Long bila positif, short bila negatif; besar posisi tidak mengikuti kekuatan sinyal | `PROPOSED` | Arah owner 18 Des (`OD-17`) |
-| Sinyal tepat nol | Arah sebelumnya dipertahankan; tanpa posisi, tidak entry | `PROPOSED` | `OD-17` menyebutnya arah, belum spesifikasi final |
+| Penentuan arah | Tanda sinyal. Bila nol atau di bawah ambang, arah sebelumnya dipertahankan; tanpa arah sebelumnya, tidak entry | `PROPOSED` | Pergantian yang tertunda ambang tidak hilang: ia terjadi pada hari pertama sinyal melewati ambang |
 | Entry | Saat arah berganti, satu kali per pergantian | `PROPOSED` | |
 | Exit | Arah berganti: posisi ditutup, lalu arah baru dinilai Risk Engine | `PROPOSED` | Arah owner 18 Des |
 | Take profit | Tidak ada | `PROPOSED` | Arah owner 18 Des; belum final |
-| Jarak SL | 4 × ATR, dipasang saat entry | `PROPOSED` | Pembanding: 3 dan 6 × ATR (Bab 5.4) |
+| SL | Mid saat keputusan − 4 × ATR (long) atau + 4 × ATR (short). Ditetapkan saat sinyal terbit dan tidak berubah | `PROPOSED` | Pembanding: 3 dan 6 × ATR (Bab 5.4) |
 | Sesudah kena SL | Tidak masuk lagi sampai arah berganti | `PROPOSED` | Pembanding: masuk lagi besoknya bila arah sama |
 | Batas biaya | Total biaya ≤ 0,2 × ATR per trade | `PROPOSED` | Pengganti net RR (`OD-21`); definisi di Bab 4 |
-| ATR | 20 hari, rata-rata Wilder, dari harga mid | `PROPOSED` | Nilai umum |
-| Harga hitungan | Mid: rata-rata bid dan ask penutupan | `PROPOSED` | |
-| Batas harga entry | Mid saat keputusan ± 0,25 × ATR, berlaku 24 jam; tidak terisi = hangus | `PROPOSED` | |
-| Keputusan bar Jumat | Dieksekusi Senin 00:00 UTC, untuk entry dan exit sinyal; SL tetap aktif | `PROPOSED` | Menghindari pembukaan Minggu malam |
-| Timeout | 250 hari bursa | `PROPOSED` | Memotong sekitar 1% trade di simulasi |
+| ATR | 20 hari, sampai bar terakhir yang selesai. TR = max(high, penutupan kemarin) − min(low, penutupan kemarin); ATR baru = ATR lama + (TR − ATR lama) / 20; nilai awal = rata-rata 20 TR pertama | `PROPOSED` | Nilai umum |
+| Harga hitungan | Mid per bar H1: rata-rata bid dan ask untuk close, high, dan low. High harian = tertinggi mid-high H1, low harian = terendah mid-low H1 | `PROPOSED` | Pendekatan: high bid dan high ask bisa terjadi di saat berbeda |
+| Batas harga entry | Mid saat keputusan + 0,25 × ATR (long) atau − 0,25 × ATR (short), berlaku 24 jam sejak waktu keputusan; tidak terisi = hangus | `PROPOSED` | Mid saat keputusan = quote terakhir yang diketahui pada waktu keputusan, bukan penutupan bar |
+| Timeout | 250 hari bursa sejak waktu keputusan | `PROPOSED` | Memotong sekitar 1% trade di simulasi |
 | Pemanasan | 300 bar harian sebelum sinyal pertama; entry pertama menunggu pergantian arah pertama | `PROPOSED` | |
-| Skala forecast | Selisih EMA ÷ volatilitas harian (EWMA 32 hari) × 4,1, dibatasi ±20; hanya untuk laporan | `PROPOSED` | Angka 4,1 dari sumber sekunder |
-| Ambang ABSTAIN | 0,01, praktis nol | `PROPOSED` | Config sekarang memakai 5 dan loader menolak 0; bila 5 dipakai, sinyal lemah dibuang |
+| Skala forecast | Selisih EMA ÷ volatilitas harian (EWMA 32 hari) × 4,1, dibatasi ±20. Dipakai untuk laporan dan pemeriksaan ambang | `PROPOSED` | Angka 4,1 dari sumber sekunder |
+| Ambang ABSTAIN | Tanpa ambang yang berarti: 0,000001 | `PROPOSED` | Arah berganti justru saat sinyal dekat nol. Pada harga acak, kekuatan sinyal di hari pergantian bermedian 0,34 dan paling tinggi 2,3 (skala ±20). Ambang 5 di config sekarang akan menunda **semua** entry sampai tren jauh lebih kuat, dan itu strategi yang berbeda. Loader menolak 0 |
 
-**Tidak menghasilkan sinyal:** kurang dari 300 bar, data cacat atau basi, pasar tutup, atau `LOCKOUT`. Alasannya dicatat (`FR-RESEARCH-09`).
+**Tidak menghasilkan sinyal:** kurang dari 300 bar, atau data cacat atau basi (`ABSTAIN_INSUFFICIENT_DATA`); arah tidak berganti (`ABSTAIN_NO_SETUP`). `LOCKOUT` tidak menghapus sinyal: ia tetap `SIGNAL_CANDIDATE`, dan keputusan Event dicatat terpisah (`FR-RESEARCH-09`).
 
 ### 3.3 Belum terbukti
 
 | Klaim | Status | Yang dibutuhkan |
 |---|---|---|
-| Akun Exness owner swap-free | `UNVERIFIED` | Posisi demo ditahan melewati 22:00 UTC, lalu riwayatnya menunjukkan swap nol; atau halaman status swap-free di Personal Area. Dasar sekarang: keterangan owner dan halaman bantuan Exness, sedangkan API akun demo masih melaporkan swap |
+| Akun Exness owner swap-free | `UNVERIFIED` | Posisi ditahan melewati 22:00 UTC pada **sisi yang swap-nya negatif di API** (mis. long EURUSD), lalu riwayatnya menunjukkan swap nol. Sisi yang swap-nya 0 tidak membuktikan apa-apa. Hasil akun demo tidak membuktikan akun real; akun real butuh buktinya sendiri. Dasar sekarang: keterangan owner dan halaman bantuan Exness, sedangkan API akun demo masih melaporkan swap |
 | Satuan angka swap di API adalah point | `UNVERIFIED` | Dokumentasi resmi atau posisi demo. API tidak menyebut satuannya |
-| Posisi ditahan rata-rata 50 hari bursa | `UNVERIFIED` | Dari harga acak buatan, bukan pasar nyata |
-| Sharpe harapan 0,24 per instrumen sebelum biaya | `UNVERIFIED` | Ringkasan buku Carver, lintas aset, bukan khusus forex |
+| Posisi ditahan rata-rata 50 hari bursa | `UNVERIFIED` | 260 / 5,17 = 50 hari antar-pergantian pada harga acak buatan, bukan pasar nyata |
+| Sharpe harapan 0,24 per instrumen sebelum biaya | `UNVERIFIED` | Rata-rata di ringkasan buku Carver yang sebarannya lebar antar-instrumen, bukan khusus forex |
 | Volatilitas 8% per tahun; ATR = 1,3 × volatilitas harian | `UNVERIFIED` | Asumsi untuk estimasi Bab 4 dan 5 |
 
 ## 4. Definisi biaya
@@ -86,11 +88,20 @@ diterima bila biaya / ATR <= 0,2
 | Komponen | Definisi | Sumber | Status |
 |---|---|---|---|
 | Spread | Ask − bid saat keputusan, dihitung satu kali untuk masuk dan keluar | Quote akun | Definisi `PROPOSED` |
-| Slippage | Per sisi | Model biaya berversi; sekarang 0,5 bps per sisi | `UNVERIFIED` (`OD-03`) |
+| Slippage | Per sisi. Limit entry tidak dikenai slippage di SAKSI (`SAKSI-C01`); di sini tetap dihitung sebagai cadangan konservatif khusus gerbang ini | Model biaya berversi; sekarang 0,5 bps per sisi | `UNVERIFIED` (`OD-03`) |
 | Komisi | Per lot per sisi, diubah ke satuan harga | Kondisi akun; akun Standard spread-only | Definisi `PROPOSED` |
-| Swap harapan | Tarif sisi yang dibayar × 70 malam (50 hari bursa, termasuk malam tiga kali lipat). Swap yang diterima dihitung nol | Kondisi instrumen saat keputusan | `UNVERIFIED` |
+| Swap harapan | Tarif sisi yang dibayar × 70 malam (50 hari bursa, termasuk malam tiga kali lipat). Swap yang diterima dihitung nol | Lihat di bawah | `UNVERIFIED` |
 
 Swap yang diterima tidak mengurangi biaya, supaya trade tidak lolos karena pendapatan yang belum pasti. Bila komponen mana pun tidak diketahui, trade ditolak.
+
+**Sumber swap** (`PROPOSED`):
+
+| Keadaan | Swap yang dipakai gerbang |
+|---|---|
+| Berjalan maju (demo, live) | Kondisi instrumen akun saat keputusan |
+| Histori | Model swap estimasi berversi, dikunci di B-11, karena swap historis tidak tersedia (`F-11`). Tanpa model itu semua trade histori tertolak |
+
+Selama swap-free belum terbukti, gerbang memakai **swap penuh**. Hasil dengan swap nol dilaporkan sebagai konfigurasi kedua dan dihitung sebagai trial terpisah (`FR-RESEARCH-23`). Kesimpulan tidak boleh memilih yang lebih menguntungkan.
 
 **Asal angka 0,2.** Aturan praktis: biaya paling banyak sepertiga dari hasil yang diharapkan. Dengan Sharpe 0,24 dan 5,17 trade per tahun:
 
@@ -110,7 +121,7 @@ Angka ini hanya sekuat asumsi Sharpe 0,24. Bila Sharpe sebenarnya setengahnya, b
 | Long EURUSD, swap −5,7 (API 20 Des) | 0,03 | 0,53 | 0,56 ATR | Ditolak |
 | Short USDJPY, swap −5,2 (API 25 Des) | tidak dihitung | 0,36 | > 0,36 ATR | Ditolak |
 
-Angka swap API berubah sekitar tiga kali lipat dalam lima hari; penyebabnya belum diketahui. Karena swap historis tidak tersedia (`F-11`), hasil wajib dilaporkan pada dua keadaan: swap nol dan swap penuh dengan band stres (K-10). Kesimpulan tidak boleh memakai yang lebih menguntungkan saja.
+Angka swap API berubah sekitar tiga kali lipat dalam lima hari; penyebabnya belum diketahui. Band swap K-10 tetap berlaku di `stressed_risk` dan tidak diganti oleh gerbang ini.
 
 ## 5. Estimasi dan cara mengulangnya
 
@@ -160,18 +171,20 @@ Nilai r hanya contoh; r sebenarnya belum diukur. Kesimpulannya: histori yang ada
 ### 5.4 Jarak SL dan modal minimum
 
 ```text
-modal minimum = k × ATR × kurs × 100.000 × 0,01 lot / risiko per trade
+modal minimum = (k + 0,25) × ATR × kurs × 100.000 × 0,01 lot / risiko per trade
 ```
 
-Asumsi: EURUSD 1,17, lot terkecil 0,01, risiko 1% per trade (`OD-03`, belum final), ATR = 1,3 × volatilitas harian. Belum termasuk biaya, batas stres gap, dan batas risiko gabungan, jadi modal nyata bisa lebih besar.
+`0,25` masuk karena sizing dihitung dari harga entry terburuk (`SAKSI-C15`). Asumsi: hanya EURUSD, kurs 1,17, akun USD, lot terkecil 0,01, risiko 1% per trade (`OD-03`, belum final), ATR = 1,3 × volatilitas harian. Belum termasuk biaya, batas stres gap, dan batas risiko gabungan, jadi modal nyata bisa lebih besar.
 
 | SL | Trade kena SL (harga acak) | Modal, vol 6% | Modal, vol 8% | Modal, vol 10% |
 |---|---|---|---|---|
-| 3 × ATR | 30–36% | $1.700 | $2.300 | $2.800 |
-| **4 × ATR** | 10–15% | $2.300 | **$3.000** | $3.800 |
-| 6 × ATR | 0–2% | $3.400 | $4.500 | $5.700 |
+| 3 × ATR | 30–36% | $1.900 | $2.500 | $3.100 |
+| **4 × ATR** | 10–15% | $2.500 | **$3.300** | $4.100 |
+| 6 × ATR | 0–2% | $3.600 | $4.800 | $5.900 |
 
-Rentang kolom kedua adalah hasil untuk ekor normal dan ekor tebal (t-5). Jarak SL tidak dipilih dari hasil untung, karena harga acak tidak punya edge.
+Angka modal dibulatkan ke atas. Angka $3.000 yang disebut sebelumnya belum menghitung harga entry terburuk.
+
+Rentang kolom kedua adalah hasil untuk ekor normal dan ekor tebal (t-5). Jarak SL tidak dipilih dari hasil untung, karena harga acak tidak punya edge. Sistem awal Carver memakai stop bergerak sejauh setengah volatilitas tahunan, kira-kira 6 × ATR dengan asumsi di sini; proposal ini bukan salinannya.
 
 ## 6. Asumsi data
 
@@ -193,20 +206,22 @@ Urutannya tidak boleh dibalik:
 
 Proposal ini tidak mengisi ambang mana pun; semuanya tetap `OD-08`. `INCONCLUSIVE` tidak menjadi alasan mengubah parameter.
 
-## 8. Yang tidak ditentukan oleh hasil strategi ini
+## 8. Empat hal yang dinilai terpisah
 
-Hasil statistik EWMAC hanya menjawab apakah **strategi ini** punya bukti edge. Empat hal berikut dinilai terpisah:
+Hasil statistik EWMAC hanya menjawab apakah **strategi ini** punya bukti edge. Bukti untuk tiga hal lain berbeda:
 
 | Yang dinilai | Bukti yang dibutuhkan | Ketentuan sekarang |
 |---|---|---|
 | Kelulusan statistik strategi | `SP-01` s.d. `SP-08` | Wajib untuk promosi versi engine/strategi (`PR-01`) |
 | Kelulusan Research Engine dan SAKSI | Technical PASS dan Simulation Assumption Validity | Bisa lulus walau strateginya `FAIL` (PRD 12.1) |
-| Kesiapan UI | Acceptance P1.4 | [`P1_EXPANSION.md`](../../roadmap/milestones/P1_EXPANSION.md): P1 menunggu M-P0-D `PASS` **atau keputusan eksplisit owner** atas ruang lingkup pembukaannya |
-| Kesiapan order manual | `FR-BOT-29`: tiket di P1, pengiriman di P2, live sesudah terbukti di demo | Tidak menunggu promosi bot (K-23) |
+| Kesiapan UI | Acceptance P1.4 | [`P1_EXPANSION.md`](../../roadmap/milestones/P1_EXPANSION.md): dependensinya M-P0-D `PASS` **atau keputusan eksplisit owner**; bagian lain dokumen yang sama hanya menyebut gerbang P0 lulus |
+| Kesiapan order manual | `FR-BOT-29`: tiket di P1, pengiriman di P2, live sesudah terbukti di demo | Akun live tidak menunggu promosi bot (K-23) |
 
-**Konsekuensi yang ditemukan, belum diubah di sini:**
+**Konsekuensi dengan teks sekarang:** bila EWMAC berakhir `INCONCLUSIVE` atau `FAIL`, P1 tetap tertutup, termasuk UI, kecuali owner memutuskan lain. Peluang itu besar (Bab 5.3). Jadi UI secara praktis ikut tertahan hasil strategi, walau bukti kesiapannya tidak ada hubungannya.
 
-1. ROADMAP dan STATUS hanya menulis "menunggu M-P0-D" untuk P1, tanpa jalur keputusan owner yang ada di milestone.
+**Teks yang bertentangan, belum diubah di sini:**
+
+1. Pembukaan P1. Baris dependensi `P1_EXPANSION.md` memberi jalur keputusan owner. Yang tidak memuat jalur itu: entry criteria, kondisi `BLOCKED`, dan Definition of Done di dokumen yang sama; K-16 ("P1 dan P2 tetap tertutup selama P0 belum lulus"); ROADMAP 4.6; STATUS. `P0-D_STATISTICAL_EVALUATION.md` Bab 11 menulis `INCONCLUSIVE` mempertahankan fase riset.
 2. Entry criteria [`P2_EXECUTION.md`](../../roadmap/milestones/P2_EXECUTION.md) mewajibkan strategi kandidat yang lulus statistik. Pengiriman order manual ada di P2, jadi ikut tertahan. Itu tidak sejalan dengan `FR-BOT-29` butir (e) dan K-23.
 
 Perubahannya diajukan terpisah kepada owner. Dokumen ini tidak mengubah PRD, acceptance criteria, atau urutan fase.
@@ -214,14 +229,14 @@ Perubahannya diajukan terpisah kepada owner. Dokumen ini tidak mengubah PRD, acc
 ## 9. Yang harus diputuskan sebelum `LOCKED`
 
 1. Konfirmasi tertulis owner untuk setiap baris `PROPOSED` di Bab 3.2 dan definisi biaya di Bab 4.
-2. Bukti swap-free, atau keputusan memakai swap penuh.
+2. Bukti swap-free, model swap estimasi untuk histori, dan keadaan swap mana yang menjadi konfigurasi utama.
 3. Sisa `OD-17`: rumus Discovery, pengelompokan keluarga sinyal, dan komposisi lima lapisan.
 4. Apa yang dilakukan bila sampel tidak cukup: histori tambahan, strategi kedua, atau menerima `INCONCLUSIVE`. Diputuskan sebelum histori dibuka.
 
 ## 10. Sumber
 
 - Hutchinson dkk. (2022), *Technical trading rule profitability in currencies: It's all about momentum*: <https://research.ucc.ie/en/publications/technical-trading-rule-profitability-in-currencies-its-all-about--2/> (abstrak saja yang dibaca)
-- Sharpe 0,24 dan batas biaya: ringkasan *Leveraged Trading* (Carver) di <https://the7circles.uk/?p=27861>. Buku aslinya belum dibaca
+- Sharpe 0,24, batas biaya, dan stop setengah volatilitas tahunan: ringkasan *Leveraged Trading* (Carver) di <https://the7circles.uk/?p=27855> dan <https://the7circles.uk/?p=27861>. Buku aslinya belum dibaca
 - Pengali 4,1: <https://www.quantconnect.com/research/15875/futures-fast-trend-following-with-trend-strength/>
 - Swap-free: <https://get.exness.help/hc/en-us/articles/18055079599132-Swap-free-status-Islamic-countries>
 - Swap 20 Des: [`research/poc/exness-api/README.md`](../../../research/poc/exness-api/README.md) Bab 3.1. Swap 25 Des: `getInstrumentCondition` akun demo, baca saja
@@ -260,17 +275,17 @@ for rho in (0, 0.1, 0.3):
 print(f"Sharpe 0,24 -> d={0.24 / math.sqrt(flips):.3f}")
 # 5. Batas biaya: sepertiga hasil harapan per trade, dalam ATR (ATR = 1,3 x volatilitas harian).
 print(f"batas biaya={0.24 * math.sqrt(260) / flips / 1.3 / 3:.3f} ATR")
-# 6. Modal minimum EURUSD: k x ATR x kurs x 100.000 x 0,01 lot / risiko 1%.
+# 6. Modal minimum EURUSD: (k + 0,25) x ATR x kurs x 100.000 x 0,01 lot / risiko 1%.
 for vol in (0.06, 0.08, 0.10):
     atr = 1.3 * vol / math.sqrt(260)
-    print(f"vol {vol:.0%}: ATR={atr * 1.17 * 1e4:.0f} pip, modal", {k: round(k * atr * 1.17 * 1000 / 0.01) for k in (3, 4, 6)})
+    print(f"vol {vol:.0%}: ATR={atr * 1.17 * 1e4:.0f} pip, modal", {k: math.ceil((k + 0.25) * atr * 1.17 * 1000 / 0.01) for k in (3, 4, 6)})
 ```
 
 Keluaran utama: `pergantian/tahun=5.17`, `trade=239`, `(0.1, 0.8): 785`, `batas biaya=0.192 ATR`.
 
 ### Simulasi jarak SL dan lama posisi
 
-Harga acak per jam tanpa arah, 4.000 jalur × 1.300 hari sesudah pemanasan. Posisi yang masih terbuka di akhir tidak dihitung, jadi rata-rata lama posisi (47 hari) sedikit di bawah simulasi yang lebih panjang (50 hari).
+Harga acak per jam tanpa arah, 4.000 jalur × 1.300 hari sesudah pemanasan. Posisi yang masih terbuka di akhir tidak dihitung, jadi rata-rata lama posisi (47 hari) sedikit di bawah 50 hari di Bab 3.3.
 
 ```python
 import numpy as np
@@ -304,3 +319,19 @@ for tail in ("normal", "t5"):
 |---|---|---|---|---|
 | normal | 3 / 4 / 6 ATR | 30,0% / 9,8% / 0,2% | 45 / 47 / 47; median 26 / 29 / 29 | 0,8–0,9% |
 | t-5 | 3 / 4 / 6 ATR | 36,3% / 15,3% / 1,5% | 45 / 48 / 48; median 25 / 29 / 30 | 0,8–0,9% |
+
+### Kekuatan sinyal di hari arah berganti
+
+```python
+import numpy as np
+rng=np.random.default_rng(1);P,D=4000,1600
+p=np.zeros(P);f=p.copy();s=p.copy();side=p.copy();v=np.ones(P);a=2/33;out=[]
+for d in range(D):
+    r=rng.standard_normal(P);p=p+r;f+=2/17*(p-f);s+=2/65*(p-s);v+=a*(r*r-v)
+    n=np.sign(f-s)
+    if d>300: out.append(np.abs(4.1*(f-s)/np.sqrt(v))[n!=side])
+    side=n
+x=np.concatenate(out);print('median',np.median(x),'p99',np.quantile(x,.99),'max',x.max(),'<0.01',np.mean(x<.01))
+```
+
+Keluaran: median 0,34; persentil 99 1,45; maksimum 2,27.
