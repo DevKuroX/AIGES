@@ -10,9 +10,16 @@ input int    InpPollMs = 1;   // MQL5 sockets are client-only, so the EA polls
 int    g_sock = INVALID_HANDLE;
 string g_buf  = "";
 
+// Checked before every read too: the user can switch the terminal to another account.
+bool DemoOnly()
+  {
+   return AccountInfoInteger(ACCOUNT_LOGIN) != 0 &&
+          AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO;
+  }
+
 int OnInit()
   {
-   if(AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
+   if(!DemoOnly())
      {
       Print("refused: demo account only");
       return INIT_FAILED;
@@ -117,6 +124,8 @@ string Answer(const string req)
       return StringFormat("{\"id\":%s,\"ok\":true,\"data\":{}}", id);
    if(op != "tick" && op != "bars")
       return Fail(id, "operation not allowed");
+   if(!DemoOnly())
+      return Fail(id, "refused: demo account only");
    if(!SymbolSelect(sym, true))
       return Fail(id, "unknown symbol");
    int d = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);

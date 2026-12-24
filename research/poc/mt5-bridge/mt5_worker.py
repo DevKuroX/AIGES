@@ -30,14 +30,19 @@ class Terminal:
         self.m = mt5
         if not mt5.initialize(timeout=60_000):
             raise RuntimeError(f"initialize failed: {mt5.last_error()}")
-        info = mt5.account_info()
+        self._demo_only()
+
+    def _demo_only(self):
+        """Before every read: the user can switch the terminal to another account."""
+        info = self.m.account_info()
         if info is None:
             raise RuntimeError("no account is logged in")
-        if info.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
-            mt5.shutdown()
+        if info.trade_mode != self.m.ACCOUNT_TRADE_MODE_DEMO:
+            self.m.shutdown()
             raise RuntimeError("refused: this PoC only runs against a demo account")
 
     def _digits(self, s):
+        self._demo_only()
         i = self.m.symbol_info(s)
         if i is None:
             raise ValueError(f"unknown symbol: {self.m.last_error()}")
