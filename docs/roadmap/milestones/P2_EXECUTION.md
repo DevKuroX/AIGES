@@ -74,7 +74,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 | `FR-BOT-22`, `FR-BOT-17` | Contract test place/cancel/status/rekonsiliasi; status unknown memicu rekonsiliasi |
 | `FR-BOT-23` | Laporan selisih fill nyata vs SAKSI per provider |
 | `FR-UX-02`, `FR-UX-03` | Uji gerbang level otomasi dan setup full-auto |
-| `FR-BOT-29` | Uji order manual: peringatan tampil dan tercatat, order terkirim setelah konfirmasi, token `MANUAL` ditolak untuk bot, worker, AI, dan MCP |
+| `FR-BOT-29` | Uji order manual: peringatan tampil dan tercatat, order terkirim setelah konfirmasi, token `MANUAL` ditolak untuk bot, worker, AI, MCP, dan persetujuan L2; kill switch menolak entry manual; bukti demo sebelum akun live |
 | `FR-PLAT-04` | Uji lisensi kedaluwarsa tanpa meninggalkan posisi; audit server tanpa kredensial broker |
 | `FR-PLAT-05` | Updater menolak paket tanpa tanda tangan valid |
 | Keamanan | Audit secret (`NFR-01`) dan listener (`NFR-08`) |
@@ -86,7 +86,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 
 ## 11. Exit criteria
 
-1. **Demo:** periode observasi minimum (`PR-02`) terpenuhi tanpa pelanggaran master rules dan tanpa rekonsiliasi yang tidak tertangani; deviasi eksekusi vs SAKSI dalam batas yang diterima owner.
+1. **Demo:** periode observasi minimum (`PR-02`) terpenuhi tanpa pelanggaran master rules oleh bot dan tanpa rekonsiliasi yang tidak tertangani; deviasi eksekusi vs SAKSI dalam batas yang diterima owner.
 2. **Canary** (bila dibuka owner): eksposur kecil nyata sesuai master rules dan batas drift.
 3. **Live:** hanya dengan keputusan eksplisit owner setelah demo dan canary lulus; tetap di bawah drift monitor dan kill switch.
 

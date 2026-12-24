@@ -65,7 +65,7 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 
 1. Setiap layar yang berubah dibandingkan berdampingan dengan prototipe [`docs/ui/reference/`](../ui/reference/README.md) di 1440×860 dan 390×844 (K-20), lalu dicek terhadap [`docs/design.md`](../design.md) Bab 9 dan 10. Layar yang tidak ada di prototipe dan belum disetujui owner membuat PR dikembalikan.
 2. Screenshot setiap halaman yang berubah di ukuran desktop dan Android (lebar ponsel), mode terang/gelap bila didukung, dilampirkan di laporan audit.
-3. Satu tampilan untuk semua pengguna (K-22): tidak ada mode atau sakelar pemula/master. Order manual yang melewati batas menampilkan peringatan dan tetap bisa dikirim (K-21); order bot dengan pelanggaran yang sama ditolak.
+3. Satu tampilan untuk semua pengguna (K-22): tidak ada mode atau sakelar pemula/master. Order manual yang melewati batas menampilkan peringatan dan tetap bisa dikirim setelah dikonfirmasi (K-21), kecuali kill switch aktif (K-23); order bot dengan pelanggaran yang sama ditolak.
 4. Aksi berbahaya (kill switch, hapus, ubah risiko, otorisasi order, login akun MT5) wajib punya konfirmasi eksplisit, dan tidak ada yang terkirim tanpa approve gate.
 5. Status kosong, memuat, error, dan koneksi engine putus ditampilkan jelas; UI tidak pernah menampilkan data lama seolah terbaru.
 6. Aksesibilitas dasar: label untuk kontrol, urutan fokus keyboard, kontras teks.

@@ -13,7 +13,7 @@ Memperdalam cakupan adapter, research, evidence, operasional, client, dan kontro
 
 ## 2. MVP
 
-Client Tauri di Windows dan Android menampilkan Discovery, Signal Card, dan laporan SAKSI dari engine lewat Engine API, dengan level otomasi L0–L1 dan mode per tahap Master; dry-run anti-bypass lulus. Belum ada order nyata.
+Client Tauri di Windows dan Android menampilkan Discovery, Signal Card, dan laporan SAKSI dari engine lewat Engine API, dengan level otomasi L0–L1 dan koreksi per tahap; dry-run anti-bypass lulus. Belum ada order nyata.
 
 ## 3. Gelombang dan requirement
 

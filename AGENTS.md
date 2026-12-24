@@ -100,7 +100,7 @@ Daftar lengkap ada di [`docs/RULES.md`](docs/RULES.md) Bab 5. Ringkasnya:
 - Research Signal bukan perintah eksekusi; ABSTAIN adalah hasil sah.
 - Technical PASS, Simulation Assumption Validity, dan Statistical PASS adalah gerbang berbeda; simulasi bukan bukti edge pasar nyata.
 - Tidak ada look-ahead, survivorship, data leakage, atau multiple-testing bias.
-- Tidak ada jalur order yang melewati Event Gate, Risk Engine, dan token otorisasi. Untuk order manual pengguna, verdict-nya menjadi peringatan (`FR-BOT-29`); untuk bot selalu mengikat.
+- Tidak ada jalur order yang melewati Event Gate, Risk Engine, dan token otorisasi. Untuk order manual pengguna, pelanggaran batas menjadi peringatan, sedangkan kill switch tetap menolak (`FR-BOT-29`); untuk bot semuanya mengikat.
 - Tidak ada data yang dikarang; ketiadaan data dinyatakan eksplisit.
 - Secret tidak disimpan sebagai teks biasa.
 

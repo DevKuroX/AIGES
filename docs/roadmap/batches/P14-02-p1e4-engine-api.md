@@ -1,4 +1,4 @@
-# Batch P14-02 — P1.4 Engine API berversi, pairing token, profil koneksi
+# Batch P14-02 — P1.4 Engine API berversi, pairing token, profil koneksi, penilaian tiket manual
 
 | Field | Nilai |
 |---|---|
@@ -20,15 +20,15 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 ## 1. MVP
 
-- **Masalah / tujuan:** P1.4 Engine API berversi, pairing token, profil koneksi. Isi task dan acceptance ada di ROADMAP (P1-E4) dan PRD (§2); tidak disalin ke sini.
+- **Masalah / tujuan:** P1.4 Engine API berversi, pairing token, profil koneksi, penilaian tiket manual. Isi task dan acceptance ada di ROADMAP (P1-E4) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** M-P0-D
 - **Keputusan owner yang dibutuhkan:** TO-01 (ADR-029), TO-05
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md).
 
 ## 2. Wajib dibaca
 
-- PRD: FR-PLAT-02, FR-PLAT-06, NFR-08
-- ARCHITECTURE: ARCHITECTURE Bab 6, ADR-029
+- PRD: FR-PLAT-02, FR-PLAT-06, NFR-08, FR-BOT-29 (penilaian tiket tanpa pengiriman)
+- ARCHITECTURE: ARCHITECTURE Bab 6, ADR-029, ADR-039
 - ROADMAP: P1-E4; milestone [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
 
@@ -38,7 +38,9 @@ _Diisi saat batch naik ke Siap._
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+- Endpoint penilaian tiket order manual: mengembalikan verdict Risk dan Event beserta daftar batas yang dilewati. Tidak mengirim order.
+
+_Rincian lain diisi saat batch naik ke Siap._
 
 ## 5. Test dan uji mutasi
 

@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu.
 
-Terakhir disinkronkan: 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-22).
+Terakhir disinkronkan: 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
 
 ## Ringkasan
 
@@ -141,10 +141,10 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
 | [P14-01](batches/P14-01-poc04-tauri-android.md) | PoC-04 client Tauri Android ke engine + notifikasi | PoC-04 | High | Draft | — |
-| [P14-02](batches/P14-02-p1e4-engine-api.md) | P1.4 Engine API berversi, pairing token, profil koneksi | P1-E4 | High | Draft | M-P0-D; keputusan: TO-01 (ADR-029), TO-05 |
+| [P14-02](batches/P14-02-p1e4-engine-api.md) | P1.4 Engine API berversi, pairing token, profil koneksi, penilaian tiket manual | P1-E4 | High | Draft | M-P0-D; keputusan: TO-01 (ADR-029), TO-05 |
 | [P14-03](batches/P14-03-p1e4-client-ui.md) | P1.4 client Tauri: kerangka, chart, tiket order, status engine | P1-E4 | High | Draft | P14-01, P14-02; keputusan: OD-07 (framework frontend) |
-| [P14-05](batches/P14-05-p1e4-bots-ui.md) | P1.4 layar Bots, Bot activity, dan alert operator | P1-E4 | High | Draft | P14-03 |
-| [P14-06](batches/P14-06-p1e4-insight-ui.md) | P1.4 layar Signals, SAKSI, Events, dan Risk | P1-E4 | High | Draft | P14-05; keputusan: OD-12 (scorecard) |
+| [P14-05](batches/P14-05-p1e4-bots-ui.md) | P1.4 layar Bots, Bot activity, dan alert operator | P1-E4 | High | Draft | P14-03; keputusan: prototipe pengaturan alert disetujui (K-20) |
+| [P14-06](batches/P14-06-p1e4-insight-ui.md) | P1.4 layar Signals, SAKSI, Events, dan Risk | P1-E4 | High | Draft | P14-05; keputusan: OD-12 (scorecard), prototipe akun dan isi Signal Card lengkap disetujui (K-20) |
 | [P14-04](batches/P14-04-p1e4-user-modes.md) | P1.4 koreksi per tahap, level otomasi L0–L1, mode belajar, replay keputusan | P1-E4 | High | Draft | P14-06; keputusan: prototipe layarnya disetujui (K-20) |
 
 **P1.5 Dry-run safety**

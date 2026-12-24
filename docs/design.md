@@ -60,7 +60,7 @@ components:
 
 # Design System: AIGES
 
-Versi: 1.0 · 24 Desember 2026 · Status: **berlaku** (keputusan owner K-20 sampai K-22). Menggantikan v0.3 yang mengacu ke gambar Chartwright.
+Versi: 1.0 · 24 Desember 2026 · Status: **berlaku** (keputusan owner K-20 sampai K-23). Menggantikan v0.3 yang mengacu ke gambar Chartwright.
 
 **Sumber kebenaran tampilan adalah prototipe yang jalan di [`ui/reference/`](ui/reference/README.md).** Dokumen ini hanya menjelaskan cara membacanya, peta panel ke requirement, dan aturan yang tidak terlihat di prototipe. Urutan yang menang untuk tampilan: keputusan owner, prototipe, dokumen ini, lalu skill UI. Untuk logika produk, [`PRD.md`](PRD.md) dan [`ARCHITECTURE.md`](ARCHITECTURE.md) selalu menang. Konteks pengguna ada di [`PRODUCT.md`](PRODUCT.md).
 
@@ -86,9 +86,9 @@ Hampir hitam kebiruan dengan satu aksen hijau. Nilainya ada di `:root` pada `ope
 - **Orange**: peringatan dan tipe bot Breakout. **Blue**: status riset, fokus keyboard, dan tipe bot Trend. **Purple**: tipe bot Reversion.
 - **Text-muted**: label dan penjelasan. **Text-dim** tidak dipakai untuk teks yang harus dibaca (kontras 2,4:1).
 
-**The Same Source Rule.** Tidak ada warna baru di luar variabel OpenTick, kecuali turunan transparannya dan tiga warna teks status di `aiges.css`: `#ff8a92`, `#fbbf4a`, `#93b4f5`.
+**The Same Source Rule.** Tidak ada warna baru di luar variabel OpenTick, kecuali turunan transparannya, warna teks status `#ff8a92`, `#ff6b75`, `#fbbf4a`, `#93b4f5`, merah tombol SHORT `#d92f3a`, serta abu-abu sakelar dan batang `#3a4254`, `#2a3040`. Semuanya sudah ada di `aiges.css`; yang baru perlu persetujuan owner.
 
-Pengecualian kontras yang diterima karena mengikuti OpenTick: teks putih di tombol merah (4,1:1) dan teks merah di atas panel (4,5:1). Keduanya selalu disertai kata atau tanda minus.
+Pengecualian kontras yang diterima karena mengikuti OpenTick: teks putih di tombol merah (4,1:1), teks merah di atas panel (4,49:1), dan label Ask (4,0:1). Semuanya disertai kata atau tanda minus.
 
 ## Typography
 
@@ -135,6 +135,7 @@ Class di bawah ini adalah kontrak. Contoh hidupnya ada di prototipe.
 | Lapisan penuh | `.ai-ov`, `.ov-h`, `.ov-b` | Tutup dengan tombol ✕ atau Esc |
 | Dialog | `.ai-dlg` | Untuk konfirmasi dan detail |
 | Pesan | `.toast`, `.msg` | Satu toast di HP |
+| Peringatan batas | `.ai-lim` | Satu baris per batas yang dilewati |
 
 ### Peta panel ke fitur
 
@@ -161,6 +162,12 @@ Fitur berikut belum digambar. **Batch yang membutuhkannya menunggu prototipe dit
 - Strategy Lab dan Strategy Builder (`FR-SAKSI-14`, `FR-RESEARCH-19`)
 - Cermin trader, nilai dari diam, dan peluang akun bertahan (`FR-SAKSI-17`, `FR-SAKSI-18`, `FR-UX-06`)
 - Berita, konteks makro, dan riwayat run
+- Memilih akun, dan level otomasi per akun (`FR-UX-02`)
+- Signal Card lengkap: akun, entry zone, harga terburuk, masa berlaku, sisa budget, dan rekam jejak (PRD 7.10)
+- Mengubah master rules (`FR-RISK-01`)
+- Pengaturan alert operator (`FR-BOT-12`)
+- Daftar profil koneksi dan pin sertifikat (`FR-PLAT-06`)
+- Posisi bot di tab Positions, dengan kolom asal
 - Manajemen akun broker dan MT5 (`FR-BOT-25`, `FR-BOT-28`), serta lisensi (`FR-PLAT-04`)
 
 ## Do's and Don'ts
@@ -183,14 +190,15 @@ Fitur berikut belum digambar. **Batch yang membutuhkannya menunggu prototipe dit
 
 ### 9.1 Order manual dan bot
 
-- **Order manual** boleh dikirim walau melewati batas risiko atau saat `LOCKOUT`. Peringatannya menyebut batas mana yang dilewati dan berapa ruginya, tampil sebelum tombol kirim (`FR-BOT-29`).
+- **Order manual** boleh dikirim walau melewati batas risiko atau saat `LOCKOUT`. Kotak `.ai-lim` di atas tombol kirim menyebut setiap batas yang dilewati, lalu dialog meminta konfirmasi (`FR-BOT-29`).
+- **Kondisi yang menolak order manual** (`FR-BOT-29` butir b) mematikan tombol kirim dan menulis alasannya di kotak yang sama.
 - **Bot** tidak pernah melewati Event Gate, Risk Engine, atau token otorisasi. UI tidak menyediakan cara mengabaikannya.
 - Posisi manual dan posisi bot selalu bisa dibedakan. Menghentikan bot tidak menutup posisi manual.
-- Kill switch menghentikan semua bot. Melepasnya tidak menyalakan bot kembali.
+- Kill switch menghentikan semua posisi baru, dari bot maupun manual, dan membatalkan order yang belum terisi. Posisi terbuka tetap dijaga stop loss dan bisa ditutup. Melepasnya tidak menyalakan bot kembali.
 
 ### 9.2 Aksi yang wajib dikonfirmasi
 
-Kill switch dan melepasnya, Stop all, mematikan Full auto, mematikan bot yang memegang posisi, menaikkan level otomasi, mengubah master rules, menambah atau menghapus akun, dan mereset akun demo. Dialog menyebut akibatnya dan apa yang tidak ikut berubah.
+Order manual yang melewati batas atau tanpa stop loss, kill switch dan melepasnya, Stop all, mematikan Full auto, mematikan bot yang memegang posisi, menaikkan level otomasi, mengubah master rules, menambah atau menghapus akun, dan mereset akun demo. Dialog menyebut akibatnya dan apa yang tidak ikut berubah.
 
 ### 9.3 Kejujuran data
 
@@ -222,7 +230,7 @@ Istilah trading berbahasa Inggris, kalimat penjelasan berbahasa Indonesia dengan
 
 - Semua fungsi bisa dijangkau dengan keyboard dan fokusnya terlihat.
 - Sakelar dan tombol ikon punya label untuk pembaca layar.
-- Sasaran sentuh di HP minimal 36px, tombol utama minimal 40px. Sakelar memperluas area sentuhnya di luar gambarnya.
+- Sasaran sentuh di HP minimal 36px dan tombol utama minimal 40px, kecuali alat gambar (30×34) dan nama bot yang mengikuti kerapatan tabel. Sakelar memperluas area sentuhnya di luar gambarnya.
 - Fungsi di Android setara desktop (K-1). Notifikasi membuka layar konfirmasi, tidak pernah langsung mengeksekusi.
 - Waktu mengikuti zona pengguna, dengan pilihan UTC.
 

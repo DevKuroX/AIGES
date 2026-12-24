@@ -16,14 +16,14 @@ Buka: jalankan `python -m http.server` di folder ini, lalu buka `http://localhos
 
 | File | Asal | Aturan |
 |---|---|---|
-| `opentick.css` | OpenTick `5ca2a77`. Satu baris berbeda: gambar profil pembuatnya dibuang | Jangan diubah |
+| `opentick.css` | OpenTick `5ca2a77`. Satu baris komentar ditambah di atas, satu baris diubah: gambar profil pembuatnya dibuang | Jangan diubah |
 | `terminal.js` | Terminal OpenTick yang ditambal | Chart, alat gambar, order, posisi, alarm, replay. Dipakai ulang, bukan ditulis ulang |
 | `engine.js` | Mesin simulasi OpenTick, instrumen dan akun diganti | Hanya untuk prototipe. Di produk diganti Engine API |
-| `aiges.css` | Tambahan AIGES | Hanya memakai variabel warna `opentick.css` |
+| `aiges.css` | Tambahan AIGES | Warna mengikuti aturan di `design.md` bagian Colors |
 | `aiges.js` | Panel AIGES | Susunan dan teks dipakai. Perhitungannya contoh, diganti hasil engine |
 | `LICENSE-OpenTick.txt` | MIT, © 2026 RitOnchain | Wajib ikut di setiap salinan dan di notice rilis (`FR-PLAT-05`) |
 
-Tambalan pada `terminal.js`: titik sambung `AIGES`, dialog di dalam halaman sebagai ganti `prompt` dan `confirm`, menu yang tadinya terpotong header, judul chart ringkas di layar sempit, serta angka akun, leverage, dan biaya. Tombol promosi pembuat OpenTick dibuang.
+Tambalan pada `terminal.js`: titik sambung `AIGES`, dialog di dalam halaman sebagai ganti `prompt` dan `confirm`, menu yang tadinya terpotong header, judul chart ringkas di layar sempit, konfirmasi order yang melewati batas, serta angka akun, leverage, dan biaya. Tombol promosi pembuat OpenTick dibuang.
 
 ## Yang di prototipe berbeda dengan produk
 
@@ -36,7 +36,11 @@ Bagian ini mengikuti PRD, bukan prototipe:
 | Bot dan sinyal dihitung di browser | Dihitung engine. UI tidak menghitung keputusan |
 | L3 bebas dipilih | L2 dan L3 hanya untuk strategi yang lolos promosi (`FR-UX-02`) |
 | Jadwal event contoh, jendela 15 menit | Kalender dan jendela dari Event Gate |
-| Label Risk `PASS` | Nilai `RiskDecision`: `ALLOW`, `REDUCE`, `REJECT`, `HALT` |
+| Kartu sinyal ringkas | Field wajib PRD 7.10. Field yang belum tersedia ditulis tidak ada |
+| Heatmap hari × jam, sampel di tooltip | Regime × sesi × strategi dengan sampel dan ketidakpastian di sel (`FR-SAKSI-23`), termasuk akhir pekan untuk crypto |
+| Posisi bot hanya di Bots | Ikut di Positions dengan kolom asal, setelah layarnya digambar |
+| Penolakan order manual hanya untuk kill switch | Semua kondisi `FR-BOT-29` butir b |
+| Batas rugi harian dihitung dari akun manual saja | Dari equity akun, termasuk posisi bot (`FR-RISK-04`) |
 | Biaya, leverage, dan batas risiko tetap | Dari konfigurasi berversi dan akun |
 | Pairing engine hanya tampilan | Mengikuti `FR-PLAT-06` |
 | Tersimpan di browser | Preferensi tampilan saja. Token di penyimpanan aman platform |

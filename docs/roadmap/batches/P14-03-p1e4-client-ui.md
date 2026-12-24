@@ -40,7 +40,7 @@ K-19, K-20, K-22. K-21 untuk tiket order.
 
 ## 4. Pekerjaan
 
-Layar acuan: `desktop-01` sampai `03`, `desktop-12`, `android-01` sampai `03`, `android-12`, `android-13`.
+Layar acuan: `desktop-01` sampai `03`, `desktop-12`, `desktop-14`, `desktop-15`, `android-01` sampai `03`, `android-12` sampai `15`.
 
 - Kerangka aplikasi: header, alat gambar, panel kanan, panel bawah, lapisan penuh, dan menu bawah HP.
 - Chart, indikator, alat gambar, alarm, dan replay dari `terminal.js`.
@@ -54,7 +54,7 @@ _Rincian lain diisi saat batch naik ke Siap._
 
 ## 5. Test dan uji mutasi
 
-- Tiket di atas batas risiko menampilkan peringatan, dan tombol kirim tidak dimatikan karena peringatan itu.
+- Tiket di atas batas risiko menampilkan peringatan dan dialog konfirmasi. Tombol kirim hanya mati untuk kondisi `FR-BOT-29` butir b.
 - Tidak ada panggilan yang mengirim order nyata di P1.
 - Engine terputus mematikan order dan menampilkan jam data terakhir.
 

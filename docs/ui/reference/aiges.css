@@ -11,7 +11,8 @@ button.mode{flex:none}button.mode:hover{color:#fff}
 .ai-quick,.ai-mnav{display:none}
 .ai-note{color:var(--muted);line-height:1.5}
 .ai-warn{color:#fbbf4a;line-height:1.5}
-.bg{font:700 10px var(--mono);padding:2px 5px;border-radius:4px;background:#ffffff12;color:var(--muted);white-space:nowrap}
+.ai-lim{border:1px solid #f59e0b55;background:#f59e0b14;color:#fbbf4a;border-radius:6px;padding:8px 10px;display:grid;gap:4px;line-height:1.45}
+.bg{font:700 10px var(--mono);padding:2px 5px;border-radius:4px;background:#ffffff12;color:var(--text);white-space:nowrap}
 .bg.g{background:#16c78424;color:var(--up)}.bg.r{background:#ea394324;color:#ff8a92}.bg.o{background:#f59e0b24;color:#fbbf4a}.bg.b{background:#3b82f622;color:#93b4f5}
 .dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
 .sw{position:relative;width:32px;height:18px;border-radius:9px;background:#3a4254;flex:none;vertical-align:middle}
@@ -112,7 +113,8 @@ pre.code{margin:0 16px 14px;padding:12px;background:var(--bg);border:1px solid v
   .side .tabs button,.ftop .tabs button{min-height:42px}
   .seg button,.presets button{min-height:36px}.field button{width:44px;height:40px}.field input,.two input{min-height:40px;font-size:16px}
   .tbl .act,.act{min-height:36px}
-  .lbl,.bs small,.seg button,.tbl th,button.mode,.bg,#bPos td::before{font-size:11px}
+  .lbl,.bs small,.seg button,.tbl th,button.mode,.bg,#bPos td::before,.ai-quick button small,.met small,.heat small{font-size:11px}
+  .xx{width:40px!important;height:40px!important}.lnk{min-height:28px}
   #bPos,#bOrd,#bHist,#bFills,#bAlerts,#bBots{overflow:auto}
   .ai-mnav{display:grid;grid-template-columns:repeat(5,1fr);grid-row:3;background:var(--panel);border-top:1px solid var(--border)}
   .ai-mnav button{display:grid;justify-items:center;align-content:center;gap:3px;color:var(--muted);font-size:11px;font-weight:600}

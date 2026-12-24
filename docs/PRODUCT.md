@@ -37,7 +37,8 @@ Setiap sinyal, termasuk yang kalah dan yang diputuskan untuk tidak diambil, dini
 ## Capabilities and Constraints
 
 - Chart dan alat gambar, order manual, papan bot, Signals, SAKSI, Events, Risk, dan status engine.
-- **Order manual:** pelanggaran batas risiko hanya diperingatkan, order tetap bisa dikirim (K-21, `FR-BOT-29`).
+- **Order manual:** pelanggaran batas risiko hanya diperingatkan, order tetap bisa dikirim setelah dikonfirmasi (K-21, `FR-BOT-29`).
+- **Kill switch** menghentikan semua posisi baru, termasuk manual. Menutup posisi selalu boleh (K-23).
 - **Bot:** selalu tunduk pada Event Gate, Risk Engine, dan token otorisasi. Tidak ada pengecualian.
 - Level otomasi L0 sampai L3 per akun (PRD Bab 7.10).
 - ABSTAIN, LOCKOUT, dan penolakan Risk adalah keputusan yang sah, bukan error.
@@ -62,7 +63,7 @@ Setiap sinyal, termasuk yang kalah dan yang diputuskan untuk tidak diambil, dini
 1. Risiko terlihat sebelum aksi.
 2. Setiap keputusan sistem punya alasan yang bisa dibaca.
 3. Diam juga keputusan, dan ditampilkan setara dengan sinyal.
-4. Pengguna memegang kendali: bot tidak pernah menyala sendiri, dan order manual tidak dihalangi.
+4. Pengguna memegang kendali: bot tidak pernah menyala sendiri, dan order manual di atas batas diperingatkan, bukan dihalangi.
 5. Data yang belum ada dinyatakan belum ada.
 
 ## Accessibility & Inclusion

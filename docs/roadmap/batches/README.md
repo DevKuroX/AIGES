@@ -78,7 +78,7 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 - Ubah **hanya** path di `Touches`. Kalau perlu menyentuh path lain, berhenti dan laporkan.
 - Batch UI menyalin tampilan dari prototipe [`docs/ui/reference/`](../../ui/reference/README.md) (K-20). Layar yang tidak ada di sana: berhenti dan laporkan.
 - Batch yang menyentuh UI wajib memakai skill `impeccable` dan `antislop` di [`.agent/skills/`](../../../.agent/skills/README.md) dan melampirkan buktinya di laporan (K-19).
-- Tidak ada endpoint order. Secret, nomor akun, dan data mentah provider tidak dicetak dan tidak di-commit. Pemindai A-12 di CI akan gagal.
+- Tidak ada endpoint order di batch P0 dan P1; di P2 hanya batch yang menyebutnya. Secret, nomor akun, dan data mentah provider tidak dicetak dan tidak di-commit. Pemindai A-12 di CI akan gagal.
 - JANGAN sentuh `docs/dev-notes/2026-12-18-project-audit.md` (untracked milik owner).
 - Build dengan `CARGO_INCREMENTAL=0`. Uji mutasi di worktree `%TEMP%\aiges-mut-<ID>` dengan `CARGO_TARGET_DIR` di `%TEMP%`, lalu hapus. Tidak ada log di `target/`.
 - Berhenti dan laporkan kalau sisa disk C: < 8 GB.

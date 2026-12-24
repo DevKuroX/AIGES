@@ -22,12 +22,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 - **Masalah / tujuan:** P1.4 layar Bots, Bot activity, dan alert operator. Isi task dan acceptance ada di ROADMAP (P1-E4) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** P14-03
-- **Keputusan owner yang dibutuhkan:** —
+- **Keputusan owner yang dibutuhkan:** Prototipe layar pengaturan alert disetujui (K-20)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md).
 
 ## 2. Wajib dibaca
 
-- PRD: FR-BOT-02, FR-BOT-04, FR-BOT-09, FR-BOT-11, FR-BOT-12
+- PRD: FR-BOT-02, FR-BOT-04, FR-BOT-09 (tampilan; perilaku engine di P15-02), FR-BOT-11, FR-BOT-12
 - ARCHITECTURE: ARCHITECTURE Bab 5.2, 6.2
 - **Acuan UI wajib (K-20):** [`docs/ui/reference/`](../../ui/reference/README.md), [`design.md`](../../design.md), [`PRODUCT.md`](../../PRODUCT.md)
 - Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
@@ -44,7 +44,7 @@ Layar acuan: `desktop-04` sampai `07`, `android-04` sampai `07`.
 
 - Layar Bots: worker, Full auto, Stop all, cari, filter, urutkan, tabel, kartu, detail, dan kode aturan.
 - Tab Bots di samping chart, titik masuk dan keluar bot di chart, dan tab Bot activity.
-- Alert operator (`FR-BOT-12`).
+- Alert operator (`FR-BOT-12`). Layar pengaturannya belum ada di prototipe.
 - Salin markup, class, dan CSS dari prototipe, lalu ganti sumber datanya dengan Engine API. `opentick.css` tidak diubah.
 - Tambahkan keadaan kosong, memuat, gagal, dan engine terputus sesuai `design.md` Bab 9.4.
 - Lampirkan perbandingan dengan screenshot acuan di 1440×860 dan 390×844 (`design.md` Bab 10).
@@ -53,7 +53,7 @@ _Rincian lain diisi saat batch naik ke Siap._
 
 ## 5. Test dan uji mutasi
 
-- Semua bot mati setelah engine atau aplikasi dimulai ulang (`FR-BOT-09`).
+- UI menampilkan status bot dari engine apa adanya dan tidak menyalakan bot saat aplikasi dibuka.
 - Event Gate, Risk, dan SAKSI tidak punya sakelar.
 - Mematikan bot yang memegang posisi meminta pilihan, dan posisi manual tidak ikut tertutup.
 

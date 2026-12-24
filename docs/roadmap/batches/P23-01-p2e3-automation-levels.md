@@ -44,7 +44,9 @@ _Diisi saat batch naik ke Siap._
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+- Mutasi wajib: proposal bot yang disetujui di L2 tetap berasal bot; pelanggaran batas ditolak, bukan diperingatkan (`FR-BOT-29` butir d).
+
+_Rincian lain diisi saat batch naik ke Siap._
 
 ## 6. Validation gates
 

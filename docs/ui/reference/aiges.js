@@ -64,10 +64,11 @@ const cls = (v) => v > 0.004 ? 'up' : v < -0.004 ? 'down' : '';
 const openPct = (r) => (r.px - r.open.px) * r.open.d / r.open.px * 100, openR = (r) => (r.px - r.open.px) * r.open.d / r.open.r;
 const hm = (t) => new Date(t * 1000).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace('.', ':');
 const live = (B) => !!ST.on[B.id];
+const active = (B) => live(B) && !ST.stop[B.id];
 const auto = () => ST.level === 3 && !blocked() && !!ST.w.disc && BOTS.every((B) => live(B) && !ST.stop[B.id]);
 const equity = () => H.S.account ? H.S.account.account.equity : 10000;
 // yang menahan entry baru untuk semua bot
-const blocked = () => ST.kill ? 'Kill switch aktif' : !ST.w.res ? 'Research dimatikan' : !ST.w.exe ? 'Executor dimatikan' : ST.level === 0 ? 'Level L0: mencatat saja' : ST.level === 1 ? 'Level L1: sinyal saja' : '';
+const blocked = () => ST.kill ? 'Kill switch aktif' : dayLoss() >= RULES.hard ? 'Batas rugi harian tercapai' : dayLoss() >= RULES.soft ? 'Rugi harian di atas 3%, entry baru ditahan' : !ST.w.res ? 'Research dimatikan' : !ST.w.exe ? 'Executor dimatikan' : ST.level === 0 ? 'Level L0: mencatat saja' : ST.level === 1 ? 'Level L1: sinyal saja' : '';
 let blockT = 0;
 async function calc(B) {
   if (ST.frozen[B.id]) return;
@@ -82,12 +83,14 @@ const log = (B, what, px, R) => { ST.log.unshift({ t: now(), b: B.id, what, px, 
 function freeze(B, why) { const r = ST.res[B.id]; ST.on[B.id] = 0; ST.frozen[B.id] = 1; delete ST.stop[B.id]; if (r && r.open) { const p = r.open, R = openR(r); r.T.push({ ...p, t1: now(), out: r.px, R, why }); r.open = null; log(B, why, r.px, R); } else log(B, 'Bot dimatikan'); }
 function start(B) { ST.on[B.id] = 1; delete ST.stop[B.id]; delete ST.frozen[B.id]; log(B, 'Bot dijalankan'); return calc(B); }
 function toggle(B) {
-  if (ST.kill) return H.toast('Kill switch masih aktif', 'Lepas dulu di menu Risk sebelum menjalankan bot.', 'warn');
+  if (ST.kill && (!live(B) || ST.stop[B.id])) return H.toast('Kill switch masih aktif', 'Lepas dulu di menu Risk sebelum menjalankan bot.', 'warn');
   if (!live(B) || ST.stop[B.id]) return start(B).then(paint);
   const r = ST.res[B.id]; if (!r || !r.open) { freeze(B, 'Bot dimatikan'); return paint(); }
   dialog(`${B.name} masih memegang posisi`, `Posisi ${r.open.d > 0 ? 'beli' : 'jual'} ${I(B.sym).symbol} sekarang ${sg(openPct(r), 2)}.`, [['Batal', '', null], ['Tutup sekarang', 'red', () => { freeze(B, 'Ditutup manual'); paint(); }], ['Tunggu selesai, lalu berhenti', 'pri', () => { ST.stop[B.id] = now(); paint(); }]]);
 }
 function setBlock() { const b = blocked(); if (b && !blockT) blockT = now(); if (!b) blockT = 0; Promise.all(BOTS.map(calc)).then(paint); }
+// Berhenti tanpa menutup posisi: posisi bot tetap dijaga stop loss (FR-RISK-04, FR-RISK-11).
+const holdAll = (why) => { for (const B of BOTS) if (live(B)) { const r = ST.res[B.id]; if (r && r.open) { ST.stop[B.id] = now(); log(B, why); } else freeze(B, why); } paint(); };
 const stopAll = (why) => { for (const B of BOTS) if (live(B)) freeze(B, why); paint(); };
 
 // ---------- event gate. SUMBER: Event Gate + kalender per pasar. Jadwal di bawah adalah contoh. ----------
@@ -101,7 +104,7 @@ function gate(sym) {
   return { v, e };
 }
 const until = (t) => { const m = Math.round((t - now()) / 60), a = Math.abs(m), s = a < 60 ? `${a} mnt` : a < 1440 ? `${Math.floor(a / 60)} jam ${a % 60} mnt` : `${Math.round(a / 1440)} hari`; return m >= 0 ? `${s} lagi` : `${s} lalu`; };
-const GC = { CLEAR: 'g', WARNING: 'o', LOCKOUT: 'r', PASS: 'g', REJECT: 'r' };
+const GC = { CLEAR: 'g', WARNING: 'o', LOCKOUT: 'r', ALLOW: 'g', REDUCE: 'o', REJECT: 'r', HALT: 'r' };
 const tag = (v) => `<span class="bg ${GC[v] || ''}">${v}</span>`;
 
 // ---------- sinyal. SUMBER: ResearchDecision + EventDecision + RiskDecision (PRD 7.10, FR-UX-01) ----------
@@ -114,7 +117,7 @@ async function read(sym) {
   const eq = equity(), qty = eq * RULES.trade / dist, used = riskOpen(), full = used + RULES.trade > RULES.combined;
   const say = [[f[0], s > e ? 'SMA 20 di atas EMA 50 (1h)' : 'SMA 20 di bawah EMA 50 (1h)'], [f[1], `RSI 15m di ${r.toFixed(0)}`], [f[2], px > e ? 'Harga di atas EMA 50 (1h)' : 'Harga di bawah EMA 50 (1h)']];
   const want = Math.sign(score) || 1;
-  return ST.sig[sym] = { sym, t: now(), px, a, score, dir, sl, tp, rr, qty, cost: cost * qty, plan: eq * RULES.trade, g, risk: !dir ? '' : rr < RULES.rr ? 'REJECT' : full ? 'REJECT' : 'PASS', rejected: rr < RULES.rr ? `Net RR ${rr.toFixed(2)} di bawah ${RULES.rr}` : full ? 'Risiko gabungan sudah penuh' : '', say: say.map(([v, t]) => [Math.sign(v) === want && Math.abs(v) > 0.1, t]) };
+  return ST.sig[sym] = { sym, t: now(), px, a, score, dir, sl, tp, rr, qty, cost: cost * qty, plan: eq * RULES.trade, g, risk: !dir ? '' : rr < RULES.rr ? 'REJECT' : full ? 'REJECT' : 'ALLOW', rejected: rr < RULES.rr ? `Net RR ${rr.toFixed(2)} di bawah ${RULES.rr}` : full ? 'Risiko gabungan sudah penuh' : '', say: say.map(([v, t]) => [Math.sign(v) === want && Math.abs(v) > 0.1, t]) };
 }
 const dec = (s) => s.dir > 0 ? 'LONG' : s.dir < 0 ? 'SHORT' : 'ABSTAIN';
 const ranked = () => H.S.instruments.map((i) => ST.sig[i.id]).filter(Boolean).sort((a, b) => Math.abs(b.score) - Math.abs(a.score));
@@ -148,10 +151,28 @@ async function sizeRisk(pct) {
   let sl = +$('tkSl').value; if (!(sl > 0) || (ref - sl) * k <= 0) { const a = await atrOf(S.symbol); sl = H.snap(ref - k * a * 1.5, tick); $('tkSl').value = sl.toFixed(d); $('tkTp').value = H.snap(ref + k * a * 3, tick).toFixed(d); }
   $('tkQty').value = round(equity() * pct / 100 / Math.abs(ref - sl)); H.renderTicket();
 }
+// Batas yang dilewati order manual. Pengguna diperingatkan, tidak dihalangi (K-21, FR-BOT-29).
+function limits(qty, ref) {
+  const S = H.S, a = S.account ? S.account.account : { marginUsed: 0 }, eq = equity(), sl = +$('tkSl').value, k = S.side === 'LONG' ? 1 : -1, loss = sl > 0 ? (ref - sl) * k * qty : 0, not = qty * ref, pos = ((S.account || {}).positions || []).reduce((s, p) => s + p.qty * p.mark, 0), g = gate(S.symbol), o = [], pc = (v) => (v * 100).toFixed(1) + '%';
+  if (!(qty > 0) || !(ref > 0)) return o;
+  if (loss / eq > RULES.trade * 1.05) o.push(`Rugi bila kena stop loss ${H.fm(loss)} (${pc(loss / eq)}). Batas per posisi 1%.`);
+  if (riskOpen() + loss / eq > RULES.combined) o.push(`Risiko gabungan menjadi ${pc(riskOpen() + loss / eq)}. Batas 6%.`);
+  if ((a.marginUsed + not / 100) / eq > RULES.margin) o.push(`Margin terpakai menjadi ${pc((a.marginUsed + not / 100) / eq)}. Batas 30%.`);
+  if ((pos + not) / eq > RULES.lev) o.push(`Leverage efektif menjadi ${((pos + not) / eq).toFixed(1)}×. Batas 10×.`);
+  if (dayLoss() >= RULES.soft) o.push(`Rugi hari ini sudah ${pc(dayLoss())}. Batasnya ${dayLoss() >= RULES.hard ? '5%' : '3%'}.`);
+  if (g.v === 'LOCKOUT') o.push(`${g.e.n}, ${until(g.e.t)}. Harga bisa melompat.`);
+  return o;
+}
+let last = [0, 0];
+function confirmOrder(send) {
+  if (ST.kill) return; const l = limits(...last); if (!(+$('tkSl').value > 0)) l.unshift('Belum ada stop loss, jadi ruginya tidak dibatasi.');
+  if (!l.length) return send(); dialog('Order ini melewati batas', l, [['Cancel', '', null], [$('tkSubmit').textContent, 'red', send]]);
+}
 function ticket(qty, ref) {
-  const el = $('tkLoss'); if (!H) return; const sl = +$('tkSl').value, k = H.S.side === 'LONG' ? 1 : -1;
+  const el = $('tkLoss'), wn = $('tkWarn'); if (!H) return; last = [qty, ref]; const l = ST.kill ? ['Kill switch aktif. Lepas di menu Risk untuk membuka posisi baru.'] : limits(qty, ref);
+  wn.hidden = !l.length; wn.innerHTML = l.map((x) => `<p>${x}</p>`).join(''); if (ST.kill) $('tkSubmit').disabled = true; const sl = +$('tkSl').value, k = H.S.side === 'LONG' ? 1 : -1;
   if (!(sl > 0)) { el.textContent = 'No stop loss'; el.className = 'ai-warn'; return; }
-  const v = (ref - sl) * k * qty, p = v / equity() * 100; el.textContent = v > 0 ? `${H.fm(v)} (${p.toFixed(2)}%)` : 'Wrong side'; el.className = v <= 0 || p > 1.05 ? 'ai-warn' : ''; el.title = p > 1.05 ? 'Di atas batas 1% per posisi. Order manual tetap bisa dikirim.' : '';
+  const v = (ref - sl) * k * qty, p = v / equity() * 100; el.textContent = v > 0 ? `${H.fm(v)} (${p.toFixed(2)}%)` : 'Wrong side'; el.className = v <= 0 || p > 1.05 ? 'ai-warn' : '';
 }
 
 // ---------- gambar kecil ----------
@@ -173,7 +194,7 @@ function mini(cv, B, r, n) {
 }
 
 // ---------- potongan tampilan ----------
-const sw = (B) => `<button type="button" class="sw" role="switch" data-sw="${B.id}" aria-checked="${live(B)}" aria-label="Run ${B.name}"></button>`;
+const sw = (B) => `<button type="button" class="sw" role="switch" data-sw="${B.id}" aria-checked="${active(B)}" aria-label="Run ${B.name}"></button>`;
 const w = (k, on, l) => `<button type="button" class="sw" role="switch" data-w="${k}" aria-checked="${!!on}" aria-label="${l}"></button>`;
 function doing(B) {
   const r = ST.res[B.id]; if (!r) return 'Menyiapkan data'; if (!live(B)) return '<span class="muted">Berhenti</span>';
@@ -204,16 +225,16 @@ const V = {
     <div class="half"><section class="box"><h2>${B.name.replace(' Bot', '')}: average R by hour</h2><div class="heat"><span></span>${['00', '04', '08', '12', '16', '20'].map((h) => `<small>${h}:00</small>`).join('')}${cell.map((row, i) => `<small>${['Sen', 'Sel', 'Rab', 'Kam', 'Jum'][i]}</small>` + row.map(([v, n]) => { const m = n ? v / n : 0; return `<i title="${n ? `${n} sampel, rata-rata ${sg(m, 2, 'R')}` : 'Belum ada sampel'}" style="${n ? `background:rgba(${m >= 0 ? '22,199,132' : '234,57,67'},${(0.14 + 0.5 * Math.abs(m) / hot).toFixed(2)})` : ''}">${n ? sg(m, 1, '') : ''}</i>`; }).join('')).join('')}</div><p class="ai-note" style="padding:0 12px 12px">Sampel per kotak masih sedikit. Pakai untuk mencari pola, bukan sebagai bukti.</p></section>
     <section class="box tw"><h2>Evidence ledger</h2><table class="tbl"><thead><tr><th>Closed</th><th>Side</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">R</th><th class="hm">Reason</th></tr></thead><tbody>${r.T.slice(-9).reverse().map((t) => `<tr><td>${hm(t.t1)}</td><td class="${t.d > 0 ? 'up' : 'down'}">${t.d > 0 ? 'LONG' : 'SHORT'}</td><td class="num">${pr(B.sym, t.px)}</td><td class="num">${pr(B.sym, t.out)}</td><td class="num ${cls(t.R)}">${sg(t.R, 2, '')}</td><td class="hm">${t.why}</td></tr>`).join('')}</tbody></table></section></div></div>`; },
   events: () => head('Events', 'Jadwal contoh, belum dari sumber kalender') + `<div class="ov-b"><div class="cols"><section class="box tw"><h2>Calendar</h2><table class="tbl"><thead><tr><th>Time</th><th>Event</th><th>Impact</th><th class="hm">Affects</th><th class="num">When</th></tr></thead><tbody>${EV.map((e) => `<tr><td>${hm(e.t)}</td><td class="txt">${e.n}</td><td><span class="bg ${['', '', 'o', 'r'][e.imp]}">${['', 'LOW', 'MEDIUM', 'HIGH'][e.imp]}</span></td><td class="hm">${e.s.map((s) => I(s).symbol).join(', ')}</td><td class="num ${e.t < now() ? 'muted' : ''}">${until(e.t)}</td></tr>`).join('')}</tbody></table></section>
-    <section class="box"><h2>Event Gate</h2><table class="tbl"><tbody>${H.S.instruments.map((i) => { const g = gate(i.id); return `<tr><td><b>${i.symbol}</b></td><td class="num">${tag(g.v)}</td></tr>`; }).join('')}</tbody></table><p class="ai-note pad" style="padding:12px">Bot tidak membuka posisi 15 menit sebelum dan sesudah event HIGH. Order manual tidak ditahan.</p></section></div></div>`,
+    <section class="box"><h2>Event Gate</h2><table class="tbl"><tbody>${H.S.instruments.map((i) => { const g = gate(i.id); return `<tr><td><b>${i.symbol}</b></td><td class="num">${tag(g.v)}</td></tr>`; }).join('')}</tbody></table><p class="ai-note pad" style="padding:12px">Bot tidak membuka posisi 15 menit sebelum dan sesudah event HIGH. Order manual hanya diperingatkan.</p></section></div></div>`,
   risk: () => { const a = H.S.account ? H.S.account.account : { marginUsed: 0, equity: 10000 }, lev = ((H.S.account || {}).positions || []).reduce((s, p) => s + p.qty * p.mark, 0) / a.equity, row = (n, u, m, f, note) => { const k = Math.min(1, u / m); return `<tr><td class="txt"><b>${n}</b><div class="muted">${note}</div></td><td class="num">${f(u)}</td><td class="num">${f(m)}</td><td class="hm"><span class="use"><i class="${k > 0.99 ? 'r' : k > 0.66 ? 'o' : ''}" style="width:${k * 100}%"></i></span></td></tr>`; }, pc = (v) => (v * 100).toFixed(1) + '%';
-    return head('Risk', 'Bot tidak bisa mengubah batas ini', ST.kill ? '<button class="act" id="unkill">Release kill switch</button>' : '<button class="act red" id="kill">Kill switch</button>') + `<div class="ov-b">${ST.kill ? '<div class="msg err">Kill switch aktif. Semua bot berhenti dan tidak bisa dijalankan sampai kamu melepasnya.</div>' : ''}<div class="cols"><section class="box tw"><h2>Master rules</h2><table class="tbl"><thead><tr><th>Rule</th><th class="num">Used</th><th class="num">Limit</th><th class="hm">Usage</th></tr></thead><tbody>${row('Risiko gabungan', riskOpen(), RULES.combined, pc, 'Semua posisi terbuka bila kena stop loss')}${row('Rugi hari ini, peringatan', dayLoss(), RULES.soft, pc, 'Tanda bahaya sebelum bot dihentikan')}${row('Rugi hari ini, berhenti', dayLoss(), RULES.hard, pc, 'Semua bot berhenti')}${row('Margin terpakai', a.marginUsed / a.equity, RULES.margin, pc, 'Dari equity')}${row('Leverage efektif', lev, RULES.lev, (v) => v.toFixed(1) + '×', 'Nilai posisi dibagi equity')}<tr><td class="txt"><b>Risiko per posisi</b><div class="muted">Ukuran posisi bot dihitung dari sini</div></td><td></td><td class="num">1.0%</td><td class="hm"></td></tr><tr><td class="txt"><b>Net RR minimum</b><div class="muted">Untung dibanding rugi sesudah biaya</div></td><td></td><td class="num">1.50</td><td class="hm"></td></tr></tbody></table></section>
+    return head('Risk', 'Bot tidak bisa mengubah batas ini', ST.kill ? '<button class="act" id="unkill">Release kill switch</button>' : '<button class="act red" id="kill">Kill switch</button>') + `<div class="ov-b">${ST.kill ? '<div class="msg err">Kill switch aktif. Tidak ada posisi baru sampai kamu melepasnya. Posisi yang terbuka masih bisa ditutup.</div>' : ''}<div class="cols"><section class="box tw"><h2>Master rules</h2><table class="tbl"><thead><tr><th>Rule</th><th class="num">Used</th><th class="num">Limit</th><th class="hm">Usage</th></tr></thead><tbody>${row('Risiko gabungan', riskOpen(), RULES.combined, pc, 'Semua posisi terbuka bila kena stop loss')}${row('Rugi hari ini, tahan', dayLoss(), RULES.soft, pc, 'Bot berhenti membuka posisi baru')}${row('Rugi hari ini, berhenti', dayLoss(), RULES.hard, pc, 'Semua bot dihentikan, posisinya tetap dijaga stop loss')}${row('Margin terpakai', a.marginUsed / a.equity, RULES.margin, pc, 'Dari equity')}${row('Leverage efektif', lev, RULES.lev, (v) => v.toFixed(1) + '×', 'Nilai posisi dibagi equity')}<tr><td class="txt"><b>Risiko per posisi</b><div class="muted">Ukuran posisi bot dihitung dari sini</div></td><td></td><td class="num">1.0%</td><td class="hm"></td></tr><tr><td class="txt"><b>Net RR minimum</b><div class="muted">Untung dibanding rugi sesudah biaya</div></td><td></td><td class="num">1.50</td><td class="hm"></td></tr></tbody></table></section>
     <section class="box"><h2>Automation level</h2><div class="pad"><div class="lvls" role="radiogroup" aria-label="Automation level">${[[0, 'L0 Research only', 'Bot menganalisis dan mencatat saja.'], [1, 'L1 Notify', 'Bot memberi sinyal, kamu yang membuka posisi.'], [2, 'L2 Approve', 'Menyusul. Bot menyiapkan order, kamu menyetujui.'], [3, 'L3 Auto-trade', 'Bot membuka posisi sendiri di dalam batas ini.']].map(([k, t, d]) => `<button role="radio" data-lvl="${k}" aria-checked="${ST.level === k}" ${k === 2 ? 'disabled' : ''}><b>${t}</b><span>${d}</span></button>`).join('')}</div><p class="ai-note" style="margin-top:10px">Akun demo. Di akun live, L3 hanya terbuka untuk strategi yang sudah lolos bukti SAKSI.</p></div></section></div></div>`; },
   // SUMBER: health check Engine API + profil koneksi (FR-PLAT-02, 06)
   system: () => head('System', 'Prototipe berjalan di browser') + `<div class="ov-b"><div class="cols"><section class="box tw"><h2>Services</h2><table class="tbl"><tbody>${[['Engine', 'Simulasi di browser', 'DEMO', 'b'], ['Market data', 'Harga acak, 5 instrumen', 'SIMULATED', 'b'], ['Recorder', 'Belum tersambung ke engine', 'OFF', ''], ['SAKSI', 'Menilai 6 strategi contoh', 'RUNNING', 'g'], ['Broker', 'Belum ada akun', 'OFF', '']].map(([a, b, c, k]) => `<tr><td><b>${a}</b></td><td class="txt">${b}</td><td class="num"><span class="bg ${k}">${c}</span></td></tr>`).join('')}</tbody></table></section>
     <section class="box"><h2>Connect an engine</h2><form class="pad ticket" id="conn"><div><label class="lbl" for="cN">Name</label><input class="inp" id="cN" placeholder="VPS Singapore" required></div><div><label class="lbl" for="cA">Address</label><input class="inp" id="cA" placeholder="https://engine.example.com" required></div><div><label class="lbl" for="cC">Pairing code</label><input class="inp" id="cC" placeholder="Tampil di layar engine" autocomplete="off" required></div><button class="submit buy">Pair this device</button><div class="msg" id="cM"></div></form></section></div></div>`,
 };
 function flow() {
-  const run = BOTS.filter(live), hold = run.filter((B) => ST.res[B.id].open), top = ranked()[0], g = H.S.instruments.map((i) => gate(i.id).v), bad = g.filter((v) => v !== 'CLEAR').length, on = '<span class="bg">ALWAYS ON</span>';
+  const run = BOTS.filter(active), hold = BOTS.filter((B) => live(B) && ST.res[B.id].open), top = ranked()[0], g = H.S.instruments.map((i) => gate(i.id).v), bad = g.filter((v) => v !== 'CLEAR').length, on = '<span class="bg">ALWAYS ON</span>';
   return `<div><b>Discovery</b>${w('disc', ST.w.disc, 'Discovery')}<span>${ST.w.disc ? `Teratas: ${top ? I(top.sym).symbol : 'memindai'}` : 'Dimatikan'}</span></div><div><b>Research</b>${w('res', ST.w.res, 'Research')}<span>${ST.w.res ? `${run.length} strategi jalan` : 'Dimatikan'}</span></div><div><b>Event Gate</b>${on}<span>${bad ? `${bad} instrumen dekat event` : 'Semua CLEAR'}</span></div><div><b>Risk</b>${on}<span>${(riskOpen() * 100).toFixed(1)}% dari 6% terpakai</span></div><div><b>Executor</b>${w('exe', ST.w.exe, 'Executor')}<span>${blocked() || `${hold.length} posisi bot terbuka`}</span></div><div><b>SAKSI</b>${on}<span>${BOTS.reduce((s, B) => s + ST.res[B.id].T.length, 0)} hasil dinilai</span></div>`;
 }
 const side = {
@@ -225,7 +246,7 @@ function activity() {
   $('bBots').innerHTML = `<table class="tbl"><tr><th>Time</th><th>Bot</th><th>Symbol</th><th>Activity</th><th>Price</th><th>Result</th></tr>${past.map(([t, B, a, p, R]) => `<tr><td>${hm(t)}</td><td>${B.name}</td><td>${I(B.sym).symbol}</td><td>${a}</td><td>${p ? pr(B.sym, p) : ''}</td><td class="${cls(R || 0)}">${R == null ? '' : sg(R, 2, 'R')}</td></tr>`).join('')}</table>`;
 }
 function live_() { // hanya bagian yang bergerak
-  const run = BOTS.filter(live), hold = run.filter((B) => ST.res[B.id] && ST.res[B.id].open); $('nBots').textContent = run.length || '';
+  const run = BOTS.filter(active), hold = BOTS.filter((B) => live(B) && ST.res[B.id] && ST.res[B.id].open); $('nBots').textContent = run.length || '';
   if (ST.view === 'bots') { const usd = hold.reduce((s, B) => s + openR(ST.res[B.id]), 0) * 100; $('ovS').innerHTML = `${run.length} dari 6 jalan, ${hold.length} pegang posisi${hold.length ? `, <span class="mono ${cls(usd)}">${usd >= 0 ? '+' : '-'}$${Math.abs(usd).toFixed(2)}</span>` : ''}`; const f = flow(), el = $('flow'); if (el.dataset.h !== f && !el.contains(document.activeElement)) { el.innerHTML = f; el.dataset.h = f; } }
   for (const B of BOTS) { const r = ST.res[B.id]; if (!r) continue; const q = (a) => document.querySelectorAll(`[data-${a}="${B.id}"]`);
     for (const c of q('eq')) spark(c, r.eq.filter((_, i) => i % 24 === 0 || i === r.eq.length - 1), r.ret >= 0 ? '#16c784' : '#ea3943');
@@ -244,12 +265,12 @@ function mobile(m) { document.body.dataset.m = m; nav(); }
 function detail(id) {
   const B = bot(id), r = ST.res[id], d = $('det');
   d.innerHTML = `<div class="hd">${badge(B)}<div><h2 id="detT">${B.name}</h2><span class="muted">${B.type}, ${I(B.sym).symbol} ${B.tf}, order ${B.order}</span></div>${sw(B)}<button class="xx" data-dx aria-label="Tutup detail">✕</button></div><canvas id="detC" role="img" aria-label="Chart ${B.name}"></canvas><div class="now" style="padding:10px 16px" data-do="${id}">${doing(B)}</div><div class="met">${metrics(r, id, 1)}</div>
-  <div class="spec"><div><b>Entry order</b>${B.entry}</div><div><b>Exit order</b>${B.exit}</div><div><b>Max position size</b>Risiko 1% dari equity, satu posisi dalam satu waktu.</div><div><b>Kill switch</b>Bot ikut berhenti saat kill switch aktif. Menyala lagi hanya oleh kamu.</div></div><pre class="code">${H.esc(B.code)}</pre>
+  <div class="spec"><div><b>Entry order</b>${B.entry}</div><div><b>Exit order</b>${B.exit}</div><div><b>Max position size</b>Risiko 1% dari equity, satu posisi dalam satu waktu.</div><div><b>Kill switch</b>Bot berhenti membuka posisi saat kill switch aktif. Menyala lagi hanya oleh kamu.</div></div><pre class="code">${H.esc(B.code)}</pre>
   <div class="tw"><table class="tbl"><thead><tr><th>Closed</th><th>Side</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">R</th><th class="hm">Reason</th></tr></thead><tbody>${r.T.slice(-6).reverse().map((t) => `<tr><td>${hm(t.t1)}</td><td class="${t.d > 0 ? 'up' : 'down'}">${t.d > 0 ? 'LONG' : 'SHORT'}</td><td class="num">${pr(B.sym, t.px)}</td><td class="num">${pr(B.sym, t.out)}</td><td class="num ${cls(t.R)}">${sg(t.R, 2, '')}</td><td class="hm">${t.why}</td></tr>`).join('')}</tbody></table></div><div class="row" style="padding:0 16px 16px"><button class="act pri" data-bchart="${id}">Open on chart</button></div>`;
   ST.det = id; if (!d.open) d.showModal(); d.scrollTop = 0; mini($('detC'), B, r, innerWidth < 700 ? 50 : 110);
 }
 function dialog(t, p, btns, input) {
-  const d = $('dlg'); d.innerHTML = `<form method="dialog"><h2>${H.esc(t)}</h2>${p ? `<p>${H.esc(p)}</p>` : ''}${input != null ? `<input class="inp" id="dlgIn" maxlength="120" aria-label="${H.esc(t)}" value="${H.esc(input)}" style="margin-top:12px">` : ''}<div class="row">${btns.map(([l, c], i) => `<button type="${i ? 'submit' : 'button'}" class="act ${c}" data-i="${i}">${l}</button>`).join('')}</div></form>`;
+  const d = $('dlg'); d.innerHTML = `<form method="dialog"><h2>${H.esc(t)}</h2>${Array.isArray(p) ? `<ul class="why" style="margin:10px 0 14px">${p.map((x) => `<li class="no">${H.esc(x)}</li>`).join('')}</ul>` : p ? `<p>${H.esc(p)}</p>` : ''}${input != null ? `<input class="inp" id="dlgIn" maxlength="120" aria-label="${H.esc(t)}" value="${H.esc(input)}" style="margin-top:12px">` : ''}<div class="row">${btns.map(([l, c], i) => `<button type="${i ? 'submit' : 'button'}" class="act ${c}" data-i="${i}">${l}</button>`).join('')}</div></form>`;
   d.querySelector('form').onsubmit = (e) => { e.preventDefault(); const i = e.submitter ? +e.submitter.dataset.i : btns.length - 1, v = input != null ? $('dlgIn').value.trim() : 0; d.close(); if (btns[i][2] && (input == null || v)) btns[i][2](v); }; d.querySelector('[data-i="0"]').onclick = () => d.close(); d.showModal(); if (input != null) $('dlgIn').focus();
 }
 const ask = (t, v, cb) => dialog(t, '', [['Cancel', '', null], ['Save', 'pri', cb]], v);
@@ -268,8 +289,8 @@ document.addEventListener('click', (e) => {
   else if (D.w) { ST.w[D.w] = ST.w[D.w] ? 0 : 1; setBlock(); }
   else if (b.id === 'full' || 'full' in D) full();
   else if (b.id === 'stopAll') sure('Hentikan semua bot?', 'Posisi bot ditutup di harga sekarang. Posisi manual kamu tidak ikut ditutup.', 'Stop all', () => stopAll('Stop all'));
-  else if (b.id === 'kill') sure('Aktifkan kill switch?', 'Semua bot berhenti, posisi bot ditutup, dan bot tidak bisa jalan sampai kamu melepasnya.', 'Kill switch', () => { ST.kill = true; setBlock(); stopAll('Kill switch'); });
-  else if (b.id === 'unkill') sure('Lepas kill switch?', 'Bot tidak menyala sendiri. Kamu tetap harus menjalankannya satu per satu.', 'Release', () => { ST.kill = false; setBlock(); });
+  else if (b.id === 'kill') sure('Aktifkan kill switch?', 'Tidak ada posisi baru, baik dari bot maupun dari kamu. Order yang belum terisi dibatalkan. Posisi yang sudah terbuka tetap dijaga stop loss dan bisa kamu tutup sendiri.', 'Kill switch', async () => { ST.kill = true; holdAll('Kill switch'); setBlock(); for (const o of ((H.S.account || {}).orders || [])) await H.S.be.cancelOrder(o.id).catch(() => {}); H.loadAccount(); H.renderTicket(); });
+  else if (b.id === 'unkill') sure('Lepas kill switch?', 'Bot tidak menyala sendiri. Kamu tetap harus menjalankannya satu per satu.', 'Release', () => { ST.kill = false; setBlock(); H.renderTicket(); });
   else if (b.id === 'codeAll') codeAll();
   else if (D.lvl) { ST.level = +D.lvl; setBlock(); }
   else if (D.det) detail(D.det);
@@ -291,7 +312,7 @@ addEventListener('resize', () => H && live_());
 
 // ---------- titik sambung yang dipanggil terminal.js ----------
 return {
-  ask, sure, ticket,
+  ask, sure, ticket, confirmOrder,
   range(hi, lo) { if (!H) return [hi, lo]; const v = [], sel = H.drawings().find((d) => d.ai); if (sel && H.S.view.offset < 40 && Math.abs(sel.a.p / hi - 1) < 0.2) v.push(sel.sl.p, sel.tp.p); const B = ST.show && bot(ST.show), r = B && ST.res[B.id]; if (r && r.open && B.sym === H.S.symbol && B.tf === H.S.tf) v.push(r.open.sl); return [Math.max(hi, ...v), Math.min(lo, ...v)]; },
   // titik masuk dan keluar bot di chart utama
   paint(x, g) { const B = ST.show && bot(ST.show), r = B && ST.res[B.id]; if (!r || B.sym !== H.S.symbol || B.tf !== H.S.tf || H.S.replay.state !== 'off') return; const b = H.bars();
@@ -303,7 +324,7 @@ return {
     H = h; ST.dayEq = equity(); ST.w.res = 1; await Promise.all(H.S.instruments.map((i) => read(i.id))); await Promise.all(BOTS.map((B) => calc(B)));
     for (const B of BOTS) if (!live(B)) { ST.res[B.id].open = null; ST.frozen[B.id] = 1; }
     activity(); H.renderTicket(); paint(); nav(); let n = 0;
-    setInterval(async () => { if (document.hidden) return; n++; const B = BOTS[n % BOTS.length]; await calc(B); if (n % 5 === 0 && ST.w.res && ST.w.disc) { await Promise.all(H.S.instruments.map((i) => read(i.id))); if (ST.side === 'sigPane' && !$('sigPane').contains(document.activeElement)) side.sig(); if (['signals', 'risk', 'events'].includes(ST.view) && !$('ov').contains(document.activeElement)) paint(); } if (dayLoss() >= RULES.hard && !ST.kill && BOTS.some(live)) { stopAll('Batas rugi harian'); H.toast('Batas rugi harian tercapai', 'Semua bot berhenti.', 'err'); } live_(); if ($('det').open && ST.det) mini($('detC'), bot(ST.det), ST.res[ST.det], innerWidth < 700 ? 50 : 110); }, 900);
+    setInterval(async () => { if (document.hidden) return; n++; const B = BOTS[n % BOTS.length]; await calc(B); if (n % 5 === 0 && ST.w.res && ST.w.disc) { await Promise.all(H.S.instruments.map((i) => read(i.id))); if (ST.side === 'sigPane' && !$('sigPane').contains(document.activeElement)) side.sig(); if (['signals', 'risk', 'events'].includes(ST.view) && !$('ov').contains(document.activeElement)) paint(); } if (dayLoss() >= RULES.hard && !ST.kill && BOTS.some(live)) { holdAll('Batas rugi harian'); H.toast('Batas rugi harian tercapai', 'Semua bot dihentikan. Posisinya tetap dijaga stop loss.', 'err'); } live_(); if ($('det').open && ST.det) mini($('detC'), bot(ST.det), ST.res[ST.det], innerWidth < 700 ? 50 : 110); }, 900);
   },
 };
 })();

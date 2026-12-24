@@ -125,7 +125,7 @@ Hasil PoC dari sandbox atau lingkungan non-target berstatus `Sebagian` sampai di
 - Data yang dipakai wajib identitas, kualitas, kalender/availability, dan biaya/spread relevan yang dapat diaudit; mid-only tidak cukup untuk klaim setelah biaya.
 - Berita/sentimen hanya konteks/hipotesis sampai terbukti menambah nilai out-of-sample.
 - Market Discovery/Top Mover hanya prioritas penelitian beralasan, mencatat non-prioritas, dan bukan pemicu entry/mengejar harga.
-- Risk control tidak boleh dilewati modul, worker, UI, AI, atau MCP. Order manual pengguna tetap dinilai dan dicatat; pelanggarannya berupa peringatan (K-21, `FR-BOT-29`).
+- Risk control tidak boleh dilewati modul, worker, UI, AI, atau MCP. Order manual pengguna tetap dinilai dan dicatat; pelanggaran batasnya berupa peringatan, sedangkan kill switch dan keadaan tidak aman tetap menolak (K-21, K-23, `FR-BOT-29`).
 - Master Rules berada di atas Asset/Account Rules dan Bot Rules.
 - Bot boleh memperketat batas, tidak boleh melonggarkan master rules.
 - Provider tidak diasumsikan memiliki karakteristik, biaya, dan kemampuan yang sama. Adapter wajib menyatakan capability/keterbatasan; observasi yang tidak disediakan tidak diestimasi seolah data asli, dan `null` dibedakan dari `not_applicable` beralasan.

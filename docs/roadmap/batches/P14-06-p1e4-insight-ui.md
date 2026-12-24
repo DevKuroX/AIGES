@@ -22,12 +22,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 - **Masalah / tujuan:** P1.4 layar Signals, SAKSI, Events, dan Risk. Isi task dan acceptance ada di ROADMAP (P1-E4) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** P14-05
-- **Keputusan owner yang dibutuhkan:** OD-12 (scorecard)
+- **Keputusan owner yang dibutuhkan:** OD-12 (scorecard); prototipe pemilihan akun dan isi Signal Card lengkap disetujui (K-20)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md).
 
 ## 2. Wajib dibaca
 
-- PRD: FR-UX-01, FR-UX-02 (L0–L1), FR-SAKSI-03, FR-SAKSI-06, FR-SAKSI-23, FR-RISK-01, FR-RISK-11, FR-RISK-16, FR-RISK-17
+- PRD: FR-UX-01, FR-UX-02 (L0–L1), FR-SAKSI-03, FR-SAKSI-06, FR-SAKSI-23, FR-RISK-01, FR-RISK-11 (tampilan; perilaku engine di P15-01), FR-RISK-16, FR-RISK-17
 - ARCHITECTURE: ARCHITECTURE Bab 6.2, 10, 11
 - **Acuan UI wajib (K-20):** [`docs/ui/reference/`](../../ui/reference/README.md), [`design.md`](../../design.md), [`PRODUCT.md`](../../PRODUCT.md)
 - Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
@@ -40,10 +40,10 @@ K-19, K-20, K-22.
 
 ## 4. Pekerjaan
 
-Layar acuan: `desktop-08` sampai `11`, `desktop-13`, `android-08` sampai `11`.
+Layar acuan: `desktop-08` sampai `11`, `desktop-13`, `android-08` sampai `11`, dan `desktop-16`, `android-16` (kill switch).
 
 - Signals dan tab Signal memakai satu bentuk kartu (`.sig`), dengan "Draw on chart" dan "Fill order ticket".
-- SAKSI: rapor strategi, R per jam dengan jumlah sampel, dan ledger.
+- SAKSI: rapor strategi, heatmap, dan ledger. Isi heatmap mengikuti `FR-SAKSI-23`: regime × sesi × strategi, jumlah sampel dan ketidakpastian tampil di sel.
 - Events: kalender dan Event Gate per instrumen.
 - Risk: master rules, pemakaian, level otomasi, dan kill switch.
 - Salin markup, class, dan CSS dari prototipe, lalu ganti sumber datanya dengan Engine API. `opentick.css` tidak diubah.

@@ -36,11 +36,11 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-K-21: pelanggaran batas risiko oleh order manual hanya diperingatkan. K-20 untuk tampilan.
+K-21: pelanggaran batas risiko oleh order manual hanya diperingatkan. K-23: kill switch menolak entry manual, dan akun live dibuka setelah bukti demo batch ini tercatat. K-20 untuk tampilan.
 
 ## 4. Pekerjaan
 
-Layar acuan: `desktop-02`, `desktop-03`, `android-02`, `android-03`.
+Layar acuan: `desktop-02`, `desktop-03`, `desktop-14` sampai `16`, `android-02`, `android-03`, `android-14` sampai `16`.
 
 - Command order manual di Engine API: buka, ubah SL/TP, tutup sebagian, dan tutup.
 - Token asal `MANUAL` yang memuat verdict dan peringatan yang ditampilkan.
@@ -50,7 +50,9 @@ _Rincian lain diisi saat batch naik ke Siap._
 
 ## 5. Test dan uji mutasi
 
-- Mutasi wajib: bot, worker, AI, atau MCP meminta token `MANUAL` harus ditolak dan tercatat.
+- Mutasi wajib: bot, worker, AI, atau MCP meminta token `MANUAL`, dan persetujuan L2 yang mengaku `MANUAL`, harus ditolak dan tercatat.
+- Mutasi wajib: order manual saat kill switch aktif, equity tidak valid, data basi, atau rekonsiliasi mismatch harus ditolak; menutup posisi saat kill switch aktif tetap berhasil.
+- Akun live terkunci sampai bukti demo tercatat.
 - Mutasi wajib: order bot dengan pelanggaran yang sama tetap ditolak.
 - Order manual di atas batas terkirim hanya setelah peringatannya ditampilkan dan dikonfirmasi.
 - Status order tidak diketahui memicu rekonsiliasi, bukan kirim ulang.

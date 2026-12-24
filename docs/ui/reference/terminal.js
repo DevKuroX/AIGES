@@ -656,7 +656,7 @@ function renderTicket() {
   sb.disabled = !(qty > 0);
   AIGES.ticket(qty, ref);
 }
-$('tkSubmit').onclick = async () => {
+const sendOrder = async () => {
   const msg = $('tkMsg'), num = (id) => (+$(id).value > 0 ? +$(id).value : 0), tick = inst().tick, px = (id) => snap(num(id), tick);
   try {
     const r = await S.be.placeOrder({ symbol: S.symbol, side: S.side, kind: S.kind, qty: num('tkQty'), price: px('tkLimit'), stop: px('tkStop'), sl: px('tkSl'), tp: px('tkTp') });
@@ -665,6 +665,7 @@ $('tkSubmit').onclick = async () => {
   } catch (err) { msg.className = 'msg err'; msg.textContent = err.message; }
   clearTimeout(msg.t); msg.t = setTimeout(() => (msg.className = 'msg'), 4000);
 };
+$('tkSubmit').onclick = () => AIGES.confirmOrder(sendOrder);
 
 // ---------- depth, watchlist ----------
 function renderDom() {
