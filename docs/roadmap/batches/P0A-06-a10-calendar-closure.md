@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
 
+**Dari audit fase P0:** config libur FX v0.2 berlaku sampai 25 Maret 2027 dan menunggu konfirmasi owner. Tambahkan peringatan sebelum jendelanya habis (`AUD-P0-RESEARCH-23`), batasi panjang jendela, dan tolak tanggal libur ganda (`AUD-P0-RESEARCH-24`).
+
 ## 1. MVP
 
 - **Masalah / tujuan:** A-10 penutup: kalender crypto dan kalender ekonomi. Isi task dan acceptance ada di ROADMAP (A-10) dan PRD (§2); tidak disalin ke sini.

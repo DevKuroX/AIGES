@@ -69,6 +69,8 @@ enum Act {
     TickThenClose,
     /// One tick per instrument, then nothing but answers to pings.
     TickThenSilent,
+    /// One tick, never answers a ping, stays connected.
+    TickThenDeaf,
     /// Answers one ping, sends one tick, then the peer is gone without closing anything.
     HalfOpen,
     /// One `BTCUSD` tick per interval; answers pings.
@@ -206,7 +208,7 @@ async fn serve(tcp: tokio::net::TcpStream, act: Act) {
         }
         // Let the client read the tick before the connection dies.
         Act::Outage(_) => tokio::time::sleep(Duration::from_millis(500)).await,
-        Act::HalfOpen => std::future::pending().await,
+        Act::HalfOpen | Act::TickThenDeaf => std::future::pending().await,
         Act::Slow(every) => {
             let mut due = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
             loop {
@@ -993,10 +995,10 @@ fn repeated_restarts_record_each_hour_once() {
     );
 }
 
-/// Ticks arrive in order, so an answered ping proves that nothing sent before it was lost: the
-/// gap of a later disconnect starts there, not at the last tick.
+/// An answered ping proves the connection, not the tick source: a gateway may answer while the
+/// source is stuck. The gap therefore starts at the last tick.
 #[test]
-fn a_gap_starts_at_the_last_sign_of_life() {
+fn a_gap_starts_at_the_last_tick_even_if_pings_were_answered() {
     let clock = ShiftedClock::new();
     let server = Server::start(clock.clone(), |n| match n {
         1 => Act::PongsFor(Duration::from_secs(5)),
@@ -1017,9 +1019,57 @@ fn a_gap_starts_at_the_last_sign_of_life() {
     assert_eq!(events.len(), 1, "{events:?}");
     let (from, _) = span(&events[0]);
     assert!(
-        from - first >= chrono::Duration::seconds(2),
+        from - first < chrono::Duration::seconds(1),
         "{first} {from}"
     );
+}
+
+/// Without a calendar and without pongs only the silence limit can reveal a dead connection.
+#[test]
+fn a_silent_feed_is_replaced_without_calendar_and_without_pongs() {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |n| match n {
+        1 => Act::TickThenDeaf,
+        _ => Act::Stream,
+    });
+    let mut cond = condition("enabled");
+    cond.as_object_mut().unwrap().remove("trade_sessions");
+    let mut rec = start(
+        &server,
+        &clock,
+        Setup {
+            fetch: always(cond),
+            ..one_second_silence()
+        },
+    );
+    rec.wait("gap row", |rec| {
+        server.connections() >= 2 && !rec.events().is_empty()
+    });
+    let (_, events, _) = rec.stop();
+    assert!(
+        events
+            .iter()
+            .all(|e| e.event_kind == "DEFERRED_NO_PROVIDER"),
+        "{events:?}"
+    );
+}
+
+/// A provider that never answers pings must not be cut before the silence limit.
+#[test]
+fn a_quiet_provider_without_pongs_keeps_its_connection() {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |_| Act::TickThenDeaf);
+    let rec = start(
+        &server,
+        &clock,
+        Setup {
+            gap_threshold_seconds: 1, // pong timeout 1 s, silence limit 20 s
+            ..Default::default()
+        },
+    );
+    std::thread::sleep(Duration::from_secs(6));
+    let _ = rec.stop();
+    assert_eq!(server.connections(), 1);
 }
 
 /// The machine slept or the process stalled: that time is a gap even though the connection and

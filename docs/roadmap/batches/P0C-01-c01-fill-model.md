@@ -18,7 +18,7 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
-**Dari audit fase P0:** `aiges-gapcal` membuang bar `GAP`, padahal bar sesudah libur kini berlabel `GAP` (`AUD-P0-DATA-13`). Kalibrasi ulang wajib menyertakan lompatan sesudah libur.
+**Dari audit fase P0:** `aiges-gapcal` membuang bar `GAP`, padahal bar sesudah libur kini berlabel `GAP` (`AUD-P0-DATA-13`). Kalibrasi ulang wajib menyertakan lompatan sesudah libur. Dua cacat di evaluator referensi menunggu keputusan owner O-13 (`AUD-P0-SAKSI-14`). Noise di gap profile USDCAD hilang lewat kalibrasi ulang yang sama (`AUD-P0-RESEARCH-17`). Tetapkan versi harga yang dipakai simulasi bila bar dikoreksi sesudah keputusan (`AUD-P0-STORAGE-24`), dan jangan memuat semua bar per tanggal (`AUD-P0-STORAGE-27`).
 
 ## 1. MVP
 

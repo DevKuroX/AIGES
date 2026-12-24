@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
+**Dari audit fase P0:** Rekaman sebelum sinyal harus dibuktikan dari segmen nyata, bukan dari label asal (`AUD-P0-SAKSI-12`); recorder harus bisa berjalan bersama daemon (`AUD-P0-WORKER-18`). Ukur ulang K-P10, karena setiap flush kini menunggu data tersimpan ke disk (PR #80). Pada run live pertama, catat apakah server Exness membalas ping (`AUD-P0-WORKER-33`), dan tutup sisa `AUD-P0-WORKER-05`, `-23`, `-28`, `-30`.
+
 ## 1. MVP
 
 - **Masalah / tujuan:** A-11 lanjutan: recorder untuk crypto dan saham + F-48. Isi task dan acceptance ada di ROADMAP (A-11) dan PRD (§2); tidak disalin ke sini.
