@@ -76,6 +76,7 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 - Mulai dari `main` terbaru: `git fetch origin && git checkout main && git pull --ff-only origin main`. Buat branch sesuai header.
 - Baca `AGENTS.md`, `docs/RULES.md`, batch ini, dan semua rujukan yang disebut batch.
 - Ubah **hanya** path di `Touches`. Kalau perlu menyentuh path lain, berhenti dan laporkan.
+- Batch yang menyentuh UI wajib memakai skill `impeccable` dan `antislop` di [`.agent/skills/`](../../../.agent/skills/README.md) dan melampirkan buktinya di laporan (K-19).
 - Tidak ada endpoint order. Secret, nomor akun, dan data mentah provider tidak dicetak dan tidak di-commit. Pemindai A-12 di CI akan gagal.
 - JANGAN sentuh `docs/dev-notes/2026-12-18-project-audit.md` (untracked milik owner).
 - Build dengan `CARGO_INCREMENTAL=0`. Uji mutasi di worktree `%TEMP%\aiges-mut-<ID>` dengan `CARGO_TARGET_DIR` di `%TEMP%`, lalu hapus. Tidak ada log di `target/`.

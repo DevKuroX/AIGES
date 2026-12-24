@@ -16,6 +16,7 @@ File ini adalah titik masuk wajib bagi coding agent. Isinya navigasi, bukan sali
 - Dokumen terkunci sebagai baseline dokumen v2 ([`docs/RULES.md`](docs/RULES.md) Bab 9). Jangan mengubah isinya tanpa keputusan owner.
 - **Kondisi aktual = kode dan test di `main`** (keputusan owner K-13, 22 Des 2026). Dokumen adalah referensi: PRD/ARCHITECTURE menyatakan perilaku yang dituju, bukan bukti bahwa sesuatu sudah ada. Kalau kode dan dokumen berbeda, catat selisihnya sebagai temuan dan laporkan; jangan mengasumsikan salah satunya benar. Slice IDX lama dari sebelum Tahap 0 hanya test regresi, bukan acuan desain.
 - **Keputusan owner adalah otoritas arah dan aturan repo.** Periksa konflik atau duplikasi, lalu selaraskan secara sederhana; jangan menambah gerbang baru tanpa izin owner.
+- **Pekerjaan UI wajib memakai dua skill di repo: `impeccable` dan `antislop`** (keputusan owner K-19). Baca [`.agent/skills/README.md`](.agent/skills/README.md) sebelum menyentuh tampilan, teks UI, atau prototipe. PR UI tanpa bukti pemakaiannya dikembalikan.
 - AIGES adalah perangkat lunak proprietary (`LICENSE`). Data mentah atau berlisensi dari provider tidak di-commit.
 
 ## Instruksi session pertama
@@ -63,7 +64,7 @@ Dokumen turunan merujuk ID PRD dan tidak menyalin isi requirement.
 | Evaluasi statistik | PRD Bab 12.4–12.5 + [`P0-D_STATISTICAL_EVALUATION.md`](docs/roadmap/milestones/P0-D_STATISTICAL_EVALUATION.md) |
 | Engine runtime / API / client | PRD Bab 7.11, 8.9 + ARCHITECTURE Bab 5–6 |
 | Adapter provider / eksekusi | PRD Bab 8.7, 11 + ARCHITECTURE Bab 12 + [`P2_EXECUTION.md`](docs/roadmap/milestones/P2_EXECUTION.md) |
-| UI/UX | PRD Bab 7.9–7.10 + ARCHITECTURE Bab 6.2 + `docs/design.md` |
+| UI/UX | PRD Bab 7.9–7.10 + ARCHITECTURE Bab 6.2 + `docs/design.md` + **wajib** skill `impeccable` dan `antislop` di [`.agent/skills/`](.agent/skills/README.md) (K-19) |
 | Testing | Acceptance di PRD + milestone terkait + RULES Bab 4 |
 | Refactoring | ARCHITECTURE + dev note audit + RULES |
 | Dokumentasi | RULES Bab 2 (porsi dokumen) + dokumen sumber yang relevan |

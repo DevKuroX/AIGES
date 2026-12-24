@@ -82,3 +82,7 @@ research/**/raw_daily/
 
 # Local agent workspace state (untracked by design)
 .workbuddy-ai/
+
+# State lokal skill impeccable (cache hook, sesi live, engine yang diunduh)
+.impeccable/
+.agent/skills/impeccable/scripts/bin/

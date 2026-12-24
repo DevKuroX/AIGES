@@ -1,3 +1,8 @@
 # Normalisasi akhir baris. File yang ikut di-hash atau di-embed ke binary harus identik di semua OS.
 *.sql  text eol=lf
 *.toml text eol=lf
+# Skill UI pihak ketiga (.agent/skills): launcher sh rusak bila CRLF, .cmd rusak bila LF.
+.agent/skills/** linguist-vendored
+.agent/skills/impeccable/scripts/impeccable text eol=lf
+.agent/skills/**/*.cmd text eol=crlf
+.agent/skills/**/*.txt text eol=lf
