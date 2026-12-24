@@ -31,15 +31,27 @@ Urutan yang menang: keputusan owner, lalu PRD dan ARCHITECTURE, lalu [`docs/desi
 
 ## Bukti di laporan batch
 
-- Keluaran `impeccable detect --json` untuk file UI yang berubah. Setiap temuan diperbaiki atau diberi alasan.
-- Delivery Gate antislop per butir (PASS/FAIL dengan bukti).
+- Keluaran `impeccable detect --json --no-config` untuk file UI yang berubah. `--no-config` membuat pengecualian lokal tidak ikut menyaring temuan. Setiap temuan diperbaiki atau diberi alasan.
+- Delivery Gate antislop per butir (PASS/FAIL dengan bukti). Butir yang FAIL karena mengikuti `docs/design.md` dicatat sebagai pengecualian dengan rujukan babnya.
 - Screenshot sesuai `docs/roadmap/AUDIT.md` Bab 4.
 
-PR UI tanpa ketiganya dikembalikan ke pembuat.
+PR UI tanpa ketiganya dikembalikan ke pembuat. Kalau `detect` tidak bisa jalan di mesin pembuat, tulis `NOT RUN` beserta sebabnya; PR belum boleh merge sampai auditor menjalankannya.
+
+Hasil audit mode After ditulis di laporan batch atau laporan audit, tidak di folder `anti-slop/` baru di root repo.
 
 ## Engine impeccable
 
-Launcher `impeccable/scripts/impeccable` (Windows: `impeccable.cmd`) mengunduh satu binary dari rilis GitHub impeccable saat pertama dipakai, lalu mencocokkan SHA-256-nya dengan `impeccable/scripts/engine-checksums.txt`. Binary disimpan di `~/.impeccable`, tidak di repo. Launcher juga menghubungi `impeccable.style` untuk memeriksa versi baru. Tanpa jaringan, panduan di `reference/` tetap berlaku; tulis `NOT RUN` untuk pemeriksaan yang tidak jalan.
+Launcher `impeccable/scripts/impeccable` (Windows: `impeccable.cmd`) mengunduh satu binary dari rilis GitHub impeccable saat pertama dipakai dan menyimpannya di `~/.impeccable`, tidak di repo. Unduhan dan cache berversi dicocokkan dengan SHA-256 di `impeccable/scripts/engine-checksums.txt`. Batasnya: binary yang sudah ada di samping skrip, di `~/.impeccable/bin`, atau di `PATH`, serta yang ditunjuk `IMPECCABLE_BIN`, tidak dicocokkan SHA-256-nya. Jangan menaruh binary lain di sana.
+
+Koneksi ke `impeccable.style` menurut dokumentasi sumbernya: `context` memeriksa versi baru, `concept-seed` mengambil katalog desain, dan pilihan desain dikirim hanya bila pengguna menyetujui telemetri. Fitur akun (`login`) dapat mengunggah hasil dan dokumen desain.
+
+Karena AIGES proprietary, agen wajib:
+
+- menyetel `DO_NOT_TRACK=1` dan `IMPECCABLE_NO_UPDATE_CHECK=1` sebelum memakai engine;
+- tidak menjalankan `impeccable login`, dan tidak menjawab pertanyaan telemetri atas nama owner;
+- tidak menjalankan `doctor --fix` atau memasang hook tanpa izin owner.
+
+Tanpa jaringan, panduan di `reference/` tetap berlaku.
 
 ## Memperbarui
 
