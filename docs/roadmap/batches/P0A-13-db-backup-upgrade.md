@@ -8,7 +8,7 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/storage/examples/db_inspect.rs, docs/operations/db-backup-upgrade.md, docs/reports/P0A-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/storage/examples/db_inspect.rs, crates/storage/Cargo.toml, docs/operations/db-backup-upgrade.md, docs/reports/P0A-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | P0B-11, P0B-12, P0A-11, P0A-12, P0A-15, P0B-10 |
 | Branch | docs/p0a-13-db-backup-upgrade |
@@ -44,7 +44,7 @@ Tidak ada penghapusan DB lama tanpa izin owner.
 ## 4. Pekerjaan
 
 1. Panduan singkat: hentikan engine, salin `.sqlite`, `-wal`, `-shm`, folder `ticks/` dan `raw/`, catat SHA-256, buka salinan, bandingkan, baru pindah.
-2. `F-64`: PC tidak punya `sqlite3` maupun modul SQLite Python, dan membuka DB lewat worker langsung menaikkan versinya. Buat alat kecil `crates/storage/examples/db_inspect.rs` yang membuka DB dengan `SQLITE_OPEN_READ_ONLY` tanpa menjalankan migrasi, lalu mencetak JSON: versi skema, jumlah baris tiap tabel, `integrity_check`, dan `foreign_key_check`. Tanpa dependency baru dan tanpa alat luar.
+2. `F-64`: PC tidak punya `sqlite3` maupun modul SQLite Python, dan membuka DB lewat worker langsung menaikkan versinya. Buat alat kecil `crates/storage/examples/db_inspect.rs` yang membuka DB dengan `SQLITE_OPEN_READ_ONLY` tanpa menjalankan migrasi, lalu mencetak JSON: versi skema, jumlah baris tiap tabel, `integrity_check`, dan `foreign_key_check`. Tanpa dependency baru dan tanpa alat luar. Daftarkan di `crates/storage/Cargo.toml` sebagai `[[example]]` dengan `test = true`, karena tanpa itu test di dalamnya tidak dijalankan `cargo test --workspace`.
 3. Rollback = memakai salinan lama dengan binary lama. Binary lama menolak DB versi baru; itu perilaku yang benar.
 4. Jalankan di PC pada **salinan** dua DB nyata: `data\aiges-p0a-bei-sample.sqlite` di repo dan DB forex di `%LOCALAPPDATA%\AIGES\p0a`. File asli tidak pernah dibuka oleh binary baru.
 5. Sebelum dan sesudah: jumlah baris tiap tabel, `PRAGMA integrity_check`, `foreign_key_check`, versi skema. Selisih jumlah baris wajib dijelaskan per tabel.

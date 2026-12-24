@@ -8,7 +8,7 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/data/src/providers/exness/client.rs, crates/data/src/providers/exness/rate_limiter.rs, docs/reports/P0A-12.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/data/src/providers/exness/client.rs, crates/data/src/providers/exness/rate_limiter.rs, apps/worker/examples/exness_condition_probe.rs, docs/reports/P0A-12.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-13 |
 | Branch | fix/p0a-12-exness-client-pacing |
@@ -39,7 +39,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 3. Keputusan owner yang berlaku
 
-Keputusan owner 2.2 (F-46): jam lokal tidak pernah dikoreksi otomatis, dan 401 hanya di-retry sekali untuk kode 1001. Keduanya tetap berlaku di batch ini.
+Keputusan owner 2.2: jam lokal tidak dikoreksi otomatis. Aturan `F-46`: 401 di-retry satu kali, hanya untuk kode 1001. Keduanya tetap berlaku di batch ini.
 
 ## 4. Pekerjaan
 
@@ -47,7 +47,8 @@ Keputusan owner 2.2 (F-46): jam lokal tidak pernah dikoreksi otomatis, dan 401 h
 2. Perbaiki sesuai penyebab yang terbukti, di dalam aturan Bab 3. Bila perbaikannya butuh menggeser timestamp tanda tangan, menambah jumlah retry, atau mengubah klasifikasi kegagalan job di `runner.rs`: **berhenti di situ**, tulis buktinya di laporan, dan minta keputusan owner. Bagian jeda permintaan tetap diselesaikan.
 3. 401 dengan kode lain tetap gagal langsung. Retry tetap terbatas.
 4. Pembatas: jeda minimum per operasi dan global = `window / effective_limit`, dihitung dari batas yang dikembalikan `GET /limits`. Dua test di `rate_limiter.rs` (`headroom_caps_effective_limit_at_75_percent_and_blocks_excess` dan `global_account_rate_applies_across_operations`) meminta tiga slot pada saat yang sama, jadi waktunya boleh disesuaikan. Keduanya tetap harus membuktikan batas per jendela dan batas global bersama.
-5. Pesan kegagalan membawa jumlah retry dan 429, supaya hitungan tidak hilang.
+5. Alat PoC `apps/worker/examples/exness_condition_probe.rs`: hanya GET, memakai `ExnessBlockingClient` produksi dan `aiges_worker::exness_credentials`, memastikan akunnya demo sebelum permintaan lain, berhenti pada 429 kelima, dan tidak mencetak nomor akun. PoC di Bab 5 memakai alat ini, bukan crate PoC lama yang pembatasnya sudah berjeda.
+6. Pesan kegagalan membawa jumlah retry dan 429, supaya hitungan tidak hilang.
 
 ## 5. PoC, test, dan uji mutasi
 

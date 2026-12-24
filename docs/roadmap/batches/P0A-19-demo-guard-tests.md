@@ -26,13 +26,13 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `AUD-P0-WORKER-30` (Medium), `AUD-P0-WORKER-35` (Medium)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-19.md`.
 - **Dependensi:** P0B-13 (`Selesai`; file yang sama).
-- **Prasyarat owner:** Tidak ada.
+- **Prasyarat owner:** PC menyala untuk pengulangan test di Windows. Coding tidak menunggu ini.
 - **Di luar scope:** Mengubah perilaku produksi, kecuali bila penyebab `AUD-P0-WORKER-35` terbukti ada di recorder.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
   1. Recorder menolak akun non-demo dan jawaban yang tidak terbaca.
   2. Mutasi "penjaga dihapus" tertangkap.
-  3. Penyebab `AUD-P0-WORKER-35` tertulis dengan bukti, dan test itu lulus 100 kali berturut-turut di Windows.
+  3. `AUD-P0-WORKER-35`: penyebabnya tertulis dengan bukti dan test itu lulus 100 kali berturut-turut di Windows, atau 500 pengulangan tanpa kegagalan dilaporkan dan statusnya tetap `INCONCLUSIVE`.
 
 ## 2. Wajib dibaca
 
@@ -46,7 +46,7 @@ Dependency test baru didaftar beserta alasannya.
 
 1. Server HTTPS tiruan lokal yang menjawab `is_demo=false`, kosong, dan rusak.
 2. Test lock saat job masih berjalan.
-3. `AUD-P0-WORKER-35`: `silent_feed_while_open_is_a_gap_and_reconnects` gagal sekali di CI Windows. Ulangi test itu sampai kegagalannya muncul lagi, cari apakah penyebabnya test atau recorder, baru perbaiki. Menambah retry atau melonggarkan asersi bukan perbaikan.
+3. `AUD-P0-WORKER-35`: `silent_feed_while_open_is_a_gap_and_reconnects` gagal sekali di CI Windows. Ulangi test itu di Windows, paling banyak 500 kali. Bila tidak muncul lagi, temuan tetap `INCONCLUSIVE` dan dilaporkan begitu. Bila muncul, cari apakah penyebabnya test atau recorder, baru perbaiki. Menambah retry atau melonggarkan asersi bukan perbaikan.
 
 ## 5. PoC, test, dan uji mutasi
 

@@ -46,7 +46,7 @@ Akun baru default L1. Tidak ada jalur order di P0.
 1. Tipe `SignalCard` berversi dengan semua bagian tabel PRD 7.10. Tiap field yang bisa kosong memakai bentuk "nilai" atau "tidak tersedia + alasan"; tidak ada `0` atau teks kosong sebagai pengganti.
 2. Fungsi murni pembuat kartu dari sinyal, spesifikasi instrumen, dan daftar hasil penilaian risiko per akun. Kartu tidak menghitung ulang risiko: angka disalin dari `Tier1RiskAssessment` dan penilaian portfolio.
 3. Sinyal yang ditolak Risk atau Event tetap punya kartu, lengkap dengan verdict dan alasannya.
-4. Budget harian diambil dari `remaining_hard_capacity` bila penilaian portfolio akun itu diberikan; tanpa penilaian itu ditulis "tidak tersedia" beralasan. Rekam jejak SAKSI selalu "tidak tersedia" beralasan sampai C-05.
+4. Budget harian diambil dari `remaining_hard_capacity` bila penilaian portfolio akun itu diberikan; tanpa penilaian itu, atau bila `daily_loss.status` = `Unknown` (nilainya 0 padahal tidak diketahui), ditulis "tidak tersedia" beralasan. Rekam jejak SAKSI selalu "tidak tersedia" beralasan sampai C-05.
 5. `serde_json` dari workspace ditambahkan ke `aiges-risk-event` untuk test bentuk JSON; bukan dependency baru di workspace.
 6. Exit `signal_reversal`: TP dan net RR `not_applicable` beralasan.
 

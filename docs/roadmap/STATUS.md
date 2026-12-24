@@ -197,7 +197,7 @@ Tindakan owner yang ditunggu batch. Keputusan produk (`OD-*`) ada di tabel berik
 | T0X-01 | Hadir di PC, hak Administrator, restart OS | Wajib sebelum mulai |
 | P0A-14 | Hadir ±2,5 jam dan mematikan internet dua kali; PC menyala dengan Tailscale | Wajib sebelum mulai |
 | P0A-13 | PC menyala (kedua DB asli ada di PC) | Wajib sebelum mulai |
-| P0A-11, P0A-12, P0A-18, P0B-12 | PC menyala (dan Tailscale untuk P0A-11, P0A-12) saat PoC | Hanya untuk gate PoC; coding tidak menunggu |
+| P0A-11, P0A-12, P0A-18, P0A-19, P0B-12 | PC menyala (dan Tailscale untuk P0A-11, P0A-12) saat PoC | Hanya untuk gate PoC; coding tidak menunggu |
 | P0A-08, P0A-16, P0B-14 | PC menyala selama rekaman, backfill, atau kalibrasi | Wajib sebelum mulai |
 | P0A-05 | Tiga langkah cek `trading_disabled` (K-17): [`exness-stock-cfd/README.md`](../../research/p0-a/exness-stock-cfd/README.md) Bab 6 | Wajib sebelum mulai |
 | P0A-20 | Konfirmasi jendela libur forex 20 Des 2026 s.d. 25 Maret 2027 | Wajib sebelum mulai |
