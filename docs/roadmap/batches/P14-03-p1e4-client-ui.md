@@ -1,4 +1,4 @@
-# Batch P14-03 — P1.4 client Tauri (Windows, Linux, Android), Control Center, alert
+# Batch P14-03 — P1.4 client Tauri: kerangka, chart, tiket order, status engine
 
 | Field | Nilai |
 |---|---|
@@ -20,30 +20,45 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 ## 1. MVP
 
-- **Masalah / tujuan:** P1.4 client Tauri (Windows, Linux, Android), Control Center, alert. Isi task dan acceptance ada di ROADMAP (P1-E4) dan PRD (§2); tidak disalin ke sini.
+- **Masalah / tujuan:** P1.4 client Tauri: kerangka, chart, tiket order, status engine. Isi task dan acceptance ada di ROADMAP (P1-E4) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** P14-01, P14-02
-- **Keputusan owner yang dibutuhkan:** OD-07 (framework frontend), OD-12
+- **Keputusan owner yang dibutuhkan:** OD-07 (framework frontend)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md).
 
 ## 2. Wajib dibaca
 
-- PRD: FR-PLAT-03, FR-BOT-11, FR-BOT-12, FR-SAKSI-23, FR-UX-01, FR-UX-04
-- ARCHITECTURE: ARCHITECTURE Bab 6.2, docs/design.md
+- PRD: FR-PLAT-03, FR-PLAT-06, FR-BOT-15, FR-BOT-21, FR-BOT-29 (tiket dan peringatan)
+- ARCHITECTURE: ARCHITECTURE Bab 6.2, ADR-039
+- **Acuan UI wajib (K-20):** [`docs/ui/reference/`](../../ui/reference/README.md), [`design.md`](../../design.md), [`PRODUCT.md`](../../PRODUCT.md)
 - Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
 - ROADMAP: P1-E4; milestone [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+K-19, K-20, K-22. K-21 untuk tiket order.
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+Layar acuan: `desktop-01` sampai `03`, `desktop-12`, `android-01` sampai `03`, `android-12`, `android-13`.
+
+- Kerangka aplikasi: header, alat gambar, panel kanan, panel bawah, lapisan penuh, dan menu bawah HP.
+- Chart, indikator, alat gambar, alarm, dan replay dari `terminal.js`.
+- Tiket order dengan ukuran dari risiko dan peringatan batas. Pengiriman nyata dimatikan sampai P21-04.
+- Layar System: status layanan dan profil koneksi.
+- Salin markup, class, dan CSS dari prototipe, lalu ganti sumber datanya dengan Engine API. `opentick.css` tidak diubah.
+- Tambahkan keadaan kosong, memuat, gagal, dan engine terputus sesuai `design.md` Bab 9.4.
+- Lampirkan perbandingan dengan screenshot acuan di 1440×860 dan 390×844 (`design.md` Bab 10).
+
+_Rincian lain diisi saat batch naik ke Siap._
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+- Tiket di atas batas risiko menampilkan peringatan, dan tombol kirim tidak dimatikan karena peringatan itu.
+- Tidak ada panggilan yang mengirim order nyata di P1.
+- Engine terputus mematikan order dan menampilkan jam data terakhir.
+
+_Rincian lain diisi saat batch naik ke Siap._
 
 ## 6. Validation gates
 

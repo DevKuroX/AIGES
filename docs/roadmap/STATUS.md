@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu.
 
-Terakhir disinkronkan: 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18).
+Terakhir disinkronkan: 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-22).
 
 ## Ringkasan
 
@@ -34,7 +34,7 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 
 **Urutan yang disarankan:** P0B-11 ‖ P0A-12 → P0A-11 ‖ P0A-15 → P0B-12 ‖ P0B-10 → P0B-13. P0A-13 bisa kapan saja saat PC menyala. P0A-14 dan T0X-01 dijadwalkan bersama owner.
 
-**Jumlah batch** (dihitung dari file di `batches/`, 24 Des 2026): semula 60 = 8 `Selesai` + 1 `Siap` + 51 `Draft`. Ditambah 16 batch hasil rekonsiliasi temuan menjadi **76 = 8 `Selesai` + 9 `Siap` + 59 `Draft`**. Angka lain di laporan lama adalah perkiraan; rinciannya di [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md).
+**Jumlah batch** (dihitung dari file di `batches/`, 24 Des 2026): semula 60 = 8 `Selesai` + 1 `Siap` + 51 `Draft`. Ditambah 16 batch hasil rekonsiliasi temuan menjadi 76. Ditambah 3 batch (P14-05, P14-06, P21-04) dari K-20 dan K-21 menjadi **79 = 8 `Selesai` + 9 `Siap` + 62 `Draft`**. Angka lain di laporan lama adalah perkiraan; rinciannya di [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md).
 
 
 **Tahap 0**
@@ -136,14 +136,16 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 | [P13-02](batches/P13-02-p1e3-drift-track-record.md) | P1.3 drift, rekam jejak lokal, kesehatan provider, edge per provider | P1-E3 | High | Draft | M-P0-D; keputusan: OD-11 |
 | [P13-03](batches/P13-03-p1e3-fingerprint-attribution.md) | P1.3 drawdown fingerprint, atribusi, alert korelasi, adaptive cooldown | P1-E3 | High | Draft | M-P0-D |
 
-**P1.4 Engine API, client, mode pengguna**
+**P1.4 Engine API, client, cara pakai**
 
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
 | [P14-01](batches/P14-01-poc04-tauri-android.md) | PoC-04 client Tauri Android ke engine + notifikasi | PoC-04 | High | Draft | — |
 | [P14-02](batches/P14-02-p1e4-engine-api.md) | P1.4 Engine API berversi, pairing token, profil koneksi | P1-E4 | High | Draft | M-P0-D; keputusan: TO-01 (ADR-029), TO-05 |
-| [P14-03](batches/P14-03-p1e4-client-ui.md) | P1.4 client Tauri (Windows, Linux, Android), Control Center, alert | P1-E4 | High | Draft | P14-01, P14-02; keputusan: OD-07 (framework frontend), OD-12 |
-| [P14-04](batches/P14-04-p1e4-user-modes.md) | P1.4 mode Master/Beginner, level otomasi L0–L1, mode belajar | P1-E4 | High | Draft | P14-03 |
+| [P14-03](batches/P14-03-p1e4-client-ui.md) | P1.4 client Tauri: kerangka, chart, tiket order, status engine | P1-E4 | High | Draft | P14-01, P14-02; keputusan: OD-07 (framework frontend) |
+| [P14-05](batches/P14-05-p1e4-bots-ui.md) | P1.4 layar Bots, Bot activity, dan alert operator | P1-E4 | High | Draft | P14-03 |
+| [P14-06](batches/P14-06-p1e4-insight-ui.md) | P1.4 layar Signals, SAKSI, Events, dan Risk | P1-E4 | High | Draft | P14-05; keputusan: OD-12 (scorecard) |
+| [P14-04](batches/P14-04-p1e4-user-modes.md) | P1.4 koreksi per tahap, level otomasi L0–L1, mode belajar, replay keputusan | P1-E4 | High | Draft | P14-06; keputusan: prototipe layarnya disetujui (K-20) |
 
 **P1.5 Dry-run safety**
 
@@ -160,6 +162,7 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 | [P21-01](batches/P21-01-p2e1-exness-adapter.md) | P2-E1 adapter eksekusi Exness Trader API + contract test | P2-E1 | Critical | Draft | P1-E5, PoC-05; keputusan: OD-10, OD-23 (protective order) |
 | [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Draft | P21-01; keputusan: OD-10 |
 | [P21-03](batches/P21-03-p2e1-execution-report.md) | P2-E1 rapor kualitas eksekusi vs SAKSI | P2-E1 | Critical | Draft | P21-02 |
+| [P21-04](batches/P21-04-p2e1-manual-order.md) | P2-E1 pengiriman order manual dari UI | P2-E1 | Critical | Draft | P21-02, P14-03 |
 
 **P2-E2 Bridge MT5**
 
@@ -172,7 +175,7 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
-| [P23-01](batches/P23-01-p2e3-automation-levels.md) | P2-E3 level otomasi L2–L3 dan full-auto Beginner | P2-E3 | Critical | Draft | P2-E1 |
+| [P23-01](batches/P23-01-p2e3-automation-levels.md) | P2-E3 level otomasi L2–L3 dan full-auto | P2-E3 | Critical | Draft | P2-E1; keputusan: prototipe layar L2 dan setup full-auto disetujui (K-20) |
 
 **P2-E4 Lisensi dan rilis**
 
@@ -325,16 +328,16 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | P1-E1 | P1.1 Adapter coverage | High · Paralel · B | Belum mulai | P11-01, P11-02 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builde… | High · Single · A | Belum mulai | P12-01, P12-02, P12-03, P12-04 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | High · Paralel · B | Belum mulai | P13-01, P13-02, P13-03 | — | Belum bisa mulai: menunggu M-P0-D |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, mode… | High · Single · A | Belum mulai | P14-02, P14-03, P14-04 | — | Belum bisa mulai: menunggu M-P0-D |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Belum mulai | P14-02, P14-03, P14-04, P14-05, P14-06 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E5 | P1.5 Dry-run safety | Critical · Single · A | Belum mulai | P15-01, P15-02, P15-03 | — | Belum bisa mulai: menunggu M-P0-D |
 
 ### P2 — Execution
 
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
-| P2-E1 | Adapter Exness Trader API dan state machine order | Critical · Single · A | Belum mulai | P21-01, P21-02, P21-03 | — | Belum bisa mulai: menunggu P1 |
+| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (FR… | Critical · Single · A | Belum mulai | P21-01, P21-02, P21-03, P21-04 | — | Belum bisa mulai: menunggu P1 |
 | P2-E2 | Bridge MT4/MT5 (opsional), manajemen akun MT5 Managed/Attach (FR-BOT-… | Critical · Single · A | Belum mulai | P22-02 | — | Belum bisa mulai: menunggu P1 |
-| P2-E3 | Level otomasi L2–L3 dan full-auto Beginner | Critical · Single · A | Belum mulai | P23-01 | — | Belum bisa mulai: menunggu P1 |
+| P2-E3 | Level otomasi L2–L3 dan full-auto | Critical · Single · A | Belum mulai | P23-01 | — | Belum bisa mulai: menunggu P1 |
 | P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High · Single · A | Belum mulai | P24-01 | — | Belum bisa mulai: menunggu P1 |
 | P2-E5 | Demo → canary → live dengan otorisasi owner per tahap | Critical · Single · A | Belum mulai | P25-01, P25-02, P25-03 | — | Belum bisa mulai: menunggu P1 |
 

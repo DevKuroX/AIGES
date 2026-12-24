@@ -4,10 +4,10 @@
 
 | Atribut | Nilai |
 |---|---|
-| Versi | 1.22 |
-| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A + keputusan owner K-1..K-6 (v1.15: `FR-PLAT-06`, `FR-BOT-28`, PoC-11, Bab 4.9)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). v1.22 (24 Des 2026): K-19 skill UI wajib. v1.21 (24 Des 2026): K-16..K-18, dependensi per task di Bab 4.2–4.5, dan status A-08. v1.20 (24 Des 2026): posisi proyek (Bab 1) dan status A-07, A-08 diselaraskan. v1.19 (23 Des 2026): K-14, K-15, dan penyelarasan kontrak hasil audit fase P0. v1.18 (22 Des 2026): K-13 dan koreksi batch P0A-03. v1.17 (keputusan owner 21 Des 2026): Bab 3.5 K-7..K-12 (saham P0 = CFD saham US Exness, crypto venue CFD Exness + data Binance, ToS Binance, OD-22, OD-23, aturan bug finding); judul A-03/A-07/A-08 disesuaikan. v1.16 (keputusan owner 20 Des 2026): unit kerja **batch** dan tracker [`STATUS.md`](STATUS.md) (Bab 3.4); kata pertama status `T0-02` diselaraskan dengan Bab 1 (`Sebagian`). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
+| Versi | 1.23 |
+| Status | **Baseline dokumen v2 (terkunci 20 Des 2026, commit `9adee2e`) + progres P0-A + keputusan owner K-1..K-6 (v1.15: `FR-PLAT-06`, `FR-BOT-28`, PoC-11, Bab 4.9)** ([`RULES.md`](../RULES.md) Bab 9). v1.10 terkunci di baseline v1; v1.11 menurunkan PRD v0.14; v1.12 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, Bab 4.8) dan dikunci sebagai baseline v2. v1.13: koreksi status dan traceability atas keputusan owner 20 Des 2026. v1.14: pembaruan status/evidence `A-01`, `A-05`, `A-06` dan rujukan PRD/ARCHITECTURE v0.16 (penutupan `OD-01` dengan keterbatasan, `ADR-035` desktop Windows ACCEPTED, `TO-06` interim). v1.23 (24 Des 2026): K-20 sampai K-22, `FR-BOT-29`, pecahan batch P14 dan P21-04. v1.22 (24 Des 2026): K-19 skill UI wajib. v1.21 (24 Des 2026): K-16..K-18, dependensi per task di Bab 4.2–4.5, dan status A-08. v1.20 (24 Des 2026): posisi proyek (Bab 1) dan status A-07, A-08 diselaraskan. v1.19 (23 Des 2026): K-14, K-15, dan penyelarasan kontrak hasil audit fase P0. v1.18 (22 Des 2026): K-13 dan koreksi batch P0A-03. v1.17 (keputusan owner 21 Des 2026): Bab 3.5 K-7..K-12 (saham P0 = CFD saham US Exness, crypto venue CFD Exness + data Binance, ToS Binance, OD-22, OD-23, aturan bug finding); judul A-03/A-07/A-08 disesuaikan. v1.16 (keputusan owner 20 Des 2026): unit kerja **batch** dan tracker [`STATUS.md`](STATUS.md) (Bab 3.4); kata pertama status `T0-02` diselaraskan dengan Bab 1 (`Sebagian`). Kolom status dan evidence tetap diperbarui tanpa membuka kunci |
 | Tanggal | 20 Desember 2026 |
-| Mengikuti | [`PRD.md`](../PRD.md) v0.18, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.17 |
+| Mengikuti | [`PRD.md`](../PRD.md) v0.19, [`ARCHITECTURE.md`](../ARCHITECTURE.md) v0.18 |
 | Aturan kerja | [`RULES.md`](../RULES.md) |
 
 ### Porsi dokumen
@@ -114,7 +114,10 @@ Owner trading lewat Exness. Pola kerjanya: **forex dan saham di hari kerja, cryp
 | K-16 | **Dependensi per task** (owner, 24 Des 2026): task boleh mulai saat dependensi teknisnya terpenuhi, tanpa menunggu semua kelas pasar. Milestone tetap `PASS` hanya bila seluruh kriteria terima PRD terpenuhi | Mengubah syarat **mulai** di PRD 13.2, bukan syarat **lulus**. PRD 13.3 tetap berlaku: Technical PASS dan Simulation Assumption Validity lulus sebelum evaluasi statistik P0-D, dan kegagalan satu kelas tetap menahan klaim fondasi universal. Dependensi milestone diganti dependensi task di A-09, B-01, B-02, B-03, B-05, C-01, C-02, C-05, C-06, C-08, D-02, D-03, D-05; risikonya, pekerjaan P0-B/P0-C bisa perlu disesuaikan bila data saham kelak menuntut perubahan kontrak. P1 dan P2 tetap tertutup selama P0 belum lulus |
 | K-17 | **CFD saham global tetap scope P0** (owner, 24 Des 2026): tidak diganti indeks US. Akun demo Exness baru tidak dibuat dulu; penyebab `trading_disabled` diselidiki lebih dulu (jenis akun, platform, entitas akun) | A-08 `Terhalang`, bukan menunggu pengganti K-7. Hasil investigasi dan langkah owner: [`exness-stock-cfd/README.md`](../../research/p0-a/exness-stock-cfd/README.md) Bab 6 |
 | K-18 | **Milestone demo = P2-E5 / P25-01** (owner, 24 Des 2026): tidak ada definisi "Demo Release" baru | Acuan demo hanya batch P25-01 dan PRD Bab 12.5 |
-| K-19 | **Skill UI wajib** (owner, 24 Des 2026): setiap pekerjaan UI memakai skill `impeccable` dan `antislop`, dan salinannya disimpan di repo supaya tidak ada agen yang bekerja tanpa skill itu | Folder [`.agent/skills/`](../../.agent/skills/README.md); aturan di `AGENTS.md`, `AUDIT.md` Bab 4 butir 9, dan `batches/README.md` Bab 5. Arah visual UI tetap mengikuti `design.md` sampai owner memutuskan konsep baru |
+| K-19 | **Skill UI wajib** (owner, 24 Des 2026): setiap pekerjaan UI memakai skill `impeccable` dan `antislop`, dan salinannya disimpan di repo supaya tidak ada agen yang bekerja tanpa skill itu | Folder [`.agent/skills/`](../../.agent/skills/README.md); aturan di `AGENTS.md`, `AUDIT.md` Bab 4 butir 9, dan `batches/README.md` Bab 5. Arah visual diputuskan di K-20 |
+| K-20 | **Prototipe UI adalah source of truth tampilan** (owner, 24 Des 2026): dasar OpenTick apa adanya ditambah panel AIGES. Executor menyalin markup dan CSS-nya, bukan menggambar ulang dari dokumen. Acuan Chartwright dicabut | [`docs/ui/reference/`](../ui/reference/README.md), `design.md` v1.0, `docs/PRODUCT.md`. Layar yang belum ada di prototipe menunggu prototipe ditambah dan disetujui owner |
+| K-21 | **Order manual hanya diperingatkan** (owner, 24 Des 2026): larangan order langsung dan bypass berlaku untuk bot, bukan untuk pengguna yang membuka posisi sendiri | `FR-BOT-29`, `FR-BOT-11`, ADR-039; batch P21-04. Order bot tetap wajib lolos Event Gate, Risk Engine, dan token |
+| K-22 | **Satu tampilan untuk semua pengguna** (owner, 24 Des 2026): UI tidak membedakan pemula dan master; yang berbeda cara memakainya. Istilah trading berbahasa Inggris, penjelasan berbahasa Indonesia | PRD 7.9, `FR-BOT-21`, `FR-UX-02` s.d. `04`; `AUDIT.md` Bab 4 butir 3; batch P14-04 |
 
 ---
 
@@ -215,16 +218,16 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 | P1-E1 | P1.1 Adapter coverage | High | XL | M-P0-D | Belum mulai |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builder, router | High | XL | M-P0-D | Belum mulai |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | Medium | XL | M-P0-D | Belum mulai |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, mode pengguna, profil koneksi (`FR-PLAT-06`); PoC-04 lebih dulu | High | XL | M-P0-D, PoC-04 | Belum mulai |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara pakai, profil koneksi (`FR-PLAT-06`); PoC-04 lebih dulu | High | XL | M-P0-D, PoC-04 | Belum mulai |
 | P1-E5 | P1.5 Dry-run safety | Critical | XL | P1-E4 | Belum mulai |
 
 ### 4.7 P2 — Execution dan produksi
 
 | ID | Epic | Prioritas | Ukuran | Dependensi | Status |
 |---|---|---|---|---|---|
-| P2-E1 | Adapter Exness Trader API dan state machine order | Critical | XL | P1-E5, PoC-05 | Belum mulai |
+| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (`FR-BOT-29`) | Critical | XL | P1-E5, PoC-05 | Belum mulai |
 | P2-E2 | Bridge MT4/MT5 (opsional), manajemen akun MT5 Managed/Attach (`FR-BOT-28`) | Medium | XL | P2-E1, PoC-06, PoC-07, PoC-11 | Belum mulai |
-| P2-E3 | Level otomasi L2–L3 dan full-auto Beginner | High | XL | P2-E1 | Belum mulai |
+| P2-E3 | Level otomasi L2–L3 dan full-auto | High | XL | P2-E1 | Belum mulai |
 | P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High | XL | P1-E4, `OD-20` | Belum mulai |
 | P2-E5 | Demo → canary → live dengan otorisasi owner per tahap | Critical | XL | P2-E1, P2-E3 | Belum mulai |
 
@@ -413,10 +416,10 @@ Setiap requirement P1/P2 punya satu milestone. Gelombang P1 dijelaskan di [`P1_E
 | P1.1 Adapter coverage | `FR-BOT-16`, `FR-BOT-17`, `FR-DATA-13` |
 | P1.2 Research expansion | `FR-RESEARCH-03`, `FR-RESEARCH-08`, `FR-RESEARCH-11`, `FR-RESEARCH-12`, `FR-RESEARCH-13`, `FR-RESEARCH-14`, `FR-RESEARCH-15`, `FR-RESEARCH-18`, `FR-RESEARCH-19`, `FR-RESEARCH-20`, `FR-RISK-07`, `FR-RISK-23`, `FR-RISK-24`, `FR-EVENT-04`, `FR-EVENT-06`, `FR-DATA-07` |
 | P1.3 Calibration, evidence, drift | `FR-DATA-08`, `FR-SAKSI-09`, `FR-SAKSI-10`, `FR-SAKSI-11`, `FR-SAKSI-13`, `FR-SAKSI-14`, `FR-SAKSI-15`, `FR-SAKSI-16` (lokal), `FR-SAKSI-17`, `FR-SAKSI-18`, `FR-SAKSI-19`, `FR-SAKSI-24`, `FR-SAKSI-25`, `FR-RISK-13`, `FR-RISK-22`, `FR-RISK-25`, `FR-DATA-12` (penuh), `FR-UX-06`, `FR-UX-07` (CLI) |
-| P1.4 Engine API, client, mode pengguna | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-PLAT-06`, `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-SAKSI-23` (UI), `FR-UX-01` (tampilan), `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `FR-UX-07` (UI), `NFR-08` |
+| P1.4 Engine API, client, cara pakai | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-PLAT-06`, `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-BOT-29` (tiket dan peringatan), `FR-SAKSI-23` (UI), `FR-UX-01` (tampilan), `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `FR-UX-07` (UI), `NFR-08` |
 | P1.5 Dry-run safety | `FR-RISK-08`, `FR-RISK-10`, `FR-RISK-11`, `FR-RISK-12`, `FR-RISK-14`, `FR-BOT-03`, `FR-BOT-06`, `FR-BOT-07`, `FR-BOT-08`, `FR-BOT-09`, `FR-BOT-10`, `FR-BOT-13`, `FR-SAKSI-12`, `FR-RISK-18` (runtime) |
 | NFR phase-gated P1 | `NFR-03`, `NFR-06`, `NFR-09`, `NFR-10`, `NFR-11`, `NFR-12`, `NFR-13`, `NFR-14` — masing-masing sebelum fitur terkait aktif |
-| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27`, `FR-BOT-28`, `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
+| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27`, `FR-BOT-28`, `FR-BOT-29` (pengiriman), `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
 | Kontrak promosi | `PR-01` s.d. `PR-06` — dipetakan ke P1.5 (prasyarat demo) dan P2-E5 (demo → canary → live), mengacu PRD Bab 12.5 & 13.2 |
 
 Matriks traceability rinci P1/P2 dibuat saat fase itu dibuka.

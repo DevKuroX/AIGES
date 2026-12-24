@@ -6,3 +6,8 @@
 .agent/skills/impeccable/scripts/impeccable text eol=lf
 .agent/skills/**/*.cmd text eol=crlf
 .agent/skills/**/*.txt text eol=lf
+# Acuan UI (docs/ui/reference): harus sama byte-nya di semua OS supaya bisa dibandingkan.
+docs/ui/reference/*.css text eol=lf
+docs/ui/reference/*.js text eol=lf
+docs/ui/reference/*.html text eol=lf
+*.webp binary

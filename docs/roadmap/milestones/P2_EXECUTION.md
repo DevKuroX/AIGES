@@ -17,7 +17,7 @@ Satu versi strategi yang lolos promosi berjalan di akun demo Exness lewat level 
 
 ## 3. Requirement
 
-- **Utama:** `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27` (PoC dulu), `FR-BOT-28` (PoC dulu), `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (cap waktu server dan kartu bagikan), `FR-UX-02` (L2–L3), `FR-UX-03`
+- **Utama:** `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27` (PoC dulu), `FR-BOT-28` (PoC dulu), `FR-BOT-29` (pengiriman order manual), `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (cap waktu server dan kartu bagikan), `FR-UX-02` (L2–L3), `FR-UX-03`
 - **Dependensi:** kontrak promosi `PR-01` s.d. `PR-06`; requirement P1.5
 
 ## 4. Keputusan yang harus ditutup
@@ -56,7 +56,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 
 1. Adapter Exness Trader API dengan contract test; adapter MT4/MT5 bridge bila dipilih.
 2. State machine order, token otorisasi, rekonsiliasi; rapor eksekusi vs SAKSI.
-3. Level otomasi L2–L3 dan mode full-auto Beginner.
+3. Level otomasi L2–L3 dan cara pakai full-auto.
 4. Server lisensi dan lisensi client; rilis bertanda tangan dengan EULA dan notice pihak ketiga.
 5. Catatan keputusan promosi owner per tahap.
 
@@ -74,6 +74,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 | `FR-BOT-22`, `FR-BOT-17` | Contract test place/cancel/status/rekonsiliasi; status unknown memicu rekonsiliasi |
 | `FR-BOT-23` | Laporan selisih fill nyata vs SAKSI per provider |
 | `FR-UX-02`, `FR-UX-03` | Uji gerbang level otomasi dan setup full-auto |
+| `FR-BOT-29` | Uji order manual: peringatan tampil dan tercatat, order terkirim setelah konfirmasi, token `MANUAL` ditolak untuk bot, worker, AI, dan MCP |
 | `FR-PLAT-04` | Uji lisensi kedaluwarsa tanpa meninggalkan posisi; audit server tanpa kredensial broker |
 | `FR-PLAT-05` | Updater menolak paket tanpa tanda tangan valid |
 | Keamanan | Audit secret (`NFR-01`) dan listener (`NFR-08`) |
@@ -81,7 +82,7 @@ Aturan umum tetap berlaku: PRD, RULES Bab 5 dan Bab 7.
 
 **Jenis evidence wajib** (RULES Bab 4.1): contract test adapter eksekusi, mutation test token/idempotency, demo run di akun demo, rapor eksekusi, bukti UI, review keamanan.
 
-**Bukti UI:** Wajib. Screenshot alur approve L2, aktivasi L3, setup full-auto Beginner, kill switch, dan status lisensi di setiap platform target, dicek terhadap design.md Bab 10 dan Bab 12.
+**Bukti UI:** Wajib. Screenshot alur approve L2, aktivasi L3, setup full-auto, order manual beserta peringatannya, kill switch, dan status lisensi di setiap platform target, dicek terhadap design.md Bab 9 dan 10.
 
 ## 11. Exit criteria
 

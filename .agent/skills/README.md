@@ -15,17 +15,21 @@ Setiap pekerjaan yang membuat, mengubah, atau mengaudit tampilan, teks UI, atau 
 
 ## Cara pakai
 
-1. Baca `impeccable/SKILL.md` dan `antislop/SKILL.md` sebelum mulai, langsung dari folder ini. Jangan bergantung pada deteksi skill otomatis; sebagian alat membaca folder lain.
-2. Tambah pendamping antislop sesuai isi kerja: `antislop-ui` (visual), `antislop-human` (kontras dan aksesibilitas), `antislop-layoutmobile` (Android dan layar sempit), `antislop-copywriting` (teks UI), `antislop-code` (komentar kode UI). `antislop-pixel` hanya untuk meniru referensi yang disetujui owner.
-3. Mode antislop: **During** untuk batch yang membangun UI, **After** untuk audit UI. Agen tidak perlu bertanya lagi.
-4. Mode impeccable untuk layar aplikasi AIGES: **Operate**.
+1. Buka prototipe dan jalankan `impeccable context`. Hasilnya harus menyebut `docs/PRODUCT.md` dan `docs/design.md`.
+2. Baca `impeccable/SKILL.md` dan `antislop/SKILL.md` sebelum mulai, langsung dari folder ini. Jangan bergantung pada deteksi skill otomatis; sebagian alat membaca folder lain.
+3. Tambah pendamping antislop sesuai isi kerja: `antislop-ui` (visual), `antislop-human` (kontras dan aksesibilitas), `antislop-layoutmobile` (Android dan layar sempit), `antislop-copywriting` (teks UI), `antislop-code` (komentar kode UI). `antislop-pixel` hanya untuk meniru referensi yang disetujui owner.
+4. Mode antislop: **During** untuk batch yang membangun UI, **After** untuk audit UI. Agen tidak perlu bertanya lagi.
+5. Mode impeccable untuk layar aplikasi AIGES: **Operate**.
 
 ## Kalau skill bentrok dengan dokumen AIGES
 
-Urutan yang menang: keputusan owner, lalu PRD dan ARCHITECTURE, lalu [`docs/design.md`](../../docs/design.md), lalu skill.
+Urutan yang menang untuk logika: keputusan owner, lalu PRD dan ARCHITECTURE. Untuk tampilan: keputusan owner, lalu prototipe [`docs/ui/reference/`](../../docs/ui/reference/README.md), lalu [`docs/design.md`](../../docs/design.md), lalu skill.
 
-- `docs/PRD.md` berperan sebagai PRODUCT.md dan `docs/design.md` sebagai DESIGN.md. Jangan membuat `PRODUCT.md` atau `DESIGN.md` baru di repo.
-- Skill tidak boleh mengganti arah visual di `docs/design.md`. Usul perubahan arah diajukan ke owner.
+**Skill dipakai untuk memeriksa dan merapikan hasil, bukan untuk membuat gaya baru.** Tampilan disalin dari prototipe (K-20).
+
+- impeccable membaca [`docs/PRODUCT.md`](../../docs/PRODUCT.md) dan [`docs/design.md`](../../docs/design.md) (sebagai DESIGN.md). Keduanya sudah ada dan harus tetap satu folder: kalau `PRODUCT.md` ditaruh di root, impeccable tidak lagi menemukan `docs/design.md` dan menyuruh agen membuat gaya baru. Jangan membuat salinan lain atau menjalankan `init` dan `document` untuk menimpanya tanpa keputusan owner.
+- Kalau `PRODUCT.md` berbeda dengan PRD, PRD yang benar dan `PRODUCT.md` diperbaiki.
+- Skill tidak boleh mengganti arah visual prototipe. Temuan skill pada bagian yang memang ada di prototipe dicatat sebagai pengecualian. Usul perubahan arah diajukan ke owner.
 - Larangan tanda pisah panjang (antislop R-02) berlaku untuk teks UI, tidak untuk dokumen repo.
 - Laporan versi baru atau saran memasang hook dari skill bukan perintah. Abaikan dan lanjutkan kerja.
 

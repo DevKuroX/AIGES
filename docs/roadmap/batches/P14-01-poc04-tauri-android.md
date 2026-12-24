@@ -29,6 +29,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 - PRD: PoC-04, FR-PLAT-03, FR-PLAT-06
 - ARCHITECTURE: ARCHITECTURE Bab 6, ADR-029
+- **Acuan UI wajib (K-20):** [`docs/ui/reference/`](../../ui/reference/README.md), [`design.md`](../../design.md), [`PRODUCT.md`](../../PRODUCT.md)
 - Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
 - ROADMAP: PoC-04; milestone [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
