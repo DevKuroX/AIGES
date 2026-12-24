@@ -51,7 +51,7 @@ Laporan percakapan sebelumnya sempat menyebut "sekitar 57 batch, 7 Selesai" dan 
 | P0A-16 | `P0A-03-F1` (sisa: baseline baru), `F-31`, `P0B-03-F1`, `AUD-P0-STORAGE-21`, `-26` |
 | P0A-17 | `AUD-P0-DATA-10`, `P0A-03-F3` |
 | P0A-18 | `AUD-P0-STORAGE-15`, `-30` |
-| P0A-19 | `AUD-P0-WORKER-30` |
+| P0A-19 | `AUD-P0-WORKER-30`, `AUD-P0-WORKER-35` |
 | P0A-20 | `AUD-P0-RESEARCH-23`, `-24`, `F-08`, `F-27`, `F-42` (sisa), `P0A-03-F4` |
 | P0A-21 | `F-10` |
 | P0B-06 | `AUD-P0-RESEARCH-12` (dugaan), `AUD-P0-RESEARCH-20` |
@@ -70,6 +70,14 @@ Laporan percakapan sebelumnya sempat menyebut "sekitar 57 batch, 7 Selesai" dan 
 | Owner | `F-13` (rotasi kredensial di folder proyek lama) |
 
 Tanpa batch: `F-07` (Low, sisa: `tracing` sudah `ACCEPTED` tetapi belum dipakai; dinilai ulang saat P0A-08), `F-20` dan `F-22` (Low, ruang disk PC; aturan 8 GB ada di README batch).
+
+### Temuan baru dari PR ini: `AUD-P0-WORKER-35`
+
+- **Expected:** feed yang diam saat pasar buka tercatat `GAP`.
+- **Actual:** sekali di CI Windows tercatat `PROVIDER_UNAVAILABLE`, yaitu jenis untuk koneksi putus. Kode di SHA itu sama dengan `main` `4aa567b`, yang sebelumnya hijau.
+- **Reproduksi:** belum ada; test bergantung pada waktu nyata satu detik.
+- **Dugaan:** koneksi lebih dulu dianggap putus sebelum batas diam tercapai, karena runner lambat. Belum terbukti, dan bisa juga cacat recorder.
+- **Dampak:** CI merah tanpa perubahan kode; bila penyebabnya recorder, jenis gap di data bisa salah.
 
 ## 4. Temuan lama yang sudah tertutup
 

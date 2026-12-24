@@ -109,4 +109,6 @@ Semua angka di atas dari data sintetis atau server lokal, kecuali baris terakhir
 
 ## 9. Rekomendasi milestone berikutnya
 
+> Digantikan 24 Des 2026 oleh K-16 dan K-17 (ROADMAP 3.5). Urutan kerja yang berlaku ada di [`STATUS.md`](../../../roadmap/STATUS.md). Paragraf di bawah disimpan sebagai catatan saat verdict dibuat.
+
 Tetap di **P0-A**. Urutannya: owner memutuskan K-7 → P0A-07 (payload mentah, registry, lalu ingest ulang ke DB baru) → P0A-08 (recorder live, crypto, ukur ulang K-P10) → gerbang P0-A. P0-B tidak dibuka sebelum gerbang itu lulus.

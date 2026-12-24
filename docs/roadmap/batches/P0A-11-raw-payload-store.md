@@ -8,7 +8,7 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/storage/migrations/, crates/storage/src/, crates/data/src/raw_store.rs, crates/data/src/lib.rs, crates/data/Cargo.toml, Cargo.lock, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/tests/a06_exness_backfill.rs, apps/worker/tests/aud_p0_data_backfill.rs, apps/worker/tests/raw_payload_store.rs, docs/reports/P0A-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/storage/migrations/, crates/storage/src/, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/tests/a06_exness_backfill.rs, apps/worker/tests/aud_p0_data_backfill.rs, apps/worker/tests/raw_payload_store.rs, docs/reports/P0A-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya |
 | Paralel dengan | P0A-12, P0A-13, P0A-15, P0B-10 |
 | Branch | feat/p0a-11-raw-payload-store |
@@ -44,12 +44,12 @@ K-9: payload hanya untuk riset pribadi dan tetap lokal di data dir. Tidak ada ke
 
 ## 4. Pekerjaan
 
-1. File `<data_dir>/raw/<provider>/<2 huruf awal hash>/<sha256>.gz`. Hash dihitung dari byte asli sebelum kompresi. Tulis ke file sementara, sync, lalu rename. Bila file sudah ada, isinya diverifikasi, bukan ditimpa.
+1. Modul baru di `crates/storage/src/` (crate itu sudah memakai `flate2`). `<data_dir>` = folder tempat file SQLite berada, disimpan `SqliteMarketStore` saat `open`, karena `execute_job` hanya menerima store. DB in-memory tidak punya folder: backfill di atasnya wajib diberi folder eksplisit, bukan diam-diam melewati penyimpanan. File `<data_dir>/raw/<provider>/<2 huruf awal hash>/<sha256>.gz`. Hash dihitung dari byte asli sebelum kompresi. Tulis ke file sementara, sync, lalu rename. Bila file sudah ada, isinya diverifikasi, bukan ditimpa.
 2. Migrasi baru: tabel append-only untuk payload (hash, provider, ukuran asli dan terkompresi, path relatif) dan tabel append-only halaman (`job_id`, urutan, hash, locator tersamar, `received_at`, versi pipeline). Trigger menolak `UPDATE` dan `DELETE`.
 3. Urutan wajib: file tersimpan → satu transaksi DB untuk halaman, bar, dan checkpoint. Gagal menyimpan file berarti halaman tidak dinormalisasi.
 4. Locator di DB memakai nomor akun tersamar. Header, signature, dan API key tidak pernah disimpan.
 5. Perintah CLI baru membangun DB baru dari payload tersimpan tanpa jaringan, memakai `received_at` asli. File hilang atau hash tidak cocok → gagal dan menyebut halamannya.
-6. Kompresi memakai `flate2` yang sudah ada di workspace.
+6. Tidak ada dependency baru.
 
 ## 5. PoC, test, dan uji mutasi
 

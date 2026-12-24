@@ -8,7 +8,7 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/risk-event/src/signal_card.rs, crates/risk-event/src/lib.rs, docs/reports/P0B-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/risk-event/src/signal_card.rs, crates/risk-event/src/lib.rs, crates/risk-event/Cargo.toml, Cargo.lock, docs/reports/P0B-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-13, P0A-14, P0A-15 |
 | Branch | feat/p0b-10-b06-trade-proposal |
@@ -46,8 +46,9 @@ Akun baru default L1. Tidak ada jalur order di P0.
 1. Tipe `SignalCard` berversi dengan semua bagian tabel PRD 7.10. Tiap field yang bisa kosong memakai bentuk "nilai" atau "tidak tersedia + alasan"; tidak ada `0` atau teks kosong sebagai pengganti.
 2. Fungsi murni pembuat kartu dari sinyal, spesifikasi instrumen, dan daftar hasil penilaian risiko per akun. Kartu tidak menghitung ulang risiko: angka disalin dari `Tier1RiskAssessment` dan penilaian portfolio.
 3. Sinyal yang ditolak Risk atau Event tetap punya kartu, lengkap dengan verdict dan alasannya.
-4. Rekam jejak SAKSI dan budget harian ditulis "tidak tersedia" beralasan selama sumbernya belum ada.
-5. Exit `signal_reversal`: TP dan net RR `not_applicable` beralasan.
+4. Budget harian diambil dari `remaining_hard_capacity` bila penilaian portfolio akun itu diberikan; tanpa penilaian itu ditulis "tidak tersedia" beralasan. Rekam jejak SAKSI selalu "tidak tersedia" beralasan sampai C-05.
+5. `serde_json` dari workspace ditambahkan ke `aiges-risk-event` untuk test bentuk JSON; bukan dependency baru di workspace.
+6. Exit `signal_reversal`: TP dan net RR `not_applicable` beralasan.
 
 ## 5. PoC, test, dan uji mutasi
 

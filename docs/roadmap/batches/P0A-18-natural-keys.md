@@ -25,8 +25,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Masalah:** Corporate action, trading state, dan karantina disimpan tanpa kunci unik. Perlindungan `INSERT OR REPLACE` hanya berlaku per koneksi.
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-15` (Medium), `AUD-P0-STORAGE-30` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-18.md`.
-- **Dependensi:** P0A-11 (`Selesai`; nomor migrasi dan file yang sama).
-- **Prasyarat owner:** Tidak ada.
+- **Dependensi:** P0A-11 (`Selesai`; nomor migrasi dan file yang sama), P0A-13 (`Selesai`; prosedur salinan DB).
+- **Prasyarat owner:** PC menyala untuk PoC pada salinan DB. Coding tidak menunggu ini.
 - **Di luar scope:** Mengubah migrasi lama, menghapus data owner.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**

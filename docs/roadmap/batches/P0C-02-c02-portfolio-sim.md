@@ -23,7 +23,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 1. MVP
 
 - **Masalah / tujuan:** C-02 portfolio simulation minimum. Isi task dan acceptance ada di ROADMAP (C-02) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** C-01
+- **Dependensi (harus `Selesai` di STATUS):** C-01, P0B-14 (`P0B-03-A6`: profil gap tidak boleh bocor ke masa depan)
 - **Catatan audit PR #70:** `evaluate_portfolio_risk` belum punya pemanggil. Batch ini pemanggil pertamanya: simulator menggulir anchor harian sekali di 00:00 UTC dengan `roll_daily_anchor` dan menyimpannya; anchor basi menghasilkan `HALT` (`daily_anchor_stale`).
 - **Keputusan owner yang dibutuhkan:** OD-03 (batas angka config, `AUD-P0-RESEARCH-18`); definisi forward exposure (`AUD-P0-RISK-15`). OD-23 sudah diputuskan (K-11)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).

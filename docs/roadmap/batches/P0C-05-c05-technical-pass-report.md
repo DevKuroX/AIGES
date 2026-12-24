@@ -21,7 +21,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 ## 1. MVP
 
 - **Masalah / tujuan:** C-05 laporan Technical PASS dan Simulation Assumption Validity terpisah. Isi task dan acceptance ada di ROADMAP (C-05) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** C-03, C-04
+- **Dependensi (harus `Selesai` di STATUS):** C-03, C-04, B-02, B-08 (TP-10 butuh sinyal nyata)
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 

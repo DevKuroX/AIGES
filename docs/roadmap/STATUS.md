@@ -54,7 +54,7 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 | [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | A-06; data saham bisa diambil (`P0A-04-F1`); **prasyarat owner:** cek akun, cek terminal, tanya support (K-17) |
 | [P0A-06](batches/P0A-06-a10-calendar-closure.md) | A-10 penutup: kalender ekonomi dan `WARM_UP` | A-10 | High | Draft | P0A-20, P0A-08 (ukuran `WARM_UP`); keputusan: OD-06 |
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, P0A-17; bagian saham menunggu A-08 |
-| [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, P0A-14, P0B-13, P0A-19; bagian saham menunggu A-08 |
+| [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, P0A-14, P0B-13, P0A-19; bagian saham menunggu A-08; prasyarat owner: PC menyala |
 | [P0A-09](batches/P0A-09-a13-news-metadata.md) | A-13 metadata berita (opsional) | A-13 | Low | Draft | A-09; keputusan: OD-14 (blocker wajib Technical PASS atau opsional) |
 | [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Selesai | — |
 | [P0A-11](batches/P0A-11-raw-payload-store.md) | Simpan payload mentah provider dan normalisasi ulang dari situ | A-07 | Critical | Siap | — (tidak bersamaan dengan P0B-11, P0B-12, P0B-13) |
@@ -64,7 +64,7 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 | [P0A-15](batches/P0A-15-exness-venue-calendar.md) | Listing Exness menemukan kalender venue-nya | A-10 | High | Siap | — |
 | [P0A-16](batches/P0A-16-reingest-forex-crypto.md) | Ingest ulang forex dan crypto ke DB baru, baseline digest baru | A-07 | High | Draft | P0A-11, P0A-12, P0A-13, P0A-17, P0A-18; prasyarat owner: PC menyala |
 | [P0A-17](batches/P0A-17-provider-currency-units.md) | Mata uang dari provider dan satuan spread yang benar | A-07 | High | Draft | P0A-11, P0A-15 |
-| [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Draft | P0A-11 |
+| [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Draft | P0A-11, P0A-13 |
 | [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Draft | P0B-13 |
 | [P0A-20](batches/P0A-20-venue-calendar-gaps.md) | Kalender venue: jendela libur, DST, tutup awal, dan crypto | A-10 | High | Draft | P0A-11, P0A-15; **prasyarat owner:** konfirmasi jendela libur |
 | [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Draft | P0A-11; **prasyarat owner:** definisi bar harian (OD-17) |
@@ -94,12 +94,12 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
 | [P0C-01](batches/P0C-01-c01-fill-model.md) | C-01 fill bid/ask, latency, jenis order, event exit, timeout | C-01 | Critical | Draft | A-06, B-04, B-10, C-07 suite v1, P0C-09; keputusan: sisa OD-15, O-13 |
-| [P0C-02](batches/P0C-02-c02-portfolio-sim.md) | C-02 portfolio simulation minimum | C-02 | Critical | Draft | C-01; keputusan: OD-03 (batas config), definisi forward exposure (`AUD-P0-RISK-15`) |
+| [P0C-02](batches/P0C-02-c02-portfolio-sim.md) | C-02 portfolio simulation minimum | C-02 | Critical | Draft | C-01, P0B-14; keputusan: OD-03 (batas config), definisi forward exposure (`AUD-P0-RISK-15`) |
 | [P0C-03](batches/P0C-03-c03-ledger-integrity.md) | C-03 integritas ledger dua arah dan rekonstruksi independen | C-03 | Critical | Draft | C-01 |
 | [P0C-04](batches/P0C-04-c04-oracle-mutation.md) | C-04 suite oracle, mutation test, sensitivity sweep; cocok 100% dengan suite sintetis (menutup C-07) | C-04 | Critical | Draft | C-01, C-02, C-07 |
-| [P0C-05](batches/P0C-05-c05-technical-pass-report.md) | C-05 laporan Technical PASS dan Simulation Assumption Validity terpisah | C-05 | High | Draft | C-03, C-04 |
-| [P0C-06](batches/P0C-06-c06-ops-evidence.md) | C-06 evidence operasional dua kelas non-mendalam | C-06 | High | Draft | C-03 |
-| [P0C-07](batches/P0C-07-c08-tick-quality-costs.md) | C-08 kualitas tick, celah feed, biaya terobservasi/estimasi + sweep swap | C-08 | High | Draft | C-01 |
+| [P0C-05](batches/P0C-05-c05-technical-pass-report.md) | C-05 laporan Technical PASS dan Simulation Assumption Validity terpisah | C-05 | High | Draft | C-03, C-04, B-02, B-08 |
+| [P0C-06](batches/P0C-06-c06-ops-evidence.md) | C-06 evidence operasional dua kelas non-mendalam | C-06 | High | Draft | C-03, A-07, A-08, A-09, B-03, B-05 |
+| [P0C-07](batches/P0C-07-c08-tick-quality-costs.md) | C-08 kualitas tick, celah feed, biaya terobservasi/estimasi + sweep swap | C-08 | High | Draft | C-01, P0A-08 |
 | [P0C-08](batches/P0C-08-c09-counterfactual-report.md) | C-09 laporan counterfactual per gerbang dan per asal instrumen | C-09 | Low | Draft | C-03 |
 | [P0C-09](batches/P0C-09-saksi-price-version.md) | SAKSI tidak mencampur versi harga tanpa tanda | C-01 | Critical | Draft | P0A-11; **prasyarat owner:** aturan versi harga SAKSI |
 
@@ -109,7 +109,7 @@ Maksimal 2 sesi bersamaan, dan hanya satu batch Critical pada satu waktu. Permin
 |---|---|---|---|---|---|
 | [P0D-01](batches/P0D-01-d02-preregistration-protocol.md) | D-02 protokol pra-registrasi terkunci dan trial registry | D-02 | Critical | Draft | D-01, B-11; keputusan: OD-08 (D-01) |
 | [P0D-02](batches/P0D-02-d03-bootstrap-walkforward.md) | D-03 block bootstrap, walk-forward, koreksi multiple testing | D-03 | Critical | Draft | D-02, C-05 |
-| [P0D-03](batches/P0D-03-d05-null-benchmarks.md) | D-05 benchmark nol: random entry dan buy-and-hold ber-vol-target | D-05 | High | Draft | D-02 |
+| [P0D-03](batches/P0D-03-d05-null-benchmarks.md) | D-05 benchmark nol: random entry dan buy-and-hold ber-vol-target | D-05 | High | Draft | D-02, C-05 |
 | [P0D-04](batches/P0D-04-d04-statistical-report.md) | D-04 laporan statistik dan keputusan PASS/INCONCLUSIVE/FAIL | D-04 | High | Draft | D-03 |
 
 **P1.1 Adapter coverage**
@@ -197,8 +197,8 @@ Tindakan owner yang ditunggu batch. Keputusan produk (`OD-*`) ada di tabel berik
 | T0X-01 | Hadir di PC, hak Administrator, restart OS | Wajib sebelum mulai |
 | P0A-14 | Hadir ±2,5 jam dan mematikan internet dua kali; PC menyala dengan Tailscale | Wajib sebelum mulai |
 | P0A-13 | PC menyala (kedua DB asli ada di PC) | Wajib sebelum mulai |
-| P0A-11, P0A-12, P0B-12 | PC menyala (dan Tailscale untuk P0A-11, P0A-12) saat PoC | Hanya untuk gate PoC; coding tidak menunggu |
-| P0A-16, P0B-14 | PC menyala selama backfill atau kalibrasi | Wajib sebelum mulai |
+| P0A-11, P0A-12, P0A-18, P0B-12 | PC menyala (dan Tailscale untuk P0A-11, P0A-12) saat PoC | Hanya untuk gate PoC; coding tidak menunggu |
+| P0A-08, P0A-16, P0B-14 | PC menyala selama rekaman, backfill, atau kalibrasi | Wajib sebelum mulai |
 | P0A-05 | Tiga langkah cek `trading_disabled` (K-17): [`exness-stock-cfd/README.md`](../../research/p0-a/exness-stock-cfd/README.md) Bab 6 | Wajib sebelum mulai |
 | P0A-20 | Konfirmasi jendela libur forex 20 Des 2026 s.d. 25 Maret 2027 | Wajib sebelum mulai |
 | P0A-21 | Definisi bar harian, termasuk bar Minggu (bagian OD-17) | Wajib sebelum mulai |
@@ -299,13 +299,13 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
 | C-01 | Fill berbasis sisi bid/ask, latency, jenis order, event exit, timeout… | Critical · Single · A | Menunggu keputusan | P0C-09, P0C-01 | — | Sisa OD-15, O-13, dan aturan versi harga SAKSI (P0C-09). Tidak lagi menunggu M-P0-B (K-16) |
-| C-02 | Portfolio simulation minimum dengan daily loss berboundary, drawdown… | Critical · Single · A | Belum mulai | P0C-02 | — | Belum bisa mulai: menunggu C-01 |
+| C-02 | Portfolio simulation minimum dengan daily loss berboundary, drawdown… | Critical · Single · A | Belum mulai | P0C-02 | — | Belum bisa mulai: menunggu C-01 dan P0B-14 |
 | C-03 | Integritas ledger dua arah dan rekonstruksi independen | Critical · Single · A | Belum mulai | P0C-03 | — | Belum bisa mulai: menunggu C-01 |
 | C-04 | Suite oracle, mutation test, sensitivity sweep; implementasi cocok 10… | Critical · Single · A | Belum mulai | P0C-04 | — | Belum bisa mulai: menunggu C-01 dan C-02 |
-| C-05 | Laporan Technical PASS dan Simulation Assumption Validity terpisah | High · Paralel · B | Belum mulai | P0C-05 | — | Belum bisa mulai: menunggu C-03 dan C-04 |
-| C-06 | Evidence operasional dua kelas non-mendalam | High · Paralel · B | Belum mulai | P0C-06 | — | Belum bisa mulai: menunggu C-03 |
+| C-05 | Laporan Technical PASS dan Simulation Assumption Validity terpisah | High · Paralel · B | Belum mulai | P0C-05 | — | Belum bisa mulai: menunggu C-03, C-04, B-02, dan B-08 |
+| C-06 | Evidence operasional dua kelas non-mendalam | High · Paralel · B | Belum mulai | P0C-06 | — | Belum bisa mulai: menunggu C-03 dan jalur operasional tiga kelas (A-07, A-08, A-09, B-03, B-05) |
 | C-07 | Suite uji sintetis tiga kelompok dan evaluator referensi independen | — | Sebagian | P0C-04 | `tests/saksi_reference/` | Desain v1 terkunci + evaluator Python tersedia; implementasi Rust yang cocok 100% dikerjakan di C-01..C-04 (ditutup lewat batch P0C-04) |
-| C-08 | Kualitas tick, celah feed, dan pemisahan biaya terobservasi/estimasi… | High · Paralel · B | Belum mulai | P0C-07 | — | Belum bisa mulai: menunggu C-01 |
+| C-08 | Kualitas tick, celah feed, dan pemisahan biaya terobservasi/estimasi… | High · Paralel · B | Belum mulai | P0C-07 | — | Belum bisa mulai: menunggu C-01 dan rekaman tick P0A-08 |
 | C-09 | Laporan counterfactual per gerbang dan per asal instrumen | Low · Paralel · C | Belum mulai | P0C-08 | — | Belum bisa mulai: menunggu C-03 |
 
 ### P0-D — Statistical Evaluation
@@ -315,7 +315,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | D-01 | Owner menetapkan angka ambang statistik | — | Menunggu keputusan | — | — | OD-08: owner menetapkan angka ambang Statistical PASS |
 | D-02 | Protokol pra-registrasi terkunci dan trial registry (memakai B-11 unt… | Critical · Single · A | Belum mulai | P0D-01 | — | Belum bisa mulai: menunggu D-01 dan B-11 |
 | D-03 | Block bootstrap, walk-forward, koreksi multiple testing | Critical · Single · A | Belum mulai | P0D-02 | — | Belum bisa mulai: menunggu D-02 dan C-05 |
-| D-05 | Benchmark nol: random entry dan buy-and-hold ber-vol-target dengan bi… | High · Paralel · B | Belum mulai | P0D-03 | — | Belum bisa mulai: menunggu D-02 |
+| D-05 | Benchmark nol: random entry dan buy-and-hold ber-vol-target dengan bi… | High · Paralel · B | Belum mulai | P0D-03 | — | Belum bisa mulai: menunggu D-02 dan C-05 |
 | D-04 | Laporan statistik dan keputusan PASS/INCONCLUSIVE/FAIL | High · Paralel · B | Belum mulai | P0D-04 | — | Belum bisa mulai: menunggu D-03 |
 
 ### P1 — Expansion

@@ -83,13 +83,13 @@ Catatan: `trade_sessions` berisi jadwal mingguan (mis. `Thu 00:55:00–02:04:59`
 
 Atas keputusan owner K-17. Tidak ada akun dibuat, tidak ada order. Sumber: konektor Exness baca-saja, dokumentasi API, dan Exness Help Center.
 
-**Kesimpulan: penyebab belum terbukti.** Yang sudah pasti, pembatasan ini khusus kategori saham, bukan akun, dan jenis akun `Standard` bukan alasan yang didukung dokumen resmi.
+**Kesimpulan: penyebab belum terbukti.** Akun aktif dan empat instrumen non-saham yang dicek (EURUSD, US500, XAUUSD, BTCUSD) bisa diperdagangkan, sedangkan saham mati. Jenis akun `Standard` bukan alasan yang didukung dokumen resmi. Pembacaan 24 Des dilakukan lewat konektor dan tidak disimpan sebagai file mentah di repo.
 
 | Dugaan | Bukti | Hasil |
 |---|---|---|
 | Akun dinonaktifkan atau close-only | `account_status = active`, `trade_mode = enabled` di tingkat akun | **Disingkirkan** |
 | Izin baca konektor kurang | Kondisi EURUSD, US500, XAUUSD, BTCUSD terbaca dengan izin yang sama dan semuanya `enabled` | **Disingkirkan** untuk kondisi instrumen |
-| Bursa US sedang tutup | Pengukuran P0A-04 jam 14:33–14:41 UTC hari Selasa, saat bursa US buka. Seluruh sesi mingguan saham juga `trading_disabled` | **Disingkirkan** |
+| Bursa US sedang tutup | Seluruh sesi mingguan saham `trading_disabled`, termasuk sesi 14:40–20:44 UTC. Kalau hanya sedang tutup, sesi bukanya akan `enabled` seperti pada US500 | **Disingkirkan** |
 | Jenis akun `Standard` tidak punya saham | [Help Center](https://get.exness.help/hc/en-us/articles/17854435814428-Stocks): saham tersedia di Standard, Pro, Raw Spread, dan Zero; yang tidak punya hanya Standard Cent | **Tidak didukung dokumen.** Saran lama untuk membuat akun Pro ditarik |
 | Platform akun | Help Center: saham ada di Exness Terminal, MT5, dan MT4; 18 simbol hanya di MT5 (termasuk TSM). Akun berbasis platform Exness juga tercantum punya saham. API tidak menyebut platform akun ini | **Belum terjawab** |
 | Entitas atau wilayah akun | Help Center hanya mengecualikan entitas Yordania (Exness Limited Jordan Ltd). API tidak menyebut entitas akun | **Belum terjawab** |

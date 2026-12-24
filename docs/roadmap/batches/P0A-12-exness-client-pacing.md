@@ -19,7 +19,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 ## 1. MVP
 
 - **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
-- **Tujuan:** Backfill panjang tidak berhenti permanen karena jam, dan tidak memicu HTTP 429.
+- **Tujuan:** Penyebab 401/1001 yang mematikan job terbukti dan diperbaiki sejauh aturan yang berlaku, dan permintaan beruntun tidak memicu HTTP 429.
 - **Masalah:** Satu job `ETHUSD` gagal permanen pada 401 kode 1001 dengan selisih jam −974 ms dan laporan `auth_1001_retries=0`. Terpisah dari itu, run tanpa jeda memicu 61 dan 62 kali 429, sedangkan run dengan jeda 0. Pembatas di kode belum punya jeda antar permintaan.
 - **Temuan yang ditutup:** `P0A-03-F2` (Medium), `P0A-04-F2` (Medium), `F-33` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-12.md`.
@@ -30,7 +30,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Kriteria terima:**
   1. Ada test yang gagal sebelum fix dan mereproduksi kegagalan `P0A-03-F2`. Bila tidak bisa direproduksi, `P0A-03-F2` tetap terbuka dan verdict bagian itu `INCONCLUSIVE`.
   2. Dengan jam tiruan, tidak ada dua permintaan lebih rapat dari jeda minimum, termasuk permintaan pertama sesudah diam.
-  3. Dua 401/1001 berturut-turut dari selisih jam pulih; 401 kode lain gagal pada percobaan pertama.
+  3. 401/1001 yang dikenali di-retry satu kali dengan tanda tangan baru; yang kedua gagal dengan jumlah retry dan selisih jam di pesannya. 401 kode lain gagal pada percobaan pertama.
   4. `F-33` ditautkan ke `P0A-03-F2` hanya bila buktinya sama.
 
 ## 2. Wajib dibaca
@@ -39,26 +39,26 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 3. Keputusan owner yang berlaku
 
-Tidak ada keputusan baru yang dibutuhkan.
+Keputusan owner 2.2 (F-46): jam lokal tidak pernah dikoreksi otomatis, dan 401 hanya di-retry sekali untuk kode 1001. Keduanya tetap berlaku di batch ini.
 
 ## 4. Pekerjaan
 
 1. **Reproduksi dulu.** Penyebab `auth_1001_retries=0` belum diketahui. Uji minimal dua dugaan dengan server tiruan: (a) `code` datang sebagai teks atau bersarang sehingga `is_auth_1001_timestamp_error` tidak mengenalinya; (b) dua 401 berturut-turut karena retry hanya menunggu 10 ms dengan jam yang sama, dan hitungannya hilang saat job gagal. Tulis mana yang terbukti.
-2. Perbaiki sesuai penyebab yang terbukti. Bila jam terbukti berperan, geser timestamp tanda tangan memakai header `Date` dari server, dengan batas geser yang tertulis dan dicatat di log. Jam di data tidak ikut digeser.
+2. Perbaiki sesuai penyebab yang terbukti, di dalam aturan Bab 3. Bila perbaikannya butuh menggeser timestamp tanda tangan, menambah jumlah retry, atau mengubah klasifikasi kegagalan job di `runner.rs`: **berhenti di situ**, tulis buktinya di laporan, dan minta keputusan owner. Bagian jeda permintaan tetap diselesaikan.
 3. 401 dengan kode lain tetap gagal langsung. Retry tetap terbatas.
-4. Pembatas: jeda minimum per operasi dan global = `window / effective_limit`, dihitung dari batas yang dikembalikan `GET /limits`.
+4. Pembatas: jeda minimum per operasi dan global = `window / effective_limit`, dihitung dari batas yang dikembalikan `GET /limits`. Dua test di `rate_limiter.rs` (`headroom_caps_effective_limit_at_75_percent_and_blocks_excess` dan `global_account_rate_applies_across_operations`) meminta tiga slot pada saat yang sama, jadi waktunya boleh disesuaikan. Keduanya tetap harus membuktikan batas per jendela dan batas global bersama.
 5. Pesan kegagalan membawa jumlah retry dan 429, supaya hitungan tidak hilang.
 
 ## 5. PoC, test, dan uji mutasi
 
-**PoC dibutuhkan:** Ya. Hipotesis: jeda menghilangkan 429 pada beban nyata. Prosedur: di PC, minimal 346 permintaan candle berurutan (jumlah yang sama dengan P0A-04), catat jumlah 429 dan 401. Bila Exness tidak terjangkau, Gate C `BLOCKED`.
+**PoC dibutuhkan:** Ya. Hipotesis: jeda menghilangkan 429 pada beban yang dulu memicunya. Prosedur: di PC, minimal 337 permintaan `getInstrumentCondition` berurutan, yaitu beban yang memicu 429 di P0A-04. Permintaan candle tidak membuktikan apa-apa karena batasnya sudah satu per detik. Jalankan sebelum dan sesudah fix, hentikan run pertama pada 429 kelima, dan catat jumlah 429 dan 401. Bila Exness tidak terjangkau, Gate C `BLOCKED`.
 
 | # | Mutasi | Harus ditangkap oleh |
 |---|---|---|
 | M1 | Hapus jeda per operasi | test jeda operasi |
 | M2 | Hapus jeda global | test jeda global |
 | M3 | Retry semua 401 | test 401 kode lain |
-| M4 | Geser jam tanpa batas | test batas geser |
+| M4 | Jumlah retry tidak ditulis di pesan kegagalan | test pesan |
 
 ## 6. Validation gates
 

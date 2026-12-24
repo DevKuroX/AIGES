@@ -8,7 +8,7 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/domain/src/job.rs, crates/storage/migrations/, crates/storage/src/migrations.rs, crates/storage/src/jobs.rs, crates/storage/src/teams.rs, crates/storage/src/lib.rs, crates/storage/src/integrity_tests.rs, apps/worker/src/main.rs, apps/worker/src/daemon.rs, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/tests/t0_16_engine_host.rs, apps/worker/tests/b07_job_admission.rs, docs/reports/P0B-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/domain/src/job.rs, crates/storage/migrations/, crates/storage/src/migrations.rs, crates/storage/src/jobs.rs, crates/storage/src/teams.rs, crates/storage/src/lib.rs, crates/storage/src/integrity_tests.rs, apps/worker/src/main.rs, apps/worker/src/daemon.rs, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/tests/t0_16_engine_host.rs, apps/worker/tests/t0_18_service.rs, apps/worker/tests/saksi_shadow_job.rs, apps/worker/tests/json_contract.rs, apps/worker/tests/b07_job_admission.rs, docs/reports/P0B-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya |
 | Paralel dengan | P0A-12, P0A-13, P0A-15, P0B-10 |
 | Branch | fix/p0b-11-b07-admission-wiring |
@@ -28,7 +28,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Di luar scope:** Payload idempotency (`AUD-P0-STORAGE-19`), token attempt (P0B-13), pemeriksaan ulang tim saat job diambil, UI, dan jalur order.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
-  1. Reproduksi di atas: 3 ditolak, 0 baris di `jobs`, 3 baris audit `team_not_registered`.
+  1. Reproduksi di atas dengan `--team nobody-registered`: 3 ditolak, 0 baris di `jobs`, 3 baris audit `team_not_registered`. Tanpa `--team`: perintah gagal dengan pesan yang menyebut `--team`, 0 baris di `jobs`, dan tidak ada baris audit karena tidak ada tim yang bisa dicatat.
   2. Tim paused, salah kelas pasar, salah venue, atau tanpa izin ditolak dengan `reason_code` yang tepat.
   3. Dua proses mengirim bersamaan ke tim ber-batas 1: tepat satu diterima.
   4. Key dan payload sama mengembalikan job yang ada tanpa baris audit baru.
@@ -52,7 +52,8 @@ K-6 (migrasi DB = Critical, kelas A). Tidak ada keputusan baru yang dibutuhkan.
 5. `submit_job` menolak jenis job yang wajib lewat gerbang, supaya tidak ada jalan pintas.
 6. CLI `submit-job`, `run-research-baseline`, dan `run-saksi-shadow` menerima `--team`, wajib untuk job riset (`InvocationMode::DirectUser`). Kelas pasar diambil dari config Market Profile. Venue memakai konstanta `BEI_VENUE`, karena kedua job hanya membaca data BEI (config profil belum punya venue). Kedua job menilai semua instrumen di DB, jadi instrumennya `["*"]`; hanya tim bercakupan `*` yang lolos. Penolakan keluar dengan exit code bukan 0 dan `reason_code`.
 7. Daemon: job riset dengan `team_id` `NULL` (antrean lama) diakhiri `FAILED_PERMANENT` dengan alasan `job_not_admitted`, tidak dieksekusi.
-8. `WORKER-21`: `scope.market` diturunkan dari isi job. Job BEI `idx_equity`; Binance `crypto`; Exness lewat klasifikasi instrumen yang sudah ada; yang tidak dikenal ditulis `unclassified`.
+8. Test lama yang mengirim job riset lewat jalur tanpa tim boleh disesuaikan **hanya** pada penyiapannya: daftarkan dan aktifkan tim, tambahkan `--team`, atau ganti jenis job di fixture antrean umum. Asersinya tidak dilonggarkan. Yang diketahui kena: `t0_18_service.rs`, `saksi_shadow_job.rs`, `t0_16_engine_host.rs`, fixture di `jobs.rs` dan `integrity_tests.rs`, dan jumlah migrasi di `crates/storage/src/lib.rs`.
+9. `WORKER-21`: `scope.market` diturunkan dari isi job. Job BEI `idx_equity`; Binance `crypto`; Exness lewat klasifikasi instrumen yang sudah ada; yang tidak dikenal ditulis `unclassified`.
 
 ## 5. PoC, test, dan uji mutasi
 

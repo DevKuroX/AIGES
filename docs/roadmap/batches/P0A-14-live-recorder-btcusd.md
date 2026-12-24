@@ -49,7 +49,7 @@ Akun demo saja. Owner harus hadir untuk memutus internet.
 3. Run 2: 60 menit; di menit 15 owner mematikan internet 3 menit, di menit 35 selama 10 detik. Catat jam mulai dan selesai. Jangan pakai `--simulate-disconnects`.
 4. Run 3: proses dihentikan paksa di tengah rekaman, lalu dijalankan lagi.
 5. Ukur: apakah server membalas ping, isi balasan subscribe (tanpa data akun), tick per menit, jumlah tolak, gap tercatat, dan hasil pindai segmen.
-6. Uji revisi histori: jalankan `revision-check` terhadap `data/poc05/revision_run1.json` (20 Des 2026) dan catat bar yang berubah.
+6. Uji revisi histori: jalankan `revision-check` terhadap `data/poc05/revision_run1.json` (20 Des 2026) dengan `--results-dir` ke folder di `%TEMP%`, supaya hasil lama di repo tidak tertimpa. Catat jumlah bar yang berubah.
 
 ## 5. PoC, test, dan uji mutasi
 
@@ -65,6 +65,7 @@ Uji mutasi tidak berlaku: batch ini tidak mengubah kode.
 | B — Design | Batas crate dan ADR terkait dipatuhi | NOT RUN |
 | C — PoC | PoC di Bab 5 | NOT RUN |
 | D — Implementation | Tidak ada perubahan kode; perintah dan SHA binary tercatat | NOT RUN |
+| E — System | CI hijau pada SHA `main` yang dijalankan | NOT RUN |
 | F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
 
 ## 7. Selesai bila

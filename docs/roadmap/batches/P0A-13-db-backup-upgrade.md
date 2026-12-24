@@ -8,7 +8,7 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | docs/operations/db-backup-upgrade.md, docs/reports/P0A-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/storage/examples/db_inspect.rs, docs/operations/db-backup-upgrade.md, docs/reports/P0A-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | P0B-11, P0B-12, P0A-11, P0A-12, P0A-15, P0B-10 |
 | Branch | docs/p0a-13-db-backup-upgrade |
@@ -22,10 +22,10 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Tujuan:** DB lama di PC bisa dinaikkan versinya dan dikembalikan tanpa kehilangan data, terbukti pada salinan.
 - **Masalah:** Migrasi 0009 baru diuji di DB sintetis. Panduan backup dan rollback belum ada, padahal engine menaikkan versi DB otomatis saat dibuka.
 - **Temuan yang ditutup:** Celah bukti PoC-7 di laporan baseline (belum ada bukti upgrade di DB nyata); `F-64` (Low)
-- **Deliverable:** satu PR berisi isi Bab 4 dan laporan `docs/reports/P0A-13.md`.
+- **Deliverable:** satu PR berisi isi Bab 4, alat baca-saja `db_inspect`, dan laporan `docs/reports/P0A-13.md`.
 - **Dependensi:** T0-15 (`Selesai`).
 - **Prasyarat owner:** PC menyala. Kedua DB asli berada di PC owner. Tidak ada DB yang dihapus tanpa izin owner.
-- **Di luar scope:** Mengubah kode, menghapus DB lama, ingest ulang.
+- **Di luar scope:** Mengubah kode produksi atau migrasi, menghapus DB lama, ingest ulang.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
   1. Hash file asli sama sebelum dan sesudah seluruh prosedur.
@@ -44,7 +44,7 @@ Tidak ada penghapusan DB lama tanpa izin owner.
 ## 4. Pekerjaan
 
 1. Panduan singkat: hentikan engine, salin `.sqlite`, `-wal`, `-shm`, folder `ticks/` dan `raw/`, catat SHA-256, buka salinan, bandingkan, baru pindah.
-2. `F-64`: PC tidak punya `sqlite3`. Tulis di panduan cara membaca DB yang tersedia (perintah baca milik worker, atau modul SQLite Python bila ada), tanpa memasang alat baru tanpa izin owner.
+2. `F-64`: PC tidak punya `sqlite3` maupun modul SQLite Python, dan membuka DB lewat worker langsung menaikkan versinya. Buat alat kecil `crates/storage/examples/db_inspect.rs` yang membuka DB dengan `SQLITE_OPEN_READ_ONLY` tanpa menjalankan migrasi, lalu mencetak JSON: versi skema, jumlah baris tiap tabel, `integrity_check`, dan `foreign_key_check`. Tanpa dependency baru dan tanpa alat luar.
 3. Rollback = memakai salinan lama dengan binary lama. Binary lama menolak DB versi baru; itu perilaku yang benar.
 4. Jalankan di PC pada **salinan** dua DB nyata: `data\aiges-p0a-bei-sample.sqlite` di repo dan DB forex di `%LOCALAPPDATA%\AIGES\p0a`. File asli tidak pernah dibuka oleh binary baru.
 5. Sebelum dan sesudah: jumlah baris tiap tabel, `PRAGMA integrity_check`, `foreign_key_check`, versi skema. Selisih jumlah baris wajib dijelaskan per tabel.
@@ -53,7 +53,10 @@ Tidak ada penghapusan DB lama tanpa izin owner.
 
 **PoC dibutuhkan:** Ya, inilah isi utamanya. Hipotesis: DB nyata naik ke skema terbaru tanpa kehilangan data. Lingkungan: PC owner, SHA `main` tercatat.
 
-Uji mutasi tidak berlaku: batch ini tidak mengubah kode.
+| # | Mutasi | Harus ditangkap oleh |
+|---|---|---|
+| M1 | `db_inspect` membuka DB lewat `SqliteMarketStore::open` | test: versi skema dan hash file DB lama tidak berubah |
+| M2 | Satu tabel dilewati | test daftar tabel |
 
 ## 6. Validation gates
 
@@ -62,7 +65,8 @@ Uji mutasi tidak berlaku: batch ini tidak mengubah kode.
 | A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | NOT RUN |
 | B — Design | Batas crate dan ADR terkait dipatuhi | NOT RUN |
 | C — PoC | PoC di Bab 5 | NOT RUN |
-| D — Implementation | Tidak ada perubahan kode; perintah dan SHA binary tercatat | NOT RUN |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, mutasi tertangkap; perintah dan SHA binary tercatat | NOT RUN |
+| E — System | Test workspace tetap lulus; tidak ada kode produksi yang berubah | NOT RUN |
 | F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
 
 ## 7. Selesai bila
