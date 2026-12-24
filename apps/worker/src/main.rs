@@ -9,6 +9,7 @@ use aiges_domain::{
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::clock::SystemClock;
+use aiges_worker::instance_lock::InstanceLock;
 use aiges_worker::runner::{
     self, BackfillProviderBarsParams, IngestBeiParams, RunResearchBaselineParams,
     RunSaksiShadowParams, VerifyReproducibilityParams,
@@ -367,6 +368,18 @@ fn path_string(path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("path '{}' is not valid UTF-8", path.display()))
 }
 
+/// One-shot jobs write the same database as the engine, so they take the same lock: otherwise a
+/// starting daemon treats the running CLI job as crashed and takes it over (ADR-037,
+/// AUD-P0-WORKER-11). While an engine is running, use `submit-job` instead.
+fn lock_for_db(db: &Path) -> Result<InstanceLock, Box<dyn std::error::Error>> {
+    let data_dir = match db.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    InstanceLock::acquire(data_dir)
+        .map_err(|e| format!("{e}; while an engine is running, use `submit-job`").into())
+}
+
 fn run_cli_job_command(
     job_type: JobType,
     payload: serde_json::Value,
@@ -375,9 +388,9 @@ fn run_cli_job_command(
     report_out: Option<&Path>,
     clock: &dyn Clock,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut store = match db {
-        Some(path) => SqliteMarketStore::open(path)?,
-        None => SqliteMarketStore::open_in_memory()?,
+    let (_lock, mut store) = match db {
+        Some(path) => (Some(lock_for_db(path)?), SqliteMarketStore::open(path)?),
+        None => (None, SqliteMarketStore::open_in_memory()?),
     };
     let outcome = runner::run_cli_job(job_type, payload, input_refs, &mut store, clock)
         .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
@@ -513,15 +526,22 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => aiges_worker::daemon::run_daemon(&data_dir, &db_file, poll_ms)
             .map_err(|e| -> Box<dyn std::error::Error> { e.into() }),
         Commands::StopDaemon { data_dir } => {
+            // A stop file without a running engine would only wait for the next start.
+            if !aiges_worker::instance_lock::is_held(&data_dir) {
+                return Err(format!(
+                    "no engine is running for data directory '{}'; nothing to stop",
+                    data_dir.display()
+                )
+                .into());
+            }
             let stop_file = aiges_worker::daemon::request_stop(&data_dir)
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
-            let lock_present = aiges_worker::instance_lock::is_held(&data_dir);
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
                     "stop_requested": true,
                     "stop_file": stop_file.display().to_string(),
-                    "lock_present": lock_present,
+                    "lock_present": true,
                 }))?
             );
             Ok(())
@@ -871,6 +891,7 @@ fn run_backfill_binance(
         Some(raw) => normalize_utc_bound(&raw, true)?,
         None => aiges_domain::utc_to_text(&clock.now()),
     };
+    let _lock = lock_for_db(&db)?;
     let mut store = SqliteMarketStore::open(&db)?;
     let mut results: Vec<serde_json::Value> = Vec::new();
     for sym in &syms {

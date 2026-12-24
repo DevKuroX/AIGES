@@ -15,26 +15,27 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aiges_data::providers::exness::{
-    rate_limiter::extract_ws_strike_threshold, ExnessBlockingClient,
+    rate_limiter::extract_ws_strike_threshold, ExnessBlockingClient, ExnessCredentials,
 };
 use aiges_data::recorder::{
     classify_feed_interruption, classify_instrument, exness_instrument_venue_id,
     parse_exness_trade_sessions_to_calendar, FeedEventKind, InstrumentAssetClass,
     PreSignalTickBuffer, RecorderConfig, RecordingTier, WatchlistEntry, WatchlistRegistry,
 };
-use aiges_domain::{load_venue_holidays_config, VenueCalendar, VenueHolidayConfig};
+use aiges_domain::{load_venue_holidays_config, Clock, VenueCalendar, VenueHolidayConfig, VenueId};
 use aiges_storage::{SqliteMarketStore, StartupScanReport, StoredTick};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::clock::SystemClock;
 use crate::exness_credentials::load_exness_demo_credentials;
 use crate::exness_ws::{
     connect_and_subscribe_ticks, extract_tick_field_structure, parse_exness_ws_tick,
-    WsTickParseOutcome,
+    WsConnectError, WsTickParseOutcome,
 };
-use crate::instance_lock::{InstanceLock, STOP_FILE_NAME};
+use crate::instance_lock::{clear_stale_stop_file, InstanceLock, STOP_FILE_NAME};
 
 #[derive(Debug, Clone)]
 pub struct RecorderRunParams {
@@ -47,6 +48,67 @@ pub struct RecorderRunParams {
     pub simulate_disconnects: u32,
     pub holidays_config: Option<PathBuf>,
     pub summary_out: Option<PathBuf>,
+}
+
+/// Connection timing of the recorder loop. Tests inject short values; production uses `default()`.
+#[derive(Debug, Clone)]
+pub struct RecorderTiming {
+    /// Upper bound for TCP + TLS + WS handshake + subscribe.
+    pub connect_timeout: Duration,
+    /// First reconnect delay; doubles per consecutive failure up to `backoff_max`.
+    pub backoff_base: Duration,
+    pub backoff_max: Duration,
+    /// Pause after the provider rejected the handshake `ws_strike_threshold` times.
+    pub strike_cooldown: Duration,
+    /// A connection resets the backoff only after staying up this long.
+    pub stable_after: Duration,
+    /// Delay before retrying instruments whose daily calendar refresh failed.
+    pub calendar_retry: Duration,
+    /// A provider that answers pings has lost the connection when it stays silent this long
+    /// after one.
+    pub pong_timeout: Duration,
+    /// Quiet majors are normal: P0A-01 measured up to 121 s between AUDUSD ticks in the Asian
+    /// session. On a live connection only this many `gap_threshold_seconds` without a tick, for
+    /// one instrument or for the whole feed, is recorded as `GAP`.
+    pub silence_factor: i32,
+}
+
+impl Default for RecorderTiming {
+    fn default() -> Self {
+        Self {
+            connect_timeout: Duration::from_secs(20),
+            backoff_base: Duration::from_secs(1),
+            backoff_max: Duration::from_secs(60),
+            strike_cooldown: Duration::from_secs(900),
+            stable_after: Duration::from_secs(30),
+            calendar_retry: Duration::from_secs(600),
+            pong_timeout: Duration::from_secs(10),
+            silence_factor: 20,
+        }
+    }
+}
+
+impl RecorderTiming {
+    fn backoff(&self, failures: u32) -> Duration {
+        self.backoff_base
+            .saturating_mul(1u32 << failures.saturating_sub(1).min(16))
+            .min(self.backoff_max)
+    }
+}
+
+pub type ConditionFetcher =
+    Arc<dyn Fn(&str) -> Result<serde_json::Value, String> + Send + Sync + 'static>;
+
+type CalendarFetchResults = Vec<(WatchlistEntry, Result<serde_json::Value, String>)>;
+
+/// Everything the recorder loop needs from the provider session.
+pub struct RecorderProvider {
+    pub access_point: String,
+    pub ws_creds: ExnessCredentials,
+    pub account_masked: String,
+    pub ws_strike_threshold: u32,
+    /// Blocking `getInstrumentCondition`; never call it on an async thread (ADR-030).
+    pub fetch_condition: ConditionFetcher,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,6 +145,12 @@ pub struct RecorderRunSummary {
     pub rejected_instruments: Vec<(String, String, String)>,
     pub disconnects_total: u32,
     pub reconnects_succeeded: u32,
+    pub connect_failures_total: u32,
+    pub last_connect_error: Option<String>,
+    /// Text messages that were valid JSON but not ticks (subscribe replies, provider errors).
+    pub non_tick_messages_total: u64,
+    /// Text messages that were not valid JSON, plus binary messages.
+    pub malformed_messages_total: u64,
     pub frames_flushed_total: u64,
     pub ticks_recorded_per_instrument: BTreeMap<String, TickRateStats>,
     pub ticks_rejected_total: u64,
@@ -281,13 +349,15 @@ fn holiday_overlay_for<'a>(
     asset_class: InstrumentAssetClass,
     holiday_cfg: Option<&'a VenueHolidayConfig>,
 ) -> Result<Option<&'a VenueHolidayConfig>, String> {
-    if asset_class != InstrumentAssetClass::ForexMajor {
+    // Crypto trades through holidays. Everything else (majors, crosses, metals, indices) would
+    // otherwise be reported OPEN on a day the provider is closed.
+    if asset_class == InstrumentAssetClass::CryptoCfd {
         return Ok(None);
     }
     match holiday_cfg {
         Some(cfg) => Ok(Some(cfg)),
         None => Err(format!(
-            "BLOCKED: forex major '{sym}' requires a venue holiday config (F-34/F-40); \
+            "BLOCKED: '{sym}' requires a venue holiday config (F-34/F-40); \
              pass --holidays-config or run from the repo root so config/venue_holidays.exness_fx_v0_2.toml is found"
         )),
     }
@@ -373,9 +443,86 @@ pub fn flush_all_instruments(
     Ok(())
 }
 
-/// Handles a WS disconnect (simulated or real): flushes all pending ticks FIRST (buffered ticks
-/// must never be dropped on disconnect, M4), then records the classified feed event per
-/// instrument without filling gaps (NFR-07).
+/// Part of a feed loss with one market state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedLossSlice {
+    pub kind: FeedEventKind,
+    pub reason: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+}
+
+/// Cuts `[start, end)` at every calendar boundary (UTC midnight, session open/close, calendar
+/// version change) and classifies each part, so open hours inside a loss are never judged by the
+/// market state of a single instant. Adjacent parts of the same kind are merged.
+pub fn split_feed_loss_by_session(
+    venue: &VenueId,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    calendars: &[VenueCalendar],
+    is_disconnect: bool,
+) -> Vec<FeedLossSlice> {
+    let calendars: Vec<VenueCalendar> = calendars
+        .iter()
+        .filter(|c| c.venue_id == *venue)
+        .cloned()
+        .collect();
+    let mut cuts = vec![start];
+    cuts.extend(calendars.iter().map(|c| c.recorded_at));
+    let mut date = start.date_naive();
+    while date <= end.date_naive() {
+        let midnight = date.and_time(NaiveTime::MIN).and_utc();
+        cuts.push(midnight);
+        for session in calendars
+            .iter()
+            .filter_map(|c| c.day_on(date))
+            .flat_map(|d| &d.sessions)
+        {
+            let at = |raw: &str| {
+                NaiveTime::parse_from_str(raw.trim(), "%H:%M:%S")
+                    .or_else(|_| NaiveTime::parse_from_str(raw.trim(), "%H:%M"))
+                    .ok()
+                    .map(|t| date.and_time(t).and_utc())
+            };
+            cuts.extend(at(&session.open_time_local));
+            // The final second of a session is still OPEN (F-42).
+            cuts.extend(at(&session.close_time_local).map(|t| t + chrono::Duration::seconds(1)));
+        }
+        let Some(next) = date.succ_opt() else { break };
+        date = next;
+    }
+    cuts.retain(|c| *c == start || (*c > start && *c < end));
+    cuts.sort_unstable();
+    cuts.dedup();
+
+    let mut slices: Vec<FeedLossSlice> = Vec::new();
+    for (i, cut) in cuts.iter().enumerate() {
+        let slice_end = cuts.get(i + 1).copied().unwrap_or(end.max(start));
+        let (kind, reason) = classify_feed_interruption(venue, *cut, &calendars, is_disconnect);
+        match slices.last_mut() {
+            Some(last) if last.kind == kind => last.end = slice_end,
+            _ => slices.push(FeedLossSlice {
+                kind,
+                reason,
+                start: *cut,
+                end: slice_end,
+            }),
+        }
+    }
+    slices
+}
+
+fn count_feed_event(counters: &mut GapEventCounters, kind: FeedEventKind) {
+    match kind {
+        FeedEventKind::Closed => counters.closed += 1,
+        FeedEventKind::DeferredNoProvider => counters.deferred += 1,
+        FeedEventKind::Gap | FeedEventKind::ProviderUnavailable => counters.gap += 1,
+    }
+}
+
+/// Records a finished feed loss (disconnect or silent feed): flushes all pending ticks FIRST
+/// (buffered ticks must never be dropped on disconnect, M4), then records the classified feed
+/// events per instrument without filling gaps (NFR-07).
 #[allow(clippy::too_many_arguments)]
 pub fn handle_feed_disconnect(
     store: &mut SqliteMarketStore,
@@ -388,6 +535,7 @@ pub fn handle_feed_disconnect(
     pre_signal_buf: &mut PreSignalTickBuffer,
     disc_start: DateTime<Utc>,
     disc_end: DateTime<Utc>,
+    is_disconnect: bool,
     reason_prefix: &str,
     counters: &mut GapEventCounters,
 ) -> Result<(), String> {
@@ -401,32 +549,66 @@ pub fn handle_feed_disconnect(
     )?;
     for entry in entries {
         let venue = exness_instrument_venue_id(&entry.instrument);
-        let (kind, reason) = classify_feed_interruption(&venue, disc_start, calendars, true);
         pre_signal_buf.on_gap_event(&entry.instrument);
-        store
-            .record_tick_gap_event(
-                &entry.instrument,
-                kind.as_str(),
-                disc_start,
-                disc_end,
-                &format!("{reason_prefix} ({reason})"),
-                disc_end,
-            )
-            .map_err(|e| e.to_string())?;
-        match kind {
-            FeedEventKind::Closed => counters.closed += 1,
-            FeedEventKind::DeferredNoProvider => counters.deferred += 1,
-            FeedEventKind::Gap | FeedEventKind::ProviderUnavailable => counters.gap += 1,
+        for slice in
+            split_feed_loss_by_session(&venue, disc_start, disc_end, calendars, is_disconnect)
+        {
+            store
+                .record_tick_gap_event(
+                    &entry.instrument,
+                    slice.kind.as_str(),
+                    slice.start,
+                    slice.end,
+                    &format!("{reason_prefix} ({})", slice.reason),
+                    disc_end,
+                )
+                .map_err(|e| e.to_string())?;
+            count_feed_event(counters, slice.kind);
         }
     }
     Ok(())
 }
 
-/// Records a reasoned `GAP` for the interval between the last verified persisted tick of a
-/// prior run and this restart whenever the market is `OPEN` at restart (`P0A-10-F2`, M5). A
-/// crash can lose at most the unflushed buffer window (`<= flush_interval_ms`); that interval is
-/// recorded explicitly instead of disappearing silently. Closed/deferred markets are covered by
-/// the existing startup classification and are never recorded as `GAP`.
+/// Records the open hours in which one instrument sent no tick for longer than `threshold`
+/// although the feed itself was alive.
+fn record_instrument_silence(
+    store: &SqliteMarketStore,
+    instrument: &str,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    threshold: chrono::Duration,
+    calendars: &[VenueCalendar],
+    counters: &mut GapEventCounters,
+) -> Result<(), String> {
+    if end - start <= threshold {
+        return Ok(());
+    }
+    let venue = exness_instrument_venue_id(instrument);
+    for slice in split_feed_loss_by_session(&venue, start, end, calendars, false) {
+        if slice.kind == FeedEventKind::Closed || slice.end - slice.start <= threshold {
+            continue;
+        }
+        store
+            .record_tick_gap_event(
+                instrument,
+                slice.kind.as_str(),
+                slice.start,
+                slice.end,
+                &format!("instrument silent while feed alive ({})", slice.reason),
+                end,
+            )
+            .map_err(|e| e.to_string())?;
+        count_feed_event(counters, slice.kind);
+    }
+    Ok(())
+}
+
+/// Records a reasoned `GAP` for every OPEN interval between the last verified persisted tick of
+/// a prior run and this restart (`P0A-10-F2`, M5), whatever the market state at restart. A crash
+/// can lose at most the unflushed buffer window (`<= flush_interval_ms`); that interval is
+/// recorded explicitly instead of disappearing silently. Closed hours are never recorded as
+/// `GAP`; hours without any calendar are recorded as `DEFERRED_NO_PROVIDER`. Returns the number
+/// of `GAP` rows.
 pub fn record_restart_gaps(
     store: &mut SqliteMarketStore,
     segments_dir: &Path,
@@ -435,7 +617,8 @@ pub fn record_restart_gaps(
     calendars: &[VenueCalendar],
     max_unflushed_ms: u64,
 ) -> Result<usize, String> {
-    let mut recorded = 0usize;
+    let mut counters = GapEventCounters::default();
+    let recorded = store.load_tick_gap_events().map_err(|e| e.to_string())?;
     for entry in entries {
         let Some(last_ts_us) = store
             .latest_verified_tick_receive_ts_us(&entry.instrument, segments_dir)
@@ -443,39 +626,198 @@ pub fn record_restart_gaps(
         else {
             continue;
         };
-        let Some(gap_start) = DateTime::<Utc>::from_timestamp_micros(last_ts_us) else {
+        let Some(last_tick) = DateTime::<Utc>::from_timestamp_micros(last_ts_us) else {
             continue;
         };
+        // An earlier restart without a new tick already recorded the time up to its own start.
+        let gap_start = recorded
+            .iter()
+            .filter(|e| e.instrument == entry.instrument)
+            .filter_map(|e| aiges_domain::utc_from_text(&e.end_utc).ok())
+            .filter(|end| *end <= restart_utc)
+            .fold(last_tick, DateTime::max);
         if restart_utc <= gap_start {
             continue;
         }
         let venue = exness_instrument_venue_id(&entry.instrument);
-        let (kind, reason) = classify_feed_interruption(&venue, restart_utc, calendars, false);
-        if kind != FeedEventKind::Gap {
-            continue;
+        for slice in split_feed_loss_by_session(&venue, gap_start, restart_utc, calendars, false) {
+            if slice.kind == FeedEventKind::Closed {
+                continue;
+            }
+            let reason = format!(
+                "recorder_restart_gap_since_last_persisted_tick ({}; unflushed buffer window <= {max_unflushed_ms} ms)",
+                slice.reason
+            );
+            store
+                .record_tick_gap_event(
+                    &entry.instrument,
+                    slice.kind.as_str(),
+                    slice.start,
+                    slice.end,
+                    &reason,
+                    restart_utc,
+                )
+                .map_err(|e| e.to_string())?;
+            count_feed_event(&mut counters, slice.kind);
         }
-        let gap_reason = format!(
-            "recorder_restart_gap_since_last_persisted_tick ({reason}; unflushed buffer window <= {max_unflushed_ms} ms)"
-        );
-        store
-            .record_tick_gap_event(
-                &entry.instrument,
-                FeedEventKind::Gap.as_str(),
-                gap_start,
-                restart_utc,
-                &gap_reason,
-                restart_utc,
-            )
-            .map_err(|e| e.to_string())?;
-        recorded += 1;
     }
-    Ok(recorded)
+    Ok(counters.gap)
+}
+
+/// Converts one `getInstrumentCondition` payload into a versioned provider calendar.
+fn calendar_from_condition(
+    entry: &WatchlistEntry,
+    cond: &serde_json::Value,
+    recorded_at: DateTime<Utc>,
+    holiday_cfg: Option<&VenueHolidayConfig>,
+) -> Result<VenueCalendar, String> {
+    let sessions = cond
+        .get("trade_sessions")
+        .ok_or_else(|| "getInstrumentCondition has no trade_sessions".to_string())?;
+    let overlay = holiday_overlay_for(&entry.instrument, entry.asset_class, holiday_cfg)?;
+    parse_exness_trade_sessions_to_calendar(&entry.instrument, sessions, recorded_at, 14, overlay)
+}
+
+fn note_calendar_error(errors: &mut Vec<(String, String)>, instrument: &str, error: String) {
+    let item = (instrument.to_string(), error);
+    if !errors.contains(&item) {
+        errors.push(item);
+    }
+}
+
+/// Reads the provider's price precision; a missing or impossible value is never defaulted.
+fn point_digits_from_condition(cond: &serde_json::Value) -> Result<u8, String> {
+    match cond.get("point_digits").and_then(|v| v.as_u64()) {
+        Some(d @ 0..=10) => Ok(d as u8),
+        _ => Err(format!(
+            "invalid point_digits {} (expected 0..=10)",
+            cond.get("point_digits").unwrap_or(&serde_json::Value::Null)
+        )),
+    }
+}
+
+/// Stop conditions of the recorder: Ctrl+C, `engine.stop`, or the run deadline.
+struct StopSignal {
+    flag: Arc<AtomicBool>,
+    file: PathBuf,
+    deadline: Instant,
+}
+
+impl StopSignal {
+    fn requested(&self) -> bool {
+        Instant::now() >= self.deadline || self.flag.load(Ordering::SeqCst) || self.file.exists()
+    }
+
+    /// Runs `fut` until it finishes (`Some`) or a stop is requested (`None`).
+    async fn or<F: std::future::Future>(&self, fut: F) -> Option<F::Output> {
+        let stopped = async {
+            while !self.requested() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::select! {
+            out = fut => Some(out),
+            () = stopped => None,
+        }
+    }
+}
+
+struct FeedOutage {
+    start: DateTime<Utc>,
+    is_disconnect: bool,
+    reason: String,
+}
+
+/// Tracks when the feed was last proven alive. An outage starts at that instant and ends at the
+/// first tick afterwards (or when every subscribed market is closed again).
+struct FeedMonitor {
+    /// Last tick, or last moment every market was closed.
+    alive_at: DateTime<Utc>,
+    /// Last message of any kind on a connection that has already delivered a tick. Messages
+    /// arrive in order, so no tick sent before it was lost.
+    link_at: Option<DateTime<Utc>>,
+    connected_at: DateTime<Utc>,
+    outage: Option<FeedOutage>,
+    last_tick: BTreeMap<String, DateTime<Utc>>,
+}
+
+impl FeedMonitor {
+    fn new(entries: &[WatchlistEntry], now: DateTime<Utc>) -> Self {
+        Self {
+            alive_at: now,
+            link_at: None,
+            connected_at: now,
+            outage: None,
+            last_tick: entries
+                .iter()
+                .map(|e| (e.instrument.clone(), now))
+                .collect(),
+        }
+    }
+
+    fn begin_outage(&mut self, is_disconnect: bool, reason: String) {
+        if self.outage.is_none() {
+            let link_at = self.link_at.filter(|_| is_disconnect);
+            self.outage = Some(FeedOutage {
+                start: link_at.map_or(self.alive_at, |at| at.max(self.alive_at)),
+                is_disconnect,
+                reason,
+            });
+        }
+    }
+
+    fn mark_alive(&mut self, now: DateTime<Utc>) {
+        self.alive_at = now;
+    }
+
+    fn silent_for(&self, now: DateTime<Utc>) -> chrono::Duration {
+        now - self.alive_at.max(self.connected_at)
+    }
+}
+
+/// Read-only Exness demo session: credentials from the OS store (ADR-035), fail-closed demo
+/// guard, provider limits.
+fn connect_exness_demo() -> Result<RecorderProvider, String> {
+    let creds = load_exness_demo_credentials()?;
+    let account_masked = creds.masked_account_id();
+    let mut client = ExnessBlockingClient::new(creds).map_err(|e| e.to_string())?;
+    let access_point = client.discover_access_point().map_err(|e| e.to_string())?;
+    client.verify_demo_account().map_err(|e| e.to_string())?;
+    let limits_json = client.get_and_apply_limits().map_err(|e| e.to_string())?;
+    Ok(RecorderProvider {
+        access_point,
+        ws_creds: load_exness_demo_credentials()?,
+        account_masked,
+        ws_strike_threshold: extract_ws_strike_threshold(&limits_json),
+        fetch_condition: Arc::new(move |sym| {
+            client
+                .get_instrument_condition(sym)
+                .map_err(|e| e.to_string())
+        }),
+    })
 }
 
 pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummary, String> {
+    run_price_recorder_with(
+        params,
+        RecorderTiming::default(),
+        &SystemClock,
+        connect_exness_demo,
+    )
+}
+
+/// [`run_price_recorder`] with injectable timing, clock, and provider session. The demo-account
+/// guard lives in the production session factory; only tests pass another one.
+pub fn run_price_recorder_with(
+    params: RecorderRunParams,
+    timing: RecorderTiming,
+    clock: &dyn Clock,
+    connect_provider: impl FnOnce() -> Result<RecorderProvider, String>,
+) -> Result<RecorderRunSummary, String> {
     std::fs::create_dir_all(&params.data_dir)
         .map_err(|e| format!("failed to create data_dir: {e}"))?;
     let _lock = InstanceLock::acquire(&params.data_dir)?;
+    clear_stale_stop_file(&params.data_dir)?;
     let db_path = params.data_dir.join(&params.db_file);
     let segments_dir = params.data_dir.join("ticks");
     let mut store = SqliteMarketStore::open(&db_path).map_err(|e| e.to_string())?;
@@ -488,13 +830,13 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
         .map_err(|e| e.to_string())?;
 
     // 2. Load credentials from OS credential store (ADR-035) + fail-closed demo guard
-    let creds = load_exness_demo_credentials()?;
-    let account_masked = creds.masked_account_id();
-    let mut client = ExnessBlockingClient::new(creds).map_err(|e| e.to_string())?;
-    let access_point = client.discover_access_point().map_err(|e| e.to_string())?;
-    client.verify_demo_account().map_err(|e| e.to_string())?;
-    let limits_json = client.get_and_apply_limits().map_err(|e| e.to_string())?;
-    let ws_strike_threshold = extract_ws_strike_threshold(&limits_json);
+    let RecorderProvider {
+        access_point,
+        ws_creds,
+        account_masked,
+        ws_strike_threshold,
+        fetch_condition,
+    } = connect_provider()?;
 
     // 3. Validate instrument conditions, persist provider trade_sessions calendars (0002),
     //    and register watchlist with capacity limits (F-34).
@@ -505,7 +847,7 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
     let mut rejected_instruments = Vec::new();
     let mut provider_calendars_persisted = 0usize;
     let mut provider_calendar_errors: Vec<(String, String)> = Vec::new();
-    let now_utc = Utc::now();
+    let now_utc = clock.now();
 
     let requested: Vec<(String, RecordingTier)> = params
         .active_instruments
@@ -520,8 +862,7 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
         .collect();
 
     for (sym, tier) in requested {
-        let cond = client
-            .get_instrument_condition(&sym)
+        let cond = fetch_condition(&sym)
             .map_err(|e| format!("getInstrumentCondition({sym}) failed: {e}"))?;
         let category = cond.get("category").and_then(|v| v.as_str());
         let asset_class = classify_instrument(&sym, category);
@@ -529,11 +870,6 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
             .get("trade_mode")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let point_digits = cond
-            .get("point_digits")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(5) as u8;
-
         if asset_class == InstrumentAssetClass::CryptoCfd
             && (trade_mode.eq_ignore_ascii_case("trading_disabled") || trade_mode.is_empty())
         {
@@ -544,8 +880,12 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
 
         let data_label = data_label_for_asset_class(asset_class);
 
-        if let Err(err) = watchlist.register(&sym, tier, asset_class, data_label, point_digits) {
-            let reason = err.to_string();
+        let registered = point_digits_from_condition(&cond).and_then(|digits| {
+            watchlist
+                .register(&sym, tier, asset_class, data_label, digits)
+                .map_err(|e| e.to_string())
+        });
+        if let Err(reason) = registered {
             store
                 .record_watchlist_rejection(&sym, tier.as_str(), &reason, now_utc)
                 .map_err(|e| e.to_string())?;
@@ -565,6 +905,11 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
                 }
                 Err(e) => provider_calendar_errors.push((sym.clone(), e)),
             }
+        } else {
+            provider_calendar_errors.push((
+                sym.clone(),
+                "getInstrumentCondition has no trade_sessions".to_string(),
+            ));
         }
     }
 
@@ -628,7 +973,6 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
         }
     }
 
-    let ws_creds = load_exness_demo_credentials()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -638,10 +982,14 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
     let stop_flag = Arc::new(AtomicBool::new(false));
     let ctrlc_flag = stop_flag.clone();
 
-    let run_started_utc = Utc::now();
+    let run_started_utc = clock.now();
     let started_utc = run_started_utc.to_rfc3339();
     let run_start = Instant::now();
-    let total_deadline = run_start + Duration::from_secs(params.duration_sec.max(5));
+    let stop = StopSignal {
+        flag: stop_flag,
+        file: stop_file.clone(),
+        deadline: run_start + Duration::from_secs(params.duration_sec.max(5)),
+    };
     let sub_instruments: Vec<String> = registered_entries
         .iter()
         .map(|e| e.instrument.clone())
@@ -672,6 +1020,10 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
     let mut negotiated_subprotocol: Option<String> = None;
     let mut disconnects_total = 0u32;
     let mut reconnects_succeeded = 0u32;
+    let mut connect_failures_total = 0u32;
+    let mut last_connect_error: Option<String> = None;
+    let mut non_tick_messages_total = 0u64;
+    let mut malformed_messages_total = 0u64;
     let mut frames_flushed_total = 0u64;
     let mut simulated_done = 0u32;
     let sim_interval = if params.simulate_disconnects > 0 {
@@ -690,67 +1042,40 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
         run_started_utc.format("%Y%m%dT%H%M%SZ")
     );
 
-    runtime.block_on(async {
+    let loop_result = runtime.block_on(async {
         tokio::spawn(async move {
             if tokio::signal::ctrl_c().await.is_ok() {
                 ctrlc_flag.store(true, Ordering::SeqCst);
             }
         });
 
-        let mut ws_strikes = 0u32;
+        let mut provider_strikes = 0u32;
+        // Consecutive failed connects or short-lived connections; drives the backoff.
+        let mut failures = 0u32;
+        let feed_threshold = chrono::Duration::seconds(params.config.gap_threshold_seconds.max(1));
+        // One limit for a single instrument and for the whole feed (see `silence_factor`).
+        let silence_limit = feed_threshold * timing.silence_factor;
+        let ping_after = feed_threshold.to_std().unwrap_or_default();
+        let silent_reason = format!(
+            "feed silent for more than {} s",
+            silence_limit.num_seconds()
+        );
+        // Learned from the provider: without pongs, a dead connection only shows as silence.
+        let mut peer_answers_pings = false;
+        let mut last_pass = clock.now();
+        let mut feed = FeedMonitor::new(&registered_entries, now_utc);
+        let mut next_feed_check = Instant::now();
+        let mut refresh_pending: Vec<WatchlistEntry> = Vec::new();
+        let mut refresh_not_before = Instant::now();
+        let mut refresh_task: Option<tokio::task::JoinHandle<CalendarFetchResults>> = None;
         let flush_policy = FlushPolicy::from_config(&params.config);
         // Timestamp of the first tick in the current pending batch, per instrument.
         let mut batch_started_at: BTreeMap<String, Instant> = BTreeMap::new();
 
-        'outer: while Instant::now() < total_deadline
-            && !stop_flag.load(Ordering::SeqCst)
-            && !stop_file.exists()
-        {
-            let conn_res =
-                connect_and_subscribe_ticks(&access_point, &ws_creds, &sub_instruments).await;
-            let mut stream = match conn_res {
-                Ok((s, subproto)) => {
-                    if negotiated_subprotocol.is_none() {
-                        negotiated_subprotocol = subproto;
-                    }
-                    if disconnects_total > 0 {
-                        reconnects_succeeded += 1;
-                    }
-                    ws_strikes = 0;
-                    s
-                }
-                Err(err) => {
-                    ws_strikes += 1;
-                    if ws_strikes >= ws_strike_threshold {
-                        return Err(format!(
-                            "WS strike threshold reached ({ws_strikes}/{ws_strike_threshold}): {err}"
-                        ));
-                    }
-                    let backoff = Duration::from_millis((500u64 << ws_strikes.min(4)).min(10_000));
-                    tokio::time::sleep(backoff).await;
-                    continue;
-                }
-            };
-
-            loop {
-                if Instant::now() >= total_deadline
-                    || stop_flag.load(Ordering::SeqCst)
-                    || stop_file.exists()
-                {
-                    let _ = stream.close(None).await;
-                    break 'outer;
-                }
-
-                if simulated_done < params.simulate_disconnects
-                    && Instant::now() >= next_sim_disconnect
-                {
-                    simulated_done += 1;
-                    next_sim_disconnect = Instant::now() + sim_interval;
-                    let disc_start = Utc::now();
-                    let _ = stream.close(None).await;
-                    disconnects_total += 1;
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    let disc_end = Utc::now();
+        // Ends the current outage (if any) at `$now` for every instrument.
+        macro_rules! end_outage {
+            ($now:expr) => {
+                if let Some(outage) = feed.outage.take() {
                     handle_feed_disconnect(
                         &mut store,
                         &segments_dir,
@@ -760,22 +1085,160 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
                         &mut frames_flushed_total,
                         &calendars,
                         &mut pre_signal_buf,
-                        disc_start,
-                        disc_end,
-                        "simulated WS disconnect",
+                        outage.start,
+                        $now,
+                        outage.is_disconnect,
+                        &outage.reason,
                         &mut gap_counters,
                     )?;
+                    for at in feed.last_tick.values_mut() {
+                        *at = $now;
+                    }
+                }
+            };
+        }
+        macro_rules! begin_outage {
+            ($is_disconnect:expr, $reason:expr) => {
+                if feed.outage.is_none() {
+                    // Buffered ticks go to disk before anything else can fail (M4).
+                    flush_all_instruments(
+                        &mut store,
+                        &segments_dir,
+                        &period_tag,
+                        &registered_entries,
+                        &mut pending_batches,
+                        &mut frames_flushed_total,
+                    )?;
                     batch_started_at.clear();
+                    for (inst, at) in &feed.last_tick {
+                        record_instrument_silence(
+                            &store,
+                            inst,
+                            *at,
+                            feed.alive_at,
+                            silence_limit,
+                            &calendars,
+                            &mut gap_counters,
+                        )?;
+                    }
+                    feed.begin_outage($is_disconnect, $reason);
+                }
+            };
+        }
+
+        'outer: while !stop.requested() {
+            if failures > 0 {
+                let mut delay = timing.backoff(failures);
+                if provider_strikes >= ws_strike_threshold {
+                    provider_strikes = 0;
+                    delay = delay.max(timing.strike_cooldown);
+                }
+                if stop.or(tokio::time::sleep(delay)).await.is_none() {
+                    break;
+                }
+            }
+            let attempt = tokio::time::timeout(
+                timing.connect_timeout,
+                connect_and_subscribe_ticks(&access_point, &ws_creds, &sub_instruments),
+            );
+            let conn_res = match stop.or(attempt).await {
+                None => {
+                    begin_outage!(true, "stopped while connecting".to_string());
+                    break;
+                }
+                Some(Ok(res)) => res,
+                Some(Err(_)) => Err(WsConnectError::Network(format!(
+                    "WS connect timed out after {:?}",
+                    timing.connect_timeout
+                ))),
+            };
+            let mut stream = match conn_res {
+                Ok((s, subproto)) => {
+                    if negotiated_subprotocol.is_none() {
+                        negotiated_subprotocol = subproto;
+                    }
+                    if disconnects_total > 0 {
+                        reconnects_succeeded += 1;
+                    }
+                    s
+                }
+                Err(err) => {
+                    // Network trouble never ends the recording. Only handshakes the provider
+                    // rejected count as strikes, and those lead to a long pause, not an exit.
+                    if matches!(err, WsConnectError::Rejected(_)) {
+                        provider_strikes += 1;
+                    }
+                    failures = failures.saturating_add(1);
+                    connect_failures_total = connect_failures_total.saturating_add(1);
+                    eprintln!("recorder: connect attempt failed ({failures} in a row): {err}");
+                    begin_outage!(true, "WS connect failed".to_string());
+                    last_connect_error = Some(err.to_string());
+                    continue;
+                }
+            };
+            feed.connected_at = clock.now();
+            feed.link_at = None;
+            let connected = Instant::now();
+            let mut link_heard = connected;
+            let mut ping_sent: Option<Instant> = None;
+            let mut ping_now = true;
+
+            loop {
+                if stop.requested() {
+                    let _ = tokio::time::timeout(Duration::from_secs(1), stream.close(None)).await;
+                    break 'outer;
+                }
+                if connected.elapsed() >= timing.stable_after {
+                    failures = 0;
+                    provider_strikes = 0;
+                }
+
+                if simulated_done < params.simulate_disconnects
+                    && Instant::now() >= next_sim_disconnect
+                {
+                    simulated_done += 1;
+                    next_sim_disconnect = Instant::now() + sim_interval;
+                    let _ = tokio::time::timeout(Duration::from_secs(1), stream.close(None)).await;
+                    disconnects_total += 1;
+                    begin_outage!(true, "simulated WS disconnect".to_string());
+                    stop.or(tokio::time::sleep(Duration::from_secs(2))).await;
                     break;
                 }
 
-                match tokio::time::timeout(Duration::from_millis(500), stream.next()).await {
+                let received =
+                    tokio::time::timeout(Duration::from_millis(500), stream.next()).await;
+                // Before the message counts as a sign of life: the machine may have slept.
+                let pass = clock.now();
+                if pass - last_pass > feed_threshold {
+                    begin_outage!(true, "recorder was not reading the feed".to_string());
+                }
+                last_pass = pass;
+                if matches!(&received, Ok(Some(Ok(m))) if !m.is_close()) {
+                    link_heard = Instant::now();
+                    ping_sent = None;
+                    feed.link_at = feed.link_at.map(|_| clock.now());
+                }
+                match received {
+                    Ok(Some(Ok(Message::Pong(_)))) => peer_answers_pings = true,
                     Ok(Some(Ok(Message::Text(txt)))) => {
-                        let receive_ts_us = Utc::now().timestamp_micros();
+                        let received_at = clock.now();
+                        let receive_ts_us = received_at.timestamp_micros();
                         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) {
                             let outcome = parse_exness_ws_tick(&val, receive_ts_us, |s| {
                                 digits_map.get(s).copied()
                             });
+                            if outcome == WsTickParseOutcome::IgnoredNonTick {
+                                non_tick_messages_total += 1;
+                            } else {
+                                if received_at - feed.alive_at > silence_limit {
+                                    // The silence ended before the periodic check below
+                                    // could see it.
+                                    begin_outage!(false, silent_reason.clone());
+                                }
+                                end_outage!(received_at);
+                                feed.mark_alive(received_at);
+                                feed.link_at = Some(received_at);
+                            }
                             if sample_tick_field_structure.is_none()
                                 && matches!(outcome, WsTickParseOutcome::Accepted { .. })
                             {
@@ -796,10 +1259,20 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
                                 &mut ticks_rejected_total,
                                 &mut ticks_rejected_by_reason,
                             )? {
-                                let pending_len = pending_batches
-                                    .get(&inst)
-                                    .map(Vec::len)
-                                    .unwrap_or(0);
+                                if let Some(prev) = feed.last_tick.insert(inst.clone(), received_at)
+                                {
+                                    record_instrument_silence(
+                                        &store,
+                                        &inst,
+                                        prev,
+                                        received_at,
+                                        silence_limit,
+                                        &calendars,
+                                        &mut gap_counters,
+                                    )?;
+                                }
+                                let pending_len =
+                                    pending_batches.get(&inst).map(Vec::len).unwrap_or(0);
                                 if pending_len == 1 {
                                     // First tick of a new batch starts the flush timer.
                                     batch_started_at.insert(inst.clone(), Instant::now());
@@ -822,34 +1295,71 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
                                     }
                                 }
                             }
+                        } else {
+                            malformed_messages_total += 1;
                         }
                     }
                     Ok(Some(Ok(Message::Ping(p)))) => {
-                        let _ = stream.send(Message::Pong(p)).await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(1),
+                            stream.send(Message::Pong(p)),
+                        )
+                        .await;
                     }
                     Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) => {
-                        let disc_start = Utc::now();
                         disconnects_total += 1;
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                        let disc_end = Utc::now();
-                        handle_feed_disconnect(
-                            &mut store,
-                            &segments_dir,
-                            &period_tag,
-                            &registered_entries,
-                            &mut pending_batches,
-                            &mut frames_flushed_total,
-                            &calendars,
-                            &mut pre_signal_buf,
-                            disc_start,
-                            disc_end,
-                            "WS connection dropped",
-                            &mut gap_counters,
-                        )?;
-                        batch_started_at.clear();
+                        failures = failures.saturating_add(1);
+                        begin_outage!(true, "WS connection dropped".to_string());
                         break;
                     }
+                    Ok(Some(Ok(Message::Binary(_)))) => malformed_messages_total += 1,
                     Err(_) | Ok(Some(Ok(_))) => {}
+                }
+
+                // Feed-level silence (AUD-P0-WORKER-01). A quiet market and a dead connection
+                // look the same, so a ping decides: closing a healthy connection on a quiet
+                // market would itself lose ticks.
+                if ping_now || (ping_sent.is_none() && link_heard.elapsed() >= ping_after) {
+                    ping_now = false;
+                    ping_sent = Some(Instant::now());
+                    let ping = stream.send(Message::Ping(Vec::new().into()));
+                    let _ = tokio::time::timeout(Duration::from_secs(1), ping).await;
+                }
+                if peer_answers_pings
+                    && ping_sent.is_some_and(|at| at.elapsed() >= timing.pong_timeout)
+                {
+                    disconnects_total += 1;
+                    failures = failures.saturating_add(1);
+                    begin_outage!(true, "WS connection dead: ping not answered".to_string());
+                    break;
+                }
+                if Instant::now() >= next_feed_check {
+                    next_feed_check = Instant::now() + Duration::from_millis(500);
+                    let now = clock.now();
+                    let kinds: Vec<FeedEventKind> = registered_entries
+                        .iter()
+                        .map(|e| {
+                            let venue = exness_instrument_venue_id(&e.instrument);
+                            classify_feed_interruption(&venue, now, &calendars, false).0
+                        })
+                        .collect();
+                    if kinds.iter().all(|k| *k == FeedEventKind::Closed) {
+                        // Connected and nothing is expected: silence is normal.
+                        end_outage!(now);
+                        if ping_sent.is_none() || !peer_answers_pings {
+                            feed.mark_alive(now);
+                        }
+                    } else if feed.silent_for(now) > silence_limit {
+                        begin_outage!(false, silent_reason.clone());
+                        if kinds.contains(&FeedEventKind::Gap) {
+                            disconnects_total += 1;
+                            failures = failures.saturating_add(1);
+                            let _ =
+                                tokio::time::timeout(Duration::from_secs(1), stream.close(None))
+                                    .await;
+                            break;
+                        }
+                    }
                 }
 
                 // Time-based flush: per instrument, 5 s after its first buffered tick
@@ -883,43 +1393,106 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
                 }
 
                 // F-42 (owner decision 2.5): daily calendar refresh driven by UTC day rollover
-                // timer inside the active loop, independent of WS reconnects.
-                check_daily_calendar_refresh_tick(&mut last_calendar_refresh_day, Utc::now(), |refresh_at| {
-                    for entry in &registered_entries {
-                        if let Ok(cond) = client.get_instrument_condition(&entry.instrument) {
-                            if let Some(ts_val) = cond.get("trade_sessions") {
-                                let hol_overlay = holiday_overlay_for(
-                                    &entry.instrument,
-                                    entry.asset_class,
-                                    holiday_cfg.as_ref(),
-                                )
-                                .unwrap_or(None);
-                                match parse_exness_trade_sessions_to_calendar(
-                                    &entry.instrument,
-                                    ts_val,
-                                    refresh_at,
-                                    14,
-                                    hol_overlay,
-                                ) {
-                                    Ok(cal) => match store.persist_venue_calendar(&cal) {
-                                        Ok(()) => provider_calendars_persisted += 1,
-                                        Err(e) => provider_calendar_errors
-                                            .push((entry.instrument.clone(), e.to_string())),
-                                    },
-                                    Err(e) => provider_calendar_errors
-                                        .push((entry.instrument.clone(), e)),
+                // timer inside the active loop, independent of WS reconnects. The HTTP calls are
+                // blocking, so they run on a blocking thread and never stall the WS reader.
+                check_daily_calendar_refresh_tick(
+                    &mut last_calendar_refresh_day,
+                    clock.now(),
+                    |_| {
+                        refresh_pending = registered_entries.clone();
+                        refresh_not_before = Instant::now();
+                    },
+                );
+                if refresh_task.is_none()
+                    && !refresh_pending.is_empty()
+                    && Instant::now() >= refresh_not_before
+                {
+                    let fetch = fetch_condition.clone();
+                    let batch = refresh_pending.clone();
+                    refresh_task = Some(tokio::task::spawn_blocking(move || {
+                        batch
+                            .into_iter()
+                            .map(|e| {
+                                let cond = fetch(&e.instrument);
+                                (e, cond)
+                            })
+                            .collect()
+                    }));
+                }
+                if refresh_task.as_ref().is_some_and(|t| t.is_finished()) {
+                    if let Some(task) = refresh_task.take() {
+                        let results = task.await.unwrap_or_else(|e| {
+                            note_calendar_error(
+                                &mut provider_calendar_errors,
+                                "*",
+                                format!("calendar refresh task failed: {e}"),
+                            );
+                            Vec::new()
+                        });
+                        for (entry, cond) in results {
+                            let stored = cond
+                                .and_then(|c| {
+                                    calendar_from_condition(
+                                        &entry,
+                                        &c,
+                                        clock.now(),
+                                        holiday_cfg.as_ref(),
+                                    )
+                                })
+                                .and_then(|cal| {
+                                    store
+                                        .persist_venue_calendar(&cal)
+                                        .map_err(|e| e.to_string())
+                                });
+                            match stored {
+                                Ok(()) => {
+                                    provider_calendars_persisted += 1;
+                                    refresh_pending.retain(|e| e.instrument != entry.instrument);
                                 }
+                                Err(e) => note_calendar_error(
+                                    &mut provider_calendar_errors,
+                                    &entry.instrument,
+                                    e,
+                                ),
                             }
                         }
+                        // Whatever is still pending failed and is retried the same day.
+                        refresh_not_before = Instant::now() + timing.calendar_retry;
+                        match store.load_venue_calendars() {
+                            Ok(reloaded) => calendars = reloaded,
+                            Err(e) => note_calendar_error(
+                                &mut provider_calendar_errors,
+                                "*",
+                                e.to_string(),
+                            ),
+                        }
                     }
-                    if let Ok(reloaded) = store.load_venue_calendars() {
-                        calendars = reloaded;
-                    }
-                });
+                }
+            }
+        }
+
+        // An outage still open at shutdown ends now; the next start covers the rest.
+        if feed.outage.is_some() {
+            end_outage!(clock.now());
+        } else {
+            let now = clock.now();
+            for (inst, at) in &feed.last_tick {
+                record_instrument_silence(
+                    &store,
+                    inst,
+                    *at,
+                    now,
+                    silence_limit,
+                    &calendars,
+                    &mut gap_counters,
+                )?;
             }
         }
         Ok::<(), String>(())
-    })?;
+    });
+    // A calendar refresh may still be waiting for HTTP; do not hold the shutdown for it.
+    runtime.shutdown_background();
+    loop_result?;
 
     flush_all_instruments(
         &mut store,
@@ -962,7 +1535,7 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
 
     let summary = RecorderRunSummary {
         started_utc,
-        finished_utc: Utc::now().to_rfc3339(),
+        finished_utc: clock.now().to_rfc3339(),
         duration_seconds: (run_start.elapsed().as_secs_f64() * 100.0).round() / 100.0,
         account_id_masked: account_masked,
         negotiated_subprotocol,
@@ -986,6 +1559,10 @@ pub fn run_price_recorder(params: RecorderRunParams) -> Result<RecorderRunSummar
         rejected_instruments,
         disconnects_total,
         reconnects_succeeded,
+        connect_failures_total,
+        last_connect_error,
+        non_tick_messages_total,
+        malformed_messages_total,
         frames_flushed_total,
         ticks_recorded_per_instrument,
         ticks_rejected_total,
@@ -1298,6 +1875,7 @@ mod tests {
             &mut pre_buf,
             disc_start,
             disc_end,
+            true,
             "simulated WS disconnect",
             &mut counters,
         )
@@ -1388,21 +1966,181 @@ mod tests {
         assert_eq!(n_fresh, 0);
         assert!(fresh_store.load_tick_gap_events().unwrap().is_empty());
 
-        // Market closed at restart (Saturday) -> not recorded as GAP.
-        let saturday = aiges_domain::utc_from_text("2026-12-26T10:00:00Z").unwrap();
+        // Restart on Tuesday while CLOSED: the lost open hours of Monday are still a GAP that
+        // ends at the session close (AUD-P0-WORKER-04). The old test expected no row here.
+        let tuesday = aiges_domain::utc_from_text("2026-12-22T10:00:00Z").unwrap();
         let n_closed = record_restart_gaps(
             &mut store,
             &seg_dir,
             std::slice::from_ref(&entry),
-            saturday,
+            tuesday,
             std::slice::from_ref(&cal),
             5_000,
         )
         .unwrap();
-        assert_eq!(n_closed, 0);
-        assert_eq!(store.load_tick_gap_events().unwrap().len(), 1);
+        assert_eq!(n_closed, 1);
+        let gaps = store.load_tick_gap_events().unwrap();
+        assert_eq!(gaps.len(), 2);
+        assert_eq!(
+            aiges_domain::utc_from_text(&gaps[1].end_utc).unwrap(),
+            aiges_domain::utc_from_text("2026-12-22T00:00:00Z").unwrap()
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&fresh_dir);
+    }
+
+    /// Provider week as in the Exness payload: Sun 22:05 .. Fri 21:59:59.
+    fn fx_week_calendar() -> VenueCalendar {
+        parse_exness_trade_sessions_to_calendar(
+            "EURUSD",
+            &serde_json::json!([
+                { "trade_mode": "enabled", "week_start_time": "Sun, 22:05:00", "week_end_time": "Sun, 23:59:59" },
+                { "trade_mode": "enabled", "week_start_time": "Mon, 00:00:00", "week_end_time": "Fri, 21:59:59" }
+            ]),
+            aiges_domain::utc_from_text("2026-12-14T00:00:00Z").unwrap(),
+            14,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn slices(from: &str, to: &str, calendars: &[VenueCalendar]) -> Vec<(String, String, String)> {
+        split_feed_loss_by_session(
+            &exness_instrument_venue_id("EURUSD"),
+            aiges_domain::utc_from_text(from).unwrap(),
+            aiges_domain::utc_from_text(to).unwrap(),
+            calendars,
+            false,
+        )
+        .into_iter()
+        .map(|s| {
+            (
+                s.kind.as_str().to_string(),
+                s.start.format("%dT%H:%M:%S").to_string(),
+                s.end.format("%dT%H:%M:%S").to_string(),
+            )
+        })
+        .collect()
+    }
+
+    /// AUD-P0-WORKER-04: only the open hours of a loss are a GAP, whatever the state at its ends.
+    #[test]
+    fn feed_loss_is_cut_at_session_boundaries() {
+        let cal = [fx_week_calendar()];
+        let row = |k: &str, a: &str, b: &str| (k.to_string(), a.to_string(), b.to_string());
+        // Crash Monday, restart Saturday: one GAP without holes at UTC midnight.
+        assert_eq!(
+            slices("2026-12-14T10:00:00Z", "2026-12-19T10:00:00Z", &cal),
+            vec![
+                row("GAP", "14T10:00:00", "18T22:00:00"),
+                row("CLOSED", "18T22:00:00", "19T10:00:00"),
+            ]
+        );
+        // Crash Friday, restart Monday: the weekend is not part of any GAP.
+        assert_eq!(
+            slices("2026-12-18T20:00:00Z", "2026-12-21T08:00:00Z", &cal),
+            vec![
+                row("GAP", "18T20:00:00", "18T22:00:00"),
+                row("CLOSED", "18T22:00:00", "20T22:05:00"),
+                row("GAP", "20T22:05:00", "21T08:00:00"),
+            ]
+        );
+        // Hours no calendar covers are neither open nor closed.
+        assert_eq!(
+            slices("2026-12-13T12:00:00Z", "2026-12-14T01:00:00Z", &cal),
+            vec![
+                row("DEFERRED_NO_PROVIDER", "13T12:00:00", "14T00:00:00"),
+                row("GAP", "14T00:00:00", "14T01:00:00"),
+            ]
+        );
+    }
+
+    #[test]
+    fn restart_over_a_weekend_and_without_calendar_is_recorded_per_open_interval() {
+        let dir = temp_dir("restart-weekend");
+        let seg_dir = dir.join("ticks");
+        let mut store = SqliteMarketStore::open(&dir.join("aiges.sqlite")).unwrap();
+        let entry = eurusd_entry();
+        let last = aiges_domain::utc_from_text("2026-12-18T20:00:00Z").unwrap();
+        store
+            .append_tick_frame(
+                &seg_dir,
+                "EURUSD-prev",
+                "EURUSD",
+                "active",
+                "live_forex_major",
+                5,
+                &[stored_tick(last.timestamp_micros())],
+            )
+            .unwrap();
+        let monday = aiges_domain::utc_from_text("2026-12-21T08:00:00Z").unwrap();
+        let entries = std::slice::from_ref(&entry);
+        let n = record_restart_gaps(
+            &mut store,
+            &seg_dir,
+            entries,
+            monday,
+            &[fx_week_calendar()],
+            5_000,
+        )
+        .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(store.load_tick_gap_events().unwrap().len(), 2);
+
+        // Without a calendar the loss is still visible, but never claimed as OPEN. It starts
+        // where the previous restart ended.
+        let tuesday = monday + chrono::Duration::days(1);
+        let n = record_restart_gaps(&mut store, &seg_dir, entries, tuesday, &[], 5_000).unwrap();
+        assert_eq!(n, 0);
+        let rows = store.load_tick_gap_events().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].event_kind, "DEFERRED_NO_PROVIDER");
+        assert_eq!(rows[2].start_utc, aiges_domain::utc_to_text(&monday));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn instrument_silence_counts_open_hours_only() {
+        let store = SqliteMarketStore::open_in_memory().unwrap();
+        let mut counters = GapEventCounters::default();
+        let limit = chrono::Duration::seconds(300);
+        let mut record = |from: &str, to: &str| {
+            record_instrument_silence(
+                &store,
+                "EURUSD",
+                aiges_domain::utc_from_text(from).unwrap(),
+                aiges_domain::utc_from_text(to).unwrap(),
+                limit,
+                &[fx_week_calendar()],
+                &mut counters,
+            )
+            .unwrap();
+            counters.gap
+        };
+        // Exactly the limit, and a weekend with 2 + 4 open minutes around it: no GAP.
+        assert_eq!(record("2026-12-15T10:00:00Z", "2026-12-15T10:05:00Z"), 0);
+        assert_eq!(record("2026-12-18T21:58:00Z", "2026-12-20T22:09:00Z"), 0);
+        assert_eq!(record("2026-12-15T10:00:00Z", "2026-12-15T10:05:01Z"), 1);
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_the_cap() {
+        let t = RecorderTiming::default();
+        let secs: Vec<u64> = [1, 2, 3, 6, 7, 40, u32::MAX]
+            .iter()
+            .map(|n| t.backoff(*n).as_secs())
+            .collect();
+        assert_eq!(secs, vec![1, 2, 4, 32, 60, 60, 60]);
+    }
+
+    #[test]
+    fn point_digits_are_never_defaulted() {
+        let digits = |v: serde_json::Value| point_digits_from_condition(&v).ok();
+        assert_eq!(digits(serde_json::json!({ "point_digits": 0 })), Some(0));
+        assert_eq!(digits(serde_json::json!({ "point_digits": 3 })), Some(3));
+        assert_eq!(digits(serde_json::json!({ "point_digits": 11 })), None);
+        assert_eq!(digits(serde_json::json!({ "point_digits": 300 })), None);
+        assert_eq!(digits(serde_json::json!({})), None);
     }
 }

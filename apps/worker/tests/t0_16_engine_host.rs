@@ -354,3 +354,231 @@ fn crashed_daemon_leaves_no_blocking_lock_and_engine_restarts_without_cleanup() 
     let lock = InstanceLock::acquire(dir.path()).expect("restart after crash must not be blocked");
     drop(lock);
 }
+
+/// Clock that moves forward on every reading, like a long job.
+struct SteppingClock {
+    start: chrono::DateTime<chrono::Utc>,
+    step: chrono::Duration,
+    readings: std::sync::atomic::AtomicI32,
+}
+
+impl Clock for SteppingClock {
+    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        let n = self
+            .readings
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.start + self.step * n
+    }
+}
+
+/// AUD-P0-SAKSI-07 / AUD-P0-WORKER-19: `timeout_seconds` bounds the whole attempt. Regular
+/// checkpoints keep the heartbeat fresh but must not extend the job.
+#[test]
+fn timeout_bounds_total_run_time_of_each_attempt() {
+    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let t0 = utc_from_text("2030-01-01T00:00:00Z").unwrap();
+    let backfill = |store: &mut SqliteMarketStore, key: &str, timeout: u32, start| {
+        let mut new_job = research_job(key);
+        new_job.timeout_seconds = timeout;
+        new_job.max_attempts = 2;
+        let id = store.submit_job(&new_job, t0).unwrap().job.job_id;
+        let claimed = store.claim_job(&id, start).unwrap().unwrap();
+        (id, claimed)
+    };
+    let stepping = |start| SteppingClock {
+        start,
+        step: chrono::Duration::seconds(2),
+        readings: Default::default(),
+    };
+
+    // Page source that would go on for a long time; every page passes a checkpoint.
+    let run = |store: &mut SqliteMarketStore, job: &JobContract, start| {
+        let clock = stepping(start);
+        let source = EndlessPages::default();
+        let params = binance_params();
+        let result = aiges_worker::runner::binance_job::run_binance_backfill_with_source(
+            job,
+            store,
+            &clock,
+            &params,
+            &source,
+            aiges_domain::DataOriginClass::SyntheticFixture,
+        );
+        (result, source.0.load(std::sync::atomic::Ordering::SeqCst))
+    };
+
+    let (_, claimed) = backfill(&mut store, "total-timeout", 20, t0);
+    let (result, pages) = run(&mut store, &claimed, t0);
+    assert!(
+        matches!(
+            result,
+            Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut))
+        ),
+        "{result:?}"
+    );
+    assert!(
+        (1..=10).contains(&pages),
+        "20 s at 2 s per clock reading allows at most 10 pages, got {pages}"
+    );
+
+    // A retry long after the first attempt starts with a full budget of its own.
+    let (id, first) = backfill(&mut store, "retry-budget", 20, t0);
+    finish_job_result(
+        &mut store,
+        &first,
+        Err(JobExecutionError::Failed {
+            class: aiges_domain::ErrorClass::Transient,
+            message: "database is locked".to_string(),
+        }),
+        &FixedClock::new(t0),
+    )
+    .unwrap();
+    let later = t0 + chrono::Duration::hours(2);
+    let second = store.claim_job(&id, later).unwrap().unwrap();
+    assert_eq!(second.started_at, Some(t0), "started_at keeps attempt 1");
+    let (_, pages) = run(&mut store, &second, later);
+    assert!(pages >= 1, "attempt 2 timed out before doing any work");
+}
+
+/// Endless synthetic hourly bars.
+#[derive(Default)]
+struct EndlessPages(std::sync::atomic::AtomicU32);
+
+impl aiges_data::providers::binance::BinanceKlineSource for EndlessPages {
+    fn fetch_klines_page(
+        &self,
+        _symbol: &str,
+        _interval: &str,
+        start_ms: i64,
+        limit: u32,
+    ) -> Result<
+        aiges_data::providers::binance::BinanceKlinePage,
+        aiges_data::providers::binance::BinanceClientError,
+    > {
+        use aiges_data::providers::binance::{BinanceKlinePage, BinanceSourceKind, KlineBar};
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        const HOUR_MS: i64 = 3_600_000;
+        let price = aiges_domain::Decimal::from(100);
+        let bars = (0..i64::from(limit))
+            .map(|i| {
+                let open_time_ms = start_ms + i * HOUR_MS;
+                KlineBar {
+                    open_time_ms,
+                    open: price,
+                    high: price,
+                    low: price,
+                    close: price,
+                    volume: price,
+                    close_time_ms: open_time_ms + HOUR_MS - 1,
+                    quote_volume: price,
+                    trade_count: 1,
+                }
+            })
+            .collect();
+        Ok(BinanceKlinePage {
+            source_locator: format!("fixture://{start_ms}"),
+            source_kind: BinanceSourceKind::RestKlines,
+            raw_bytes: start_ms.to_string().into_bytes(),
+            bars,
+            requests_made: 1,
+            rate_limit_429_count: 0,
+        })
+    }
+}
+
+fn binance_params() -> aiges_worker::runner::BackfillProviderBarsParams {
+    aiges_worker::runner::BackfillProviderBarsParams {
+        provider: "binance".into(),
+        instrument: "BTCUSDT".into(),
+        timeframe: "1h".into(),
+        from: "2026-01-01T00:00:00Z".into(),
+        to: "2026-12-01T00:00:00Z".into(),
+        count_per_page: 2,
+    }
+}
+
+/// AUD-P0-WORKER-10: a stop request that outlived a killed engine must not end the next start.
+#[test]
+fn stale_stop_file_does_not_end_a_restarted_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("aiges.sqlite");
+    let job_id = {
+        let mut store = build_synthetic_store(&db_path);
+        store
+            .submit_job(
+                &research_job("after-crash"),
+                aiges_worker::clock::SystemClock.now(),
+            )
+            .unwrap()
+            .job
+            .job_id
+    };
+    aiges_worker::daemon::request_stop(dir.path()).unwrap();
+    let bin = env!("CARGO_BIN_EXE_aiges-worker");
+    let mut daemon = Command::new(bin)
+        .args(["daemon", "--poll-ms", "50", "--data-dir"])
+        .arg(dir.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let store = SqliteMarketStore::open(&db_path).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while job_finished(&store, &job_id).is_none() {
+        if let Some(status) = daemon.try_wait().unwrap() {
+            panic!("daemon ended on a stale stop file: {status}");
+        }
+        assert!(Instant::now() < deadline, "job was not processed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A stop addressed to the running engine still works, through the CLI.
+    let stop = Command::new(bin)
+        .args(["stop-daemon", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(stop.status.success());
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
+fn stop_daemon_without_a_running_engine_is_refused_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_aiges-worker"))
+        .args(["stop-daemon", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!dir.path().join(STOP_FILE_NAME).exists());
+}
+
+/// AUD-P0-WORKER-11: one-shot CLI jobs and the engine never write one database together.
+#[test]
+fn one_shot_cli_jobs_take_the_engine_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("aiges.sqlite");
+    let lock = InstanceLock::acquire(dir.path()).unwrap();
+    let bin = env!("CARGO_BIN_EXE_aiges-worker");
+    let ingest = Command::new(bin)
+        .args(["ingest-bei", "--dir", "/nonexistent", "--db"])
+        .arg(&db)
+        .output()
+        .unwrap();
+    let backfill = Command::new(bin)
+        .args(["backfill-binance", "--symbols", "BTCUSDT"])
+        .args(["--interval", "1h", "--from", "2026-12-01", "--db"])
+        .arg(&db)
+        .output()
+        .unwrap();
+    for out in [ingest, backfill] {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(
+            stderr.contains("already running") && stderr.contains("submit-job"),
+            "{stderr}"
+        );
+    }
+    assert!(!db.exists(), "refused before touching the database");
+    drop(lock);
+}

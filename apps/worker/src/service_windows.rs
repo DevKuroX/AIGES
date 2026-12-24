@@ -8,6 +8,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -24,7 +25,7 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, Error as WindowsServiceError};
 
 use crate::clock::SystemClock;
-use crate::daemon::{request_stop, run_daemon_with_log};
+use crate::daemon::run_daemon_with_log;
 use crate::service::{
     find_broad_write_access, map_service_control, service_bin_dir, validate_service_app_dir,
     ServiceControlAction, ServiceControlSignal, ServiceLifecycle, ServiceLogger, ServicePhase,
@@ -124,7 +125,7 @@ fn service_status(phase: ServicePhase, exit_code: ServiceExitCode) -> ServiceSta
 fn handle_stop_request(
     lifecycle: &Mutex<ServiceLifecycle>,
     status_handle: Option<&ServiceStatusHandle>,
-    data_dir: &Path,
+    stop_flag: &AtomicBool,
     logger: &ServiceLogger,
 ) {
     let phase = match lifecycle.lock() {
@@ -141,21 +142,14 @@ fn handle_stop_request(
         },
         Err(_) => return,
     };
-    match request_stop(data_dir) {
-        Ok(path) => logger.log(
-            &SystemClock,
-            "INFO",
-            &format!(
-                "SCM stop/shutdown received; requested clean daemon stop via '{}'",
-                path.display()
-            ),
-        ),
-        Err(err) => logger.log(
-            &SystemClock,
-            "ERROR",
-            &format!("failed to request clean daemon stop: {err}"),
-        ),
-    }
+    // In memory only: a stop file could outlive this process and end the next start
+    // (AUD-P0-WORKER-10).
+    stop_flag.store(true, Ordering::SeqCst);
+    logger.log(
+        &SystemClock,
+        "INFO",
+        "SCM stop/shutdown received; requested clean daemon stop",
+    );
     if let Some(handle) = status_handle {
         if let Err(err) =
             handle.set_service_status(service_status(phase, ServiceExitCode::NO_ERROR))
@@ -179,7 +173,8 @@ fn run_service(config: &ServiceRunConfig, logger: &ServiceLogger) -> Result<(), 
     // outer flow reports the status transitions.
     let status_cell: Arc<OnceLock<ServiceStatusHandle>> = Arc::new(OnceLock::new());
     let handler_lifecycle = lifecycle.clone();
-    let handler_data_dir = config.data_dir.clone();
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let handler_stop_flag = stop_flag.clone();
     let handler_logger = logger.clone();
     let handler_status_cell = status_cell.clone();
     let status_handle = service_control_handler::register(
@@ -191,7 +186,7 @@ fn run_service(config: &ServiceRunConfig, logger: &ServiceLogger) -> Result<(), 
                     handle_stop_request(
                         &handler_lifecycle,
                         handle.as_ref(),
-                        &handler_data_dir,
+                        &handler_stop_flag,
                         &handler_logger,
                     );
                     ServiceControlHandlerResult::NoError
@@ -253,7 +248,7 @@ fn run_service(config: &ServiceRunConfig, logger: &ServiceLogger) -> Result<(), 
             );
         } else {
             // Stop arrived before Running was reported: skip Running and let the daemon
-            // consume the already-written stop request immediately.
+            // consume the already-set stop flag immediately.
             status_handle
                 .set_service_status(service_status(guard.phase(), ServiceExitCode::NO_ERROR))
                 .map_err(|e| format!("failed to report {}: {e}", guard.phase().as_str()))?;
@@ -266,8 +261,13 @@ fn run_service(config: &ServiceRunConfig, logger: &ServiceLogger) -> Result<(), 
     }
 
     let log_sink = |message: &str| logger.log(&SystemClock, "INFO", message);
-    let daemon_result =
-        run_daemon_with_log(&config.data_dir, &config.db_file, config.poll_ms, &log_sink);
+    let daemon_result = run_daemon_with_log(
+        &config.data_dir,
+        &config.db_file,
+        config.poll_ms,
+        &log_sink,
+        stop_flag,
+    );
 
     let exit_code = match &daemon_result {
         Ok(()) => {
