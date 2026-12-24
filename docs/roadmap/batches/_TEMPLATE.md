@@ -20,11 +20,14 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Batch ini hanya menambah yang
 
 ## 1. MVP
 
+- **Peran:** (pelaksana; bukan auditor, tidak me-merge PR sendiri)
 - **Masalah:**
 - **Tujuan terukur:**
 - **Deliverable:**
 - **Kriteria terima:**
-- **Dependensi:** (semua harus `Selesai` di STATUS)
+- **Temuan yang ditutup:** (ID di `bug_finding.md`)
+- **Dependensi:** (dependensi teknis; semua harus `Selesai` di STATUS)
+- **Prasyarat owner:** (tindakan atau keputusan owner; `Tidak ada` bila tidak ada)
 - **Yang tidak boleh berubah:**
 - **Di luar scope:**
 
@@ -44,7 +47,9 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Batch ini hanya menambah yang
 
 ### 4.1 ...
 
-## 5. Test dan uji mutasi
+## 5. PoC, test, dan uji mutasi
+
+**PoC dibutuhkan:** <Ya + hipotesis dan prosedur / Tidak + alasan>
 
 | # | Mutasi | Harus ditangkap oleh |
 |---|---|---|

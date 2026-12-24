@@ -3,57 +3,79 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-10 |
-| Status | Draft |
+| Status | Siap |
 | Task | B-06 |
-| Risiko | Low |
+| Risiko | High |
 | Mode | Paralel |
-| Kelas agen | C |
-| Touches | crates/domain/src/proposal.rs, docs/reports/P0B-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Kelas agen | B |
+| Touches | crates/risk-event/src/signal_card.rs, crates/risk-event/src/lib.rs, docs/reports/P0B-10.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | — |
-| Branch | chore/p0b-10-b06-trade-proposal |
+| Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-13, P0A-14, P0A-15 |
+| Branch | feat/p0b-10-b06-trade-proposal |
 | Laporan | docs/reports/P0B-10.md |
 
-> **Status Draft.** Batch ini memetakan pekerjaan ke depan agar seluruh jalur 0→live terlihat. Isinya baru kerangka. Auditor melengkapi Bab 3–5 (keputusan owner, pekerjaan rinci, mutasi) dan memvalidasi `Touches` serta `Paralel dengan` saat dependensinya hampir selesai, lalu status naik ke `Siap`. **Jangan dikerjakan selama masih Draft.**
-
-Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Low: boleh digabung dengan task kecil lain saat dilengkapi.
+Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru.
 
 ## 1. MVP
 
-- **Masalah / tujuan:** B-06 Trade Proposal hipotetis dan data Signal Card per akun. Isi task dan acceptance ada di ROADMAP (B-06) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** B-04 (Selesai)
-- **Keputusan owner yang dibutuhkan:** —
-- **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
+- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Tujuan:** Satu sinyal menghasilkan satu kartu per akun dengan semua field PRD 7.10 (FR-UX-01).
+- **Masalah:** Belum ada tipe Signal Card. Draft lama menaruhnya di `crates/domain` dengan kelas C, padahal isinya memakai keluaran Risk Engine: kelas C dilarang menyentuh Risk, dan crate domain tidak boleh bergantung ke `risk-event`.
+- **Temuan yang ditutup:** —
+- **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0B-10.md`.
+- **Dependensi:** B-04 (`Selesai`).
+- **Prasyarat owner:** Tidak ada.
+- **Di luar scope:** UI, notifikasi, tombol "Pakai sinyal", penyimpanan ke DB, perhitungan risiko baru, order.
+- **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
+- **Kriteria terima:**
+  1. Satu sinyal, dua akun dengan ekuitas dan mata uang berbeda: lot, margin, risiko, dan budget sama persis dengan penilaian risiko akun masing-masing.
+  2. Setiap field PRD 7.10 ada di JSON: terisi atau beralasan. Test membandingkan daftar field, jadi field yang hilang ketahuan.
+  3. Tidak ada nomor akun asli di kartu atau fixture.
+  4. Uang dan harga memakai `Decimal`.
 
 ## 2. Wajib dibaca
 
-- PRD: FR-UX-01
-- ARCHITECTURE: ARCHITECTURE Bab 10
-- ROADMAP: B-06; milestone [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md)
-- [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
+PRD FR-UX-01, Bab 7.10, FR-RISK-15; ARCHITECTURE Bab 3, 10.1; `crates/risk-event/src/tier1.rs`, `portfolio.rs`
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+Akun baru default L1. Tidak ada jalur order di P0.
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+1. Tipe `SignalCard` berversi dengan semua bagian tabel PRD 7.10. Tiap field yang bisa kosong memakai bentuk "nilai" atau "tidak tersedia + alasan"; tidak ada `0` atau teks kosong sebagai pengganti.
+2. Fungsi murni pembuat kartu dari sinyal, spesifikasi instrumen, dan daftar hasil penilaian risiko per akun. Kartu tidak menghitung ulang risiko: angka disalin dari `Tier1RiskAssessment` dan penilaian portfolio.
+3. Sinyal yang ditolak Risk atau Event tetap punya kartu, lengkap dengan verdict dan alasannya.
+4. Rekam jejak SAKSI dan budget harian ditulis "tidak tersedia" beralasan selama sumbernya belum ada.
+5. Exit `signal_reversal`: TP dan net RR `not_applicable` beralasan.
 
-## 5. Test dan uji mutasi
+## 5. PoC, test, dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+**PoC dibutuhkan:** Tidak. Fungsi murni; contoh dua akun dilampirkan di laporan sebagai JSON.
+
+| # | Mutasi | Harus ditangkap oleh |
+|---|---|---|
+| M1 | Pakai penilaian akun pertama untuk semua akun | test dua akun |
+| M2 | Field kosong ditulis 0 | test alasan |
+| M3 | Kartu tidak dibuat saat ditolak | test verdict tolak |
+| M4 | Hapus satu field | test daftar field |
 
 ## 6. Validation gates
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah | NOT RUN |
-| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | NOT RUN |
+| B — Design | Batas crate dan ADR terkait dipatuhi | NOT RUN |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
+| E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | NOT RUN |
+| F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
 
 ## 7. Selesai bila
 
-- Semua gate PASS.
-- Status task di [`STATUS.md`](../STATUS.md) dan kolom status/evidence ROADMAP diperbarui sesuai bukti.
-- Laporan `docs/reports/P0B-10.md` ter-commit (Task Report 10 bagian, [`_TEMPLATE.md`](_TEMPLATE.md) Bab 8).
+- Semua gate `PASS`. Gate yang tidak bisa dijalankan ditulis `BLOCKED` beserta alasannya, bukan `PASS`.
+- Baris task di STATUS dan ROADMAP diperbarui sesuai bukti.
+- Temuan baru dan usul status temuan lama ditulis di laporan. Auditor yang memperbarui `bug_finding.md` sesudah memverifikasi sendiri.
+
+## 8. Laporan
+
+Task Report 10 bagian ([`_TEMPLATE.md`](_TEMPLATE.md) Bab 8) di `docs/reports/P0B-10.md`.

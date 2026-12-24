@@ -8,7 +8,7 @@
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/risk-event/src/event_gate.rs, docs/reports/P0B-09.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/risk-event/src/lib.rs, docs/reports/P0B-09.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0b-09-b05-event-gate-profile |
@@ -21,8 +21,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 ## 1. MVP
 
 - **Masalah / tujuan:** B-05 Event Gate per profile. Isi task dan acceptance ada di ROADMAP (B-05) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** A-10 (Selesai)
-- **Keputusan owner yang dibutuhkan:** OD-06
+- **Dependensi (harus `Selesai` di STATUS):** P0A-15, P0A-20. A-10 masih `Sebagian`
+- **Keputusan owner yang dibutuhkan:** OD-06 untuk bagian kalender ekonomi. Sampai diputuskan, kalender ekonomi tetap `deferred_no_provider` (FR-EVENT-08)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
 
 ## 2. Wajib dibaca

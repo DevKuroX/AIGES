@@ -21,7 +21,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 1. MVP
 
 - **Masalah / tujuan:** D-02 protokol pra-registrasi terkunci dan trial registry. Isi task dan acceptance ada di ROADMAP (D-02) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** M-P0-C, D-01, B-11
+- **Dependensi (harus `Selesai` di STATUS):** D-01, B-11 (semula juga M-P0-C; K-16)
 - **Keputusan owner yang dibutuhkan:** OD-08 (D-01)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-D_STATISTICAL_EVALUATION.md`](../milestones/P0-D_STATISTICAL_EVALUATION.md).
 

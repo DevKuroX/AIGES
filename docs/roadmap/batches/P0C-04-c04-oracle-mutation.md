@@ -18,6 +18,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
+**Rekonsiliasi 24 Des 2026:** suite referensi tidak bisa jalan penuh di PC owner tanpa `tzdata` (`F-19`, `F-70`); CI Linux menjalankannya penuh.
+
 ## 1. MVP
 
 - **Masalah / tujuan:** C-04 suite oracle, mutation test, sensitivity sweep; cocok 100% dengan suite sintetis (menutup C-07). Isi task dan acceptance ada di ROADMAP (C-04) dan PRD (§2); tidak disalin ke sini.

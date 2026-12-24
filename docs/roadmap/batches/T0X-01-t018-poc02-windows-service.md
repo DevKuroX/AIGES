@@ -20,7 +20,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 - **Masalah / tujuan:** PoC-02 langkah a–e bersama owner (Windows Service). Isi task dan acceptance ada di ROADMAP (T0-18, PoC-02) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** T0-16 (Selesai)
-- **Keputusan owner yang dibutuhkan:** Owner hadir: butuh admin dan restart OS
+- **Keputusan owner yang dibutuhkan:** —
+- **Prasyarat owner:** **wajib sebelum mulai:** owner hadir di PC, menjalankan langkah yang butuh Administrator, dan mengizinkan restart OS
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di ROADMAP Bab 4.1 / Bab 6.
 
 ## 2. Wajib dibaca

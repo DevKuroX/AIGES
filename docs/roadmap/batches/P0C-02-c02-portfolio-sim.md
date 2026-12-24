@@ -8,7 +8,7 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/saksi-stats/src/portfolio.rs, docs/reports/P0C-02.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/saksi-stats/, crates/risk-event/, crates/domain/src/config.rs, crates/research/src/forecast.rs, apps/worker/src/runner.rs, docs/reports/P0C-02.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0c-02-c02-portfolio-sim |
@@ -18,14 +18,14 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
-**Dari audit fase P0:** Panggil Risk universal B-04 dari jalur produksi, termasuk batas rugi harian dan stres gabungan (`AUD-P0-RISK-16`). Owner memilih definisi forward exposure: dengan atau tanpa setengah spread (`AUD-P0-RISK-15`).
+**Dari audit fase P0:** Panggil Risk universal B-04 dari jalur produksi, termasuk batas rugi harian dan stres gabungan (`AUD-P0-RISK-16`). Tolak nilai config yang tidak masuk akal (`AUD-P0-RESEARCH-18`). Owner memilih definisi forward exposure: dengan atau tanpa setengah spread (`AUD-P0-RISK-15`).
 
 ## 1. MVP
 
 - **Masalah / tujuan:** C-02 portfolio simulation minimum. Isi task dan acceptance ada di ROADMAP (C-02) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** C-01
 - **Catatan audit PR #70:** `evaluate_portfolio_risk` belum punya pemanggil. Batch ini pemanggil pertamanya: simulator menggulir anchor harian sekali di 00:00 UTC dengan `roll_daily_anchor` dan menyimpannya; anchor basi menghasilkan `HALT` (`daily_anchor_stale`).
-- **Keputusan owner yang dibutuhkan:** OD-23
+- **Keputusan owner yang dibutuhkan:** OD-03 (batas angka config, `AUD-P0-RESEARCH-18`); definisi forward exposure (`AUD-P0-RISK-15`). OD-23 sudah diputuskan (K-11)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 
 ## 2. Wajib dibaca
