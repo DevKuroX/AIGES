@@ -15,6 +15,9 @@ use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::raw_payloads::{
+    insert_raw_payload_and_page_in_tx, RawPayloadPageRecord, RawPayloadRecord,
+};
 use crate::{
     contract_type_text, observation_version, opt_ts, parse_opt_ts, parse_ts, ObservationVersion,
     SqliteMarketStore,
@@ -144,6 +147,38 @@ impl SqliteMarketStore {
         quarantine: &[QuarantineRecord],
         checkpoint: Option<&BackfillCheckpoint>,
     ) -> DomainResult<IntradayPagePersistOutcome> {
+        self.persist_intraday_page_with_raw(
+            run_id,
+            pipeline_version,
+            origin_class,
+            started_at,
+            artifact,
+            registration,
+            timeframe,
+            bars,
+            quarantine,
+            checkpoint,
+            None,
+        )
+    }
+
+    /// Same as [`Self::persist_intraday_page`], additionally recording immutable `raw_payloads`
+    /// and `raw_payload_pages` rows inside the exact same `IMMEDIATE` transaction (`P0A-11`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn persist_intraday_page_with_raw(
+        &mut self,
+        run_id: &str,
+        pipeline_version: &str,
+        origin_class: DataOriginClass,
+        started_at: DateTime<Utc>,
+        artifact: &RawArtifact,
+        registration: &InstrumentRegistration,
+        timeframe: &str,
+        bars: &[Observation],
+        quarantine: &[QuarantineRecord],
+        checkpoint: Option<&BackfillCheckpoint>,
+        raw_page: Option<(&RawPayloadRecord, &RawPayloadPageRecord)>,
+    ) -> DomainResult<IntradayPagePersistOutcome> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -193,6 +228,11 @@ impl SqliteMarketStore {
                 params![run_id],
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        }
+
+        // 2b. Append-only raw payload file + page index in the same transaction (P0A-11).
+        if let Some((raw_payload, raw_page_rec)) = raw_page {
+            insert_raw_payload_and_page_in_tx(&tx, raw_payload, raw_page_rec)?;
         }
 
         // 3. Layered identity registration.

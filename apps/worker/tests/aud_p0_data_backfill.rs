@@ -168,7 +168,8 @@ fn exness_backfill_continues_after_fully_quarantined_page() {
         "2026-12-14T05:00:00Z",
         2,
     );
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let source = Exness::new(candles);
     let out = run_exness(&mut store, "w01", LATER, &p, &source).unwrap();
     assert_eq!(out["storage_summary"]["paired_timestamps_total"], 4);
@@ -189,7 +190,8 @@ fn exness_empty_answer_for_open_range_fails_and_keeps_cursor() {
         "2026-12-18T00:00:00Z",
         1000,
     );
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let clock = FixedClock::new(utc_from_text(LATER).unwrap());
     let err = run_exness(&mut store, "w02", LATER, &p, &Exness::new(vec![])).unwrap_err();
     assert!(format!("{err:?}").contains("no valid bar"), "{err:?}");
@@ -235,7 +237,8 @@ fn exness_empty_answer_for_closed_weekend_is_complete() {
         "2026-12-13T12:00:00Z",
         1000,
     );
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let out = run_exness(&mut store, "w02b", LATER, &p, &Exness::new(vec![])).unwrap();
     assert_eq!(out["coverage_status"], "COMPLETE");
 }
@@ -247,7 +250,8 @@ fn exness_truncated_history_is_reported_as_trailing_gap() {
         candle("2026-12-14T00:00:00Z", "1.05", "1.06"),
         candle("2026-12-14T01:00:00Z", "1.05", "1.06"),
     ];
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let exact = params(
         "exness",
         "H1",
@@ -281,7 +285,8 @@ fn exness_running_bar_is_stored_only_with_final_values() {
         "2026-12-14T10:00:00Z",
         1000,
     );
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let done = candle("2026-12-14T09:00:00Z", "1.05000", "1.05010");
     let running = candle("2026-12-14T10:00:00Z", "1.05100", "1.05110");
     let last = candle("2026-12-14T10:00:00Z", "1.05900", "1.05910");
@@ -359,7 +364,8 @@ fn run_binance(
     p: &BackfillProviderBarsParams,
     source: &dyn BinanceKlineSource,
 ) -> Result<Value, JobExecutionError> {
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let clock = FixedClock::new(utc_from_text(LATER).unwrap());
     let j = job(&mut store, "binance", p, &clock);
     run_binance_backfill_with_source(

@@ -13,7 +13,10 @@ use aiges_data::providers::binance::{
     BinanceSourceKind, BINANCE_LICENSE_LABEL, BINANCE_PIPELINE_VERSION,
 };
 use aiges_domain::{utc_from_text, utc_to_text, DataOriginClass, JobContract};
-use aiges_storage::{BackfillCheckpoint, SqliteMarketStore};
+use aiges_storage::{
+    mask_locator_account_ids, write_raw_payload_file, BackfillCheckpoint, RawPayloadPageRecord,
+    SqliteMarketStore,
+};
 use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, TimeZone, Utc};
 
 use super::{
@@ -104,6 +107,7 @@ fn run_binance_backfill_inner(
     let count_per_page = params.count_per_page.clamp(1, 1000);
     let registration = binance_spot_registration(&params.instrument)?;
     let symbol = registration.listing.symbol.as_str().to_string();
+    let data_dir = rt.store.require_data_dir()?.to_path_buf();
     let run_id = format!("backfill-{}", rt.job.job_id.as_str());
     let started_at = rt.clock.now();
     let wall_start = std::time::Instant::now();
@@ -168,10 +172,16 @@ fn run_binance_backfill_inner(
         let prev_last = last_valid_ts;
         let received_at = rt.clock.now();
         last_response_at = received_at;
+        let locator_masked = mask_locator_account_ids(&page.source_locator);
+        // Mandatory order (P0A-11 Bab 4 #3): persist & fsync raw payload file BEFORE normalizing
+        // or committing to SQLite. A file write failure aborts before normalization/commit.
+        let raw_payload =
+            write_raw_payload_file(&data_dir, "binance", &page.raw_bytes, received_at)?;
+
         let norm = normalize_and_validate_binance_page(
             &registration,
             binance_interval,
-            &page.source_locator,
+            &locator_masked,
             page.source_kind.as_str(),
             &page.raw_bytes,
             &filtered,
@@ -228,7 +238,29 @@ fn run_binance_backfill_inner(
             updated_at: received_at,
         };
 
-        let persist = rt.store.persist_intraday_page(
+        let request_context_json = serde_json::to_string(&serde_json::json!({
+            "from_utc": utc_to_text(&from_utc),
+            "to_utc": utc_to_text(&to_utc),
+            "cursor_utc": utc_to_text(&cursor_utc),
+            "binance_interval": binance_interval,
+            "count_per_page": count_per_page,
+        }))?;
+        let raw_page = RawPayloadPageRecord {
+            job_id: rt.job.job_id.clone(),
+            page_seq: pages_fetched,
+            provider: "binance".to_string(),
+            source_kind: page.source_kind.as_str().to_string(),
+            instrument: symbol.clone(),
+            timeframe: timeframe.clone(),
+            origin_class,
+            payload_sha256: raw_payload.payload_sha256.clone(),
+            locator_masked,
+            received_at,
+            pipeline_version: BINANCE_PIPELINE_VERSION.to_string(),
+            request_context_json,
+        };
+
+        let persist = rt.store.persist_intraday_page_with_raw(
             &run_id,
             BINANCE_PIPELINE_VERSION,
             origin_class,
@@ -239,6 +271,7 @@ fn run_binance_backfill_inner(
             &bars_for_storage(&norm.bars),
             &norm.quarantine,
             Some(&cp),
+            Some((&raw_payload, &raw_page)),
         )?;
         bars_inserted_total += persist.observations_inserted as u64;
         duplicate_ignored_total += persist.observations_duplicate_ignored;
@@ -487,7 +520,8 @@ mod tests {
     fn binance_backfill_is_idempotent_and_digest_identical_across_dbs() {
         let p = params();
         let reg = binance_spot_registration("BTCUSDT").unwrap();
-        let mut store1 = SqliteMarketStore::open_in_memory().unwrap();
+        let dir1 = tempfile::tempdir().unwrap();
+        let mut store1 = SqliteMarketStore::open_in_memory_with_data_dir(dir1.path()).unwrap();
         let clock1 = FixedClock::new(utc_from_text("2026-12-22T00:00:00Z").unwrap());
         let job1 = submit_and_claim(&mut store1, "binance-run-1", &p, &clock1);
         let src1 = FixtureSource::new(two_pages(), None);
@@ -539,7 +573,8 @@ mod tests {
         );
 
         // Fresh DB at a different clock -> identical canonical digest.
-        let mut store2 = SqliteMarketStore::open_in_memory().unwrap();
+        let dir2 = tempfile::tempdir().unwrap();
+        let mut store2 = SqliteMarketStore::open_in_memory_with_data_dir(dir2.path()).unwrap();
         let clock2 = FixedClock::new(utc_from_text("2026-12-23T12:00:00Z").unwrap());
         let job2 = submit_and_claim(&mut store2, "binance-run-2", &p, &clock2);
         let src2 = FixtureSource::new(two_pages(), None);
@@ -563,7 +598,8 @@ mod tests {
     fn binance_backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
         let p = params();
         let reg = binance_spot_registration("BTCUSDT").unwrap();
-        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
         let clock = FixedClock::new(utc_from_text("2026-12-22T00:00:00Z").unwrap());
 
         // Attempt 1: page 0 succeeds (2 bars + checkpoint), page 1 fails.
@@ -635,7 +671,8 @@ mod tests {
             count_per_page: 10,
         };
         let reg = binance_spot_registration("ETHUSDT").unwrap();
-        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
         let clock = FixedClock::new(utc_from_text("2026-12-22T00:30:00Z").unwrap());
         let job = submit_and_claim(&mut store, "binance-running-bar", &p, &clock);
         let src = FixtureSource::new(

@@ -167,7 +167,8 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
     let reg = exness_forex_registration("EURUSD").unwrap();
 
     // DB 1: run once, then re-run with a different key on the same DB -> 0 new rows.
-    let mut store1 = SqliteMarketStore::open_in_memory().unwrap();
+    let dir1 = tempfile::tempdir().unwrap();
+    let mut store1 = SqliteMarketStore::open_in_memory_with_data_dir(dir1.path()).unwrap();
     let clock1 = FixedClock::new(utc_from_text("2026-12-20T01:00:00Z").unwrap());
     let job1 = submit_and_claim(&mut store1, "backfill-run-1", &params, &clock1);
     let src1 = FixtureExnessSource::new(synthetic_two_pages(), None);
@@ -221,7 +222,8 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
     );
 
     // DB 2: fresh DB at a different clock timestamp -> identical canonical digest!
-    let mut store2 = SqliteMarketStore::open_in_memory().unwrap();
+    let dir2 = tempfile::tempdir().unwrap();
+    let mut store2 = SqliteMarketStore::open_in_memory_with_data_dir(dir2.path()).unwrap();
     let clock2 = FixedClock::new(utc_from_text("2026-12-21T15:30:00Z").unwrap());
     let job2 = submit_and_claim(&mut store2, "backfill-run-2", &params, &clock2);
     let src2 = FixtureExnessSource::new(synthetic_two_pages(), None);
@@ -249,7 +251,8 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
 fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
     let params = make_backfill_params();
     let reg = exness_forex_registration("EURUSD").unwrap();
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let clock = FixedClock::new(utc_from_text("2026-12-20T02:00:00Z").unwrap());
 
     // Attempt 1: page 0 succeeds (2 bars persisted + checkpoint saved), page 1 fails.

@@ -1175,6 +1175,26 @@ fn migrated_rows_stay_unverified_and_can_be_corrected() {
 fn append_only_tables_refuse_update_delete_and_replace() {
     let dir = TempDir::new("append-only");
     let s = migrated_store(&dir);
+    // Seed 1 row in the migration 0011 append-only tables so UPDATE/DELETE/REPLACE triggers fire.
+    let sha = crate::sha256_hex_bytes(b"{}");
+    s.conn
+        .execute(
+            "INSERT INTO raw_payloads
+             (provider, payload_sha256, uncompressed_bytes, compressed_bytes, relative_path, created_at)
+             VALUES ('exness', ?1, 2, 22, ?2, '2026-12-25T00:00:00Z')",
+            params![sha, crate::raw_payload_relative_path("exness", &sha).unwrap()],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO raw_payload_pages
+             (job_id, page_seq, provider, source_kind, instrument, timeframe, origin_class,
+              payload_sha256, locator_masked, received_at, pipeline_version, request_context_json)
+             VALUES ('job-ao', 1, 'exness', 'rest_candles', 'EURUSD', 'H1', 'synthetic_fixture',
+                     ?1, '/v1/market-data/accounts/***0001/candles', '2026-12-25T00:00:00Z', 'v1', '{}')",
+            params![sha],
+        )
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
@@ -1207,6 +1227,8 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "job_reports",
             "ledger_segment_refs",
             "raw_artifacts",
+            "raw_payload_pages",
+            "raw_payloads",
             "research_decision_records",
             "saksi_evidence_ledger",
             "saksi_runs",
