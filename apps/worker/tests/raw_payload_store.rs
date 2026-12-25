@@ -6,6 +6,7 @@
 //! - Criterion 5: dummy account ID never appears unmasked in DB or raw file names
 //! - Bab 4 #1: in-memory DB without explicit `data_dir` fails closed on backfill
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -16,7 +17,8 @@ use aiges_data::providers::binance::{
     BinanceClientError, BinanceKlinePage, BinanceKlineSource, BinanceSourceKind, TimestampUnit,
 };
 use aiges_data::providers::exness::{
-    exness_forex_registration, ExnessCandlePage, ExnessCandleSource, ExnessClientError,
+    exness_forex_registration, normalize_and_validate_exness_page, ExnessBarConditions,
+    ExnessCandlePage, ExnessCandleSource, ExnessClientError,
 };
 use aiges_domain::{utc_from_text, Clock, DataOriginClass, FixedClock, JobScope, JobType, NewJob};
 use aiges_storage::{
@@ -1011,6 +1013,46 @@ fn exness_backfill(store: &mut SqliteMarketStore, key: &str, from: &str, to: &st
     finish_job_result(store, &job, Ok(out), &clock).unwrap();
 }
 
+/// Stores one candle the way the worker did before migration 0011: no raw payload row.
+fn persist_bar_without_raw(store: &mut SqliteMarketStore, candle: Value) {
+    let registration = exness_forex_registration("EURUSD").unwrap();
+    let conditions =
+        ExnessBarConditions::from_provider_condition(&registration, &json!({"point_digits": 5}))
+            .unwrap();
+    let body = json!({"candles": [candle]});
+    let received_at = utc_from_text("2026-12-20T01:00:00Z").unwrap();
+    let mut page = normalize_and_validate_exness_page(
+        &registration,
+        &conditions,
+        "H1",
+        "legacy",
+        &serde_json::to_vec(&body).unwrap(),
+        &body,
+        DataOriginClass::SyntheticFixture,
+        received_at,
+        &mut HashSet::new(),
+        &mut None,
+    )
+    .unwrap();
+    for bar in &mut page.bars {
+        bar.timestamps.valid_to = bar.timestamps.available_at;
+    }
+    store
+        .persist_intraday_page(
+            "legacy-run",
+            "legacy",
+            DataOriginClass::SyntheticFixture,
+            received_at,
+            &page.artifact,
+            &registration,
+            "H1",
+            &page.bars,
+            &page.quarantine,
+            None,
+        )
+        .unwrap();
+}
+
 fn rebuild(source: &Path, target: &Path) -> std::process::Output {
     Command::new(bin())
         .args(["rebuild-from-raw", "--source-db"])
@@ -1019,6 +1061,38 @@ fn rebuild(source: &Path, target: &Path) -> std::process::Output {
         .arg(target)
         .output()
         .unwrap()
+}
+
+/// P0A-11-A1: a source that also holds bars without a raw payload (written before migration
+/// 0011) cannot be rebuilt in full. That is a failure, not a success with a flag.
+#[test]
+fn rebuild_that_does_not_match_source_fails_and_removes_target() {
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_db = src_dir.path().join("src.sqlite");
+    let mut store = SqliteMarketStore::open(&src_db).unwrap();
+
+    // One bar (bid + ask) with a raw payload, one without.
+    let (t0, t1) = ("2026-12-14T00:00:00Z", "2026-12-14T01:00:00Z");
+    exness_backfill(
+        &mut store,
+        "with-raw",
+        t0,
+        t0,
+        json!({"candles": [h1_candle(t0, "1.05050")]}),
+    );
+    persist_bar_without_raw(&mut store, h1_candle(t1, "1.05060"));
+    drop(store);
+
+    let dst_dir = tempfile::tempdir().unwrap();
+    let dst_db = dst_dir.path().join("rebuilt.sqlite");
+    let out = rebuild(&src_db, &dst_db);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "mismatch must not exit 0: {err}");
+    assert!(
+        err.contains("does not match") && err.contains("source=4") && err.contains("rebuilt=2"),
+        "error must give both bar counts: {err}"
+    );
+    assert!(!dst_db.exists(), "mismatching target must be removed");
 }
 
 /// P0A-11-A2: a mistyped source path creates nothing, and a good source is not modified.

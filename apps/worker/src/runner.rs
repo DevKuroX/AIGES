@@ -2183,6 +2183,8 @@ fn binance_archive_period_dates(
 /// - Uses each page's original `received_at` (never wall-clock time) so running-bar guards and
 ///   correction ordering reproduce the exact canonical digest of `source_db`.
 /// - Reads `source_db` without creating, migrating, or changing it.
+/// - Fails and removes `target_db` when the rebuilt digest differs from the source, e.g. when
+///   the source holds bars stored before raw payloads were kept.
 pub fn rebuild_db_from_raw_payloads(
     source_db: &Path,
     target_db: &Path,
@@ -2478,9 +2480,30 @@ pub fn rebuild_db_from_raw_payloads(
         }
     };
 
-    let target_digest = target_store
-        .intraday_db_canonical_digest()
-        .map_err(|e| e.to_string())?;
+    let verified = (|| {
+        let target_digest = target_store
+            .intraday_db_canonical_digest()
+            .map_err(|e| e.to_string())?;
+        if target_digest != source_digest {
+            let count = |s: &SqliteMarketStore| {
+                s.intraday_db_current_bar_count().map_err(|e| e.to_string())
+            };
+            return Err(format!(
+                "rebuilt data does not match the source database: source={} bars, rebuilt={} bars; bars stored without a raw payload cannot be rebuilt",
+                count(&source_store)?,
+                count(&target_store)?
+            ));
+        }
+        Ok(target_digest)
+    })();
+    let target_digest = match verified {
+        Ok(digest) => digest,
+        Err(err) => {
+            drop(target_store);
+            cleanup_failed_target_db(target_db);
+            return Err(err);
+        }
+    };
     Ok(RebuildFromRawSummary {
         source_db: source_db.display().to_string(),
         target_db: target_db.display().to_string(),

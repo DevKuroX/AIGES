@@ -871,6 +871,15 @@ impl SqliteMarketStore {
         })
     }
 
+    /// Number of bars covered by [`Self::intraday_db_canonical_digest`].
+    pub fn intraday_db_current_bar_count(&self) -> DomainResult<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM intraday_bars_current", [], |r| {
+                r.get(0)
+            })
+            .map_err(|e| DomainError::StorageError(e.to_string()))
+    }
+
     /// Computes a canonical SHA-256 digest across the current view of ALL intraday bars in the database
     /// (sorted by `listing_id`, `timeframe`, `period_start`, `price_basis`).
     pub fn intraday_db_canonical_digest(&self) -> DomainResult<String> {
