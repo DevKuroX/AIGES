@@ -40,7 +40,7 @@ PRD FR-DATA-02, FR-DATA-10, FR-DATA-11, NFR-07; `docs/reports/P0A-10.md`; `resea
 
 ## 3. Keputusan owner yang berlaku
 
-Akun demo saja. Owner harus hadir untuk memutus internet.
+Akun demo saja. K-33: dijalankan di VPS; owner tidak perlu hadir, cukup menyetujui jam mulai dan `sudo`.
 
 ## 4. Pekerjaan
 

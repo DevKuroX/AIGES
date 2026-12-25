@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-12 |
-| Status | Review |
+| Status | Selesai |
 | Task | A-07, A-10 |
 | Risiko | High |
 | Mode | Paralel |
@@ -15,6 +15,8 @@
 | Laporan | docs/reports/P0A-12.md |
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru.
+
+**Selesai dengan catatan (K-34, 26 Des 2026).** Gate C tetap `INCONCLUSIVE`; owner menerimanya. `P0A-03-F2` dan `P0A-04-F2` tetap terbuka.
 
 **Jangan tertukar:** batch P0A-12 mengerjakan task A-07 dan A-10. Task A-12 (audit secret, `Selesai`) adalah pekerjaan lain; statusnya bukan bukti batch ini.
 
