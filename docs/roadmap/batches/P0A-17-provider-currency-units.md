@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-17 |
-| Status | Draft |
+| Status | Siap |
 | Task | A-07, A-10 |
 | Risiko | High |
 | Mode | Single |
@@ -13,8 +13,6 @@
 | Paralel dengan | P0B-12 |
 | Branch | fix/p0a-17-provider-currency-units |
 | Laporan | docs/reports/P0A-17.md |
-
-> **Status Draft.** Definisinya lengkap. Satu-satunya yang ditunggu: owner menegaskan K-25 final. **Jangan dikerjakan selama masih Draft.**
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru dan checklist Bab 5.1.
 
@@ -35,7 +33,7 @@ Rujukan kode di bawah diperiksa pada `2e436d4`. Bila nomor baris bergeser, cari 
 - **Temuan yang ditutup:** `AUD-P0-DATA-10` (Medium), `P0A-03-F3`, `AUD-P0-RESEARCH-23`, `AUD-P0-RESEARCH-24`, `F-27`, `F-42` (sisa), `P0A-03-F4` (semua Low), `AUD-P0-DATA-15` (Medium). `F-08` (Low) hanya dinilai ulang, lihat Bab 4 butir B5.
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-17.md`.
 - **Dependensi:** P0A-11 (`Selesai`). Dari P0A-12 yang dipakai hanya kodenya, dan kode itu sudah ada di `main` (`cc41cb5`). PoC P0A-12 yang belum jalan mengukur 429 pada 337 permintaan beruntun; batch ini tidak menambah permintaan ke provider, jadi tidak menunggunya. P0A-16 tetap menunggu P0A-12 `Selesai`.
-- **Prasyarat owner:** Penegasan K-25 (tanggal dan jendela libur).
+- **Prasyarat owner:** Tidak ada.
 - **Di luar scope:** Registry berversi (P0A-07), saham, kalender ekonomi dan `WARM_UP` (P0A-06), aturan `scope.market` job, backfill nyata (P0A-16), pemakaian kalender di jalur riset Exness (P0B-09).
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, `listing_id`, digest kanonis bar, hash job `job-contract-v2` (K-24), test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
@@ -48,7 +46,9 @@ Rujukan kode di bawah diperiksa pada `2e436d4`. Bila nomor baris bergeser, cari 
   7. Job backfill crypto yang asli menyimpan kalender venue-nya.
   8. DB yang dibuat sebelum batch ini tetap bisa dibangun ulang dengan `rebuild-from-raw`, dengan digest sama (aturan di Bab 4 butir A4).
   9. Hash v2 dan `scope.market` job tidak berubah untuk simbol yang sama.
-  10. Backfill Exness selain crypto yang dimulai di minggu berisi tanggal libur K-25 gagal dengan pesan jelas sebelum halaman pertama. Minggu biasa tidak terpengaruh.
+  10. Hasil backfill tidak bergantung pada minggu saat dijalankan: halaman yang sama dengan `trade_sessions` minggu biasa dan minggu Natal menghasilkan `data_quality` dan digest yang sama.
+  11. Penutupan berlaku per instrumen. Instrumen yang tidak punya baris kalender tidak pernah ikut kalender instrumen lain.
+  12. Gap di tanggal libur masa lalu yang tidak punya catatan kalender tetap `GAP`.
 
 ## 2. Wajib dibaca
 
@@ -59,11 +59,17 @@ Rujukan kode di bawah diperiksa pada `2e436d4`. Bila nomor baris bergeser, cari 
 
 ## 3. Keputusan owner yang berlaku
 
-K-25: libur 25 Des 2026 dan 1 Jan 2027, jendela 20 Des 2026 s.d. 25 Maret 2027, berlaku untuk semua instrumen selain crypto. Komentar "waiting for owner confirmation" di `config/venue_holidays.exness_fx_v0_2.toml` diganti rujukan ke K-25; perubahan isi config menaikkan versinya.
+K-25 (disetujui dengan batasan, 25 Des 2026):
+
+- Kalender libur spesifik per instrumen, sesi, dan sumber data. Tidak ada asumsi semua instrumen tutup penuh pada 25 Des dan 1 Jan.
+- Libur menjelaskan bar yang hilang hanya bila sesuai kalender perdagangan yang berlaku untuk instrumen itu.
+- Gap historis dinilai dengan kalender pada tanggal data itu, bukan kalender saat backfill dijalankan.
+
+Bukti yang sudah ada: [`bukti-konektor-exness.md`](../../reports/phase-audit/P0/bukti-konektor-exness.md) Bab "Sesi Natal 2026 per instrumen", dan jadwal minggu biasa 7 major (diambil 20 Des 2026) di `research/poc/exness-api/results/rest_probe_summary.json` `.conditions_by_major`.
 
 K-24 (final): kunci dan isi sama mengembalikan job yang ada. Karena itu aturan `scope.market` tidak boleh berubah di sini.
 
-**Rancangan auditor, bukan teks K-25:** peringatan muncul bila ada hari dalam proyeksi kalender 14 hari yang berada di luar jendela, dan panjang jendela paling banyak 366 hari. Keduanya batas teknis; tanggal libur dan jendela K-25 tidak berubah.
+**Rancangan auditor, bukan teks K-25:** peringatan muncul bila ada hari dalam proyeksi kalender 14 hari yang berada di luar jendela; panjang jendela paling banyak 366 hari; jadwal minggu biasa yang diukur Desember 2026 dipakai mundur untuk akhir pekan dengan label `extrapolated`; bila config dan provider berbeda, hari itu dianggap tutup dan perbedaannya diperingatkan.
 
 ## 4. Pekerjaan
 
@@ -88,16 +94,26 @@ K-24 (final): kunci dan isi sama mengembalikan job yang ada. Karena itu aturan `
 
 ### Bagian B — kalender venue
 
-1. **Config libur.** Ganti nama file menjadi `config/venue_holidays.exness_fx_v0_3.toml` (file v0.2 tidak disisakan, sama seperti v0.1 dulu), versi `exness_fx_holidays_v0.3`, komentar merujuk K-25. Ubah semua rujukan: `VENUE_HOLIDAYS_EXNESS_FX_VERSION`, path bawaan dan pesan error di `recorder_runner.rs`, teks bantuan `main.rs`, serta test di `config.rs`, `recorder.rs`, `recorder_runner.rs`, `exness_venue_calendar.rs`, dan `recorder_loop.rs`.
-2. **Loader.** Tolak `valid_to` sebelum `valid_from`, jendela lebih dari 366 hari, dan tanggal libur ganda. Pesan menyebut nilainya.
+1. **Config kalender per instrumen.** Ganti `config/venue_holidays.exness_fx_v0_2.toml` menjadi `config/venue_calendar.exness_v0_3.toml` (file lama tidak disisakan), versi `exness_calendar_v0.3`. Isinya dua jenis baris, dan setiap baris wajib menyebut `instruments` (daftar simbol eksplisit, tanpa wildcard), `source`, dan `observed_utc`:
+   - `[[regular_week]]`: sesi minggu biasa, `valid_from`, `evidence_from`. Tanggal sebelum `evidence_from` berlabel `extrapolated`. Isi awal: 7 major dari jadwal 20 Des 2026. `AUDUSD` tutup Jumat 21:57:59, enam lainnya 21:58:59, jadi barisnya dipisah.
+   - `[[closure]]`: `date`, jenis `full_day` atau `early_close` dengan jam tutup UTC. Isi awal untuk 7 major: 24 Des 2026 `early_close` 21:58:59 dan 25 Des 2026 `full_day`, bersumber dari provider; 1 Jan 2027 `full_day` bersumber owner dengan status `unverified` sampai jadwal provider minggu itu terbaca.
+   - Jendela lengkap 20 Des 2026 s.d. 25 Maret 2027 tetap.
+   - `holiday_on` menerima instrumen dan tanggal. Instrumen selain crypto yang tidak ada di config ditolak recorder dengan pesan `BLOCKED` seperti `F-40`; crypto tidak memakai config ini.
+   - Ubah semua rujukan: `VENUE_HOLIDAYS_EXNESS_FX_VERSION`, path bawaan dan pesan error di `recorder_runner.rs`, teks bantuan `main.rs`, serta test di `config.rs`, `recorder.rs`, `recorder_runner.rs`, `exness_venue_calendar.rs`, dan `recorder_loop.rs`.
+2. **Loader.** Tolak `valid_to` sebelum `valid_from`, jendela lebih dari 366 hari, daftar instrumen kosong, `source` kosong, pasangan instrumen dan tanggal ganda, dan dua `regular_week` yang bertumpuk untuk instrumen yang sama. Pesan menyebut nilainya.
 3. **Peringatan.** Jadikan angka 14 hari di `recorder_runner.rs` satu konstanta. Saat start dan setiap refresh harian: bila ada hari dalam rentang itu yang tidak tercakup jendela, tulis peringatan ke stderr dan ke field baru di `RecorderRunSummary`. Pesannya memuat versi config dan `valid_to`. Hanya bila ada instrumen selain crypto. Recorder tetap berjalan; hari di luar jendela tetap `deferred_no_provider`.
 4. **Zona ber-DST.** Tambah dependency `chrono-tz` di `apps/worker` (versi cocok dengan `chrono` 0.4; database zona ikut di binary, jadi tidak bergantung pada `tzdata` Windows). `derive_session_close` mengubah waktu lokal ke UTC memakai aturan zona pada tanggal itu. Alias lama (`WIB`, `WITA`, `WIT`, offset tetap) tetap bekerja. Waktu lokal yang ganda atau tidak ada → error. Market Clock per jam (`evaluate_market_clock_at`) tetap hanya menerima sesi UTC; test `any_invalid_session_defers_the_day_regardless_of_order` tidak diubah.
 5. **`F-08`.** Migrasi lama tidak boleh diubah dan batch ini tanpa migrasi. Tulis di laporan akibat `recorded_at` kalender IDX lama terhadap keputusan 2020–2021 beserta buktinya, lalu usulkan statusnya. Menerimanya sebagai keterbatasan butuh owner, jadi temuan tetap `DEFERRED` sampai ada jawaban.
-6. **Tutup awal.** Sesi diambil dari `trade_sessions` provider. Pada 24 Des 2026 sesi Kamis EURUSD berakhir 21:58:59 UTC, sedangkan minggu biasa 23:59:59. Buktikan dengan fixture sesi itu: 24 Des 21:58:59 `OPEN`, 21:59:00 `CLOSED`. Buktikan juga refresh harian mengganti proyeksi yang direkam sebelumnya. Jangan menulis jam tutup awal di config.
+6. **Tutup awal.** Sesi diambil dari `trade_sessions` provider. Pada 24 Des 2026 sesi Kamis EURUSD berakhir 21:58:59 UTC, sedangkan minggu biasa 23:59:59. Buktikan dengan fixture sesi itu: 24 Des 21:58:59 `OPEN`, 21:59:00 `CLOSED`. Buktikan juga refresh harian mengganti proyeksi yang direkam sebelumnya. Jam tutup awal di config hanya untuk menilai histori dan wajib bersumber dari jadwal provider yang pernah terbaca. Bila jadwal provider minggu berjalan berbeda dari config, hari itu tutup menurut yang paling awal dan recorder menulis peringatan yang menyebut kedua sumber.
 7. **Kalender crypto dari backfill.** Pada backfill Exness kelas crypto, simpan kalender dari `trade_sessions` dengan `parse_exness_trade_sessions_to_calendar` (tanpa overlay libur) sebelum halaman pertama. `trade_sessions` hilang atau rusak → job gagal. `calendar_id` memuat waktu sampai detik, jadi bila ID yang sama dengan isi yang sama sudah ada, lewati; jangan gagal. Forex tidak disimpan di sini.
 8. **Binance** tidak melaporkan jadwal sesi. Jangan mengarang kalender 24/7; keluaran job menulis `venue_calendar: deferred_no_provider` (FR-EVENT-08).
 
-9. **Minggu libur** (`AUD-P0-DATA-15`). `ProviderWeeklySessions` memakai `trade_sessions` minggu berjalan untuk menjelaskan gap di seluruh histori. Di minggu 25 Des 2026 hari Jumat nonaktif, sehingga gap Jumat biasa ikut dianggap tutup. Sebelum halaman pertama, job memeriksa apakah minggu UTC berjalan (Minggu sampai Sabtu, dari `clock`) memuat tanggal libur di config. Bila ya: job gagal dan menyebut tanggal libur serta kapan boleh diulang. Crypto dan `rebuild-from-raw` tidak ikut aturan ini.
+9. **Gap historis** (`AUD-P0-DATA-15`). Sekarang `ProviderWeeklySessions` memakai `trade_sessions` minggu berjalan untuk seluruh histori. Gantinya:
+   - Setiap slot bar yang hilang dinilai dengan kalender instrumen itu **pada tanggal slot tersebut**: `closure` di tanggal itu, lalu `regular_week` yang berlaku. Geseran DST ±1 jam yang ada tetap dipakai untuk jadwal minggu biasa.
+   - `trade_sessions` dari respons tidak lagi menjelaskan gap histori. Ia tetap disimpan di `provider_condition`.
+   - Tidak ada baris untuk instrumen atau tanggal itu → gap tetap `GAP`. Libur masa lalu, misalnya 25 Des 2023, tetap `GAP` sampai punya baris bersumber.
+   - `availability_note` menyebut dasar penjelasannya: `closure:<tanggal>`, `regular_week`, atau `regular_week_extrapolated`.
+   - Potongan kalender yang dipakai disimpan di `request_context_json` halaman versi pipeline baru, supaya `rebuild-from-raw` memberi digest sama walau config sudah berubah. Halaman versi lama memakai aturan lama dari `provider_condition`-nya.
 
 ### Test lama
 
@@ -105,7 +121,7 @@ Fixture kondisi Exness di `a06_exness_backfill.rs`, `raw_payload_store.rs`, dan 
 
 ## 5. PoC, test, dan uji mutasi
 
-**PoC dibutuhkan:** Tidak. Fixture memakai bentuk respons nyata, dan test memakai jam tetap. Batas bukti: contoh respons di repo hanya berisi pasangan forex. Bahwa `BTCUSD` dan `ETHUSD` membawa `quote_currency` belum terbukti di repo; tulis `NOT PROVEN` di laporan. Bila field itu ternyata tidak ada, job gagal dengan jelas dan P0A-16 berhenti di situ.
+**PoC dibutuhkan:** Tidak. Fixture memakai bentuk respons nyata, dan test memakai jam tetap. `BTCUSD` dan `ETHUSD` terbukti membawa `quote_currency` (`USD`) lewat konektor baca-saja 25 Des 2026.
 
 **Test wajib** (nama bebas):
 
@@ -138,7 +154,10 @@ Fixture kondisi Exness di `a06_exness_backfill.rs`, `raw_payload_store.rs`, dan 
 | M15 | Sesi Kamis selalu sampai 23:59:59 | test tutup awal |
 | M16 | Kalender crypto tidak disimpan | test job backfill crypto |
 | M17 | Overlay libur forex dipakai untuk crypto | test BTCUSD 25 Des tetap `OPEN` |
-| M18 | Cek minggu libur dihapus, atau hanya memeriksa hari ini | test job pada 23 Des 2026 dan 5 Jan 2027 |
+| M18 | Gap histori kembali memakai `trade_sessions` dari respons | test kriteria 10 |
+| M19 | Pencarian penutupan mengabaikan instrumen | test instrumen tanpa baris |
+| M20 | `closure` 25 Des berlaku untuk semua tahun | test 25 Des 2023 tetap `GAP` |
+| M21 | Bangun ulang membaca config terbaru, bukan konteks halaman | test config diubah sebelum `rebuild-from-raw` |
 
 ## 6. Validation gates
 

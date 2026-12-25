@@ -11,13 +11,17 @@ Cara menjalankan:
 | Risiko batch | Auditor |
 |---|---|
 | **Critical** | Satu audit independen berbukti sebelum merge: auditor Claude, atau agen kelas A di **sesi berbeda** dari pembuat batch. Idealnya juga **model berbeda** (mis. batch dikerjakan Antigravity, diaudit Opus, atau sebaliknya) |
-| High | CI, review kontrak, dan uji integrasi yang relevan, oleh sesi yang bukan pembuat |
-| Medium | CI dan review ringan: baca diff dan test regresi |
-| Low | CI + checklist singkat (Bab 3 butir 1–4, **6**, 7, dan 9), boleh agen kelas B/C. Butir 6 (invarian, secret, data karangan) tidak pernah dilewati |
+| High | Pelaksana menjalankan uji integrasi dan uji jalur gagal yang relevan, memeriksa kriteria terima, dan CI hijau. Tidak ada pemeriksa independen kedua |
+| Medium | Pelaksana menjalankan test kriteria terima dan test regresi, dan CI hijau |
+| Low | Self-test dan CI. Bab 3 butir 6 (invarian, secret, data karangan) tidak pernah dilewati |
+
+**Risiko aktual mengalahkan label (K-32).** Perubahan yang menyentuh autentikasi, idempotency, Event Gate, penegakan risiko, migrasi database, atau pemulihan sesudah crash diperiksa sesuai risikonya, walau kecil dan walau batch-nya berlabel lebih rendah. Pelaksana menyebut perubahan seperti ini di laporan. Yang me-merge memeriksa daftar file PR dan menahan PR yang seharusnya diperlakukan sebagai Critical.
+
+Yang me-merge PR High ke bawah memastikan: checklist [`batches/README.md`](batches/README.md) Bab 5.1 terisi, file sesuai `Touches`, dan CI hijau. Agen pembuat tetap tidak me-merge PR sendiri.
 
 **Tidak saling menunggu (K-30).** Batch yang menunggu audit hanya menahan batch yang bergantung pada perubahannya. Batch lain tetap dikerjakan dan di-merge.
 
-**Aturan pokok: pemeriksa tidak pernah sesi yang sama dengan pembuat batch.** Laporan pembuat dianggap klaim, bukan bukti.
+**Aturan pokok: auditor Critical tidak pernah sesi yang sama dengan pembuat batch.** Laporan pembuat dianggap klaim, bukan bukti.
 
 **Fix auditor juga perlu verifikator** untuk batch Critical. Untuk risiko di bawahnya cukup test sebelum dan sesudah, CI, dan pencatatan di laporan. Di batch Critical, begitu auditor mengubah kode produksi, untuk perubahan itu ia adalah pembuat, dan fix-nya diverifikasi agen atau sesi lain sebelum merge: minimal membaca diff, menjalankan test, dan mengembalikan bug untuk memastikan test gagal. Berlaku juga untuk PR audit fase yang memuat bug Critical. Kode produksi mencakup `crates/`, `apps/`, `config/`, migrasi, `.github/`, dan `aiges-audit`; melonggarkan atau menghapus test juga dihitung. Bila verifikator tidak tersedia, PR ditandai `butuh review independen` dan tidak di-merge.
 
@@ -138,7 +142,7 @@ Setelah merge: hapus worktree dan target di `%TEMP%`. Status batch menjadi `Sele
 
 **Aturan global owner (21 Des 2026):** setiap bug dari hasil kerja agen dicatat di [`docs/reports/bug_finding.md`](../reports/bug_finding.md). PR yang punya bug yang menahan (Bab 5.0) tidak di-merge sebelum fix selesai, terverifikasi test, dan tercatat di file itu (K-12, diubah K-30).
 
-Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge. Untuk High cukup versi pendek: yang diperiksa, hasil, temuan, dan yang belum terbukti. Untuk Critical lengkap:
+Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge. Wajib untuk Critical. Untuk High ke bawah, buktinya ada di laporan pelaksana; file audit hanya dibuat bila auditor memeriksa atau memperbaiki PR itu. Isinya:
 
 - PR, commit yang diaudit, auditor (sesi/model)
 - Hasil Bab 3 per butir: perintah + potongan output, jumlah test
@@ -148,7 +152,7 @@ Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge.
 - SHA dasar (`main`), SHA kode yang diaudit, dan verifikator bila ada fix auditor
 - Untuk setiap bukti test: apa yang dibuktikan dan apa yang **tidak** dibuktikan
 
-Batch Critical/High tidak boleh `Selesai` tanpa file audit ini. Dicek CI begitu PR gate audit fase P0 merge; sampai saat itu dicek manual. Pengecualian untuk batch lama tercatat di `aiges-audit` beserta alasannya.
+Batch Critical tidak boleh `Selesai` tanpa file audit ini. Dicek CI (`roadmap-status`). Pengecualian untuk batch lama tercatat di `aiges-audit` beserta alasannya.
 
 ## 7. Audit fase
 

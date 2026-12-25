@@ -8,9 +8,9 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/storage/src/jobs.rs, crates/storage/src/teams.rs, crates/storage/src/lib.rs, apps/worker/src/daemon.rs, apps/worker/src/runner.rs, apps/worker/src/main.rs, apps/worker/src/instance_lock.rs, apps/worker/src/recorder_runner.rs, apps/worker/tests/t0_16_engine_host.rs, apps/worker/tests/b07_job_admission.rs, apps/worker/tests/p0b13_queue.rs, docs/reports/P0B-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/storage/src/jobs.rs, crates/storage/src/teams.rs, apps/worker/src/daemon.rs, apps/worker/src/runner.rs, apps/worker/src/main.rs, apps/worker/src/instance_lock.rs, apps/worker/src/recorder_runner.rs, apps/worker/tests/t0_16_engine_host.rs, apps/worker/tests/b07_job_admission.rs, apps/worker/tests/p0b13_queue.rs, docs/reports/P0B-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-12, P0A-13, P0B-10 |
+| Paralel dengan | P0A-12, P0A-13, P0B-10, P0B-12 |
 | Branch | fix/p0b-13-queue-robustness |
 | Laporan | docs/reports/P0B-13.md |
 
@@ -56,7 +56,7 @@ Tidak ada keputusan baru yang dibutuhkan. K-24 final dan tidak disentuh.
    - Alamati baris dengan `rowid`, karena `job_id` sendiri bisa rusak atau `NULL`.
    - Attempt yang masih terbuka ditutup `FAILED_PERMANENT` dengan alasan yang sama.
    - Claim, reap, dan pemulihan saat start memanggil fungsi ini di dalam transaksinya, supaya satu baris rusak tidak pernah menggagalkan ketiganya.
-   - Versi publiknya mengembalikan daftar baris yang baru ditandai. Daemon memanggilnya sebelum pemulihan dan di awal tiap putaran, lalu menulis satu baris log per job: `job_id`, status lama, alasan. Isi payload tidak ditulis ke log.
+   - Versi publiknya mengembalikan daftar baris yang baru ditandai. Daemon memanggilnya sebelum pemulihan dan di awal tiap putaran, lalu menulis satu baris log per job: `job_id`, status lama, alasan. Isi payload tidak ditulis ke log. Tipe baris itu tidak perlu diekspor dari `crates/storage/src/lib.rs`: file itu milik P0B-12 yang berjalan bersamaan (K-32), jadi jangan disentuh.
    - Error SQLite sungguhan (DB terkunci, disk) tetap diteruskan, tidak dianggap baris rusak.
 4. Baris rusak berstatus `RUNNING` ikut ditutup, supaya tidak dihitung aktif selamanya oleh `count_active_team_jobs`.
 5. **Pemulihan CLI.** `recover_interrupted_cli_research_jobs` tidak lagi memakai `list_jobs`. Pakai query khusus baris `QUEUED` yang empat huruf pertama kuncinya tepat `cli-` (peka huruf; `LIKE` di SQLite tidak peka huruf). `list_jobs` tetap gagal pada baris rusak.

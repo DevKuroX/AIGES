@@ -18,3 +18,22 @@ Akun demo owner, izin `trading.all:read`. Tidak ada order. Nomor akun dan data m
 **Yang tidak dibuktikan:** akun real bisa berbeda dengan demo; penyebab saham mati belum diketahui; kedalaman H1 indeks belum diukur.
 
 **Akibat untuk K-7:** kelas saham P0 berstatus `PROVIDER_LIMITATION` di akun ini. Indeks adalah kelas `Index`, bukan `Equity`, jadi memakainya sebagai pengganti saham mengubah scope dan butuh keputusan owner.
+
+## Sesi Natal 2026 per instrumen (25 Des 2026, baca saja)
+
+Kondisi instrumen dibaca satu per satu lewat konektor. Jam dalam UTC.
+
+| Instrumen | Kamis 24 Des tutup | Jumat 25 Des |
+|---|---|---|
+| EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF, NZDUSD | 21:58:59 | tutup penuh |
+| XAUUSD | 18:44:59 | tutup penuh |
+| USOIL | 18:29:59 | tutup penuh |
+| US500, JP225 | 18:14:59 | tutup penuh |
+| BTCUSD, ETHUSD | tidak tutup | buka 24 jam |
+
+- Jam tutup awal berbeda per instrumen, jadi satu daftar libur untuk semua instrumen tidak cukup (K-25).
+- Bahkan minggu biasa berbeda: pada jadwal 20 Des 2026, AUDUSD tutup Jumat 21:57:59 dan enam major lain 21:58:59.
+- BTCUSD dan ETHUSD membawa `base_currency` dan `quote_currency` (`USD`).
+- Satu dari 14 permintaan dijawab 429 karena dikirim bersamaan, lalu berhasil saat diulang.
+
+**Yang tidak dibuktikan:** jadwal 1 Jan 2027 (baru terbaca di minggu itu), jadwal libur tahun-tahun sebelumnya, 324 instrumen lain, dan akun real.
