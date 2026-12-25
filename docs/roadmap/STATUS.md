@@ -100,7 +100,7 @@ P0A-14 kapan saja saat owner bisa hadir ±2,5 jam. Gelombang 5 dan 6 masih `Draf
 | [P0B-09](batches/P0B-09-b05-event-gate-profile.md) | B-05 Event Gate per profile | B-05 | Critical | Draft | P0A-12, P0A-17; keputusan: OD-06 (bagian kalender ekonomi) |
 | [P0B-10](batches/P0B-10-b06-trade-proposal.md) | B-06 Trade Proposal hipotetis dan data Signal Card per akun | B-06 | High | Siap | — |
 | [P0B-11](batches/P0B-11-b07-admission-wiring.md) | B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar | B-07 | Critical | Selesai | — |
-| [P0B-12](batches/P0B-12-db-first-open.md) | DB dibuka dua proses bersamaan tanpa gagal | T0-15 | Critical | Berjalan | — (tidak bersamaan dengan P0A-18) |
+| [P0B-12](batches/P0B-12-db-first-open.md) | DB dibuka dua proses bersamaan tanpa gagal | T0-15 | Critical | Review | — (tidak bersamaan dengan P0A-18) |
 | [P0B-13](batches/P0B-13-queue-robustness.md) | Antrean job tahan attempt basi dan baris rusak | T0-16 | Critical | Siap | — |
 | [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Draft | P0A-16; konfirmasi aturan profil historis (Bab 4 butir 4); prasyarat owner: PC menyala |
 
@@ -262,7 +262,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | T0-12 | Trait MarketDataAdapter + capability declaration; parser BEI menjadi… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-13 | Trait Strategy + registry; pullback IDX di belakang trait; TP dari st… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-14 | Market Clock dari kalender di database | — | Selesai | — | ROADMAP Bab 4.1 | — |
-| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1 | — |
+| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1; `docs/reports/P0B-12.md` | — |
 | T0-16 | Engine host: job runner, kontrak job/report, mode daemon | — | Selesai | P0B-13 | ROADMAP Bab 4.1 | — |
 | T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | — | Sebagian | P0A-13 | PoC-02 README | Langkah PoC-02 a–e (install, crash, restart OS tanpa login) butuh admin dan restart oleh owner |
