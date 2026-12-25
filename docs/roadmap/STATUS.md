@@ -62,7 +62,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung dari file di `batches/`, 25 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 14 `Selesai` + 1 `Review` + 4 `Siap` + 52 `Draft`**. Sisa P0: 28 (19 Critical, 9 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung dari file di `batches/`, 25 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 14 `Selesai` + 2 `Review` + 3 `Siap` + 52 `Draft`**. Sisa P0: 28 (19 Critical, 9 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -90,7 +90,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Selesai | — |
 | [P0A-11](batches/P0A-11-raw-payload-store.md) | Simpan payload mentah provider dan normalisasi ulang dari situ | A-07 | Critical | Selesai | — (tidak bersamaan dengan P0B-11, P0B-12, P0B-13) |
 | [P0A-12](batches/P0A-12-exness-client-pacing.md) | Exness: jeda klien, 401/1001, dan kalender venue | A-07, A-10 | High | Review | uji live Exness (Gate C) di VPS; kode sudah merge, belum ada bukti live |
-| [P0A-13](batches/P0A-13-db-backup-upgrade.md) | Operasi engine di PC owner: backup/upgrade DB dan Windows Service | T0-15, T0-18, PoC-02 | High | Siap | — untuk bagian A (VPS); bagian B: owner hadir di laptop, Administrator, dan restart OS |
+| [P0A-13](batches/P0A-13-db-backup-upgrade.md) | Operasi engine di PC owner: backup/upgrade DB dan Windows Service | T0-15, T0-18, PoC-02 | High | Review | bagian A selesai di VPS (alat, panduan, PoC DB forex dan DB BEI); bagian B: owner hadir di laptop, Administrator, dan restart OS |
 | [P0A-14](batches/P0A-14-live-recorder-btcusd.md) | Bukti live recorder dengan kode sekarang (BTCUSD, 24/7) | A-11 | Critical | Siap | **prasyarat owner:** persetujuan jam mulai dan `sudo` di VPS |
 | [P0A-16](batches/P0A-16-reingest-forex-crypto.md) | Ingest ulang forex dan crypto ke DB baru, baseline digest baru | A-07 | High | Draft | P0A-11, P0A-12, P0A-13, P0A-17, P0A-18; prasyarat owner: izin backfill |
 | [P0A-17](batches/P0A-17-provider-currency-units.md) | Mata uang, satuan spread, dan kalender venue lengkap | A-07, A-10 | High | Selesai | — |
@@ -276,10 +276,10 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | T0-12 | Trait MarketDataAdapter + capability declaration; parser BEI menjadi… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-13 | Trait Strategy + registry; pullback IDX di belakang trait; TP dari st… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-14 | Market Clock dari kalender di database | — | Selesai | — | ROADMAP Bab 4.1 | — |
-| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1; `docs/reports/P0B-12.md`; `docs/reports/P0B-12-audit.md` | — |
+| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1; `docs/reports/P0B-12.md`; `docs/reports/P0B-12-audit.md`; `docs/reports/P0A-13.md` (bagian A: `db_inspect`, panduan, PoC upgrade/rollback DB forex dan DB BEI) | — |
 | T0-16 | Engine host: job runner, kontrak job/report, mode daemon | — | Selesai | P0B-13 | ROADMAP Bab 4.1; `docs/reports/P0B-13.md`; `docs/reports/P0B-13-audit.md` | — |
 | T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | — | Selesai | — | ROADMAP Bab 4.1 | — |
-| T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | — | Sebagian | P0A-13 | PoC-02 README | Langkah PoC-02 a–e (install, crash, restart OS tanpa login) butuh admin dan restart oleh owner |
+| T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | — | Sebagian | P0A-13 | PoC-02 README; `docs/reports/P0A-13.md` | Langkah PoC-02 a–e (install, crash, restart OS tanpa login) butuh admin dan restart oleh owner. Bagian A P0A-13 selesai di VPS; bagian B BLOCKED |
 | T0-19 | PoC-03 build core untuk target Android | — | Tidak diperlukan | — | K-1 | Android hanya client tanpa engine (K-1, 20 Des 2026) |
 | T0-20 | CI otomatis: build, test, clippy | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-21 | PoC-09 migrasi SQLite buatan sendiri | — | Selesai | — | ROADMAP Bab 4.1 | — |
@@ -367,7 +367,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
 | PoC-01 | Apakah SQLite cukup untuk merekam tick tanpa format biner khusus? | — | Selesai | — | PoC-10 README | — |
-| PoC-02 | Apakah engine dapat di-build dan berjalan sebagai Windows Service? | — | Sebagian | P0A-13 | PoC-02 README | Sama dengan T0-18: langkah a–e butuh admin dan restart OS oleh owner |
+| PoC-02 | Apakah engine dapat di-build dan berjalan sebagai Windows Service? | — | Sebagian | P0A-13 | PoC-02 README; `docs/reports/P0A-13.md` | Sama dengan T0-18: langkah a–e butuh admin dan restart OS oleh owner; bagian B BLOCKED |
 | PoC-03 | Apakah core dapat di-build untuk Android? | — | Tidak diperlukan | — | K-1 | Android hanya client (K-1) |
 | PoC-04 | Apakah client Tauri 2 Android dapat terhubung ke engine dan menerima… | — | Belum mulai | P14-01 | — | Belum waktunya: dibutuhkan sebelum P1-E4 |
 | PoC-05 | Apa kapabilitas nyata Exness Trader API? | — | Sebagian | — | PoC-05 README; `docs/reports/P0A-01.md` | #8 WS ticks ≥ 30 menit saat pasar buka terpenuhi (`61 menit` 7 major di P0A-01); tersisa #6 uji revisi di README PoC-05 dan konfirmasi ToS Exness oleh owner (F-14) |

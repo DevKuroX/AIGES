@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-13 |
-| Status | Siap |
+| Status | Review |
 | Task | T0-15, T0-18, PoC-02 |
 | Risiko | High |
 | Mode | Paralel |
