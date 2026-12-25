@@ -2895,3 +2895,97 @@ fn p0c09_random_correction_chains_match_sql_as_of_at_every_1us_boundary() {
     }
     assert!(checked >= 150);
 }
+
+/// K-27 rule 1: the simulation reads a bar as known when it closed (first `available_at`), so a
+/// correction received up to and including that instant is simulated and is not "corrected later".
+#[test]
+fn p0c09_correction_received_before_the_bar_closed_is_the_simulated_version() {
+    for (received_at, close, corrected_after) in [
+        ("2021-01-04T08:59:59.999999Z", dec!(90), 0),
+        ("2021-01-04T09:00:00Z", dec!(90), 0),
+        ("2021-01-04T09:00:00.000001Z", dec!(100), 1),
+    ] {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        let avail = Some("2021-01-04T09:00:00Z");
+        ingest(
+            &mut s,
+            "first",
+            &[daily(dec!(100), "2021-01-04T08:00:00Z", avail)],
+            &[],
+        )
+        .unwrap();
+        ingest(&mut s, "fix", &[daily(dec!(90), received_at, avail)], &[]).unwrap();
+        let versions = s.load_daily_bar_versions_by_source("src").unwrap();
+        let table = DailyBarVersionTable::from_versions(versions.clone());
+        for sel in [
+            table.select_for_simulation(),
+            select_daily_bars_for_simulation(&versions),
+        ] {
+            assert_eq!(sel.bars.len(), 1);
+            assert_eq!(sel.bars[0].bar.close, close, "{received_at}");
+            assert_eq!(sel.bars_corrected_after_simulation, corrected_after);
+        }
+    }
+}
+
+/// Kriteria 3 and 5: a simulated signal without its decision snapshot is neither stored nor
+/// accepted as evidence.
+#[test]
+fn p0c09_simulated_signal_without_decision_snapshot_is_refused() {
+    let mut s = store_with_signal();
+    let rep = report();
+    let res = [result(
+        SaksiCohort::PrimarySignalQuality,
+        "2026-12-20T00:00:00Z",
+    )];
+    let pv = p0c09_dummy_pv(&rep.manifest.run_id, "dec-sha", "sim-sha");
+    let err = s
+        .persist_saksi_run_with_price_versions(&rep, &res, &decision_ids(), &pv, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("missing decision price snapshot"), "{err}");
+    assert_eq!(count(&s.conn, "saksi_runs"), 0);
+
+    s.persist_saksi_run(&rep, &res, &decision_ids()).unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO saksi_run_price_versions VALUES (?1, ?2, 'a', 'b', '2026-12-25T00:00:00Z')",
+            params![rep.manifest.run_id, SAKSI_PRICE_VERSION_RULE_V1],
+        )
+        .unwrap();
+    let err = s
+        .load_saksi_run_for_evidence(&rep.manifest.run_id)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("missing decision price snapshot"), "{err}");
+}
+
+/// The stored price-version hashes identify the prices themselves, not only the row ids.
+#[test]
+fn p0c09_bar_version_hash_covers_every_price() {
+    let bar = daily(
+        dec!(100),
+        "2021-01-04T10:00:00Z",
+        Some("2021-01-04T09:00:00Z"),
+    );
+    let version = |edit: &dyn Fn(&mut DailyBar)| {
+        let mut bar = bar.clone();
+        edit(&mut bar);
+        hash_daily_bar_version(&DailyBarVersion {
+            observation_id: 1,
+            corrects: None,
+            bar,
+        })
+    };
+    let edits: [&dyn Fn(&mut DailyBar); 7] = [
+        &|_| {},
+        &|b| b.open = Some(dec!(77)),
+        &|b| b.high = Some(dec!(77)),
+        &|b| b.low = Some(dec!(77)),
+        &|b| b.close = dec!(77),
+        &|b| b.bid = Some(dec!(77)),
+        &|b| b.offer = Some(dec!(77)),
+    ];
+    let hashes: std::collections::BTreeSet<[u8; 32]> = edits.iter().map(|e| version(e)).collect();
+    assert_eq!(hashes.len(), edits.len());
+}

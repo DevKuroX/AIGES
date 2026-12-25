@@ -980,3 +980,62 @@ print(f"LOCKED={int(locked)} RC={proc.returncode}")
         "CLI must exit non-zero when conflicting price version record exists (M10)"
     );
 }
+
+/// Kriteria 7 over several decision dates: with bars corrected before some of those decisions,
+/// every stored decision equals what `load_daily_bars_as_of` per date produced on `b95fa47`.
+#[test]
+fn c7_multi_date_decisions_with_corrections_match_pre_change_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("c7_multi.sqlite");
+    let mut store = build_file_store(&db, true);
+    let start = synthetic_decision_date();
+    let end = NaiveDate::from_ymd_opt(2026, 3, 4).unwrap();
+    let bars = store
+        .load_daily_bars_by_source("idx_equity_eod_professional")
+        .unwrap();
+    // Received one hour after each bar closed and one hour before that date's decision.
+    for (i, mut bar) in bars
+        .into_iter()
+        .filter(|b| b.trade_date >= start && b.trade_date <= end)
+        .enumerate()
+    {
+        bar.close += dec!(25);
+        let received_at = format!("{}T10:00:00Z", bar.trade_date);
+        inject_bar_correction(&mut store, &format!("early-{i}"), bar, &received_at);
+    }
+    let params = RunSaksiShadowParams {
+        start_date: start.to_string(),
+        end_date: end.to_string(),
+        decision_time: Some(format!("{end}T11:00:00Z")),
+        equity_idr: EQUITY.to_string(),
+        horizon_bars: 10,
+        rules_config: config("master_rules.idx_exploratory_p0.toml"),
+        cost_model_config: config("cost_model.idx_exploratory_v0_2.toml"),
+        market_profile_config: config("market_profile.idx_equity_v0_1.toml"),
+        event_gate_config: config("event_gate.idx_exploratory_v0_1.toml"),
+    };
+    run_cli_research_job(
+        JobType::RunSaksiShadow,
+        serde_json::to_value(params).unwrap(),
+        vec!["db:test".to_string()],
+        "idx-saksi-test",
+        &mut store,
+        &FixedClock::new(utc_from_text("2026-12-20T00:00:00Z").unwrap()),
+    )
+    .unwrap();
+    drop(store);
+    let decisions = sqlite_query_lines(
+        &db,
+        "SELECT signal_id, payload_hash_sha256 FROM research_decision_records ORDER BY 1, 2",
+    );
+    assert_eq!(
+        (
+            decisions.len(),
+            sha256_hex_bytes(decisions.join("\n").as_bytes()).as_str()
+        ),
+        (
+            14,
+            "7a8b2276d832464bb2ce375007660c038fd4acd5fc52b42b65cbf4fd883c4b41"
+        )
+    );
+}
