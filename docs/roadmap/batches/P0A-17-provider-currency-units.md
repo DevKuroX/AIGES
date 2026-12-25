@@ -3,12 +3,12 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-17 |
-| Status | Siap |
+| Status | Selesai |
 | Task | A-07, A-10 |
 | Risiko | High |
 | Mode | Single |
 | Kelas agen | B |
-| Touches | crates/data/src/providers/exness/adapter.rs, crates/data/src/providers/exness/mod.rs, crates/data/src/providers/binance/adapter.rs, crates/data/src/providers/binance/mod.rs, crates/data/src/recorder.rs, crates/storage/src/intraday.rs, crates/domain/src/calendar.rs, crates/domain/src/config.rs, config/, Cargo.toml, Cargo.lock, apps/worker/Cargo.toml, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/src/recorder_runner.rs, apps/worker/tests/, docs/reports/P0A-17.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/data/src/providers/exness/adapter.rs, crates/data/src/providers/exness/mod.rs, crates/data/src/providers/binance/adapter.rs, crates/data/src/providers/binance/mod.rs, crates/data/src/recorder.rs, crates/storage/src/intraday.rs, crates/domain/src/calendar.rs, crates/domain/src/config.rs, crates/domain/src/lib.rs, config/, Cargo.toml, Cargo.lock, apps/worker/Cargo.toml, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/src/recorder_runner.rs, apps/worker/tests/, docs/reports/P0A-17.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | P0B-12, P0A-13 |
 | Branch | fix/p0a-17-provider-currency-units |
@@ -163,11 +163,11 @@ Fixture kondisi Exness di `a06_exness_backfill.rs`, `raw_payload_store.rs`, dan 
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | NOT RUN |
-| B — Design | Batas crate dan ADR terkait dipatuhi | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
-| E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | NOT RUN |
-| F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | PASS |
+| B — Design | Batas crate dan ADR terkait dipatuhi | PASS |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
+| E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | PASS |
+| F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 

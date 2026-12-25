@@ -1,0 +1,81 @@
+# Versioned per-instrument venue calendar config for Exness (K-25, F-34, P0A-17).
+#
+# Per owner decision K-25 (25 Dec 2026):
+# - Closures and regular sessions are explicit per instrument, session, and source
+#   (no wildcards, no blanket assumption that every instrument closes on 25 Dec or 1 Jan).
+# - Historical gap classification evaluates each missing bar against the instrument's
+#   calendar on the bar's own date, never the current week's trade_sessions.
+# - Completeness window for full-day/early closures remains 2026-12-20..=2027-03-25
+#   (ends the day before Good Friday 2027-03-26).
+# - Regular-week schedules measured 2026-12-20 (`rest_probe_summary.json`) are extrapolated
+#   back to 2019-03-25 for weekend classification; dates before `evidence_from` are labeled
+#   `regular_week_extrapolated`.
+
+version = "exness_calendar_v0.3"
+venue_id = "EXNESS_FX"
+source = "owner_config_unverified"
+source_url = "https://www.exness.help/hc/en-us/articles/360007671579-Trading-hours-for-Forex-currency-pairs"
+accessed_utc = "2026-12-25"
+valid_from = "2026-12-20"
+valid_to = "2027-03-25"
+
+[[regular_week]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
+valid_from = "2019-03-25"
+evidence_from = "2026-12-20"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-20T03:41:04Z"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:58:59" },
+]
+
+[[regular_week]]
+instruments = ["AUDUSD"]
+valid_from = "2019-03-25"
+evidence_from = "2026-12-20"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-20T03:41:04Z"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:57:59" },
+]
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-12-24"
+kind = "early_close"
+close_utc = "21:58:59"
+name = "Christmas Eve 2026"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-25T00:00:00Z"
+status = "provider_verified"
+reason = "early_close_provider_trade_sessions"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-12-25"
+kind = "full_day"
+name = "Christmas Day 2026"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-25T00:00:00Z"
+status = "provider_verified"
+reason = "holiday_provider_trade_sessions"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-01-01"
+kind = "full_day"
+name = "New Year's Day 2027"
+source = "owner_config_unverified"
+observed_utc = "2026-12-25T00:00:00Z"
+status = "unverified"
+reason = "holiday_owner_config_unverified"

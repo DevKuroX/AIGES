@@ -7,7 +7,7 @@ use aiges_data::providers::binance::{
     BinanceClientError, BinanceKlinePage, BinanceKlineSource, BinanceSourceKind, KlineBar,
 };
 use aiges_data::providers::exness::{
-    exness_forex_registration, ExnessCandlePage, ExnessCandleSource, ExnessClientError,
+    exness_listing_id, ExnessCandlePage, ExnessCandleSource, ExnessClientError,
 };
 use aiges_domain::{
     utc_from_text, BarPriceBasis, Clock, DataOriginClass, Decimal, FixedClock, JobContract,
@@ -132,10 +132,16 @@ fn run_exness(
 ) -> Result<Value, JobExecutionError> {
     let clock = FixedClock::new(utc_from_text(now).unwrap());
     let j = job(store, key, p, &clock);
-    let condition = json!({"point_digits": 5, "category": "Majors", "trade_sessions": [
-        {"trade_mode":"enabled","week_start_time":"Sun, 22:05:00","week_end_time":"Fri, 21:57:59"},
-        {"trade_mode":"trading_disabled","week_start_time":"Fri, 21:58:00","week_end_time":"Sun, 22:04:59"}
-    ]});
+    let condition = json!({
+        "point_digits": 5,
+        "category": "Majors",
+        "base_currency": "EUR",
+        "quote_currency": "USD",
+        "trade_sessions": [
+            {"trade_mode":"enabled","week_start_time":"Sun, 22:05:00","week_end_time":"Fri, 21:57:59"},
+            {"trade_mode":"trading_disabled","week_start_time":"Fri, 21:58:00","week_end_time":"Sun, 22:04:59"}
+        ]
+    });
     run_backfill_with_source(
         &j,
         store,
@@ -309,10 +315,8 @@ fn exness_running_bar_is_stored_only_with_final_values() {
         &Exness::new(vec![done, last]),
     )
     .unwrap();
-    let reg = exness_forex_registration("EURUSD").unwrap();
-    let rows = store
-        .load_intraday_bars(&reg.listing.listing_id, "H1")
-        .unwrap();
+    let (_, eur_listing_id) = exness_listing_id("EURUSD").unwrap();
+    let rows = store.load_intraday_bars(&eur_listing_id, "H1").unwrap();
     let bid = rows
         .iter()
         .rfind(|r| r.price_basis == BarPriceBasis::Bid)
@@ -368,6 +372,12 @@ fn run_binance(
     let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let clock = FixedClock::new(utc_from_text(LATER).unwrap());
     let j = job(&mut store, "binance", p, &clock);
+    let symbol_info = json!({
+        "symbol": "BTCUSDT",
+        "status": "TRADING",
+        "baseAsset": "BTC",
+        "quoteAsset": "USDT"
+    });
     run_binance_backfill_with_source(
         &j,
         &mut store,
@@ -375,6 +385,7 @@ fn run_binance(
         p,
         source,
         DataOriginClass::SyntheticFixture,
+        &symbol_info,
     )
     .map(|out| serde_json::from_str(&out.output_json).unwrap())
 }

@@ -13,12 +13,12 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aiges_data::providers::binance::{
-    binance_spot_registration, parse_archive_kline_csv_line, parse_rest_kline_array,
+    binance_spot_listing_id, parse_archive_kline_csv_line, parse_rest_kline_array,
     BinanceClientError, BinanceKlinePage, BinanceKlineSource, BinanceSourceKind, TimestampUnit,
 };
 use aiges_data::providers::exness::{
-    exness_forex_registration, normalize_and_validate_exness_page, ExnessBarConditions,
-    ExnessCandlePage, ExnessCandleSource, ExnessClientError,
+    exness_listing_id, exness_registration_from_condition, normalize_and_validate_exness_page,
+    ExnessBarConditions, ExnessCandlePage, ExnessCandleSource, ExnessClientError,
 };
 use aiges_domain::{
     utc_from_text, Clock, DataOriginClass, DataQuality, FixedClock, JobScope, JobType, NewJob,
@@ -32,6 +32,24 @@ use aiges_worker::runner::{
     finish_job_result, run_backfill_with_source, BackfillProviderBarsParams,
 };
 use serde_json::{json, Value};
+
+fn eur_cond() -> Value {
+    json!({
+        "point_digits": 5,
+        "category": "Majors",
+        "base_currency": "EUR",
+        "quote_currency": "USD"
+    })
+}
+
+fn binance_info(symbol: &str, base: &str, quote: &str) -> Value {
+    json!({
+        "symbol": symbol,
+        "status": "TRADING",
+        "baseAsset": base,
+        "quoteAsset": quote
+    })
+}
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_aiges-worker")
@@ -291,7 +309,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
         }),
     ];
     let ex_src = MultiPageExness::new(ex_pages, "***0001", None);
-    let ex_cond = json!({"point_digits": 5, "category": "Majors"});
+    let ex_cond = eur_cond();
     let ex_out = run_backfill_with_source(
         &ex_job,
         &mut store,
@@ -338,6 +356,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
         &bn_rest_params,
         &bn_rest_src,
         DataOriginClass::SyntheticFixture,
+        &binance_info("ETHUSDT", "ETH", "USDT"),
     )
     .unwrap();
     finish_job_result(&mut store, &bn_rest_job, Ok(bn_rest_out), &bn_rest_clock).unwrap();
@@ -390,6 +409,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
         &bn_zip_params,
         &bn_zip_src,
         DataOriginClass::SyntheticFixture,
+        &binance_info("BTCUSDT", "BTC", "USDT"),
     )
     .unwrap();
     finish_job_result(&mut store, &bn_zip_job, Ok(bn_zip_out), &bn_zip_clock).unwrap();
@@ -430,13 +450,13 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
 
     // Verify exact observation counts in rebuilt DB match source DB.
     let rebuilt = SqliteMarketStore::open(&dst_db).unwrap();
-    let eur = exness_forex_registration("EURUSD").unwrap();
-    let eth = binance_spot_registration("ETHUSDT").unwrap();
-    let btc = binance_spot_registration("BTCUSDT").unwrap();
+    let (_, eur_id) = exness_listing_id("EURUSD").unwrap();
+    let (_, eth_id) = binance_spot_listing_id("ETHUSDT").unwrap();
+    let (_, btc_id) = binance_spot_listing_id("BTCUSDT").unwrap();
     // EURUSD: 2 closed bars (00:00, 01:00) x bid/ask = 4; running bar 02:00 MUST stay skipped!
     assert_eq!(
         rebuilt
-            .intraday_bars_summary(&eur.listing.listing_id, "EURUSD", "H1")
+            .intraday_bars_summary(&eur_id, "EURUSD", "H1")
             .unwrap()
             .observation_rows_total,
         4
@@ -444,7 +464,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
     // ETHUSDT: 1 closed bar (00:00); running bar 01:00 MUST stay skipped!
     assert_eq!(
         rebuilt
-            .intraday_bars_summary(&eth.listing.listing_id, "ETHUSDT", "H1")
+            .intraday_bars_summary(&eth_id, "ETHUSDT", "H1")
             .unwrap()
             .observation_rows_total,
         1
@@ -452,7 +472,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
     // BTCUSDT: 1 monthly ZIP bar + 2 daily ZIP bars = 3.
     assert_eq!(
         rebuilt
-            .intraday_bars_summary(&btc.listing.listing_id, "BTCUSDT", "H1")
+            .intraday_bars_summary(&btc_id, "BTCUSDT", "H1")
             .unwrap()
             .observation_rows_total,
         3
@@ -512,15 +532,15 @@ fn crash_between_file_write_and_db_commit_resumes_cleanly_without_duplicates_or_
             &src,
             DataOriginClass::SyntheticFixture,
             "***0001",
-            &json!({"point_digits": 5}),
+            &eur_cond(),
         )
         .expect_err("file save failure must abort before normalization/DB commit");
         assert!(!format!("{err:?}").is_empty());
 
-        let reg = exness_forex_registration("EURUSD").unwrap();
+        let (_, eur_id) = exness_listing_id("EURUSD").unwrap();
         assert_eq!(
             store
-                .intraday_bars_summary(&reg.listing.listing_id, "EURUSD", "H1")
+                .intraday_bars_summary(&eur_id, "EURUSD", "H1")
                 .unwrap()
                 .observation_rows_total,
             0,
@@ -557,13 +577,14 @@ fn crash_between_file_write_and_db_commit_resumes_cleanly_without_duplicates_or_
             &bn_params,
             &bn_src,
             DataOriginClass::SyntheticFixture,
+            &binance_info("BTCUSDT", "BTC", "USDT"),
         )
         .expect_err("Binance file save failure must abort before normalization/DB commit");
         assert!(!format!("{bn_err:?}").is_empty());
-        let btc = binance_spot_registration("BTCUSDT").unwrap();
+        let (_, btc_id) = binance_spot_listing_id("BTCUSDT").unwrap();
         assert_eq!(
             store
-                .intraday_bars_summary(&btc.listing.listing_id, "BTCUSDT", "H1")
+                .intraday_bars_summary(&btc_id, "BTCUSDT", "H1")
                 .unwrap()
                 .observation_rows_total,
             0,
@@ -633,7 +654,7 @@ fn crash_between_file_write_and_db_commit_resumes_cleanly_without_duplicates_or_
         &src1,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_cond(),
     )
     .expect_err("simulated crash on page 2 must fail attempt 1");
     assert!(format!("{err:?}").contains("simulated crash"));
@@ -653,7 +674,7 @@ fn crash_between_file_write_and_db_commit_resumes_cleanly_without_duplicates_or_
         &src2,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_cond(),
     )
     .unwrap();
     let res_json: Value = serde_json::from_str(&res.output_json).unwrap();
@@ -730,7 +751,7 @@ fn corrupted_single_byte_or_missing_payload_file_fails_rebuild_and_names_page() 
         &src,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_cond(),
     )
     .unwrap();
     finish_job_result(&mut store, &job, Ok(res), &clock).unwrap();
@@ -879,7 +900,7 @@ fn dummy_account_number_never_appears_in_db_or_filenames() {
         &src,
         DataOriginClass::SyntheticFixture,
         "***3210",
-        &json!({"point_digits": 5}),
+        &eur_cond(),
     )
     .unwrap();
     finish_job_result(&mut store, &job, Ok(res), &clock).unwrap();
@@ -947,7 +968,7 @@ fn in_memory_store_without_data_dir_fails_closed_for_exness_and_binance() {
         &ex_src,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_cond(),
     )
     .expect_err("in-memory store without data_dir must fail closed for Exness");
     assert!(
@@ -972,6 +993,7 @@ fn in_memory_store_without_data_dir_fails_closed_for_exness_and_binance() {
         &bn_params,
         &bn_src,
         DataOriginClass::SyntheticFixture,
+        &binance_info("BTCUSDT", "BTC", "USDT"),
     )
     .expect_err("in-memory store without data_dir must fail closed for Binance");
     assert!(
@@ -1009,7 +1031,7 @@ fn exness_backfill(store: &mut SqliteMarketStore, key: &str, from: &str, to: &st
         &src,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_cond(),
     )
     .unwrap();
     finish_job_result(store, &job, Ok(out), &clock).unwrap();
@@ -1017,10 +1039,9 @@ fn exness_backfill(store: &mut SqliteMarketStore, key: &str, from: &str, to: &st
 
 /// Stores one candle the way the worker did before migration 0011: no raw payload row.
 fn persist_bar_without_raw(store: &mut SqliteMarketStore, candle: Value, quality: DataQuality) {
-    let registration = exness_forex_registration("EURUSD").unwrap();
-    let conditions =
-        ExnessBarConditions::from_provider_condition(&registration, &json!({"point_digits": 5}))
-            .unwrap();
+    let cond = eur_cond();
+    let registration = exness_registration_from_condition("EURUSD", &cond).unwrap();
+    let conditions = ExnessBarConditions::from_provider_condition(&registration, &cond).unwrap();
     let body = json!({"candles": [candle]});
     let received_at = utc_from_text("2026-12-20T01:00:00Z").unwrap();
     let mut page = normalize_and_validate_exness_page(
@@ -1276,6 +1297,7 @@ fn rebuild_applies_the_same_page_limits_as_the_backfill() {
         &params,
         &ScriptedBinanceSource::new(pages),
         DataOriginClass::SyntheticFixture,
+        &binance_info("BTCUSDT", "BTC", "USDT"),
     )
     .unwrap();
     finish_job_result(&mut store, &job, Ok(out), &clock).unwrap();

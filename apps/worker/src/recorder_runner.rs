@@ -19,9 +19,10 @@ use aiges_data::providers::exness::{
 };
 use aiges_data::recorder::{
     classify_feed_interruption, classify_instrument, exness_instrument_venue_id,
-    parse_exness_trade_sessions_to_calendar, FeedEventKind, InstrumentAssetClass,
+    parse_exness_trade_sessions_to_calendar_with_warnings, FeedEventKind, InstrumentAssetClass,
     PreSignalTickBuffer, RecorderConfig, RecordingTier, WatchlistEntry, WatchlistRegistry,
 };
+use aiges_domain::config::VENUE_CALENDAR_EXNESS_DEFAULT_PATH;
 use aiges_domain::{load_venue_holidays_config, Clock, VenueCalendar, VenueHolidayConfig, VenueId};
 use aiges_storage::{SqliteMarketStore, StartupScanReport, StoredTick};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
@@ -38,6 +39,9 @@ use crate::exness_ws::{
 use crate::instance_lock::{
     acquire_engine_locks, canonicalize_db_path, clear_stale_stop_file, ReadyLock, STOP_FILE_NAME,
 };
+
+/// Horizon (days ahead, inclusive) projected when building provider venue calendars (`B3`).
+pub const CALENDAR_PROJECTION_HORIZON_DAYS: i64 = 14;
 
 #[derive(Debug, Clone)]
 pub struct RecorderRunParams {
@@ -142,6 +146,8 @@ pub struct RecorderRunSummary {
     pub provider_calendars_persisted: usize,
     /// Instruments whose provider `trade_sessions` could not be parsed or persisted (F-41).
     pub provider_calendar_errors: Vec<(String, String)>,
+    /// Calendar window expiry and provider-vs-config mismatch warnings (`P0A-17` B3, B6).
+    pub calendar_warnings: Vec<String>,
     pub startup_scan: StartupScanReport,
     pub registered_instruments: Vec<(String, String, String, u8)>,
     pub rejected_instruments: Vec<(String, String, String)>,
@@ -323,19 +329,53 @@ fn load_optional_holiday_config(
             .map(Some)
             .map_err(|e| format!("failed to load --holidays-config '{}': {e}", p.display()));
     }
-    let default_path = PathBuf::from("config/venue_holidays.exness_fx_v0_2.toml");
+    let default_path = PathBuf::from(VENUE_CALENDAR_EXNESS_DEFAULT_PATH);
     if default_path.exists() {
         return load_venue_holidays_config(&default_path)
             .map(Some)
-            .map_err(|e| format!("failed to load default holiday config: {e}"));
+            .map_err(|e| format!("failed to load default venue calendar config: {e}"));
     }
     Ok(None)
 }
 
-/// Picks the holiday overlay for one instrument's provider calendar (F-34, F-40).
+/// Checks whether the 14-day calendar projection starting at `now_utc` extends beyond the
+/// configured venue calendar window (`AUD-P0-RESEARCH-23`, P0A-17 B3). Emits a warning only
+/// when at least one non-crypto instrument is registered.
+pub fn calendar_window_expiry_warning(
+    entries: &[WatchlistEntry],
+    now_utc: DateTime<Utc>,
+    cfg: Option<&VenueHolidayConfig>,
+) -> Option<String> {
+    if !entries
+        .iter()
+        .any(|e| e.asset_class != InstrumentAssetClass::CryptoCfd)
+    {
+        return None;
+    }
+    let cfg = cfg?;
+    let first_day = now_utc.date_naive();
+    let last_day = first_day + chrono::Duration::days(CALENDAR_PROJECTION_HORIZON_DAYS);
+    if !cfg.covers_date(first_day) || !cfg.covers_date(last_day) {
+        Some(format!(
+            "WARNING: venue calendar config '{}' expires on {} (14-day projection {}..={} extends beyond valid_to); publish an updated config before expiry",
+            cfg.version, cfg.valid_to, first_day, last_day
+        ))
+    } else {
+        None
+    }
+}
+
+fn push_calendar_warning(warnings: &mut Vec<String>, warning: String) {
+    eprintln!("{warning}");
+    if !warnings.contains(&warning) {
+        warnings.push(warning);
+    }
+}
+
+/// Picks the venue calendar config overlay for one instrument (K-25, F-34, F-40).
 ///
-/// Exness `trade_sessions` carries no holidays, so a forex major calendar built without the
-/// versioned holiday config would mark 25 Dec / 1 Jan as OPEN. Fail closed instead.
+/// Crypto trades 24/7 and never uses the non-crypto calendar config. Non-crypto instruments
+/// require both a loaded config AND an explicit listing in that config (no wildcards).
 /// Official recorder data label per asset class (K-8: crypto CFD is the official Exness
 /// venue, no longer `test_only_mechanics`). Old segments keep their recorded label.
 pub fn data_label_for_asset_class(asset_class: InstrumentAssetClass) -> &'static str {
@@ -351,16 +391,20 @@ fn holiday_overlay_for<'a>(
     asset_class: InstrumentAssetClass,
     holiday_cfg: Option<&'a VenueHolidayConfig>,
 ) -> Result<Option<&'a VenueHolidayConfig>, String> {
-    // Crypto trades through holidays. Everything else (majors, crosses, metals, indices) would
-    // otherwise be reported OPEN on a day the provider is closed.
+    // Crypto trades through holidays. Everything else (majors, crosses, metals, indices) must
+    // be explicitly listed in the per-instrument venue calendar config (K-25 / F-40).
     if asset_class == InstrumentAssetClass::CryptoCfd {
         return Ok(None);
     }
     match holiday_cfg {
-        Some(cfg) => Ok(Some(cfg)),
+        Some(cfg) if cfg.has_instrument(sym) => Ok(Some(cfg)),
+        Some(cfg) => Err(format!(
+            "BLOCKED: '{sym}' is not listed in venue calendar config '{}' (K-25/F-40); add an explicit instrument entry before recording",
+            cfg.version
+        )),
         None => Err(format!(
-            "BLOCKED: '{sym}' requires a venue holiday config (F-34/F-40); \
-             pass --holidays-config or run from the repo root so config/venue_holidays.exness_fx_v0_2.toml is found"
+            "BLOCKED: '{sym}' requires a venue calendar config (K-25/F-34/F-40); \
+             pass --holidays-config or run from the repo root so {VENUE_CALENDAR_EXNESS_DEFAULT_PATH} is found"
         )),
     }
 }
@@ -666,18 +710,25 @@ pub fn record_restart_gaps(
     Ok(counters.gap)
 }
 
-/// Converts one `getInstrumentCondition` payload into a versioned provider calendar.
+/// Converts one `getInstrumentCondition` payload into a versioned provider calendar plus any
+/// provider-vs-config mismatch warnings (`K-25`, P0A-17 B6).
 fn calendar_from_condition(
     entry: &WatchlistEntry,
     cond: &serde_json::Value,
     recorded_at: DateTime<Utc>,
     holiday_cfg: Option<&VenueHolidayConfig>,
-) -> Result<VenueCalendar, String> {
+) -> Result<(VenueCalendar, Vec<String>), String> {
     let sessions = cond
         .get("trade_sessions")
         .ok_or_else(|| "getInstrumentCondition has no trade_sessions".to_string())?;
     let overlay = holiday_overlay_for(&entry.instrument, entry.asset_class, holiday_cfg)?;
-    parse_exness_trade_sessions_to_calendar(&entry.instrument, sessions, recorded_at, 14, overlay)
+    parse_exness_trade_sessions_to_calendar_with_warnings(
+        &entry.instrument,
+        sessions,
+        recorded_at,
+        CALENDAR_PROJECTION_HORIZON_DAYS,
+        overlay,
+    )
 }
 
 fn note_calendar_error(errors: &mut Vec<(String, String)>, instrument: &str, error: String) {
@@ -853,6 +904,7 @@ pub fn run_price_recorder_with(
     let mut rejected_instruments = Vec::new();
     let mut provider_calendars_persisted = 0usize;
     let mut provider_calendar_errors: Vec<(String, String)> = Vec::new();
+    let mut calendar_warnings: Vec<String> = Vec::new();
     let now_utc = clock.now();
 
     let requested: Vec<(String, RecordingTier)> = params
@@ -899,11 +951,20 @@ pub fn run_price_recorder_with(
             continue;
         }
 
-        // Persist provider trade_sessions into versioned 0002 venue_calendars (F-34).
+        // Persist provider trade_sessions into versioned 0002 venue_calendars (F-34, K-25).
         if let Some(ts_val) = cond.get("trade_sessions") {
             let hol_overlay = holiday_overlay_for(&sym, asset_class, holiday_cfg.as_ref())?;
-            match parse_exness_trade_sessions_to_calendar(&sym, ts_val, now_utc, 14, hol_overlay) {
-                Ok(cal) => {
+            match parse_exness_trade_sessions_to_calendar_with_warnings(
+                &sym,
+                ts_val,
+                now_utc,
+                CALENDAR_PROJECTION_HORIZON_DAYS,
+                hol_overlay,
+            ) {
+                Ok((cal, warnings)) => {
+                    for w in warnings {
+                        push_calendar_warning(&mut calendar_warnings, w);
+                    }
                     store
                         .persist_venue_calendar(&cal)
                         .map_err(|e| e.to_string())?;
@@ -922,6 +983,12 @@ pub fn run_price_recorder_with(
     let registered_entries = watchlist.entries().to_vec();
     if registered_entries.is_empty() {
         return Err("no valid instruments registered in Price Recorder watchlist".to_string());
+    }
+
+    if let Some(warning) =
+        calendar_window_expiry_warning(&registered_entries, now_utc, holiday_cfg.as_ref())
+    {
+        push_calendar_warning(&mut calendar_warnings, warning);
     }
 
     let mut calendars: Vec<VenueCalendar> =
@@ -1398,9 +1465,16 @@ pub fn run_price_recorder_with(
                 check_daily_calendar_refresh_tick(
                     &mut last_calendar_refresh_day,
                     clock.now(),
-                    |_| {
+                    |refresh_at| {
                         refresh_pending = registered_entries.clone();
                         refresh_not_before = Instant::now();
+                        if let Some(warning) = calendar_window_expiry_warning(
+                            &registered_entries,
+                            refresh_at,
+                            holiday_cfg.as_ref(),
+                        ) {
+                            push_calendar_warning(&mut calendar_warnings, warning);
+                        }
                     },
                 );
                 if refresh_task.is_none()
@@ -1439,7 +1513,10 @@ pub fn run_price_recorder_with(
                                         holiday_cfg.as_ref(),
                                     )
                                 })
-                                .and_then(|cal| {
+                                .and_then(|(cal, warnings)| {
+                                    for w in warnings {
+                                        push_calendar_warning(&mut calendar_warnings, w);
+                                    }
                                     store
                                         .persist_venue_calendar(&cal)
                                         .map_err(|e| e.to_string())
@@ -1545,6 +1622,7 @@ pub fn run_price_recorder_with(
         holiday_config_sha256: holiday_cfg.as_ref().map(|h| h.sha256.clone()),
         provider_calendars_persisted,
         provider_calendar_errors,
+        calendar_warnings,
         startup_scan,
         registered_instruments: registered_entries
             .into_iter()
@@ -1593,6 +1671,7 @@ pub fn run_price_recorder_with(
 mod tests {
     use super::*;
     use crate::exness_ws::RejectedTick;
+    use aiges_data::recorder::parse_exness_trade_sessions_to_calendar;
 
     #[test]
     fn crypto_cfd_uses_official_venue_label_not_test_only_mechanics() {
@@ -1619,7 +1698,7 @@ mod tests {
 
         // Non-forex instruments never get the forex holiday overlay.
         let cfg = aiges_domain::load_venue_holidays_config_from_str(include_str!(
-            "../../../config/venue_holidays.exness_fx_v0_2.toml"
+            "../../../config/venue_calendar.exness_v0_3.toml"
         ))
         .unwrap();
         assert!(
@@ -1636,8 +1715,18 @@ mod tests {
             .unwrap()
             .expect("forex major gets the holiday overlay");
         assert!(picked
-            .holiday_on(chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap())
+            .holiday_on(
+                "EURUSD",
+                chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()
+            )
             .is_some());
+        // Unlisted non-crypto instrument is refused BLOCKED (K-25 / B1).
+        let unlisted =
+            holiday_overlay_for("EURGBP", InstrumentAssetClass::Other, Some(&cfg)).unwrap_err();
+        assert!(
+            unlisted.starts_with("BLOCKED:") && unlisted.contains("EURGBP"),
+            "{unlisted}"
+        );
     }
 
     #[test]

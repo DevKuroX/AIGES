@@ -14,15 +14,17 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
+use aiges_domain::calendar::{VenueClosureKind, VenueRegularWeekEntry};
 use aiges_domain::{
     BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, CanonicalInstrument,
     CanonicalInstrumentId, ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal,
     DomainError, DomainResult, InstrumentRegistration, IntegrityReport, Listing, ListingId,
     MarketClass, Observation, ObservationKind, ObservationValue, PriceSemantic, ProvenanceRecord,
     QuarantineReason, QuarantineRecord, QuarantineSeverity, RawArtifact, Symbol, TimestampSet,
-    VenueId, VenueSegment, VolumeKind,
+    VenueHolidayConfig, VenueHolidayEntry, VenueId, VenueSegment, VolumeKind,
 };
-use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Timelike, Utc, Weekday};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::adapter::{
@@ -40,7 +42,11 @@ pub const EXNESS_SOURCE_PRODUCT_H1: &str = "exness_forex_h1_bid_ask";
 pub const EXNESS_SOURCE_PRODUCT_CRYPTO_H1: &str = "exness_crypto_cfd_h1_bid_ask";
 pub const EXNESS_SOURCE_PRODUCT_STOCK_H1: &str = "exness_stock_cfd_h1_bid_ask";
 pub const EXNESS_SCHEMA_VERSION: &str = "exness-trader-api-v1-candles-both";
-pub const EXNESS_PIPELINE_VERSION: &str = "aiges-exness-p0a-v0.2.0";
+pub const EXNESS_PIPELINE_VERSION: &str = "aiges-exness-p0a-v0.3.0";
+/// Previous pipeline versions whose `raw_payload_pages` may lack currency fields in
+/// `request_context_json` and may copy currency/class from the source DB listing during rebuild.
+pub const EXNESS_LEGACY_PIPELINE_VERSIONS: &[&str] =
+    &["aiges-exness-p0a-v0.1.0", "aiges-exness-p0a-v0.2.0"];
 
 /// Parses a JSON string or number directly into [`Decimal`] from its exact decimal text
 /// representation, never converting through `f64`.
@@ -144,19 +150,250 @@ pub fn has_unexplained_missing_bars(
     })
 }
 
-/// Provider facts required to validate candles, from `getInstrumentCondition`.
+/// Per-instrument historical gap calendar snapshot (`K-25`, `AUD-P0-DATA-15`, P0A-17 B9).
+///
+/// Contains only the `regular_week` and `closure` rows explicitly listing `instrument`.
+/// Serialized into `request_context_json` for new pipeline pages so `rebuild-from-raw`
+/// reproduces the exact same `data_quality` and digest even if the on-disk config changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoricalGapCalendar {
+    pub instrument: String,
+    pub config_version: String,
+    pub regular_weeks: Vec<VenueRegularWeekEntry>,
+    pub closures: Vec<VenueHolidayEntry>,
+}
+
+fn weekday_from_short_label(label: &str) -> Option<Weekday> {
+    match label.trim() {
+        "Mon" => Some(Weekday::Mon),
+        "Tue" => Some(Weekday::Tue),
+        "Wed" => Some(Weekday::Wed),
+        "Thu" => Some(Weekday::Thu),
+        "Fri" => Some(Weekday::Fri),
+        "Sat" => Some(Weekday::Sat),
+        "Sun" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
+fn regular_week_open_windows(rw: &VenueRegularWeekEntry) -> Option<Vec<(i64, i64)>> {
+    let mut windows = Vec::with_capacity(rw.sessions.len());
+    for s in &rw.sessions {
+        let wd = weekday_from_short_label(&s.weekday)?;
+        let base = i64::from(wd.num_days_from_monday()) * 86_400;
+        let open_t = NaiveTime::parse_from_str(s.open_utc.trim(), "%H:%M:%S").ok()?;
+        let close_t = NaiveTime::parse_from_str(s.close_utc.trim(), "%H:%M:%S").ok()?;
+        let open_s = base + i64::from(open_t.num_seconds_from_midnight());
+        let close_s = base + i64::from(close_t.num_seconds_from_midnight());
+        if close_s < open_s {
+            return None;
+        }
+        windows.push((open_s, close_s));
+    }
+    (!windows.is_empty()).then_some(windows)
+}
+
+fn slot_open_in_windows(
+    windows: &[(i64, i64)],
+    start: DateTime<Utc>,
+    step: Duration,
+    shift_seconds: i64,
+) -> bool {
+    let from = (i64::from(start.weekday().num_days_from_monday()) * 86_400
+        + i64::from(start.time().num_seconds_from_midnight())
+        - shift_seconds)
+        .rem_euclid(WEEK_SECONDS);
+    let to = from + step.num_seconds();
+    windows.iter().any(|(open, close)| {
+        [0, WEEK_SECONDS]
+            .iter()
+            .any(|week| open + week < to && close + week >= from)
+    })
+}
+
+impl HistoricalGapCalendar {
+    /// Extracts the exact calendar slice for `instrument` from a loaded [`VenueHolidayConfig`].
+    /// Instruments not listed in the config receive empty slices (never inheriting another
+    /// instrument's schedule or closures, `K-25`).
+    pub fn from_venue_calendar_config(instrument: &str, cfg: &VenueHolidayConfig) -> Self {
+        let norm = instrument.trim().to_ascii_uppercase();
+        let regular_weeks = cfg
+            .regular_weeks
+            .iter()
+            .filter(|rw| rw.covers_instrument(&norm))
+            .cloned()
+            .collect();
+        let closures = cfg
+            .holidays
+            .iter()
+            .filter(|h| h.instruments.iter().any(|s| s == &norm))
+            .cloned()
+            .collect();
+        Self {
+            instrument: norm,
+            config_version: cfg.version.clone(),
+            regular_weeks,
+            closures,
+        }
+    }
+
+    fn closure_on(&self, date: NaiveDate) -> Option<&VenueHolidayEntry> {
+        self.closures
+            .iter()
+            .find(|c| c.date == date && c.instruments.iter().any(|s| s == &self.instrument))
+    }
+
+    fn regular_week_on(&self, date: NaiveDate) -> Option<&VenueRegularWeekEntry> {
+        self.regular_weeks
+            .iter()
+            .find(|rw| rw.covers_instrument(&self.instrument) && rw.covers_date(date))
+    }
+
+    /// Evaluates every missing bar slot in `[first_missing, end)` against this instrument's
+    /// calendar on each slot's own date (`closure` first, then `regular_week` with `±1h` DST
+    /// shift). Returns `Some(bases)` when every missing slot is explained, or `None` when any
+    /// slot is unexplained (`DataQuality::Gap`).
+    pub fn explain_gap(
+        &self,
+        first_missing: DateTime<Utc>,
+        end: DateTime<Utc>,
+        step: Duration,
+    ) -> Option<Vec<String>> {
+        if first_missing >= end {
+            return Some(Vec::new());
+        }
+        for shift in [0i64, -3_600, 3_600] {
+            let mut slot = first_missing;
+            let mut all_explained = true;
+            let mut bases: Vec<String> = Vec::new();
+            let mut push_basis = |b: String| {
+                if !bases.contains(&b) {
+                    bases.push(b);
+                }
+            };
+            while slot < end {
+                let slot_date = slot.date_naive();
+                let mut slot_closed = false;
+                if let Some(closure) = self.closure_on(slot_date) {
+                    match closure.kind {
+                        VenueClosureKind::FullDay => {
+                            slot_closed = true;
+                            push_basis(format!("closure:{slot_date}"));
+                        }
+                        VenueClosureKind::EarlyClose => {
+                            if let Some(close_t) = closure
+                                .close_utc
+                                .as_deref()
+                                .and_then(|s| NaiveTime::parse_from_str(s.trim(), "%H:%M:%S").ok())
+                            {
+                                if slot.time() > close_t {
+                                    slot_closed = true;
+                                    push_basis(format!("closure:{slot_date}"));
+                                }
+                            }
+                        }
+                    }
+                }
+                if !slot_closed {
+                    let Some(rw) = self.regular_week_on(slot_date) else {
+                        all_explained = false;
+                        break;
+                    };
+                    let Some(windows) = regular_week_open_windows(rw) else {
+                        all_explained = false;
+                        break;
+                    };
+                    if slot_open_in_windows(&windows, slot, step, shift) {
+                        all_explained = false;
+                        break;
+                    }
+                    let label = if rw.is_extrapolated(slot_date) {
+                        "regular_week_extrapolated"
+                    } else {
+                        "regular_week"
+                    };
+                    push_basis(label.to_string());
+                }
+                slot += step;
+            }
+            if all_explained {
+                return Some(bases);
+            }
+        }
+        None
+    }
+}
+
+/// Schedule source used to classify missing bars during Exness normalization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExnessGapSchedule {
+    /// K-25 / P0A-17: per-instrument historical calendar evaluated on each bar's own date.
+    Historical(HistoricalGapCalendar),
+    /// Pre-P0A-17 rebuild compatibility only (`EXNESS_LEGACY_PIPELINE_VERSIONS`).
+    LegacyWeekly(ProviderWeeklySessions),
+}
+
+/// True when at least one bar slot in `[first_missing, end)` is not explained by `schedule`.
+pub fn has_unexplained_missing_bars_with_schedule(
+    first_missing: DateTime<Utc>,
+    end: DateTime<Utc>,
+    step: Duration,
+    schedule: Option<&ExnessGapSchedule>,
+) -> bool {
+    explain_missing_bars_with_schedule(first_missing, end, step, schedule).is_none()
+}
+
+/// Returns `Some(basis)` when every missing slot in `[first_missing, end)` is explained by
+/// `schedule`, or `None` when any slot is unexplained (`DataQuality::Gap`).
+pub fn explain_missing_bars_with_schedule(
+    first_missing: DateTime<Utc>,
+    end: DateTime<Utc>,
+    step: Duration,
+    schedule: Option<&ExnessGapSchedule>,
+) -> Option<String> {
+    if first_missing >= end {
+        return Some(String::new());
+    }
+    match schedule {
+        None => None,
+        Some(ExnessGapSchedule::Historical(cal)) => cal
+            .explain_gap(first_missing, end, step)
+            .map(|bases| bases.join(",")),
+        Some(ExnessGapSchedule::LegacyWeekly(sessions)) => {
+            if has_unexplained_missing_bars(first_missing, end, step, Some(sessions)) {
+                None
+            } else {
+                Some(String::new())
+            }
+        }
+    }
+}
+
+/// Provider facts required to validate candles, from `getInstrumentCondition` plus the
+/// per-instrument historical calendar (`K-25`, P0A-17 B9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExnessBarConditions {
     pub point_digits: u8,
-    pub sessions: Option<ProviderWeeklySessions>,
+    pub gap_schedule: Option<ExnessGapSchedule>,
 }
 
 impl ExnessBarConditions {
-    /// Fails closed when `point_digits` is absent or implausible. Crypto trades 24/7, so its
-    /// schedule never explains a gap.
+    /// Fails closed when `point_digits` is absent or implausible. Does NOT use response
+    /// `trade_sessions` for historical gap classification (`AUD-P0-DATA-15`, K-25).
     pub fn from_provider_condition(
         registration: &InstrumentRegistration,
         condition: &serde_json::Value,
+    ) -> DomainResult<Self> {
+        Self::from_provider_condition_with_calendar(registration, condition, None)
+    }
+
+    /// Same as [`Self::from_provider_condition`], attaching an explicit per-instrument
+    /// [`HistoricalGapCalendar`] for non-crypto instruments. Crypto trades 24/7, so its
+    /// schedule is always `None`.
+    pub fn from_provider_condition_with_calendar(
+        registration: &InstrumentRegistration,
+        condition: &serde_json::Value,
+        historical_calendar: Option<&HistoricalGapCalendar>,
     ) -> DomainResult<Self> {
         let symbol = registration.listing.symbol.as_str();
         let point_digits = condition
@@ -169,16 +406,33 @@ impl ExnessBarConditions {
                     "provider condition for '{symbol}' has no valid 'point_digits' (fail-closed)"
                 ))
             })?;
-        let sessions = match registration.instrument.market_class {
+        let gap_schedule = match registration.instrument.market_class {
             MarketClass::Crypto => None,
-            _ => condition
-                .get("trade_sessions")
-                .and_then(|v| ProviderWeeklySessions::from_trade_sessions(symbol, v)),
+            _ => historical_calendar
+                .cloned()
+                .map(ExnessGapSchedule::Historical),
         };
         Ok(Self {
             point_digits,
-            sessions,
+            gap_schedule,
         })
+    }
+
+    /// Legacy pre-P0A-17 constructor for rebuilding old `EXNESS_LEGACY_PIPELINE_VERSIONS` pages
+    /// using the `trade_sessions` embedded in their `provider_condition`.
+    pub fn from_legacy_provider_condition(
+        registration: &InstrumentRegistration,
+        condition: &serde_json::Value,
+    ) -> DomainResult<Self> {
+        let mut base = Self::from_provider_condition(registration, condition)?;
+        if registration.instrument.market_class != MarketClass::Crypto {
+            let symbol = registration.listing.symbol.as_str();
+            base.gap_schedule = condition
+                .get("trade_sessions")
+                .and_then(|v| ProviderWeeklySessions::from_trade_sessions(symbol, v))
+                .map(ExnessGapSchedule::LegacyWeekly);
+        }
+        Ok(base)
     }
 }
 
@@ -190,17 +444,71 @@ pub enum ExnessInstrumentCategory {
     Stock,
 }
 
-/// Precious-metal codes: 6 letters like a forex pair, but not forex.
-const METAL_CODES: &[&str] = &["XAU", "XAG", "XPT", "XPD"];
-
-/// Non-fiat asset codes that must never be registered as forex pairs (covers AUD-2212-1:
-/// `BTCUSD`/`ETHUSD` previously slipped through the 6-letter check as `MarketClass::Forex`).
-const NON_FIAT_CODES: &[&str] = &[
-    "BTC", "ETH", "XRP", "SOL", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK", "MATIC",
-    "SHIB", "TRX", "XLM", "ATOM", "UNI", "AAVE", "FIL", "NEAR", "APT", "ARB", "OP", "SUI", "PEPE",
-    "WIF", "BNB", "TON", "ETC", "XMR", "ALGO", "ICP", "INJ", "SEI", "TIA", "ORDI", "EOS", "NEO",
-    "DASH", "ZEC", "USDT", "USDC",
+/// Active ISO 4217 currency codes accepted for `MarketClass::Forex` (A-07, P0A-17).
+///
+/// Includes supranational currency codes (`XAF`, `XCD`, `XCG`, `XOF`, `XPF`) and excludes
+/// precious metals (`XAU`, `XAG`, `XPT`, `XPD`), special/bond/test/unknown codes (`XDR`,
+/// `XBA`..=`XBD`, `XSU`, `XUA`, `XTS`, `XXX`), energy codes (`XNG`), and non-ISO offshore
+/// codes (`CNH`).
+pub const ISO_4217_ACTIVE_CURRENCIES: &[&str] = &[
+    "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT",
+    "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BOV", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD",
+    "CAD", "CDF", "CHE", "CHF", "CHW", "CLF", "CLP", "CNY", "COP", "COU", "CRC", "CUP", "CVE",
+    "CZK", "DJF", "DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL",
+    "GHS", "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF", "IDR", "ILS", "INR",
+    "IQD", "IRR", "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF", "KPW", "KRW", "KWD",
+    "KYD", "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "LYD", "MAD", "MDL", "MGA", "MKD", "MMK",
+    "MNT", "MOP", "MRU", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZN", "NAD", "NGN", "NIO",
+    "NOK", "NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON",
+    "RSD", "RUB", "RWF", "SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD",
+    "SSP", "STN", "SVC", "SYP", "SZL", "THB", "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD",
+    "TZS", "UAH", "UGX", "USD", "USN", "UYI", "UYU", "UYW", "UZS", "VED", "VES", "VND", "VUV",
+    "WST", "XAF", "XCD", "XCG", "XOF", "XPF", "YER", "ZAR", "ZMW", "ZWG",
 ];
+
+pub fn is_iso_4217_active_currency(code: &str) -> bool {
+    ISO_4217_ACTIVE_CURRENCIES.contains(&code)
+}
+
+/// Builds the canonical Exness [`ListingId`] for a symbol without requiring currency metadata
+/// (used by read-only summary queries such as `intraday-summary`).
+pub fn exness_listing_id(symbol: &str) -> DomainResult<(String, ListingId)> {
+    let norm = symbol.trim().to_ascii_uppercase();
+    if norm.is_empty() || norm.len() > 20 || !norm.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(DomainError::ValidationError(format!(
+            "invalid Exness symbol '{symbol}': expected ASCII alphanumeric (1..=20 chars)"
+        )));
+    }
+    let listing_id = ListingId::new(&format!(
+        "{}:{}:{}:{}",
+        EXNESS_PROVIDER_ID, EXNESS_VENUE_ID, norm, "SPOT"
+    ))?;
+    Ok((norm, listing_id))
+}
+
+fn required_condition_string<'a>(
+    symbol: &str,
+    condition: &'a serde_json::Value,
+    field: &str,
+) -> DomainResult<&'a str> {
+    let Some(raw) = condition.get(field) else {
+        return Err(DomainError::ValidationError(format!(
+            "Exness condition for symbol '{symbol}' is missing required field '{field}'"
+        )));
+    };
+    let Some(text) = raw.as_str() else {
+        return Err(DomainError::ValidationError(format!(
+            "Exness condition for symbol '{symbol}' field '{field}' must be a string, got {raw}"
+        )));
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::ValidationError(format!(
+            "Exness condition for symbol '{symbol}' field '{field}' must not be empty"
+        )));
+    }
+    Ok(trimmed)
+}
 
 /// Maps the provider `category` field from `getInstrumentCondition` to a supported
 /// instrument category. Unknown/unsupported categories return `None` (fail-closed).
@@ -228,93 +536,84 @@ pub fn exness_category_from_provider(raw: Option<&str>) -> Option<ExnessInstrume
     None
 }
 
-fn exness_registration_inner(
+/// Builds layered identity for an Exness instrument strictly from the full provider condition
+/// (`category`, `base_currency`, `quote_currency`). Never slices currencies from the symbol and
+/// never defaults to `USD` (`AUD-P0-DATA-10`, P0A-17).
+pub fn exness_registration_from_condition(
     symbol: &str,
-    category: ExnessInstrumentCategory,
+    condition: &serde_json::Value,
 ) -> DomainResult<InstrumentRegistration> {
-    let norm = symbol.trim().to_ascii_uppercase();
-    if norm.is_empty() || norm.len() > 20 || !norm.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    let (norm, listing_id) = exness_listing_id(symbol)?;
+    let raw_category = required_condition_string(&norm, condition, "category")?;
+    let category = exness_category_from_provider(Some(raw_category)).ok_or_else(|| {
+        DomainError::ValidationError(format!(
+            "unsupported or unknown Exness category '{raw_category}' for symbol '{norm}' (fail-closed)"
+        ))
+    })?;
+    let base = required_condition_string(&norm, condition, "base_currency")?.to_ascii_uppercase();
+    let quote = required_condition_string(&norm, condition, "quote_currency")?.to_ascii_uppercase();
+    if !base.bytes().all(|b| b.is_ascii_alphanumeric()) || base.len() > 16 {
         return Err(DomainError::ValidationError(format!(
-            "invalid Exness symbol '{symbol}': expected ASCII alphanumeric (1..=20 chars)"
+            "Exness condition for symbol '{norm}' has invalid field 'base_currency' value '{base}'"
         )));
     }
-    let (market_class, source_product, quote, underlying, label): (
-        MarketClass,
-        &str,
-        String,
-        Option<String>,
-        &str,
-    ) = match category {
+    let quote_ccy = CurrencyCode::new(&quote).map_err(|_| {
+        DomainError::ValidationError(format!(
+            "Exness condition for symbol '{norm}' has invalid field 'quote_currency' value '{quote}'"
+        ))
+    })?;
+
+    let (market_class, source_product, label): (MarketClass, &str, &str) = match category {
         ExnessInstrumentCategory::Forex => {
             if norm.len() != 6 || !norm.bytes().all(|b| b.is_ascii_alphabetic()) {
                 return Err(DomainError::ValidationError(format!(
-                    "invalid forex pair '{symbol}': expected 6 ASCII letters (e.g. EURUSD)"
+                    "invalid forex pair '{norm}': expected 6 ASCII letters (e.g. EURUSD)"
                 )));
             }
-            let base = &norm[0..3];
-            let quote = &norm[3..6];
-            if NON_FIAT_CODES.contains(&base) || NON_FIAT_CODES.contains(&quote) {
+            if base == quote {
                 return Err(DomainError::ValidationError(format!(
-                    "'{symbol}' is not a forex pair (non-fiat asset code); use category-aware registration"
+                    "invalid forex pair '{norm}': base_currency and quote_currency must differ ('{base}')"
+                )));
+            }
+            if !is_iso_4217_active_currency(&base) {
+                return Err(DomainError::ValidationError(format!(
+                    "'{norm}' is not a valid ISO 4217 forex pair: base_currency '{base}' is not an active ISO 4217 currency"
+                )));
+            }
+            if !is_iso_4217_active_currency(&quote) {
+                return Err(DomainError::ValidationError(format!(
+                    "'{norm}' is not a valid ISO 4217 forex pair: quote_currency '{quote}' is not an active ISO 4217 currency"
                 )));
             }
             (
                 MarketClass::Forex,
                 EXNESS_SOURCE_PRODUCT_H1,
-                quote.to_string(),
-                Some(format!("{base}/{quote}")),
                 "Exness Demo OTC",
             )
         }
-        ExnessInstrumentCategory::Crypto => {
-            let quote = if norm.len() >= 6 && norm.bytes().all(|b| b.is_ascii_alphabetic()) {
-                norm[norm.len() - 3..].to_string()
-            } else {
-                "USD".to_string()
-            };
-            let underlying = if norm.len() >= 6 && norm.bytes().all(|b| b.is_ascii_alphabetic()) {
-                Some(format!(
-                    "{}/{}",
-                    &norm[..norm.len() - 3],
-                    &norm[norm.len() - 3..]
-                ))
-            } else {
-                None
-            };
-            (
-                MarketClass::Crypto,
-                EXNESS_SOURCE_PRODUCT_CRYPTO_H1,
-                quote,
-                underlying,
-                "Exness Crypto CFD (Demo)",
-            )
-        }
+        ExnessInstrumentCategory::Crypto => (
+            MarketClass::Crypto,
+            EXNESS_SOURCE_PRODUCT_CRYPTO_H1,
+            "Exness Crypto CFD (Demo)",
+        ),
         ExnessInstrumentCategory::Stock => (
             MarketClass::Equity,
             EXNESS_SOURCE_PRODUCT_STOCK_H1,
-            "USD".to_string(),
-            None,
             "Exness Stock CFD (Demo)",
         ),
     };
+
     let canonical_id = CanonicalInstrumentId::new(&norm)?;
+    let underlying = CanonicalInstrumentId::new(&format!("{base}/{quote}"))?;
     let venue_id = VenueId::new(EXNESS_VENUE_ID)?;
     let provider_id = aiges_domain::ProviderId::new(EXNESS_PROVIDER_ID)?;
     let listing_symbol = Symbol::new(&norm)?;
     let segment = VenueSegment::new("SPOT")?;
-    let listing_id = ListingId::new(&format!(
-        "{}:{}:{}:{}",
-        EXNESS_PROVIDER_ID, EXNESS_VENUE_ID, norm, "SPOT"
-    ))?;
-    let quote_ccy = CurrencyCode::new(&quote)?;
     Ok(InstrumentRegistration {
         instrument: CanonicalInstrument {
             canonical_instrument_id: canonical_id.clone(),
             market_class,
-            underlying: underlying
-                .as_deref()
-                .map(CanonicalInstrumentId::new)
-                .transpose()?,
+            underlying: Some(underlying),
             external_ids: vec![],
         },
         listing: Listing {
@@ -336,44 +635,6 @@ fn exness_registration_inner(
         delisting_or_maturity_date: None,
         source_product: source_product.to_string(),
     })
-}
-
-/// Builds layered identity for an Exness instrument using the provider `category` field.
-/// Forex, Crypto, and (prepared for P0A-05) Stock map to the correct `MarketClass`;
-/// unknown/unsupported categories are rejected fail-closed.
-pub fn exness_registration_for_category(
-    symbol: &str,
-    category: Option<&str>,
-) -> DomainResult<InstrumentRegistration> {
-    let cat = exness_category_from_provider(category).ok_or_else(|| {
-        DomainError::ValidationError(format!(
-            "unsupported or unknown Exness category {:?} for symbol '{symbol}' (fail-closed)",
-            category.unwrap_or("<missing>")
-        ))
-    })?;
-    exness_registration_inner(symbol, cat)
-}
-
-/// Builds layered identity (T0-03) for a 6-character forex pair (e.g. `EURUSD`) on Exness.
-/// Rejects non-forex symbols (including crypto codes such as `BTCUSD`/`ETHUSD`, AUD-2212-1).
-pub fn exness_forex_registration(pair: &str) -> DomainResult<InstrumentRegistration> {
-    let norm = pair.trim().to_ascii_uppercase();
-    if norm.len() != 6 || !norm.bytes().all(|b| b.is_ascii_alphabetic()) {
-        return Err(DomainError::ValidationError(format!(
-            "invalid forex pair '{pair}': expected 6 ASCII letters (e.g. EURUSD)"
-        )));
-    }
-    let base = &norm[0..3];
-    let quote = &norm[3..6];
-    if [base, quote]
-        .iter()
-        .any(|c| NON_FIAT_CODES.contains(c) || METAL_CODES.contains(c))
-    {
-        return Err(DomainError::ValidationError(format!(
-            "'{pair}' is not a forex pair (non-fiat asset code); use exness_registration_for_category"
-        )));
-    }
-    exness_registration_inner(&norm, ExnessInstrumentCategory::Forex)
 }
 
 pub fn exness_capability_declaration() -> CapabilityDeclaration {
@@ -528,10 +789,7 @@ impl MarketDataAdapter for ExnessMarketDataAdapter {
             .get("timeframe")
             .and_then(|v| v.as_str())
             .unwrap_or("H1");
-        let reg = match val.get("category").and_then(|v| v.as_str()) {
-            Some(category) => exness_registration_for_category(instrument, Some(category))?,
-            None => exness_forex_registration(instrument)?,
-        };
+        let reg = exness_registration_from_condition(instrument, &val)?;
         let conditions = ExnessBarConditions::from_provider_condition(&reg, &val)?;
         let mut seen = HashSet::new();
         let mut last_ts = None;
@@ -898,15 +1156,21 @@ pub fn normalize_and_validate_exness_page(
         if let Some(prev) = *last_valid_ts {
             let delta = ts_utc - prev;
             if delta > step_dur {
-                if !has_unexplained_missing_bars(
+                if let Some(basis) = explain_missing_bars_with_schedule(
                     prev + step_dur,
                     ts_utc,
                     step_dur,
-                    conditions.sessions.as_ref(),
+                    conditions.gap_schedule.as_ref(),
                 ) {
                     weekend_or_holiday_gap_count += 1;
-                    availability_note =
-                        Some(format!("weekend_or_holiday_gap:{}s", delta.num_seconds()));
+                    availability_note = Some(if basis.is_empty() {
+                        format!("weekend_or_holiday_gap:{}s", delta.num_seconds())
+                    } else {
+                        format!(
+                            "weekend_or_holiday_gap:{}s;basis={basis}",
+                            delta.num_seconds()
+                        )
+                    });
                 } else {
                     weekday_gap_count += 1;
                     data_quality = DataQuality::Gap;
@@ -1021,45 +1285,154 @@ mod tests {
         assert!(cap.units.iter().any(|u| u == "volume_kind:tick"));
     }
 
-    #[test]
-    fn registration_by_provider_category_maps_classes_and_rejects_unknown_or_non_forex() {
-        // M7: BTCUSD must never register as Forex.
-        assert!(exness_forex_registration("BTCUSD").is_err());
-        assert!(exness_forex_registration("ETHUSD").is_err());
-        assert!(exness_forex_registration("EURUSD").is_ok());
+    fn fx_cond(base: &str, quote: &str, category: &str) -> serde_json::Value {
+        json!({
+            "category": category,
+            "base_currency": base,
+            "quote_currency": quote,
+            "point_digits": 5,
+            "trade_sessions": fx_sessions()
+        })
+    }
 
-        let btc = exness_registration_for_category("BTCUSD", Some("Crypto")).unwrap();
+    fn eur_reg() -> InstrumentRegistration {
+        exness_registration_from_condition("EURUSD", &fx_cond("EUR", "USD", "Majors")).unwrap()
+    }
+
+    #[test]
+    fn registration_by_provider_condition_maps_classes_and_rejects_unknown_or_non_iso() {
+        // Non-ISO / non-fiat under forex category must be rejected.
+        assert!(
+            exness_registration_from_condition("BTCUSD", &fx_cond("BTC", "USD", "Majors")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("ETHUSD", &fx_cond("ETH", "USD", "Majors")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("XNGUSD", &fx_cond("XNG", "USD", "Majors")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("XAUUSD", &fx_cond("XAU", "USD", "Exotic")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("USDCNH", &fx_cond("USD", "CNH", "Exotic")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("USDUSD", &fx_cond("USD", "USD", "Majors")).is_err()
+        );
+        // Supranational ISO 4217 X-currencies remain allowed.
+        for x_ccy in ["XAF", "XCD", "XOF", "XPF"] {
+            let sym = format!("USD{x_ccy}");
+            let reg =
+                exness_registration_from_condition(&sym, &fx_cond("USD", x_ccy, "Exotic")).unwrap();
+            assert_eq!(reg.instrument.market_class, MarketClass::Forex);
+            assert_eq!(reg.listing.price_currency.as_str(), x_ccy);
+        }
+
+        let eur = eur_reg();
+        assert_eq!(eur.instrument.market_class, MarketClass::Forex);
+        assert_eq!(eur.source_product, EXNESS_SOURCE_PRODUCT_H1);
+        assert_eq!(eur.listing.price_currency.as_str(), "USD");
+        assert_eq!(
+            eur.instrument.underlying.as_ref().map(|u| u.as_str()),
+            Some("EUR/USD")
+        );
+
+        let btc = exness_registration_from_condition(
+            "BTCUSD",
+            &json!({"category": "Crypto", "base_currency": "BTC", "quote_currency": "USD"}),
+        )
+        .unwrap();
         assert_eq!(btc.instrument.market_class, MarketClass::Crypto);
         assert_eq!(btc.listing.contract_type, ContractType::Cfd);
         assert_eq!(btc.listing.provider_id.as_str(), "exness");
         assert_eq!(btc.listing.venue_id.as_str(), "EXNESS_OTC");
         assert_eq!(btc.source_product, EXNESS_SOURCE_PRODUCT_CRYPTO_H1);
         assert_eq!(btc.listing.price_currency.as_str(), "USD");
+        assert_eq!(
+            btc.instrument.underlying.as_ref().map(|u| u.as_str()),
+            Some("BTC/USD")
+        );
 
-        let aapl = exness_registration_for_category("AAPL", Some("Stocks")).unwrap();
+        // Misleading symbol suffix must use provider quote_currency, never last 3 chars.
+        let btcusdt = exness_registration_from_condition(
+            "BTCUSDT",
+            &json!({"category": "Crypto", "base_currency": "BTC", "quote_currency": "USDT"}),
+        )
+        .unwrap();
+        assert_eq!(btcusdt.listing.price_currency.as_str(), "USDT");
+        assert_eq!(btcusdt.listing.settlement_currency.as_str(), "USDT");
+        assert_eq!(
+            btcusdt.instrument.underlying.as_ref().map(|u| u.as_str()),
+            Some("BTC/USDT")
+        );
+
+        let oneinch = exness_registration_from_condition(
+            "1INCHEUR",
+            &json!({"category": "Crypto", "base_currency": "1INCH", "quote_currency": "EUR"}),
+        )
+        .unwrap();
+        assert_eq!(oneinch.listing.price_currency.as_str(), "EUR");
+        assert_eq!(
+            oneinch.instrument.underlying.as_ref().map(|u| u.as_str()),
+            Some("1INCH/EUR")
+        );
+
+        let aapl = exness_registration_from_condition(
+            "AAPL",
+            &json!({"category": "Stocks", "base_currency": "AAPL", "quote_currency": "USD"}),
+        )
+        .unwrap();
         assert_eq!(aapl.instrument.market_class, MarketClass::Equity);
         assert_eq!(aapl.listing.price_currency.as_str(), "USD");
-
-        let eur = exness_registration_for_category("EURUSD", Some("Majors")).unwrap();
-        assert_eq!(eur.instrument.market_class, MarketClass::Forex);
-        assert_eq!(eur.source_product, EXNESS_SOURCE_PRODUCT_H1);
-        let xau = exness_registration_for_category("XAUUSD", Some("Exotic"));
-        assert!(xau.is_ok());
         assert_eq!(
-            exness_registration_for_category("EURUSD", Some("Minors"))
+            aapl.instrument.underlying.as_ref().map(|u| u.as_str()),
+            Some("AAPL/USD")
+        );
+
+        assert_eq!(
+            exness_registration_from_condition("EURUSD", &fx_cond("EUR", "USD", "Minors"))
                 .unwrap()
                 .instrument
                 .market_class,
             MarketClass::Forex
         );
 
-        // M8: unknown/unsupported/missing categories fail closed.
-        assert!(exness_registration_for_category("XAUUSD", Some("Metals")).is_err());
-        assert!(exness_registration_for_category("US30", Some("Indices")).is_err());
-        assert!(exness_registration_for_category("AAPL", Some("Energies")).is_err());
-        assert!(exness_registration_for_category("EURUSD", None).is_err());
-        assert!(exness_registration_for_category("EURUSD", Some("")).is_err());
-        assert!(exness_registration_for_category("EURUSD", Some("Heartbeat")).is_err());
+        // Unknown/unsupported/missing categories fail closed.
+        for bad_cat in [
+            json!({"category": "Metals", "base_currency": "XAU", "quote_currency": "USD"}),
+            json!({"category": "Indices", "base_currency": "US30", "quote_currency": "USD"}),
+            json!({"category": "Energies", "base_currency": "USOIL", "quote_currency": "USD"}),
+            json!({"base_currency": "EUR", "quote_currency": "USD"}),
+            json!({"category": "", "base_currency": "EUR", "quote_currency": "USD"}),
+            json!({"category": "Heartbeat", "base_currency": "EUR", "quote_currency": "USD"}),
+        ] {
+            assert!(exness_registration_from_condition("EURUSD", &bad_cat).is_err());
+        }
+
+        // Missing, empty, or non-string currency/category fields fail and name symbol + field.
+        for field in ["category", "base_currency", "quote_currency"] {
+            let mut missing = fx_cond("EUR", "USD", "Majors");
+            missing.as_object_mut().unwrap().remove(field);
+            let err = exness_registration_from_condition("EURUSD", &missing)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("EURUSD") && err.contains(field), "{err}");
+
+            let mut empty = fx_cond("EUR", "USD", "Majors");
+            empty[field] = json!("   ");
+            let err = exness_registration_from_condition("EURUSD", &empty)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("EURUSD") && err.contains(field), "{err}");
+
+            let mut num = fx_cond("EUR", "USD", "Majors");
+            num[field] = json!(123);
+            let err = exness_registration_from_condition("EURUSD", &num)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("EURUSD") && err.contains(field), "{err}");
+        }
     }
 
     #[test]
@@ -1081,10 +1454,21 @@ mod tests {
         ])
     }
 
+    fn repo_calendar_config() -> VenueHolidayConfig {
+        aiges_domain::load_venue_holidays_config_from_str(include_str!(
+            "../../../../../config/venue_calendar.exness_v0_3.toml"
+        ))
+        .expect("committed venue calendar v0.3 config must load")
+    }
+
     fn conditions(reg: &InstrumentRegistration, digits: u8) -> ExnessBarConditions {
-        ExnessBarConditions::from_provider_condition(
+        let cfg = repo_calendar_config();
+        let cal =
+            HistoricalGapCalendar::from_venue_calendar_config(reg.listing.symbol.as_str(), &cfg);
+        ExnessBarConditions::from_provider_condition_with_calendar(
             reg,
             &json!({"point_digits": digits, "trade_sessions": fx_sessions()}),
+            Some(&cal),
         )
         .unwrap()
     }
@@ -1118,7 +1502,7 @@ mod tests {
     }
 
     fn eur_page(received_at: &str, candles: &[String]) -> ExnessPageNormalization {
-        let reg = exness_forex_registration("EURUSD").unwrap();
+        let reg = eur_reg();
         normalize(&reg, &conditions(&reg, 5), received_at, candles)
     }
 
@@ -1187,7 +1571,8 @@ mod tests {
             .iter()
             .all(|q| q.reason == QuarantineReason::UnparseableRow));
 
-        let reg = exness_forex_registration("USDJPY").unwrap();
+        let reg =
+            exness_registration_from_condition("USDJPY", &fx_cond("USD", "JPY", "Majors")).unwrap();
         let jpy = [candle(
             "2026-12-14T00:00:00Z",
             "155.12345",
@@ -1205,7 +1590,7 @@ mod tests {
 
     #[test]
     fn provider_condition_without_usable_point_digits_fails_closed() {
-        let reg = exness_forex_registration("EURUSD").unwrap();
+        let reg = eur_reg();
         for bad in [
             json!({}),
             json!({"point_digits": null}),
@@ -1236,7 +1621,11 @@ mod tests {
     /// AUD-P0-DATA-05: crypto never closes, even if a schedule claims otherwise.
     #[test]
     fn crypto_gap_on_saturday_or_christmas_is_gap() {
-        let reg = exness_registration_for_category("BTCUSD", Some("Crypto")).unwrap();
+        let reg = exness_registration_from_condition(
+            "BTCUSD",
+            &json!({"category": "Crypto", "base_currency": "BTC", "quote_currency": "USD"}),
+        )
+        .unwrap();
         for (a, b) in [
             ("2026-12-19T03:00:00Z", "2026-12-19T15:00:00Z"),
             ("2025-12-25T03:00:00Z", "2025-12-25T05:00:00Z"),
@@ -1259,14 +1648,14 @@ mod tests {
     #[test]
     fn forex_gap_is_explained_only_by_provider_sessions() {
         let quality = |prev: &str, next: &str, cond: &ExnessBarConditions| {
-            let reg = exness_forex_registration("EURUSD").unwrap();
+            let reg = eur_reg();
             let page = [
                 candle(prev, "1.05", "1.06", "1"),
                 candle(next, "1.05", "1.06", "1"),
             ];
             normalize(&reg, cond, NOW, &page).bars[2].data_quality
         };
-        let reg = exness_forex_registration("EURUSD").unwrap();
+        let reg = eur_reg();
         let cond = conditions(&reg, 5);
         // Normal weekend in winter, and in summer when the week runs one hour earlier in UTC.
         assert_eq!(
@@ -1390,8 +1779,10 @@ mod tests {
     /// AUD-P0-DATA-10 (part): metals are not forex, and no listing date is invented.
     #[test]
     fn metals_are_not_forex_and_listing_date_is_unknown() {
-        assert!(exness_forex_registration("XAUUSD").is_err());
-        let reg = exness_forex_registration("EURUSD").unwrap();
+        assert!(
+            exness_registration_from_condition("XAUUSD", &fx_cond("XAU", "USD", "Majors")).is_err()
+        );
+        let reg = eur_reg();
         assert_eq!(reg.listing.valid_from, None);
     }
 
@@ -1401,7 +1792,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("aiges_exness_crypto_{}.json", std::process::id()));
         let raw = format!(
-            r#"{{"instrument":"BTCUSD","category":"Crypto","point_digits":2,"timeframe":"H1","candles":[{}]}}"#,
+            r#"{{"instrument":"BTCUSD","category":"Crypto","base_currency":"BTC","quote_currency":"USD","point_digits":2,"timeframe":"H1","candles":[{}]}}"#,
             candle("2026-12-14T10:00:00Z", "100", "101", "1")
         );
         std::fs::write(&path, raw).unwrap();
@@ -1421,7 +1812,7 @@ mod tests {
 
     #[test]
     fn normalizer_quarantines_crossed_ohlc_dup_non_monotonic_and_labels_gaps() {
-        let reg = exness_forex_registration("EURUSD").unwrap();
+        let reg = eur_reg();
         let page = json!({
             "candles": [
                 // 0: valid Friday 21:00 UTC (last bar before the provider's Friday close)

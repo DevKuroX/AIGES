@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use aiges_data::providers::binance::{
     binance_interval_for_timeframe, binance_interval_to_timeframe, binance_spot_registration,
-    normalize_and_validate_binance_page, BinanceBlockingClient, BinanceKlineSource,
-    BinanceSourceKind, BINANCE_LICENSE_LABEL, BINANCE_PIPELINE_VERSION,
+    extract_binance_symbol_info, normalize_and_validate_binance_page, BinanceBlockingClient,
+    BinanceKlineSource, BinanceSourceKind, BINANCE_LICENSE_LABEL, BINANCE_PIPELINE_VERSION,
 };
 use aiges_domain::{utc_from_text, utc_to_text, DataOriginClass, JobContract};
 use aiges_storage::{
@@ -32,18 +32,21 @@ pub(super) fn run_binance_backfill_live(
 ) -> Result<JobRunOutput, ExecError> {
     let client = BinanceBlockingClient::new().map_err(|e| ExecError::Failed(e.to_string()))?;
     // Loads REQUEST_WEIGHT quota from exchangeInfo and configures the <= 0.75 headroom limiter.
-    client
+    let exchange_info = client
         .configure_from_exchange_info()
         .map_err(|e| ExecError::Failed(e.to_string()))?;
+    let symbol_info = extract_binance_symbol_info(&exchange_info, &params.instrument)?;
     run_binance_backfill_inner(
         rt,
         params,
         &client,
         DataOriginClass::ReconstructedHistorical,
+        &symbol_info,
     )
 }
 
-/// Offline-testable entry point with an injectable [`BinanceKlineSource`].
+/// Offline-testable entry point with an injectable [`BinanceKlineSource`] and `exchangeInfo`
+/// symbol metadata (`symbol`, `status`, `baseAsset`, `quoteAsset`).
 pub fn run_binance_backfill_with_source(
     job: &JobContract,
     store: &mut SqliteMarketStore,
@@ -51,6 +54,7 @@ pub fn run_binance_backfill_with_source(
     params: &BackfillProviderBarsParams,
     source: &dyn BinanceKlineSource,
     origin_class: DataOriginClass,
+    symbol_info: &serde_json::Value,
 ) -> Result<JobRunOutput, JobExecutionError> {
     let mut rt = JobRuntime {
         job,
@@ -59,7 +63,7 @@ pub fn run_binance_backfill_with_source(
         last_heartbeat_written: job.last_heartbeat_at.unwrap_or_else(|| clock.now()),
         stop: None,
     };
-    match run_binance_backfill_inner(&mut rt, params, source, origin_class) {
+    match run_binance_backfill_inner(&mut rt, params, source, origin_class, symbol_info) {
         Ok(out) => Ok(out),
         Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
         Err(ExecError::Failed(msg)) => Err(super::classify_failure(msg)),
@@ -88,6 +92,7 @@ fn run_binance_backfill_inner(
     params: &BackfillProviderBarsParams,
     source: &dyn BinanceKlineSource,
     origin_class: DataOriginClass,
+    symbol_info: &serde_json::Value,
 ) -> Result<JobRunOutput, ExecError> {
     if !params.provider.trim().eq_ignore_ascii_case("binance") {
         return Err(ExecError::Failed(format!(
@@ -105,8 +110,14 @@ fn run_binance_backfill_inner(
         )));
     }
     let count_per_page = params.count_per_page.clamp(1, 1000);
-    let registration = binance_spot_registration(&params.instrument)?;
+    let registration = binance_spot_registration(&params.instrument, symbol_info)?;
     let symbol = registration.listing.symbol.as_str().to_string();
+    let stored_symbol_info = serde_json::json!({
+        "symbol": symbol,
+        "status": symbol_info.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+        "baseAsset": symbol_info.get("baseAsset").and_then(|v| v.as_str()).unwrap_or(""),
+        "quoteAsset": symbol_info.get("quoteAsset").and_then(|v| v.as_str()).unwrap_or(""),
+    });
     let data_dir = rt.store.require_data_dir()?.to_path_buf();
     let run_id = format!("backfill-{}", rt.job.job_id.as_str());
     let started_at = rt.clock.now();
@@ -244,6 +255,7 @@ fn run_binance_backfill_inner(
             "cursor_utc": utc_to_text(&cursor_utc),
             "binance_interval": binance_interval,
             "count_per_page": count_per_page,
+            "symbol_info": stored_symbol_info,
         }))?;
         let raw_page = RawPayloadPageRecord {
             job_id: rt.job.job_id.clone(),
@@ -335,6 +347,7 @@ fn run_binance_backfill_inner(
         "coverage_status": coverage_status,
         "trailing_gap": trailing_gap,
         "gap_count_total": gap_total,
+        "venue_calendar": aiges_domain::DEFERRED_NO_PROVIDER,
         "storage_summary": summary,
     }))?;
 
@@ -354,6 +367,7 @@ fn run_binance_backfill_inner(
         format!("incomplete_bars_skipped_total={incomplete_skipped_total}"),
         format!("coverage_status={coverage_status} trailing_gap={trailing_gap}"),
         format!("gap_count_total={gap_total}"),
+        format!("venue_calendar={}", aiges_domain::DEFERRED_NO_PROVIDER),
         format!("requests_made={requests_made} rate_limit_429_count={rate_limit_429_count}"),
         format!(
             "canonical_digest_sha256={}",
@@ -516,10 +530,29 @@ mod tests {
         ]
     }
 
+    fn btc_symbol_info() -> serde_json::Value {
+        serde_json::json!({
+            "symbol": "BTCUSDT",
+            "status": "TRADING",
+            "baseAsset": "BTC",
+            "quoteAsset": "USDT"
+        })
+    }
+
+    fn eth_symbol_info() -> serde_json::Value {
+        serde_json::json!({
+            "symbol": "ETHUSDT",
+            "status": "TRADING",
+            "baseAsset": "ETH",
+            "quoteAsset": "USDT"
+        })
+    }
+
     #[test]
     fn binance_backfill_is_idempotent_and_digest_identical_across_dbs() {
         let p = params();
-        let reg = binance_spot_registration("BTCUSDT").unwrap();
+        let info = btc_symbol_info();
+        let reg = binance_spot_registration("BTCUSDT", &info).unwrap();
         let dir1 = tempfile::tempdir().unwrap();
         let mut store1 = SqliteMarketStore::open_in_memory_with_data_dir(dir1.path()).unwrap();
         let clock1 = FixedClock::new(utc_from_text("2026-12-22T00:00:00Z").unwrap());
@@ -532,6 +565,7 @@ mod tests {
             &p,
             &src1,
             DataOriginClass::SyntheticFixture,
+            &info,
         )
         .unwrap();
         super::super::finish_job_result(&mut store1, &job1, Ok(res1), &clock1).unwrap();
@@ -558,6 +592,7 @@ mod tests {
             &p,
             &src1b,
             DataOriginClass::SyntheticFixture,
+            &info,
         )
         .unwrap();
         let out1b: serde_json::Value = serde_json::from_str(&res1b.output_json).unwrap();
@@ -585,6 +620,7 @@ mod tests {
             &p,
             &src2,
             DataOriginClass::SyntheticFixture,
+            &info,
         )
         .unwrap();
         super::super::finish_job_result(&mut store2, &job2, Ok(res2), &clock2).unwrap();
@@ -597,7 +633,8 @@ mod tests {
     #[test]
     fn binance_backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
         let p = params();
-        let reg = binance_spot_registration("BTCUSDT").unwrap();
+        let info = btc_symbol_info();
+        let reg = binance_spot_registration("BTCUSDT", &info).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
         let clock = FixedClock::new(utc_from_text("2026-12-22T00:00:00Z").unwrap());
@@ -612,6 +649,7 @@ mod tests {
             &p,
             &src_crash,
             DataOriginClass::SyntheticFixture,
+            &info,
         )
         .unwrap_err();
         assert!(format!("{err:?}").contains("simulated crash"));
@@ -641,6 +679,7 @@ mod tests {
             &p,
             &src_resume,
             DataOriginClass::SyntheticFixture,
+            &info,
         )
         .unwrap();
         let out: serde_json::Value = serde_json::from_str(&res.output_json).unwrap();
@@ -670,7 +709,8 @@ mod tests {
             to: "2026-12-22T01:00:00Z".to_string(),
             count_per_page: 10,
         };
-        let reg = binance_spot_registration("ETHUSDT").unwrap();
+        let info = eth_symbol_info();
+        let reg = binance_spot_registration("ETHUSDT", &info).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
         let clock = FixedClock::new(utc_from_text("2026-12-22T00:30:00Z").unwrap());
@@ -689,6 +729,7 @@ mod tests {
             &p,
             &src,
             DataOriginClass::SyntheticFixture,
+            &info,
         )
         .unwrap();
         let out: serde_json::Value = serde_json::from_str(&res.output_json).unwrap();

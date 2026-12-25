@@ -276,7 +276,7 @@ enum Commands {
         /// Optional number of simulated WS disconnects to test gap recording + reconnect
         #[arg(long, default_value_t = 0)]
         simulate_disconnects: u32,
-        /// Optional versioned venue holiday TOML config (F-34; defaults to config/venue_holidays.exness_fx_v0_2.toml if present)
+        /// Optional versioned venue calendar TOML config (K-25, F-34; defaults to config/venue_calendar.exness_v0_3.toml if present)
         #[arg(long)]
         holidays_config: Option<PathBuf>,
         /// Optional output path to write UTF-8 summary JSON directly (avoids shell encoding issues)
@@ -1100,31 +1100,21 @@ fn run_intraday_summary(
     instrument: Option<String>,
     timeframe: String,
     provider: String,
-    category: Option<String>,
+    _category: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteMarketStore::open(&db)?;
     let db_digest = store.intraday_db_canonical_digest()?;
     let instrument_summary = if let Some(sym) = instrument {
-        let reg = match provider.trim().to_ascii_lowercase().as_str() {
-            "binance" => aiges_data::providers::binance::binance_spot_registration(&sym)?,
-            "exness" => match category.as_deref() {
-                Some(cat) => aiges_data::providers::exness::exness_registration_for_category(
-                    &sym,
-                    Some(cat),
-                )?,
-                None => aiges_data::providers::exness::exness_forex_registration(&sym)?,
-            },
+        let (norm_symbol, listing_id) = match provider.trim().to_ascii_lowercase().as_str() {
+            "binance" => aiges_data::providers::binance::binance_spot_listing_id(&sym)?,
+            "exness" => aiges_data::providers::exness::exness_listing_id(&sym)?,
             other => {
                 return Err(
                     format!("unsupported provider '{other}' (expected exness|binance)").into(),
                 )
             }
         };
-        Some(store.intraday_bars_summary(
-            &reg.listing.listing_id,
-            reg.listing.symbol.as_str(),
-            &timeframe,
-        )?)
+        Some(store.intraday_bars_summary(&listing_id, &norm_symbol, &timeframe)?)
     } else {
         None
     };
