@@ -26,7 +26,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `P0A-03-F1` (High; kode sudah benar, baseline belum), `F-31`, `AUD-P0-STORAGE-21`, `AUD-P0-STORAGE-26` (Low), `P0B-03-F1` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-16.md`.
 - **Dependensi:** P0A-11, P0A-12, P0A-13, P0A-17, P0A-18 (`Selesai`). P0A-17 termasuk kalender crypto yang disimpan saat backfill; tanpa itu ingest harus diulang.
-- **Prasyarat owner:** PC menyala dengan Tailscale aktif selama backfill. DB lama tidak dihapus.
+- **Prasyarat owner:** PC menyala dengan Tailscale aktif selama backfill. DB lama tidak dihapus. Backfill dijalankan di minggu tanpa libur (`AUD-P0-DATA-15`); minggu 20 Des 2026 dan 27 Des 2026 tidak boleh.
 - **Di luar scope:** Mengubah kode, menghapus DB lama, saham.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
