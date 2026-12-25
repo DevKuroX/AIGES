@@ -1207,3 +1207,24 @@ fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
 fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
     Err("service-uninstall is only available on Windows".into())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// P0B-13 Bab 4 item 7: a one-shot job must open the canonical path that `lock_for_db`
+    /// returns, because `raw/` is created next to the path the store was opened with.
+    #[test]
+    fn lock_for_db_returns_the_canonical_database_path() {
+        let real = tempfile::tempdir().unwrap();
+        let alias = tempfile::tempdir().unwrap();
+        let real_db = real.path().join("real.sqlite");
+        drop(SqliteMarketStore::open(&real_db).unwrap());
+        let link = alias.path().join("link.sqlite");
+        std::os::unix::fs::symlink(&real_db, &link).unwrap();
+
+        let (lock, db) = lock_for_db(&link).unwrap();
+        assert_eq!(db, std::fs::canonicalize(&real_db).unwrap());
+        assert_eq!(lock.path().parent(), db.parent());
+    }
+}
