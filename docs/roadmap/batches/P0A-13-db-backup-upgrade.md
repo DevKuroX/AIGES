@@ -10,13 +10,23 @@
 | Kelas agen | B |
 | Touches | crates/storage/examples/db_inspect.rs, crates/storage/Cargo.toml, docs/operations/db-backup-upgrade.md, research/poc/windows-service/, docs/reports/P0A-13.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-12, P0B-10 |
+| Paralel dengan | P0B-11, P0B-12, P0B-13, P0A-11, P0A-12, P0B-10, P0A-17 |
 | Branch | docs/p0a-13-db-backup-upgrade |
 | Laporan | docs/reports/P0A-13.md |
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru.
 
 **Gabungan (25 Des 2026):** memuat T0X-01 lama (PoC-02 Windows Service). Keduanya butuh PC owner dan tidak mengubah kode produksi, jadi owner cukup duduk satu kali. Bagian A dikerjakan lebih dulu.
+
+| | Bagian A: backup, upgrade, rollback DB | Bagian B: Windows Service |
+|---|---|---|
+| Kriteria terima | 1 sampai 4 | 5 |
+| Tempat | Laptop, karena kedua DB asli ada di sana. Alat dan panduannya sendiri tidak bergantung pada Windows | Laptop, wajib Windows |
+| Owner | Laptop menyala | Hadir, Administrator, izin restart OS |
+| Bersamaan dengan agen lain | Boleh | Tidak, di laptop |
+| Yang menunggu | P0A-18 (alat dan panduan) | T0-18, PoC-02 |
+
+Bagian A boleh di-merge lebih dulu dengan bagian B `BLOCKED`; status batch tetap `Review` sampai bagian B punya bukti.
 
 ## 1. MVP
 

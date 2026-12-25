@@ -10,7 +10,7 @@
 | Kelas agen | B |
 | Touches | crates/data/src/providers/exness/adapter.rs, crates/data/src/providers/exness/mod.rs, crates/data/src/providers/binance/adapter.rs, crates/data/src/providers/binance/mod.rs, crates/data/src/recorder.rs, crates/storage/src/intraday.rs, crates/domain/src/calendar.rs, crates/domain/src/config.rs, config/, Cargo.toml, Cargo.lock, apps/worker/Cargo.toml, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/src/recorder_runner.rs, apps/worker/tests/, docs/reports/P0A-17.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0B-12 |
+| Paralel dengan | P0B-12, P0A-13 |
 | Branch | fix/p0a-17-provider-currency-units |
 | Laporan | docs/reports/P0A-17.md |
 
