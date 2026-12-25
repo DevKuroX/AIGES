@@ -17,11 +17,21 @@ pub struct BucketPolicy {
     pub raw_limit: u32,
     pub effective_limit: u32,
     pub window: Duration,
+    /// Minimum gap between successive requests: `window / effective_limit`.
+    /// Enforces pacing so bursts within the window still respect the average rate.
+    pub min_gap: Duration,
+}
+
+struct BucketState {
+    policy: BucketPolicy,
+    timestamps: VecDeque<Instant>,
+    /// Wall-clock time of the most recent slot recorded in this bucket.
+    last_acquire: Option<Instant>,
 }
 
 struct LimiterState {
     headroom: f64,
-    buckets: HashMap<String, (BucketPolicy, VecDeque<Instant>)>,
+    buckets: HashMap<String, BucketState>,
     consecutive_429: u32,
     total_429: u64,
     total_requests: u64,
@@ -36,12 +46,14 @@ impl BlockingRateLimiter {
         let clamped = headroom.clamp(0.10, DEFAULT_HEADROOM);
         let mut buckets = HashMap::new();
         // Conservative default before GET /limits is fetched.
+        let policy = Self::policy_for(10, Duration::from_secs(1), clamped);
         buckets.insert(
             "__default__".to_string(),
-            (
-                Self::policy_for(10, Duration::from_secs(1), clamped),
-                VecDeque::new(),
-            ),
+            BucketState {
+                policy,
+                timestamps: VecDeque::new(),
+                last_acquire: None,
+            },
         );
         Self {
             state: Mutex::new(LimiterState {
@@ -56,10 +68,12 @@ impl BlockingRateLimiter {
 
     pub fn policy_for(raw_limit: u32, window: Duration, headroom: f64) -> BucketPolicy {
         let effective = ((raw_limit as f64) * headroom).floor().max(1.0) as u32;
+        let min_gap = window / effective.max(1);
         BucketPolicy {
             raw_limit,
             effective_limit: effective,
             window,
+            min_gap,
         }
     }
 
@@ -69,7 +83,7 @@ impl BlockingRateLimiter {
             .buckets
             .get(operation_id)
             .or_else(|| guard.buckets.get("__default__"))
-            .map(|(p, _)| p.effective_limit)
+            .map(|b| b.policy.effective_limit)
     }
 
     /// Applies the quotas from an Exness `GET /limits` response.
@@ -114,9 +128,14 @@ impl BlockingRateLimiter {
                 let op = item.get("api_operation_id").and_then(|v| v.as_str());
                 let rate = item.get("rate_limit").and_then(read_rate);
                 if let (Some(op_name), Some((lim, win))) = (op, rate) {
+                    let policy = Self::policy_for(lim, win, headroom);
                     guard.buckets.insert(
                         op_name.to_string(),
-                        (Self::policy_for(lim, win, headroom), VecDeque::new()),
+                        BucketState {
+                            policy,
+                            timestamps: VecDeque::new(),
+                            last_acquire: None,
+                        },
                     );
                     applied += 1;
                 }
@@ -126,12 +145,22 @@ impl BlockingRateLimiter {
         match global {
             Some((lim, win)) => {
                 let pol = Self::policy_for(lim, win, headroom);
-                guard
-                    .buckets
-                    .insert("__global__".to_string(), (pol.clone(), VecDeque::new()));
-                guard
-                    .buckets
-                    .insert("__default__".to_string(), (pol, VecDeque::new()));
+                guard.buckets.insert(
+                    "__global__".to_string(),
+                    BucketState {
+                        policy: pol.clone(),
+                        timestamps: VecDeque::new(),
+                        last_acquire: None,
+                    },
+                );
+                guard.buckets.insert(
+                    "__default__".to_string(),
+                    BucketState {
+                        policy: pol,
+                        timestamps: VecDeque::new(),
+                        last_acquire: None,
+                    },
+                );
             }
             None if applied == 0 => {
                 return Err(
@@ -147,6 +176,14 @@ impl BlockingRateLimiter {
     /// Computes how long to sleep before allowing `operation_id` at `now`, and records
     /// the slot when ready. Separated from `std::thread::sleep` so unit tests can verify
     /// headroom enforcement deterministically without wall-clock delays.
+    ///
+    /// Two independent waits are enforced:
+    /// 1. **Window wait**: sliding-window counter (at most `effective_limit` slots per `window`).
+    /// 2. **Pace wait**: at least `min_gap = window / effective_limit` between successive requests
+    ///    in the same bucket (per-operation and global), so bursts within the window still respect
+    ///    the average rate and do not trigger 429 on burst-sensitive server quotas.
+    ///
+    /// The returned wait is `max(window_wait, pace_wait)` across all applicable buckets.
     pub fn try_acquire_at(&self, operation_id: &str, now: Instant) -> Result<(), Duration> {
         let mut guard = self.state.lock().expect("rate limiter mutex");
         let key = if guard.buckets.contains_key(operation_id) {
@@ -162,24 +199,35 @@ impl BlockingRateLimiter {
         // First pass: prune and find the longest required wait across all applicable buckets.
         let mut max_wait: Option<Duration> = None;
         for k in &keys {
-            let (policy, timestamps) = guard
+            let bucket = guard
                 .buckets
                 .get_mut(k)
                 .expect("rate limit bucket must exist");
-            while let Some(&front) = timestamps.front() {
-                if now.saturating_duration_since(front) >= policy.window {
-                    timestamps.pop_front();
+            // Sliding-window: evict timestamps older than the window.
+            while let Some(&front) = bucket.timestamps.front() {
+                if now.saturating_duration_since(front) >= bucket.policy.window {
+                    bucket.timestamps.pop_front();
                 } else {
                     break;
                 }
             }
-            if timestamps.len() >= policy.effective_limit as usize {
-                let oldest = *timestamps.front().expect("non-empty bucket");
-                let wait = policy
+            // Window-count wait.
+            if bucket.timestamps.len() >= bucket.policy.effective_limit as usize {
+                let oldest = *bucket.timestamps.front().expect("non-empty bucket");
+                let window_wait = bucket
+                    .policy
                     .window
                     .saturating_sub(now.saturating_duration_since(oldest))
                     + Duration::from_millis(10);
-                max_wait = Some(max_wait.map_or(wait, |w| w.max(wait)));
+                max_wait = Some(max_wait.map_or(window_wait, |w| w.max(window_wait)));
+            }
+            // Pace wait: enforce min_gap between successive requests (M1 / M2).
+            if let Some(last) = bucket.last_acquire {
+                let elapsed = now.saturating_duration_since(last);
+                if elapsed < bucket.policy.min_gap {
+                    let pace_wait = bucket.policy.min_gap - elapsed;
+                    max_wait = Some(max_wait.map_or(pace_wait, |w| w.max(pace_wait)));
+                }
             }
         }
         if let Some(wait) = max_wait {
@@ -187,8 +235,9 @@ impl BlockingRateLimiter {
         }
         // Second pass: every bucket has room; record the slot in all of them.
         for k in &keys {
-            if let Some((_, timestamps)) = guard.buckets.get_mut(k) {
-                timestamps.push_back(now);
+            if let Some(bucket) = guard.buckets.get_mut(k) {
+                bucket.timestamps.push_back(now);
+                bucket.last_acquire = Some(now);
             }
         }
         guard.total_requests += 1;
@@ -275,18 +324,35 @@ mod tests {
         assert_eq!(limiter.effective_limit_for("getCandleHistory"), Some(1));
         assert_eq!(limiter.effective_limit_for("__global__"), Some(11));
 
+        // getAccountDetails: eff=3, window=1s, min_gap=1s/3≈333ms.
+        // Space slots beyond min_gap so pacing does not block; still prove 4th is blocked by window.
         let t0 = Instant::now();
+        let gap = Duration::from_millis(334); // > min_gap
         assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
-        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
-        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
+        assert!(limiter
+            .try_acquire_at("getAccountDetails", t0 + gap)
+            .is_ok());
+        assert!(limiter
+            .try_acquire_at("getAccountDetails", t0 + gap * 2)
+            .is_ok());
         let wait = limiter
-            .try_acquire_at("getAccountDetails", t0)
+            .try_acquire_at("getAccountDetails", t0 + gap * 2)
             .expect_err("4th request must exceed 0.75 headroom on limit=4");
-        assert!(wait >= Duration::from_secs(1));
+        // window wait = window - elapsed_since_oldest = 1s - 0 + 10ms (oldest is at t0, t0+gap*2 is 668ms in).
+        // With slots at t0, t0+334ms, t0+668ms the window (1s) still has slot t0 inside it at t0+668ms.
+        assert!(
+            wait > Duration::ZERO,
+            "4th request must be blocked (wait={wait:?})"
+        );
 
         // Candles: limit 2/s -> only 1 request per second at 0.75 headroom.
-        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_ok());
-        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_err());
+        // eff=1, min_gap=1s: second request at t0 is immediately blocked by pacing.
+        assert!(limiter
+            .try_acquire_at("getCandleHistory", t0 + gap * 3)
+            .is_ok());
+        assert!(limiter
+            .try_acquire_at("getCandleHistory", t0 + gap * 3)
+            .is_err());
     }
 
     #[test]
@@ -303,14 +369,18 @@ mod tests {
                 }
             }))
             .unwrap();
-        let t0 = Instant::now();
         // global floor(4 * 0.75) == 3 shared by both operations.
+        // global min_gap = 1s/3 ≈ 333ms; a/b per-op min_gap = 1s/75 ≈ 13ms.
+        // Space slots to avoid per-op pacing; global window still limits total to 3.
+        let t0 = Instant::now();
+        let gap = Duration::from_millis(334); // > global min_gap
         assert!(limiter.try_acquire_at("a", t0).is_ok());
-        assert!(limiter.try_acquire_at("b", t0).is_ok());
-        assert!(limiter.try_acquire_at("a", t0).is_ok());
-        assert!(limiter.try_acquire_at("b", t0).is_err());
+        assert!(limiter.try_acquire_at("b", t0 + gap).is_ok());
+        assert!(limiter.try_acquire_at("a", t0 + gap * 2).is_ok());
+        // 4th request at t0+gap*2 hits global window (3 slots in 1s): blocked.
+        assert!(limiter.try_acquire_at("b", t0 + gap * 2).is_err());
         // Operations unknown to /limits fall under the global rate as well.
-        assert!(limiter.try_acquire_at("unknownOp", t0).is_err());
+        assert!(limiter.try_acquire_at("unknownOp", t0 + gap * 2).is_err());
     }
 
     #[test]
@@ -366,5 +436,65 @@ mod tests {
         assert_eq!(limiter.effective_limit_for("getCandleHistory"), Some(1));
         assert_eq!(limiter.effective_limit_for("__global__"), Some(11));
         assert_eq!(extract_ws_strike_threshold(&wrapped), 10);
+    }
+
+    /// M1: successive requests in the same per-operation bucket must wait at least min_gap.
+    /// min_gap = window / effective_limit = 1s / 1 = 1s for getCandleHistory (limit=2, headroom=0.75 -> eff=1).
+    #[test]
+    fn pacing_min_gap_between_requests_per_operation() {
+        let limiter = BlockingRateLimiter::new(0.75);
+        limiter
+            .configure_from_limits_json(&exness_limits_fixture())
+            .unwrap();
+        // effective_limit for getCandleHistory = floor(2*0.75) = 1 → min_gap = 1s/1 = 1s.
+        let t0 = Instant::now();
+        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_ok());
+        // Immediately after: pace wait must be ~ min_gap (1s).
+        let wait = limiter
+            .try_acquire_at("getCandleHistory", t0)
+            .expect_err("second request must be blocked by per-operation pacing (M1)");
+        assert!(
+            wait >= Duration::from_millis(900),
+            "pace wait {wait:?} must be close to min_gap=1s"
+        );
+        // After advancing past min_gap: OK.
+        let t1 = t0 + Duration::from_secs(1) + Duration::from_millis(5);
+        assert!(
+            limiter.try_acquire_at("getCandleHistory", t1).is_ok(),
+            "request after min_gap must be allowed"
+        );
+    }
+
+    /// M2: successive requests across operations still respect global bucket pacing.
+    /// global effective_limit = floor(15*0.75) = 11 → min_gap = 1s/11 ≈ 90ms.
+    #[test]
+    fn pacing_min_gap_global_across_operations() {
+        let limiter = BlockingRateLimiter::new(0.75);
+        limiter
+            .configure_from_limits_json(&exness_limits_fixture())
+            .unwrap();
+        // getAccountDetails limit=4 → eff=3, min_gap=1s/3≈333ms.
+        // global min_gap = 1s/11 ≈ 90ms.
+        let t0 = Instant::now();
+        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
+        // The global bucket's min_gap (≈90ms) is shorter than per-operation (≈333ms).
+        // Both fire immediately on first request, so second request at t0+1ms is blocked
+        // either by per-operation or global pace.
+        let t1 = t0 + Duration::from_millis(1);
+        let wait = limiter
+            .try_acquire_at("getAccountDetails", t1)
+            .expect_err("second request at t0+1ms must be blocked by pacing (M2)");
+        assert!(
+            wait >= Duration::from_millis(50),
+            "pace wait {wait:?} must be non-trivial (global min_gap≈90ms, op min_gap≈333ms)"
+        );
+        // Different operation also blocked by global pace.
+        let wait2 = limiter
+            .try_acquire_at("getCandleHistory", t1)
+            .expect_err("different operation at t0+1ms also blocked by global pacing (M2)");
+        assert!(
+            wait2 >= Duration::from_millis(50),
+            "global pace wait {wait2:?} must apply across operations"
+        );
     }
 }

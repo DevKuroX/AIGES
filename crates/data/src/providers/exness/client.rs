@@ -166,11 +166,23 @@ pub fn account_summary_from_json(
 }
 
 /// Returns true ONLY for Exness HTTP 401 `code=1001` (timestamp window / signature expiry, F-46).
+///
+/// Exness may return `code` as a JSON integer *or* as a JSON string depending on the API
+/// version or error path (`P0A-03-F2`). Both are accepted to avoid silent retry failures.
 fn is_auth_1001_timestamp_error(raw_bytes: &[u8]) -> bool {
     let Ok(val) = serde_json::from_slice::<serde_json::Value>(raw_bytes) else {
         return false;
     };
-    val.get("code").and_then(|c| c.as_i64()) == Some(1001)
+    let code = val.get("code");
+    // Integer form: {"code": 1001, ...}
+    if code.and_then(|c| c.as_i64()) == Some(1001) {
+        return true;
+    }
+    // String form: {"code": "1001", ...}  (observed variant, P0A-03-F2)
+    if code.and_then(|c| c.as_str()) == Some("1001") {
+        return true;
+    }
+    false
 }
 
 /// Computes local-minus-server clock skew in milliseconds from HTTP `Date` header (RFC 2822),
@@ -362,10 +374,13 @@ impl ExnessBlockingClient {
                         let skew_note = format_clock_skew_from_headers(&resp_headers, Utc::now())
                             .map(|s| format!(" [{s}]"))
                             .unwrap_or_default();
+                        // Include retry count so the count is not lost when the job report is
+                        // written (M4 / P0A-03-F2: auth_1001_retries=0 was invisible in old code).
+                        let retry_note = format!(" [auth_1001_retries={auth_1001_retried}]");
                         return Err(ExnessClientError::Api {
                             status,
                             endpoint: operation_id.to_string(),
-                            message: format!("{truncated}{skew_note}"),
+                            message: format!("{truncated}{skew_note}{retry_note}"),
                         });
                     }
 
@@ -878,5 +893,94 @@ mod tests {
         assert_eq!(val["ok"], true);
         assert_eq!(captured.lock().unwrap().len(), 2);
         assert_eq!(client.retry_stats().http_5xx_retries, 1);
+    }
+
+    /// P0A-03-F2 / P0A-04-F2 reproduction: Exness sometimes returns `code` as a JSON string
+    /// "1001" rather than integer 1001. The old `as_i64()` check missed this, causing
+    /// `auth_1001_retries=0` in the job report even though the error was retryable.
+    /// After fix: code="1001" is treated identically to code=1001 and triggers exactly one retry.
+    #[test]
+    fn f46_p0a03_f2_string_code_1001_retries_once_like_integer_code() {
+        // body where "code" is a JSON string, not an integer
+        let err_body_str = r#"{"code":"1001","error_message":"AUTH_INVALID_SIGNATURE","description":"timestamp outside allowed window"}"#;
+        let r401_str = format!(
+            "HTTP/1.1 401 Unauthorized\r\nDate: Thu, 25 Dec 2026 10:00:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_body_str.len(),
+            err_body_str
+        )
+        .into_bytes();
+        let ok_body = r#"{"ok":true}"#;
+        let r200 = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            ok_body.len(),
+            ok_body
+        )
+        .into_bytes();
+
+        let (base, captured, handle) = spawn_scripted_server(vec![r401_str, r200]);
+        let client = test_client();
+        let (_, val) = client.signed_get_raw(&base, "/v1/test", "getTest").unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(
+            val["ok"], true,
+            "string-code 1001 must trigger retry and succeed"
+        );
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2, "must retry exactly once");
+        // Verify signatures differ (fresh timestamp on retry).
+        let sig1 = extract_header(&reqs[0], "EXN-SIGN").expect("sig1");
+        let sig2 = extract_header(&reqs[1], "EXN-SIGN").expect("sig2");
+        assert_ne!(sig1, sig2, "retry must use freshly regenerated signature");
+        assert_eq!(client.retry_stats().auth_1001_retries, 1);
+    }
+
+    /// M3: HTTP 401 with a code other than 1001 (string or integer) must fail immediately.
+    #[test]
+    fn f46_other_code_as_string_fails_without_retry() {
+        let err_body = r#"{"code":"1000","error_message":"AUTH_INVALID_API_KEY"}"#;
+        let r401 = format!(
+            "HTTP/1.1 401 Unauthorized\r\nDate: Thu, 25 Dec 2026 10:00:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_body.len(),
+            err_body
+        )
+        .into_bytes();
+        let (base, captured, _handle) = spawn_scripted_server(vec![r401]);
+        let client = test_client();
+        let err = client
+            .signed_get_raw(&base, "/v1/test", "getTest")
+            .unwrap_err();
+        assert!(matches!(err, ExnessClientError::Api { status: 401, .. }));
+        assert_eq!(captured.lock().unwrap().len(), 1);
+        assert_eq!(client.retry_stats().auth_1001_retries, 0);
+    }
+
+    /// M4: 401/1001 failure message must include retry count so the count is not lost
+    /// when the job fails permanently after two consecutive 1001 errors.
+    #[test]
+    fn f46_m4_failure_message_includes_retry_count() {
+        let err_body = r#"{"code":1001,"error_message":"AUTH_INVALID_SIGNATURE","description":"timestamp outside allowed window"}"#;
+        let r401 = format!(
+            "HTTP/1.1 401 Unauthorized\r\nDate: Thu, 25 Dec 2026 10:40:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_body.len(),
+            err_body
+        )
+        .into_bytes();
+        // Two consecutive 1001: first triggers retry, second exhausts MAX_AUTH_1001_RETRIES.
+        let (base, captured, _handle) = spawn_scripted_server(vec![r401.clone(), r401]);
+        let client = test_client();
+        let err = client
+            .signed_get_raw(&base, "/v1/test", "getTest")
+            .unwrap_err();
+
+        let msg = err.to_string();
+        assert!(matches!(err, ExnessClientError::Api { status: 401, .. }));
+        assert_eq!(captured.lock().unwrap().len(), 2);
+        assert_eq!(client.retry_stats().auth_1001_retries, 1);
+        // Message must carry retry count (M4 — count must not be lost when job fails).
+        assert!(
+            msg.contains("auth_1001_retries=1"),
+            "failure message must contain retry count: {msg}"
+        );
     }
 }
