@@ -1882,8 +1882,20 @@ fn c7_crypto_backfill_persists_calendar_resumes_after_crash_and_ignores_fx_holid
     finish_job_result(&mut store, &j_btc, Ok(res), &clock).unwrap();
     assert_eq!(store.intraday_db_bar_counts().unwrap(), (4, 4));
 
-    // M17: Persisted BTCUSD calendar must stay OPEN on Christmas 2026-12-25!
+    // M17: Persisted BTCUSD calendar must NOT use the forex holiday overlay:
+    // - stays OPEN on Christmas 2026-12-25;
+    // - has no `+hol-` holiday-overlay tag in calendar_id;
+    // - stays OPEN outside the forex config window (2027-03-26, after valid_to=2027-03-25).
     let cals = store.load_venue_calendars().unwrap();
+    let btc_cal = cals
+        .iter()
+        .find(|c| c.venue_id == btc_venue)
+        .expect("BTCUSD calendar must exist");
+    assert!(
+        !btc_cal.calendar_id.contains("+hol-"),
+        "crypto calendar must be built without holiday overlay (M17): {}",
+        btc_cal.calendar_id
+    );
     let xmas_eval = evaluate_market_clock_at(
         &btc_venue,
         utc_from_text("2026-12-25T12:00:00Z").unwrap(),
@@ -1893,6 +1905,39 @@ fn c7_crypto_backfill_persists_calendar_resumes_after_crash_and_ignores_fx_holid
         xmas_eval.availability,
         Some(Availability::Open),
         "BTCUSD must stay OPEN on Christmas (M17): {xmas_eval:?}"
+    );
+    let clock_post_window = FixedClock::new(utc_from_text("2027-03-26T00:00:00Z").unwrap());
+    let j_btc_post = submit_and_claim(
+        &mut store,
+        "crypto-post-fx-window",
+        &p_btc,
+        &clock_post_window,
+    );
+    run_backfill_with_source_and_calendar(
+        &j_btc_post,
+        &mut store,
+        &clock_post_window,
+        &p_btc,
+        &ScriptedExness::single(vec![
+            candle("2026-12-14T00:00:00Z", "86000", "86010"),
+            candle("2026-12-14T01:00:00Z", "86100", "86110"),
+        ]),
+        DataOriginClass::SyntheticFixture,
+        "***0001",
+        &btc_cond,
+        Some(&cfg),
+    )
+    .unwrap();
+    let cals_post = store.load_venue_calendars().unwrap();
+    let post_window_eval = evaluate_market_clock_at(
+        &btc_venue,
+        utc_from_text("2027-03-26T12:00:00Z").unwrap(),
+        &cals_post,
+    );
+    assert_eq!(
+        post_window_eval.availability,
+        Some(Availability::Open),
+        "BTCUSD must stay OPEN after forex config valid_to (M17): {post_window_eval:?}"
     );
 
     // 3. Forex backfill must NOT persist a venue calendar row (B7).
