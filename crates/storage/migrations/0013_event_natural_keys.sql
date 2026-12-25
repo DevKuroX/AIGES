@@ -224,6 +224,8 @@ END;
 -- ---------------------------------------------------------------------------
 -- 5. BEFORE INSERT append-only triggers (refuse INSERT OR REPLACE without
 --    requiring PRAGMA recursive_triggers) on all 22 append-only tables
+--    Tables without an INTEGER PRIMARY KEY also check the implicit rowid, which is a
+--    unique key too: REPLACE may name it and would delete that row (P0A-18-A1).
 -- ---------------------------------------------------------------------------
 
 -- 1. raw_artifacts: PK (run_id, artifact_id)
@@ -234,6 +236,7 @@ WHEN EXISTS (
     WHERE run_id = NEW.run_id
       AND artifact_id = NEW.artifact_id
 )
+  OR EXISTS (SELECT 1 FROM raw_artifacts WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'raw_artifacts is append-only');
 END;
@@ -309,6 +312,7 @@ WHEN EXISTS (
     SELECT 1 FROM evaluated_research_records
     WHERE signal_id = NEW.signal_id
 )
+  OR EXISTS (SELECT 1 FROM evaluated_research_records WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'evaluated_research_records is append-only');
 END;
@@ -320,6 +324,7 @@ WHEN EXISTS (
     SELECT 1 FROM saksi_runs
     WHERE run_id = NEW.run_id
 )
+  OR EXISTS (SELECT 1 FROM saksi_runs WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'saksi_runs is append-only');
 END;
@@ -333,6 +338,7 @@ WHEN EXISTS (
       AND signal_id = NEW.signal_id
       AND cohort = NEW.cohort
 )
+  OR EXISTS (SELECT 1 FROM saksi_evidence_ledger WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'saksi_evidence_ledger is append-only');
 END;
@@ -344,6 +350,7 @@ WHEN EXISTS (
     SELECT 1 FROM job_reports
     WHERE report_id = NEW.report_id
 )
+  OR EXISTS (SELECT 1 FROM job_reports WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'job_reports is append-only');
 END;
@@ -356,6 +363,7 @@ WHEN EXISTS (
     WHERE ledger_ref_id = NEW.ledger_ref_id
       AND segment_id = NEW.segment_id
 )
+  OR EXISTS (SELECT 1 FROM ledger_segment_refs WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'ledger_segment_refs is append-only');
 END;
@@ -372,6 +380,7 @@ WHEN EXISTS (
          SELECT 1 FROM exit_events
          WHERE event_id = NEW.event_id
      )
+  OR EXISTS (SELECT 1 FROM exit_events WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'exit_events is append-only');
 END;
@@ -419,6 +428,7 @@ WHEN EXISTS (
     SELECT 1 FROM shared_team_reports
     WHERE report_id = NEW.report_id
 )
+  OR EXISTS (SELECT 1 FROM shared_team_reports WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'shared_team_reports is append-only');
 END;
@@ -444,6 +454,7 @@ WHEN EXISTS (
     WHERE provider = NEW.provider
       AND payload_sha256 = NEW.payload_sha256
 )
+  OR EXISTS (SELECT 1 FROM raw_payloads WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'raw_payloads is append-only');
 END;
@@ -470,6 +481,7 @@ WHEN EXISTS (
     SELECT 1 FROM saksi_run_price_versions
     WHERE run_id = NEW.run_id
 )
+  OR EXISTS (SELECT 1 FROM saksi_run_price_versions WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'saksi_run_price_versions is append-only');
 END;
@@ -482,6 +494,7 @@ WHEN EXISTS (
     WHERE run_id = NEW.run_id
       AND signal_id = NEW.signal_id
 )
+  OR EXISTS (SELECT 1 FROM saksi_decision_price_snapshots WHERE rowid = NEW.rowid)
 BEGIN
     SELECT RAISE(ABORT, 'saksi_decision_price_snapshots is append-only');
 END;

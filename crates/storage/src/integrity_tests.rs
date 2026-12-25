@@ -4164,3 +4164,131 @@ fn p0a18_backfill_numbers_only_identical_rows() {
         assert_eq!(repeated, expected, "{table}");
     }
 }
+
+/// P0A-18-A1: the implicit `rowid` is one more unique key. `INSERT OR REPLACE` that names an
+/// existing `rowid`, with every other key new, must be refused on all append-only tables, on a
+/// new and on an upgraded database, whatever `recursive_triggers` is. Ordinary inserts still work.
+#[test]
+fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
+    let dir = TempDir::new("rowid-replace");
+    let upgraded = dir.db();
+    drop(migrated_store(&dir));
+    let fresh = dir.0.join("fresh.sqlite");
+    drop(SqliteMarketStore::open(&fresh).unwrap());
+
+    for db in [&fresh, &upgraded] {
+        let conn = Connection::open(db).unwrap();
+        // Rows below only need distinct keys, not valid references or values.
+        conn.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
+        let tables: Vec<String> = conn
+            .prepare(
+                "SELECT tbl_name FROM sqlite_master
+                 WHERE type = 'trigger' AND name LIKE '%_no_delete' ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(tables.len(), 22);
+        for table in &tables {
+            // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
+            let columns: Vec<(String, String)> = conn
+                .prepare(
+                    "SELECT name, type FROM pragma_table_info(?1) AS c
+                     WHERE NOT (c.pk = 1 AND c.type = 'INTEGER'
+                                AND 1 = (SELECT COUNT(*) FROM pragma_table_info(?1) WHERE pk > 0))",
+                )
+                .unwrap()
+                .query_map(params![table], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let names = columns
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let new_row = |n: i64| {
+                columns
+                    .iter()
+                    .map(|(name, kind)| match (name.as_str(), kind.as_str()) {
+                        ("corrects", _) => "NULL".to_string(),
+                        (_, "INTEGER") => n.to_string(),
+                        _ => format!("'new-{n}'"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let rows = || -> Vec<String> {
+                let all = columns
+                    .iter()
+                    .map(|(n, _)| format!("quote({n})"))
+                    .collect::<Vec<_>>()
+                    .join("||'|'||");
+                conn.prepare(&format!(
+                    "SELECT rowid||'|'||{all} FROM {table} ORDER BY rowid"
+                ))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+            };
+            // Ordinary inserts, with and without an explicit unused rowid, are accepted.
+            let before = rows();
+            for sql in [
+                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9001)),
+                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9002)),
+                format!(
+                    "INSERT INTO {table} (rowid, {names}) VALUES (7000, {})",
+                    new_row(9003)
+                ),
+                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9004)),
+            ] {
+                conn.execute(&sql, [])
+                    .unwrap_or_else(|e| panic!("{table}: ordinary insert refused: {e}"));
+            }
+            let stored = rows();
+            assert_eq!(stored.len(), before.len() + 4, "{table}");
+            assert_eq!(stored[..before.len()], before[..], "{table}");
+
+            for recursive in ["OFF", "ON"] {
+                conn.execute_batch(&format!("PRAGMA recursive_triggers = {recursive};"))
+                    .unwrap();
+                let mut attempts = vec![
+                    // Same keys, no rowid: the declared primary key (or natural key) conflicts.
+                    format!("INSERT OR REPLACE INTO {table} ({names}) SELECT {names} FROM {table} WHERE rowid = 7000"),
+                    format!("INSERT INTO {table} ({names}) SELECT {names} FROM {table} WHERE rowid = 7000"),
+                ];
+                if [
+                    "exit_event_journal",
+                    "job_admission_audit",
+                    "team_lifecycle_events",
+                ]
+                .contains(&table.as_str())
+                {
+                    // The rowid is their only unique key, so an equal row is a new event.
+                    attempts.clear();
+                }
+                for alias in ["rowid", "_rowid_", "oid"] {
+                    attempts.push(format!(
+                        "INSERT OR REPLACE INTO {table} ({alias}, {names}) VALUES (7000, {})",
+                        new_row(9005)
+                    ));
+                }
+                for sql in attempts {
+                    let err = match conn.execute(&sql, []) {
+                        Ok(_) => {
+                            panic!("{table}: accepted with recursive_triggers {recursive}: {sql}")
+                        }
+                        Err(e) => e.to_string(),
+                    };
+                    assert_eq!(err, format!("{table} is append-only"), "{sql}");
+                    assert_eq!(rows(), stored, "{table} changed: {sql}");
+                }
+            }
+        }
+    }
+}
