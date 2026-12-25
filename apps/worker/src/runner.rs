@@ -2243,6 +2243,17 @@ pub fn rebuild_db_from_raw_payloads(
         .map_err(|e| e.to_string())?;
     drop(source_store);
 
+    // Claim the path: the cleanup below may only ever delete a file this run created.
+    let claim_error = |e: std::io::Error| {
+        format!(
+            "cannot create target database '{}': {e}",
+            target_db.display()
+        )
+    };
+    if let Some(parent) = target_db.parent() {
+        std::fs::create_dir_all(parent).map_err(claim_error)?;
+    }
+    std::fs::File::create_new(target_db).map_err(claim_error)?;
     let mut target_store = SqliteMarketStore::open(target_db)
         .map_err(|e| cleanup_failed_target_db(target_db, e.to_string()))?;
     let target_data_dir = target_store
