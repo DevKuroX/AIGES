@@ -20,7 +20,9 @@ use aiges_data::providers::exness::{
     exness_forex_registration, normalize_and_validate_exness_page, ExnessBarConditions,
     ExnessCandlePage, ExnessCandleSource, ExnessClientError,
 };
-use aiges_domain::{utc_from_text, Clock, DataOriginClass, FixedClock, JobScope, JobType, NewJob};
+use aiges_domain::{
+    utc_from_text, Clock, DataOriginClass, DataQuality, FixedClock, JobScope, JobType, NewJob,
+};
 use aiges_storage::{
     encode_single_entry_zip_deflate, read_and_verify_raw_payload, sha256_hex_bytes,
     write_raw_payload_file, SqliteMarketStore,
@@ -1014,7 +1016,7 @@ fn exness_backfill(store: &mut SqliteMarketStore, key: &str, from: &str, to: &st
 }
 
 /// Stores one candle the way the worker did before migration 0011: no raw payload row.
-fn persist_bar_without_raw(store: &mut SqliteMarketStore, candle: Value) {
+fn persist_bar_without_raw(store: &mut SqliteMarketStore, candle: Value, quality: DataQuality) {
     let registration = exness_forex_registration("EURUSD").unwrap();
     let conditions =
         ExnessBarConditions::from_provider_condition(&registration, &json!({"point_digits": 5}))
@@ -1036,6 +1038,7 @@ fn persist_bar_without_raw(store: &mut SqliteMarketStore, candle: Value) {
     .unwrap();
     for bar in &mut page.bars {
         bar.timestamps.valid_to = bar.timestamps.available_at;
+        bar.data_quality = quality;
     }
     store
         .persist_intraday_page(
@@ -1080,7 +1083,7 @@ fn rebuild_that_does_not_match_source_fails_and_removes_target() {
         t0,
         json!({"candles": [h1_candle(t0, "1.05050")]}),
     );
-    persist_bar_without_raw(&mut store, h1_candle(t1, "1.05060"));
+    persist_bar_without_raw(&mut store, h1_candle(t1, "1.05060"), DataQuality::Fresh);
     drop(store);
 
     let dst_dir = tempfile::tempdir().unwrap();
@@ -1102,7 +1105,7 @@ fn rebuild_that_misses_an_older_bar_version_fails() {
     let src_db = dir.path().join("src.sqlite");
     let mut store = SqliteMarketStore::open(&src_db).unwrap();
     let t0 = "2026-12-14T00:00:00Z";
-    persist_bar_without_raw(&mut store, h1_candle(t0, "1.05050"));
+    persist_bar_without_raw(&mut store, h1_candle(t0, "1.05050"), DataQuality::Fresh);
     exness_backfill(
         &mut store,
         "corrected",
@@ -1121,6 +1124,34 @@ fn rebuild_that_misses_an_older_bar_version_fails() {
     );
     assert!(
         err.contains("source=2 bars (3 versions), rebuilt=2 bars (2 versions)"),
+        "{err}"
+    );
+    assert!(!target.exists());
+}
+
+/// P0A-11-A1: equal bar counts, but a stored bar differs from what its raw payload gives.
+#[test]
+fn rebuild_with_equal_counts_but_other_content_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_db = dir.path().join("src.sqlite");
+    let mut store = SqliteMarketStore::open(&src_db).unwrap();
+    let t0 = "2026-12-14T00:00:00Z";
+    // Same prices, so the later page is a duplicate and the first label stays.
+    persist_bar_without_raw(&mut store, h1_candle(t0, "1.05050"), DataQuality::Gap);
+    exness_backfill(
+        &mut store,
+        "same-prices",
+        t0,
+        t0,
+        json!({"candles": [h1_candle(t0, "1.05050")]}),
+    );
+    drop(store);
+    let target = dir.path().join("out").join("rebuilt.sqlite");
+    let out = rebuild(&src_db, &target);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success()
+            && err.contains("source=2 bars (2 versions), rebuilt=2 bars (2 versions)"),
         "{err}"
     );
     assert!(!target.exists());
