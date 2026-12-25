@@ -1849,44 +1849,56 @@ fn p17_concurrent_first_open_must_succeed() {
         assert_eq!(mode, "delete", "legacy DB journal_mode must stay delete");
     }
 
-    // 5. Deterministic M2 check (per-migration version re-read): thread 1 starts a slow multi-step
-    // migration (`m2..m4`); thread 2 enters `migrate()` while `m2` holds the IMMEDIATE lock so
-    // thread 2's initial version read wakes up right after `m2` commits (`db_version == 2`),
-    // causing both threads to schedule `m3`/`m4`. Without per-migration re-read (M2), one thread
-    // deterministically fails with "table t3/t4 already exists".
+    // 5. Deterministic M2 check (per-migration version re-read): 4 threads with yield-based
+    // busy handlers (avoiding SQLite's 100 ms default backoff) race to apply a multi-step
+    // migration list from version 1 to 8 on a WAL DB. Threads interleave across migration
+    // transactions; without per-migration version re-read (M2), a loser re-runs an already
+    // committed step and fails with "table tN already exists".
     {
-        let m1 = crate::migrations::Migration {
-            version: 1,
-            name: "m1",
-            sql: "CREATE TABLE t1 (id INTEGER PRIMARY KEY);",
-        };
-        let m2 = crate::migrations::Migration {
-            version: 2,
-            name: "m2_slow",
-            sql: concat!(
-                "CREATE TABLE t2 (id INTEGER PRIMARY KEY); ",
-                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 150000) SELECT COUNT(*) FROM cnt;"
-            ),
-        };
-        let m3 = crate::migrations::Migration {
-            version: 3,
-            name: "m3_slow",
-            sql: concat!(
-                "CREATE TABLE t3 (id INTEGER PRIMARY KEY); ",
-                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 150000) SELECT COUNT(*) FROM cnt;"
-            ),
-        };
-        let m4 = crate::migrations::Migration {
-            version: 4,
-            name: "m4_slow",
-            sql: concat!(
-                "CREATE TABLE t4 (id INTEGER PRIMARY KEY); ",
-                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 150000) SELECT COUNT(*) FROM cnt;"
-            ),
-        };
-        let list = [m1, m2, m3, m4];
+        let list = [
+            crate::migrations::Migration {
+                version: 1,
+                name: "m1",
+                sql: "CREATE TABLE t1 (id INTEGER PRIMARY KEY);",
+            },
+            crate::migrations::Migration {
+                version: 2,
+                name: "m2",
+                sql: "CREATE TABLE t2 (id INTEGER PRIMARY KEY); INSERT INTO t2 VALUES (2);",
+            },
+            crate::migrations::Migration {
+                version: 3,
+                name: "m3",
+                sql: "CREATE TABLE t3 (id INTEGER PRIMARY KEY); INSERT INTO t3 VALUES (3);",
+            },
+            crate::migrations::Migration {
+                version: 4,
+                name: "m4",
+                sql: "CREATE TABLE t4 (id INTEGER PRIMARY KEY); INSERT INTO t4 VALUES (4);",
+            },
+            crate::migrations::Migration {
+                version: 5,
+                name: "m5",
+                sql: "CREATE TABLE t5 (id INTEGER PRIMARY KEY); INSERT INTO t5 VALUES (5);",
+            },
+            crate::migrations::Migration {
+                version: 6,
+                name: "m6",
+                sql: "CREATE TABLE t6 (id INTEGER PRIMARY KEY); INSERT INTO t6 VALUES (6);",
+            },
+            crate::migrations::Migration {
+                version: 7,
+                name: "m7",
+                sql: "CREATE TABLE t7 (id INTEGER PRIMARY KEY); INSERT INTO t7 VALUES (7);",
+            },
+            crate::migrations::Migration {
+                version: 8,
+                name: "m8",
+                sql: "CREATE TABLE t8 (id INTEGER PRIMARY KEY); INSERT INTO t8 VALUES (8);",
+            },
+        ];
 
-        for round in 0..5 {
+        for round in 0..10 {
             let dir = TempDir::new(&format!("p17-m2-{round}"));
             let db = dir.db();
             {
@@ -1896,28 +1908,40 @@ fn p17_concurrent_first_open_must_succeed() {
                     .unwrap();
                 crate::migrations::migrate(&mut conn, &list[..1]).unwrap();
             }
-            let (started_tx, started_rx) = std::sync::mpsc::channel();
-            let db1 = db.clone();
-            let h1 = std::thread::spawn(move || {
-                let mut conn = Connection::open(&db1).unwrap();
-                conn.busy_timeout(Duration::from_millis(5_000)).unwrap();
-                started_tx.send(()).unwrap();
-                crate::migrations::migrate(&mut conn, &list).map_err(|e| e.to_string())
-            });
-            started_rx.recv().unwrap();
-            std::thread::sleep(Duration::from_millis(5));
-            let mut conn2 = Connection::open(&db).unwrap();
-            conn2.busy_timeout(Duration::from_millis(5_000)).unwrap();
-            let r2 = crate::migrations::migrate(&mut conn2, &list).map_err(|e| e.to_string());
-            let r1 = h1.join().unwrap();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let (db, barrier) = (db.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        let mut conn = Connection::open(&db).unwrap();
+                        conn.busy_handler(Some(|tries| {
+                            if tries > 50_000 {
+                                return false;
+                            }
+                            std::thread::yield_now();
+                            true
+                        }))
+                        .unwrap();
+                        barrier.wait();
+                        crate::migrations::migrate(&mut conn, &list).map_err(|e| e.to_string())
+                    })
+                })
+                .collect();
+            let mut round_errs = Vec::new();
+            for h in handles {
+                if let Err(e) = h.join().unwrap() {
+                    round_errs.push(e);
+                }
+            }
             assert!(
-                r1.is_ok() && r2.is_ok(),
-                "round {round} concurrent multi-step migrate failed: r1={r1:?} r2={r2:?}"
+                round_errs.is_empty(),
+                "round {round} concurrent multi-step migrate failed: {round_errs:?}"
             );
-            let count: i64 = conn2
+            let check = Connection::open(&db).unwrap();
+            let count: i64 = check
                 .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(count, 4);
+            assert_eq!(count, 8);
         }
     }
 }
