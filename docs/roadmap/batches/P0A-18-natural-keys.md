@@ -14,7 +14,7 @@
 | Branch | fix/p0a-18-natural-keys |
 | Laporan | docs/reports/P0A-18.md |
 
-> **Status Draft.** Isinya lengkap terhadap kode `2e436d4`. Yang menahan hanya satu: **P0A-13 belum `Selesai`**. PoC batch ini memakai panduan salinan DB (`docs/operations/db-backup-upgrade.md`) dan alat `db_inspect` yang dibuat P0A-13. Tidak ada keputusan owner yang ditunggu. Saat P0A-13 `Selesai`, cocokkan lagi nomor migrasi dan nama fungsi (P0B-12 mengubah `migrations.rs` dan `lib.rs`), lalu ubah ke `Siap`. **Jangan dikerjakan selama masih Draft.**
+> **Status Draft.** Isinya lengkap terhadap kode `2e436d4`. Yang menahan: **P0A-13 bagian A belum merge**, dan P0C-09 lebih dulu karena keduanya menambah migrasi. PoC batch ini memakai panduan salinan DB (`docs/operations/db-backup-upgrade.md`) dan alat `db_inspect` yang dibuat P0A-13. Tidak ada keputusan owner yang ditunggu. Saat bagian A merge, cocokkan lagi nomor migrasi dan nama fungsi (P0B-12 mengubah `migrations.rs` dan `lib.rs`), lalu ubah ke `Siap`. **Jangan dikerjakan selama masih Draft.**
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru dan checklist Bab 5.1.
 
@@ -25,7 +25,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Masalah:** `corporate_action_events`, `trading_state_events`, dan `quarantine_records` disimpan tanpa kunci unik. Perlindungan `INSERT OR REPLACE` bergantung pada `PRAGMA recursive_triggers`, yang hanya berlaku per koneksi.
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-15` (Medium), `AUD-P0-STORAGE-30` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-18.md`.
-- **Dependensi:** P0A-11 (`Selesai`; migrasi terakhir 0011), P0A-13 (**belum** `Selesai`; prosedur salinan DB dan `db_inspect`). Tidak bersamaan dengan P0B-12, P0A-21, atau P0C-09 karena file atau nomor migrasinya sama. Urutan yang disarankan: sesudah P0B-12.
+- **Dependensi:** P0A-11 (`Selesai`; migrasi terakhir 0011), P0A-13 bagian A (**belum** merge; prosedur salinan DB dan `db_inspect`; bagian B tidak dipakai batch ini). Tidak bersamaan dengan P0B-12, P0A-21, atau P0C-09 karena file atau nomor migrasinya sama. Urutan yang disarankan: sesudah P0B-12.
 - **Prasyarat owner:** PC menyala untuk PoC pada salinan DB. Coding tidak menunggu ini.
 - **Di luar scope:** Mengubah migrasi lama, menghapus data owner, membersihkan baris ganda lama, menyatukan ejaan `origin_class` (P0A-16).
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.

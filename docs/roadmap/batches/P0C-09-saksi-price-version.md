@@ -8,9 +8,9 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/storage/migrations/, crates/storage/src/, crates/saksi-stats/src/lib.rs, apps/worker/src/runner.rs, apps/worker/tests/, docs/reports/P0C-09.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/storage/migrations/, crates/storage/src/, crates/saksi-stats/src/lib.rs, apps/worker/src/runner.rs, apps/worker/tests/saksi_shadow_job.rs, apps/worker/tests/p0c09_price_versions.rs, docs/reports/P0C-09.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya |
-| Paralel dengan | — |
+| Paralel dengan | P0A-19 |
 | Branch | fix/p0c-09-saksi-price-version |
 | Laporan | docs/reports/P0C-09.md |
 
