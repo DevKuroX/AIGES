@@ -62,7 +62,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung dari file di `batches/`, 25 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 14 `Selesai` + 3 `Review` + 2 `Siap` + 52 `Draft`**. Sisa P0: 28 (19 Critical, 9 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung dari file di `batches/`, 25 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 15 `Selesai` + 2 `Review` + 2 `Siap` + 52 `Draft`**. Sisa P0: 27 (18 Critical, 9 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -127,7 +127,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0C-04](batches/P0C-04-c04-oracle-mutation.md) | C-04 suite oracle, mutation test, sensitivity sweep; cocok 100% dengan suite sintetis (menutup C-07) | C-04 | Critical | Draft | C-01, C-02, C-07 |
 | [P0C-06](batches/P0C-06-c06-ops-evidence.md) | C-06 evidence operasional tiga kelas dan C-05 laporan Technical PASS | C-05, C-06 | High | Draft | C-03, C-04, C-08, A-07, A-08, A-09, B-02, B-03, B-05, B-08 |
 | [P0C-07](batches/P0C-07-c08-tick-quality-costs.md) | C-08 kualitas tick dan biaya, C-09 laporan counterfactual | C-08, C-09 | High | Draft | C-01, C-03, P0A-08 |
-| [P0C-09](batches/P0C-09-saksi-price-version.md) | SAKSI memakai versi harga yang diketahui saat itu | C-01 | Critical | Review | — (PR terbuka, menunggu audit independen & merge auditor) |
+| [P0C-09](batches/P0C-09-saksi-price-version.md) | SAKSI memakai versi harga yang diketahui saat itu | C-01 | Critical | Selesai | — |
 
 **P0-D Statistical Evaluation**
 
@@ -322,7 +322,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
-| C-01 | Fill berbasis sisi bid/ask, latency, jenis order, event exit, timeout… | Critical · Single · A | Menunggu keputusan | P0C-09, P0C-01 | `docs/reports/P0C-09.md` | Sisa OD-15 dan O-13 untuk model fill (`P0C-01`). **P0C-09 (`Review`; `docs/reports/P0C-09.md`):** versi harga K-27 final (`known_at_use_v1`), migrasi `0012` append-only (`saksi_run_price_versions`, `saksi_decision_price_snapshots`), pemuatan bar sekali per run (`AUD-P0-STORAGE-27`, benchmark 300k bar × 100 tanggal `263,89 → 92,09 dtk` / CPU `219,24 → 42,43 dtk`, digest identik), `capture_pre_signal_snapshot` dari bar keputusan, pembaca bukti menolak run lama, 632 test lulus (1 pra-ada `ignored`) + 11/11 mutasi M1–M11 `KILLED`. Tidak lagi menunggu M-P0-B (K-16) |
+| C-01 | Fill berbasis sisi bid/ask, latency, jenis order, event exit, timeout… | Critical · Single · A | Menunggu keputusan | P0C-09, P0C-01 | `docs/reports/P0C-09.md`, `docs/reports/P0C-09-audit.md` | Sisa OD-15 dan O-13 untuk model fill (`P0C-01`). **P0C-09 (`Selesai`; `docs/reports/P0C-09.md`):** versi harga K-27 final (`known_at_use_v1`), migrasi `0012` append-only (`saksi_run_price_versions`, `saksi_decision_price_snapshots`), pemuatan bar sekali per run (`AUD-P0-STORAGE-27`, benchmark 300k bar × 100 tanggal `263,89 → 92,09 dtk` / CPU `219,24 → 42,43 dtk`, digest identik), `capture_pre_signal_snapshot` dari bar keputusan, pembaca bukti menolak run lama, 632 test lulus (1 pra-ada `ignored`) + 11/11 mutasi M1–M11 `KILLED`. Tidak lagi menunggu M-P0-B (K-16) |
 | C-02 | Portfolio simulation minimum dengan daily loss berboundary, drawdown… | Critical · Single · A | Belum mulai | P0C-02 | — | Belum bisa mulai: menunggu C-01 dan P0B-14 |
 | C-03 | Integritas ledger dua arah dan rekonstruksi independen | Critical · Single · A | Belum mulai | P0C-03 | — | Belum bisa mulai: menunggu C-01 |
 | C-04 | Suite oracle, mutation test, sensitivity sweep; implementasi cocok 10… | Critical · Single · A | Belum mulai | P0C-04 | — | Belum bisa mulai: menunggu C-01 dan C-02 |
