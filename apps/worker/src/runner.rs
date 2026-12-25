@@ -2008,6 +2008,30 @@ pub fn run_cli_job(
     claim_and_execute_cli_job(&submitted.job.job_id, store, clock)
 }
 
+/// Recovers interrupted jobs before a one-shot CLI research command submits a new job
+/// (`P0B-11-A1`). Must ONLY be called after the caller holds
+/// [`crate::instance_lock::InstanceLock`] for the database's data directory:
+/// 1. Recovers any leftover `RUNNING` jobs from an earlier crashed process.
+/// 2. Cancels leftover `QUEUED` jobs whose `idempotency_key` starts with `"cli-"` (never touching
+///    operator `submit-job` queued jobs).
+pub fn recover_interrupted_cli_research_jobs(
+    store: &mut SqliteMarketStore,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    store
+        .recover_interrupted_running_jobs(now)
+        .map_err(|e| e.to_string())?;
+    for job in store.list_jobs().map_err(|e| e.to_string())? {
+        if job.status == aiges_domain::JobStatus::Queued && job.idempotency_key.starts_with("cli-")
+        {
+            store
+                .request_cancel(&job.job_id, now)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs one one-shot research CLI job (`RunResearchBaseline`, `RunSaksiShadow`) through the
 /// team admission gate (`FR-BOT-04`, `InvocationMode::DirectUser`) and the standard job runner.
 pub fn run_cli_research_job(

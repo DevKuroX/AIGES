@@ -1341,4 +1341,82 @@ mod tests {
                 if reason_code == ADMISSION_REJECT_IDEMPOTENCY_CONFLICT
         ));
     }
+
+    /// P0B-11-A3: active job counting must be scoped per `team_id`, so a full team A
+    /// (both QUEUED and RUNNING) never blocks admission for team B or team C.
+    #[test]
+    fn submit_research_job_active_count_is_scoped_per_team() {
+        use aiges_domain::{JobType, ADMISSION_REJECT_CONCURRENCY_LIMIT};
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let now = ts("2026-12-20T08:00:00Z");
+        for tid in ["team-a", "team-b", "team-c"] {
+            store
+                .register_team(&active_idx_team(tid, 1), "op", "init")
+                .unwrap();
+        }
+
+        // Fill team-a's 1/1 slot with a QUEUED job.
+        let j_a1 = match store
+            .submit_research_job(
+                &research_new_job("k-iso-a1", "team-a", JobType::RunResearchBaseline),
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap()
+        {
+            ResearchJobSubmitOutcome::Admitted(sub) => sub.job.job_id,
+            other => panic!("expected team-a admitted, got {other:?}"),
+        };
+        let j_a2 = store
+            .submit_research_job(
+                &research_new_job("k-iso-a2", "team-a", JobType::RunResearchBaseline),
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            j_a2,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_CONCURRENCY_LIMIT
+        ));
+
+        // Team B must still be admitted even though Team A is at its QUEUED limit.
+        let j_b1 = store
+            .submit_research_job(
+                &research_new_job("k-iso-b1", "team-b", JobType::RunResearchBaseline),
+                "team-b",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(
+            matches!(j_b1, ResearchJobSubmitOutcome::Admitted(ref sub) if sub.created),
+            "team-b must be admitted while team-a is full (QUEUED), got {j_b1:?}"
+        );
+
+        // Claim team-a's job to RUNNING; team-c must still be admitted.
+        store.claim_job(&j_a1, now).unwrap().unwrap();
+        let j_c1 = store
+            .submit_research_job(
+                &research_new_job("k-iso-c1", "team-c", JobType::RunResearchBaseline),
+                "team-c",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(
+            matches!(j_c1, ResearchJobSubmitOutcome::Admitted(ref sub) if sub.created),
+            "team-c must be admitted while team-a is full (RUNNING), got {j_c1:?}"
+        );
+    }
 }

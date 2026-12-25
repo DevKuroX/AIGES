@@ -426,6 +426,8 @@ fn run_cli_job_command(
     };
     let outcome = match required_team {
         Some(team_id) => {
+            runner::recover_interrupted_cli_research_jobs(&mut store, clock.now())
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             runner::run_cli_research_job(job_type, payload, input_refs, &team_id, &mut store, clock)
         }
         None => runner::run_cli_job(job_type, payload, input_refs, &mut store, clock),

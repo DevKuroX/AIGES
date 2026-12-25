@@ -799,6 +799,13 @@ mod tests {
             diff_refs.payload_hash_v2().unwrap()
         );
 
+        let mut diff_job_type = base.clone();
+        diff_job_type.job_type = JobType::VerifyReproducibility;
+        assert_ne!(
+            base.payload_hash_v2().unwrap(),
+            diff_job_type.payload_hash_v2().unwrap()
+        );
+
         let h1 = base.payload().payload_hash_sha256().unwrap();
         assert_eq!(
             job_v1_comparison_hash(&h1, &["ref:b".into(), "ref:a".into()]).unwrap(),
