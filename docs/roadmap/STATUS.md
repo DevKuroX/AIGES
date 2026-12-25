@@ -76,7 +76,7 @@ P0A-14 kapan saja saat owner bisa hadir ±2,5 jam. Gelombang 5 dan 6 masih `Draf
 | [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, P0A-14, P0B-13, P0A-19; bagian saham menunggu A-08; prasyarat owner: PC menyala |
 | [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Selesai | — |
 | [P0A-11](batches/P0A-11-raw-payload-store.md) | Simpan payload mentah provider dan normalisasi ulang dari situ | A-07 | Critical | Siap | — (tidak bersamaan dengan P0B-11, P0B-12, P0B-13) |
-| [P0A-12](batches/P0A-12-exness-client-pacing.md) | Exness: jeda klien, 401/1001, dan kalender venue | A-07, A-10 | High | Siap | — |
+| [P0A-12](batches/P0A-12-exness-client-pacing.md) | Exness: jeda klien, 401/1001, dan kalender venue | A-07, A-10 | High | Berjalan | — |
 | [P0A-13](batches/P0A-13-db-backup-upgrade.md) | Operasi engine di PC owner: backup/upgrade DB dan Windows Service | T0-15, T0-18, PoC-02 | High | Siap | prasyarat owner: PC menyala; untuk bagian service owner hadir, Administrator, dan restart OS |
 | [P0A-14](batches/P0A-14-live-recorder-btcusd.md) | Bukti live recorder dengan kode sekarang (BTCUSD, 24/7) | A-11 | Critical | Siap | **prasyarat owner:** hadir ±2,5 jam untuk memutus internet |
 | [P0A-16](batches/P0A-16-reingest-forex-crypto.md) | Ingest ulang forex dan crypto ke DB baru, baseline digest baru | A-07 | High | Draft | P0A-11, P0A-12, P0A-13, P0A-17, P0A-18; prasyarat owner: PC menyala |

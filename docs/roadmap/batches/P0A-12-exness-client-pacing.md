@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-12 |
-| Status | Siap |
+| Status | Berjalan |
 | Task | A-07, A-10 |
 | Risiko | High |
 | Mode | Paralel |
