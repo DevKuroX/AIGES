@@ -19,14 +19,14 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
 | P0-A — Data Foundation | 5 | 5 | 0 | 2 | 0 | 1 | 0 |
-| P0-B — Research Baseline | 4 | 0 | 0 | 6 | 1 | 0 | 0 |
+| P0-B — Research Baseline | 3 | 1 | 0 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 7 | 1 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
 | P1 — Expansion | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | P2 — Execution | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | PoC wajib | 4 | 2 | 0 | 4 | 0 | 0 | 1 |
 
-Dari 4 task P0-B yang `Selesai`, tiga (B-04, B-09, B-10) masih **Modul saja**; `B-07` sudah tersambung ke jalur `submit-job`, CLI riset, dan daemon (`P0B-11`).
+Dari 3 task P0-B yang `Selesai`, ketiganya (B-04, B-09, B-10) masih **Modul saja**.
 
 ## Rencana batch (0 → live)
 
@@ -298,7 +298,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical · Single · A | Selesai | P0B-03, P0B-14 | PR #58, PR #70; `docs/reports/P0B-03.md`; `docs/reports/P0B-03-audit.md`; `docs/reports/legacy/2026-12-21-b04a-risk-tier1.md`; `config/master_rules.tier1_exploratory_v0_2.toml`; `config/gap_profile.exness_fx_h1_v0_1.toml` | **Modul saja.** Belum dipanggil jalur produksi: batas rugi harian, risiko gabungan, cluster, dan stres baru berlaku sesudah P0C-02 (`AUD-P0-RISK-16`) |
 | B-05 | Event Gate per profile | High · Paralel · B | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu P0A-12 dan P0A-17; bagian kalender ekonomi menunggu OD-06 |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Belum mulai | P0B-10 | — | B-04 sudah Selesai; batch P0B-10 `Siap` |
-| B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Selesai | P0B-02, P0B-11 | `docs/reports/P0B-02.md`, `docs/reports/P0B-11.md` | Gerbang penerimaan tim (`FR-BOT-04`) tersambung di `submit-job`, `run-research-baseline`, `run-saksi-shadow`, dan daemon (`jobs.team_id` migrasi `0010`, transaksi `IMMEDIATE` tunggal, audit penolakan & konflik key, kontrak idempotency `job-contract-v2` K-24, penurunan `scope.market`/`scope.instruments`). Kebijakan sumber daya Manager final (`OD-09`/`OD-19`) di P1 |
+| B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Sebagian | P0B-02, P0B-11 | `docs/reports/P0B-02.md`, `docs/reports/P0B-11.md` | Gerbang penerimaan tim (`FR-BOT-04`) sudah tersambung ke `submit-job`, `run-research-baseline`, `run-saksi-shadow`, dan daemon (`P0B-11`: migrasi `0010`, transaksi `IMMEDIATE`, pemulihan job CLI terputus, `job-contract-v2` K-24, derivasi `scope`), tetapi `schedule_team_work` (`FR-BOT-02`) dan `SharedTeamReport` (`FR-BOT-01`, `FR-BOT-05`) belum dipanggil job mana pun dan belum punya batch. Kebijakan sumber daya Manager final (`OD-09`/`OD-19`) di P1 |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Belum bisa mulai: menunggu B-02 |
 | B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Selesai | P0B-01 | `docs/reports/P0B-01.md` | **Modul saja.** Penggabungan forecast belum dipanggil job mana pun; disambung di P0B-06 (`AUD-P0-RESEARCH-26`) |
 | B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | **Modul saja.** Pencatatan event exit belum dipanggil job mana pun; disambung di P0B-06, dan dieksekusi SAKSI di P0C-01 (`AUD-P0-RESEARCH-26`) |
