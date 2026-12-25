@@ -328,9 +328,10 @@ impl SqliteMarketStore {
         })
     }
 
-    /// Opens an existing database for reading only: a missing path is an error (nothing is
-    /// created), and a database on another schema version is refused instead of migrated.
-    /// All reads share one snapshot, so a running engine cannot change the data in between.
+    /// Opens an existing database for reading only: a missing path is an error and creates
+    /// nothing, and a database on another schema version is refused instead of migrated.
+    /// The database file is not changed, but SQLite may leave its `-wal` and `-shm` files
+    /// beside it. All reads share one snapshot until the store is dropped.
     pub fn open_existing_read_only(path: &Path) -> DomainResult<Self> {
         let storage_error = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
         if !path.is_file() {

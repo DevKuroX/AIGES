@@ -2138,14 +2138,30 @@ pub struct RebuildFromRawSummary {
     pub digest_exact_match: bool,
 }
 
-fn cleanup_failed_target_db(target_db: &Path) {
-    let _ = std::fs::remove_file(target_db);
-    let mut wal = target_db.as_os_str().to_os_string();
-    wal.push("-wal");
-    let _ = std::fs::remove_file(PathBuf::from(wal));
-    let mut shm = target_db.as_os_str().to_os_string();
-    shm.push("-shm");
-    let _ = std::fs::remove_file(PathBuf::from(shm));
+/// The database file and the two files SQLite keeps beside it.
+fn sqlite_files(db: &Path) -> [PathBuf; 3] {
+    ["", "-wal", "-shm"].map(|suffix| {
+        let mut path = db.as_os_str().to_os_string();
+        path.push(suffix);
+        PathBuf::from(path)
+    })
+}
+
+/// Removes the target after `error` and returns the error, extended when removal fails.
+fn cleanup_failed_target_db(target_db: &Path, error: String) -> String {
+    let mut message = error;
+    for file in sqlite_files(target_db) {
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                message.push_str(&format!(
+                    "; incomplete file '{}' could not be removed: {e}",
+                    file.display()
+                ));
+            }
+            _ => {}
+        }
+    }
+    message
 }
 
 fn binance_archive_period_dates(
@@ -2182,19 +2198,23 @@ fn binance_archive_period_dates(
 ///   aborts and names the failing `job_id`, `page_seq`, and `relative_path`.
 /// - Uses each page's original `received_at` (never wall-clock time) so running-bar guards and
 ///   correction ordering reproduce the exact canonical digest of `source_db`.
-/// - Reads `source_db` without creating, migrating, or changing it.
-/// - Fails and removes `target_db` when the rebuilt digest differs from the source, e.g. when
-///   the source holds bars stored before raw payloads were kept.
+/// - Reads `source_db` read-only: it is never created, migrated, or changed.
+/// - Fails and removes `target_db` when the rebuilt bars differ from the source (digest of the
+///   current bars, and the number of stored versions), e.g. when the source holds bars stored
+///   before raw payloads were kept. Raw files already copied beside the target stay.
+/// - Covers provider intraday bars only; other tables of the source are not rebuilt.
 pub fn rebuild_db_from_raw_payloads(
     source_db: &Path,
     target_db: &Path,
     raw_dir_override: Option<&Path>,
 ) -> Result<RebuildFromRawSummary, String> {
-    if target_db.exists() {
-        return Err(format!(
-            "target database '{}' already exists; refusing to overwrite during rebuild",
-            target_db.display()
-        ));
+    for file in sqlite_files(target_db) {
+        if std::fs::symlink_metadata(&file).is_ok() {
+            return Err(format!(
+                "target database '{}' already exists; refusing to overwrite during rebuild",
+                file.display()
+            ));
+        }
     }
     let source_store =
         SqliteMarketStore::open_existing_read_only(source_db).map_err(|e| e.to_string())?;
@@ -2218,7 +2238,13 @@ pub fn rebuild_db_from_raw_payloads(
         .intraday_db_canonical_digest()
         .map_err(|e| e.to_string())?;
 
-    let mut target_store = SqliteMarketStore::open(target_db).map_err(|e| e.to_string())?;
+    let source_counts = source_store
+        .intraday_db_bar_counts()
+        .map_err(|e| e.to_string())?;
+    drop(source_store);
+
+    let mut target_store = SqliteMarketStore::open(target_db)
+        .map_err(|e| cleanup_failed_target_db(target_db, e.to_string()))?;
     let target_data_dir = target_store
         .require_data_dir()
         .map_err(|e| e.to_string())?
@@ -2475,8 +2501,7 @@ pub fn rebuild_db_from_raw_payloads(
         Ok(totals) => totals,
         Err(err) => {
             drop(target_store);
-            cleanup_failed_target_db(target_db);
-            return Err(err);
+            return Err(cleanup_failed_target_db(target_db, err));
         }
     };
 
@@ -2484,14 +2509,13 @@ pub fn rebuild_db_from_raw_payloads(
         let target_digest = target_store
             .intraday_db_canonical_digest()
             .map_err(|e| e.to_string())?;
-        if target_digest != source_digest {
-            let count = |s: &SqliteMarketStore| {
-                s.intraday_db_current_bar_count().map_err(|e| e.to_string())
-            };
+        let counts = target_store
+            .intraday_db_bar_counts()
+            .map_err(|e| e.to_string())?;
+        if target_digest != source_digest || counts != source_counts {
             return Err(format!(
-                "rebuilt data does not match the source database: source={} bars, rebuilt={} bars; bars stored without a raw payload cannot be rebuilt",
-                count(&source_store)?,
-                count(&target_store)?
+                "rebuilt data does not match the source database: source={} bars ({} versions), rebuilt={} bars ({} versions); bars stored without a raw payload cannot be rebuilt, and equal counts mean the bar content differs",
+                source_counts.0, source_counts.1, counts.0, counts.1
             ));
         }
         Ok(target_digest)
@@ -2500,8 +2524,7 @@ pub fn rebuild_db_from_raw_payloads(
         Ok(digest) => digest,
         Err(err) => {
             drop(target_store);
-            cleanup_failed_target_db(target_db);
-            return Err(err);
+            return Err(cleanup_failed_target_db(target_db, err));
         }
     };
     Ok(RebuildFromRawSummary {

@@ -1095,6 +1095,63 @@ fn rebuild_that_does_not_match_source_fails_and_removes_target() {
     assert!(!dst_db.exists(), "mismatching target must be removed");
 }
 
+/// P0A-11-A1: the current bars match, but an older version of one has no raw payload.
+#[test]
+fn rebuild_that_misses_an_older_bar_version_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_db = dir.path().join("src.sqlite");
+    let mut store = SqliteMarketStore::open(&src_db).unwrap();
+    let t0 = "2026-12-14T00:00:00Z";
+    persist_bar_without_raw(&mut store, h1_candle(t0, "1.05050"));
+    exness_backfill(
+        &mut store,
+        "corrected",
+        t0,
+        t0,
+        json!({"candles": [h1_candle(t0, "1.05060")]}),
+    );
+    drop(store);
+
+    let target = dir.path().join("out").join("rebuilt.sqlite");
+    let out = rebuild(&src_db, &target);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a missing version must not exit 0: {err}"
+    );
+    assert!(
+        err.contains("source=2 bars (3 versions), rebuilt=2 bars (2 versions)"),
+        "{err}"
+    );
+    assert!(!target.exists());
+}
+
+/// A leftover `-wal` beside the target path is not ours to delete.
+#[test]
+fn rebuild_refuses_leftover_target_files_and_keeps_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_db = dir.path().join("src.sqlite");
+    let mut store = SqliteMarketStore::open(&src_db).unwrap();
+    let t0 = "2026-12-14T00:00:00Z";
+    exness_backfill(
+        &mut store,
+        "k",
+        t0,
+        t0,
+        json!({"candles": [h1_candle(t0, "1.05050")]}),
+    );
+    drop(store);
+    let leftover = dir.path().join("rebuilt.sqlite-wal");
+    fs::write(&leftover, b"keep").unwrap();
+    let out = rebuild(&src_db, &dir.path().join("rebuilt.sqlite"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("already exists"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&leftover).unwrap(), b"keep");
+}
+
 /// P0A-11-A2: a mistyped source path creates nothing, and a good source is not modified.
 #[test]
 fn rebuild_never_creates_or_changes_the_source() {
@@ -1155,7 +1212,7 @@ fn rebuild_applies_the_same_page_limits_as_the_backfill() {
         instrument: "BTCUSDT".to_string(),
         timeframe: "1h".to_string(),
         from: "2025-01-01T00:00:00Z".to_string(),
-        to: "2025-01-01T03:00:00Z".to_string(),
+        to: "2025-01-01T02:00:00Z".to_string(),
         count_per_page: 2,
     };
     let start = utc_from_text(&params.from).unwrap().timestamp_millis();
@@ -1202,8 +1259,8 @@ fn rebuild_applies_the_same_page_limits_as_the_backfill() {
         String::from_utf8_lossy(&out.stderr)
     );
     let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
-    // 1 EURUSD bar (bid + ask) and 4 BTCUSDT bars, each replayed once.
-    assert_eq!(summary["observations_inserted"], 6);
+    // 1 EURUSD bar (bid + ask) and 3 of the 4 BTCUSDT bars, each replayed once.
+    assert_eq!(summary["observations_inserted"], 5);
     assert_eq!(summary["observations_duplicate_ignored"], 0);
     assert_eq!(summary["quarantine_total"], 0);
 }

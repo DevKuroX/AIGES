@@ -871,12 +871,16 @@ impl SqliteMarketStore {
         })
     }
 
-    /// Number of bars covered by [`Self::intraday_db_canonical_digest`].
-    pub fn intraday_db_current_bar_count(&self) -> DomainResult<i64> {
+    /// Number of current bars (covered by [`Self::intraday_db_canonical_digest`]) and of all
+    /// stored bar versions, corrected ones included.
+    pub fn intraday_db_bar_counts(&self) -> DomainResult<(i64, i64)> {
         self.conn
-            .query_row("SELECT COUNT(*) FROM intraday_bars_current", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM intraday_bars_current),
+                        (SELECT COUNT(*) FROM intraday_bars)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .map_err(|e| DomainError::StorageError(e.to_string()))
     }
 

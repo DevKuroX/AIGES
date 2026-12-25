@@ -899,6 +899,20 @@ mod tests {
             .conn
             .execute("DELETE FROM schema_migrations", [])
             .is_err());
+        // The snapshot does not see what another connection writes afterwards.
+        let venues = |s: &SqliteMarketStore| -> i64 {
+            s.conn
+                .query_row("SELECT COUNT(*) FROM venues", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = venues(&ro);
+        let writer = SqliteMarketStore::open(&current).unwrap();
+        writer
+            .conn
+            .execute("INSERT INTO venues (venue_id) VALUES ('LATER')", [])
+            .unwrap();
+        assert_eq!((venues(&ro), venues(&writer)), (before, before + 1));
+        drop(writer);
         drop(ro);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1673,7 +1673,13 @@ fn raw_page_failure_rolls_back_bars_and_checkpoint() {
     };
     let err = persist(&raw_page).unwrap_err().to_string();
     assert!(err.contains("raw payload metadata mismatch"), "{err}");
-    for table in ["intraday_bars", "backfill_checkpoints", "raw_payloads"] {
+    for table in [
+        "ingestion_runs",
+        "raw_artifacts",
+        "intraday_bars",
+        "backfill_checkpoints",
+        "raw_payloads",
+    ] {
         let rows: i64 = s
             .conn
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
