@@ -20,8 +20,8 @@ use crate::raw_payloads::{
     insert_raw_payload_and_page_in_tx, RawPayloadPageRecord, RawPayloadRecord,
 };
 use crate::{
-    contract_type_text, observation_version, opt_ts, parse_opt_ts, parse_ts, ObservationVersion,
-    SqliteMarketStore,
+    contract_type_text, insert_quarantine_records_tx, observation_version, opt_ts, parse_opt_ts,
+    parse_ts, ObservationVersion, SqliteMarketStore,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,9 +205,14 @@ impl SqliteMarketStore {
         // 2. Append-only raw_artifacts row for this API page.
         let art_inserted = tx
             .execute(
-                "INSERT OR IGNORE INTO raw_artifacts
+                "INSERT INTO raw_artifacts
                  (artifact_id, run_id, provider, source_product, file_name, file_size_bytes, sha256_hex, origin_class, schema_version, received_at, limitations_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM raw_artifacts
+                     WHERE run_id = ?2
+                       AND artifact_id = ?1
+                 )",
                 params![
                     artifact.artifact_id,
                     run_id,
@@ -431,31 +436,8 @@ impl SqliteMarketStore {
             }
         }
 
-        // 5. Quarantine records for this page.
-        {
-            let mut qstmt = tx
-                .prepare(
-                    "INSERT INTO quarantine_records
-                     (run_id, source_product, source_file, record_locator, symbol, severity, reason, detail, raw_excerpt)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                )
-                .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            for q in quarantine {
-                qstmt
-                    .execute(params![
-                        run_id,
-                        q.source_product,
-                        q.source_file,
-                        q.record_locator,
-                        q.symbol,
-                        q.severity.as_str(),
-                        q.reason.as_str(),
-                        q.detail,
-                        q.raw_excerpt,
-                    ])
-                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            }
-        }
+        // 5. Quarantine records for this page (P0A-18: idempotent natural key + exact inserted count).
+        let quarantine_inserted = insert_quarantine_records_tx(&tx, run_id, quarantine)?;
 
         // 6. Optional crash-resume checkpoint update in the same transaction.
         if let Some(cp) = checkpoint {
@@ -503,7 +485,7 @@ impl SqliteMarketStore {
             observations_inserted: inserted,
             observations_corrected: corrected,
             observations_duplicate_ignored: dup_ignored,
-            quarantine_inserted: quarantine.len(),
+            quarantine_inserted,
         })
     }
 

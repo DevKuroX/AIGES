@@ -772,10 +772,13 @@ mod tests {
         store
             .conn
             .execute_batch(&format!(
-                "INSERT OR IGNORE INTO saksi_runs (run_id, simulator_version, engine_version,
+                "INSERT INTO saksi_runs (run_id, simulator_version, engine_version,
                     rules_version, cost_model_version, data_origin_class,
                     golden_replay_digest_sha256, manifest_json, report_json)
-                 VALUES ('run-1', 's', 'e', 'r', 'c', 'synthetic_fixture', 'd', '{{}}', '{{}}');
+                 SELECT 'run-1', 's', 'e', 'r', 'c', 'synthetic_fixture', 'd', '{{}}', '{{}}'
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM saksi_runs WHERE run_id = 'run-1'
+                 );
                  INSERT INTO saksi_evidence_ledger
                  (run_id, signal_id, cohort, lifecycle_final, listing_id, symbol, venue_segment,
                   decision_date, outcome, is_ambiguous, exposure_retained_while_suspended, lots,
