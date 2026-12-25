@@ -8,7 +8,7 @@
 //! ticks in `tick_rejections`, maintains `PreSignalTickBuffer`, and flushes lossless `.atks` v2
 //! frames to disk + SQLite index.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1021,6 +1021,19 @@ pub fn run_price_recorder_with(
         params.config.flush_interval_ms,
     )?;
 
+    // The restart gap ends at `now_utc`. For these instruments the time until the feed is back is
+    // lost data too, however long the start takes (P0A-19-A1).
+    let mut resumed_instruments: BTreeSet<String> = BTreeSet::new();
+    for entry in &registered_entries {
+        if store
+            .latest_verified_tick_receive_ts_us(&entry.instrument, &segments_dir)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            resumed_instruments.insert(entry.instrument.clone());
+        }
+    }
+
     // Evaluate startup availability strictly from versioned VenueCalendar (F-34).
     let mut gap_counters = GapEventCounters {
         gap: restart_gap_events_recorded,
@@ -1265,9 +1278,11 @@ pub fn run_price_recorder_with(
             };
             feed.connected_at = clock.now();
             let mut last_pass = feed.connected_at;
+            // Without an outage this is the first connect of the run. An instrument that was never
+            // recorded starts here; a resumed one keeps the start of the run (P0A-19-A1).
             if feed.outage.is_none() {
-                for at in feed.last_tick.values_mut() {
-                    if *at < feed.connected_at {
+                for (inst, at) in &mut feed.last_tick {
+                    if *at < feed.connected_at && !resumed_instruments.contains(inst) {
                         *at = feed.connected_at;
                     }
                 }

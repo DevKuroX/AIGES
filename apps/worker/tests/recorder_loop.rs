@@ -1181,3 +1181,62 @@ fn slow_startup_and_connect_do_not_emit_false_gap_or_stall() {
     );
     assert_eq!(summary.gap_events_recorded, 0);
 }
+
+/// P0A-19-A1: a slow start only counts as "recording has not begun yet" when nothing was ever
+/// recorded. After a restart, the time until the feed is back is lost data and must be recorded.
+#[test]
+fn a_slow_restart_records_the_whole_time_without_ticks() {
+    let clock = ShiftedClock::new();
+    let dir = data_dir();
+    let store = || SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
+    let ticks_until = || {
+        store()
+            .latest_verified_tick_receive_ts_us("BTCUSD", &dir.path().join("ticks"))
+            .unwrap()
+    };
+    let run = |act: Act, startup: chrono::Duration| {
+        let before = ticks_until();
+        let server = Server::start(clock.clone(), move |_| act);
+        let clock_fetch = clock.clone();
+        let setup = Setup {
+            fetch: Arc::new(move |_| {
+                clock_fetch.advance(startup);
+                Ok(condition("enabled"))
+            }),
+            ..Default::default()
+        };
+        let (path, url, clock) = (dir.path().to_path_buf(), server.url.clone(), clock.clone());
+        let handle = std::thread::spawn(move || record(&path, url, clock, setup));
+        wait_until("a new tick on disk", || ticks_until() > before);
+        std::fs::write(dir.path().join(STOP_FILE_NAME), b"stop\n").unwrap();
+        handle.join().unwrap().unwrap();
+    };
+    run(Act::Stream, chrono::Duration::zero());
+    assert_eq!(store().load_tick_gap_events().unwrap().len(), 0);
+
+    let last_tick = DateTime::from_timestamp_micros(ticks_until().unwrap()).unwrap();
+    clock.advance(chrono::Duration::hours(1));
+    // Fetching the conditions and the handshake each take longer than the silence limit.
+    run(
+        Act::SlowConnect(chrono::Duration::minutes(20)),
+        chrono::Duration::minutes(20),
+    );
+    let mut spans: Vec<_> = store()
+        .load_tick_gap_events()
+        .unwrap()
+        .iter()
+        .map(span)
+        .collect();
+    spans.sort();
+    assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "{spans:?}");
+    let total = spans
+        .iter()
+        .fold(chrono::Duration::zero(), |sum, (from, to)| {
+            sum + (*to - *from)
+        });
+    let lost = chrono::Duration::minutes(100);
+    assert!(
+        (total - lost).abs() < chrono::Duration::seconds(60),
+        "last tick {last_tick}: recorded {total}, lost {lost}: {spans:?}"
+    );
+}
