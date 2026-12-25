@@ -16,9 +16,7 @@ use aiges_domain::{utc_from_text, DataOriginClass, FixedClock, JobId, JobStatus}
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::daemon::{request_stop, run_daemon_with_log};
 use aiges_worker::fetch_for_research_saksi;
-use aiges_worker::instance_lock::{
-    is_held, is_ready_held, InstanceLock, LOCK_FILE_NAME, STOP_FILE_NAME,
-};
+use aiges_worker::instance_lock::{is_held, is_ready_held, InstanceLock, STOP_FILE_NAME};
 use aiges_worker::recorder_runner::{run_price_recorder_with, RecorderRunParams, RecorderTiming};
 use aiges_worker::runner::RunResearchBaselineParams;
 use serde_json::Value;
@@ -599,6 +597,7 @@ fn recorder_acquires_ready_lock_clears_stale_stop_and_releases_on_exit() {
 #[cfg(unix)]
 #[test]
 fn worker29_dangling_symlink_and_dual_dir_locks_for_daemon_recorder_and_cli() {
+    use aiges_worker::instance_lock::LOCK_FILE_NAME;
     // 1. Dangling symlink -> error, no lock/file created.
     let broken_dir = tempfile::tempdir().unwrap();
     let target_missing = broken_dir.path().join("does_not_exist.sqlite");
