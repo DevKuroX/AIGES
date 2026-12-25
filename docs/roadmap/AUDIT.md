@@ -36,6 +36,17 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 
 ## 3. Checklist
 
+Kedalaman mengikuti risiko (keputusan owner 25 Des 2026). Tabel ini tidak menghapus cek yang diwajibkan PRD, ARCHITECTURE, atau batch.
+
+| Risiko | Kedalaman minimum |
+|---|---|
+| **Critical** | Seluruh checklist, keamanan, kegagalan yang dipicu dengan sengaja, pemulihan, PoC runtime, dan verifikasi independen |
+| **High** | Kriteria terima, jalur gagal, mutasi inti, dan uji integrasi atau PoC |
+| **Medium** | CI, kriteria terima, test regresi, dan beberapa mutasi |
+| **Low** | CI, baca diff, dan cek kriteria (Bab 1) |
+
+Header batch memakai `Critical`, `High`, atau `Low`; baris Medium dipakai untuk PR di luar batch dan task Medium yang digabung ke batch Low.
+
 1. **Jalankan sendiri, jangan percaya laporan:**
    - `cargo fmt --all -- --check`
    - `cargo clippy --workspace --all-targets --locked -- -D warnings`
@@ -85,9 +96,32 @@ Baca: file batch, laporan `docs/reports/<ID>.md`, diff PR (`git diff origin/main
 | Hasil | Tindakan |
 |---|---|
 | Semua cek lulus, CI 4 job hijau, SHA cocok (di bawah), dan fix auditor (bila ada) sudah diverifikasi | **Langsung merge** (squash), tanpa menunggu owner (keputusan owner 21 Des 2026) |
-| Temuan kecil (test kurang, guard kecil, typo spec) | Auditor memperbaiki di branch PR dengan test + bukti mutasi, tunggu CI hijau **dan verifikasi pihak lain (Bab 1)**, lalu merge. **Kalau temuannya bug**, entri lengkap wajib sudah ada di [`docs/reports/bug_finding.md`](../reports/bug_finding.md) (PR + SHA, bug + bukti, fix, hasil test) sebelum merge |
-| Temuan besar (desain salah, scope keluar `Touches`, risiko uang/order, data karangan) | **Jangan merge.** Tulis temuan (bug juga dicatat di `bug_finding.md` dengan status `CONFIRMED`) dan kembalikan ke batch (status `Berjalan`) |
+| Temuan yang boleh diperbaiki auditor (Bab 5.1) | Auditor memvalidasi ulang bug-nya lalu memperbaiki di branch PR, tidak dilempar balik ke pelaksana. Tunggu CI hijau **dan verifikasi pihak lain (Bab 1)**, lalu merge. **Kalau temuannya bug**, entri lengkap wajib sudah ada di [`docs/reports/bug_finding.md`](../reports/bug_finding.md) (PR + SHA, bug + bukti, fix, hasil test) sebelum merge |
+| Temuan yang wajib dikembalikan (Bab 5.1), risiko uang/order, atau data karangan | **Jangan merge.** Tulis temuan (bug juga dicatat di `bug_finding.md` dengan status `CONFIRMED`) dan kembalikan ke batch (status `Berjalan`) |
 | PR paralel bentrok di STATUS/ROADMAP | Rebase, isi angka Ringkasan dengan hasil hitung (`roadmap-status` menunjukkan angka yang benar), lalu jalankan ulang cek |
+
+### 5.1 Batas perbaikan langsung oleh auditor
+
+Keputusan owner 25 Des 2026. Batasnya dampak perubahan, bukan jumlah baris.
+
+| Auditor boleh memperbaiki langsung | Kembalikan ke pelaksana atau tanya owner |
+|---|---|
+| Bug lokal yang penyebabnya jelas | Perubahan arsitektur atau desain |
+| Penanganan error | Kontrak API, skema DB, atau format data |
+| Validasi input yang terlewat | Batas keamanan dan izin |
+| Test yang belum menutup kriteria terima | Kriteria terima atau keputusan yang sudah dikunci |
+| Regresi dokumen atau perubahan tidak sengaja | Perbaikan yang butuh perubahan lintas batch |
+| Perbaikan kecil tanpa mengubah kontrak | |
+
+Setiap perbaikan langsung:
+
+- memakai commit terpisah yang menjelaskan temuan dan alasannya;
+- punya test yang gagal sebelum dan lulus sesudah perbaikan;
+- tercatat di laporan audit dan, bila berupa bug, di `bug_finding.md`;
+- tidak menghapus commit atau laporan pelaksana;
+- tidak otomatis dianggap lulus audit. Verifikasi pihak lain (Bab 1) tetap berlaku, dan wajib independen untuk Critical.
+
+Kriteria terima tidak pernah diturunkan untuk mengejar jumlah PR. Mengubah urutan kerja boleh; menghapus syarat milestone butuh keputusan owner dan analisis dampak ke PRD.
 
 Setelah merge: hapus worktree dan target di `%TEMP%`. Status batch menjadi `Selesai` di commit berikutnya yang menyentuh batch itu.
 
