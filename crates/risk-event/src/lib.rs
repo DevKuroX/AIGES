@@ -8,6 +8,7 @@ use rust_decimal_macros::dec;
 
 pub mod gapcal;
 pub mod portfolio;
+pub mod signal_card;
 pub mod tier1;
 
 pub use aiges_domain::{evaluate_market_clock, MarketClockAssessment, DEFERRED_NO_PROVIDER};
@@ -30,6 +31,17 @@ pub use portfolio::{
     REASON_REDUCED_BY_AGGREGATE_RISK, REASON_REDUCED_BY_CLUSTER_LIMIT,
     REASON_REDUCED_BY_STRESSED_AGGREGATE, REASON_SOFT_STOP_REOPENED_BY_OWNER,
     REASON_STRESSED_AGGREGATE_BUDGET_EXHAUSTED,
+};
+pub use signal_card::{
+    build_signal_cards, build_trade_proposals, AccountCostBreakdown, AccountRiskInput,
+    AutomationLevel, CardField, HypotheticalTradeProposal, InstrumentOrigin, PriceZone,
+    ProposalMode, SignalCard, SignalCardAccount, SignalCardBudget, SignalCardDecision,
+    SignalCardEntry, SignalCardError, SignalCardExit, SignalCardIdentity, SignalCardInstrument,
+    SignalCardRationale, SignalCardRiskAndCost, SignalCardSignal, SignalCardSizing,
+    SignalCardTrackRecord, StrategyPromotionStatus, REASON_DAILY_LOSS_STATUS_UNKNOWN,
+    REASON_NO_TRAILING_OR_PARTIAL_ACTIVE, REASON_OD21_SUBSTITUTE_UNAVAILABLE,
+    REASON_PORTFOLIO_ASSESSMENT_NOT_PROVIDED, REASON_SAKSI_TRACK_RECORD_UNAVAILABLE,
+    SIGNAL_CARD_SCHEMA_VERSION, TRADE_PROPOSAL_SCHEMA_VERSION,
 };
 pub use tier1::{
     compute_net_rr_and_breakeven, evaluate_tier1_risk, floor_lot_to_step, resolve_fx_rate,
