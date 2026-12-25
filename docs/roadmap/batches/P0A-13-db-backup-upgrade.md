@@ -16,13 +16,13 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru.
 
-**Gabungan (25 Des 2026):** memuat T0X-01 lama (PoC-02 Windows Service). Keduanya butuh PC owner dan tidak mengubah kode produksi, jadi owner cukup duduk satu kali. Bagian A dikerjakan lebih dulu.
+**Gabungan (25 Des 2026):** memuat T0X-01 lama (PoC-02 Windows Service). Bagian A dikerjakan lebih dulu.
 
 | | Bagian A: backup, upgrade, rollback DB | Bagian B: Windows Service |
 |---|---|---|
 | Kriteria terima | 1 sampai 4 | 5 |
-| Tempat | Laptop, karena kedua DB asli ada di sana. Alat dan panduannya sendiri tidak bergantung pada Windows | Laptop, wajib Windows |
-| Owner | Laptop menyala | Hadir, Administrator, izin restart OS |
+| Tempat | VPS, pada salinan kedua DB (K-33) | Laptop, wajib Windows |
+| Owner | Tidak perlu hadir. Bila salah satu DB belum ada di VPS, salin dengan `scp` | Hadir, Administrator, izin restart OS |
 | Bersamaan dengan agen lain | Boleh | Tidak, di laptop |
 | Yang menunggu | P0A-18 (alat dan panduan) | T0-18, PoC-02 |
 
@@ -36,7 +36,7 @@ Bagian A boleh di-merge lebih dulu dengan bagian B `BLOCKED`; status batch tetap
 - **Temuan yang ditutup:** Celah bukti PoC-7 di laporan baseline (belum ada bukti upgrade di DB nyata); `F-64` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, alat baca-saja `db_inspect`, dan laporan `docs/reports/P0A-13.md`.
 - **Dependensi:** T0-15, T0-16 (`Selesai`).
-- **Prasyarat owner:** PC menyala. Kedua DB asli berada di PC owner. Tidak ada DB yang dihapus tanpa izin owner. **Wajib sebelum mulai bagian B:** owner hadir di PC, menjalankan langkah yang butuh Administrator, dan mengizinkan restart OS; tidak ada sesi agen atau proses `aiges-worker` lain di PC, karena langkahnya mematikan proses itu dan me-restart PC. Hanya bagian A yang boleh paralel.
+- **Prasyarat owner:** Tidak ada DB yang dihapus tanpa izin owner. **Wajib sebelum mulai bagian B:** owner hadir di PC, menjalankan langkah yang butuh Administrator, dan mengizinkan restart OS; tidak ada sesi agen atau proses `aiges-worker` lain di PC, karena langkahnya mematikan proses itu dan me-restart PC. Hanya bagian A yang boleh paralel.
 - **Di luar scope:** Mengubah kode produksi atau migrasi, menghapus DB lama, ingest ulang.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
@@ -61,7 +61,7 @@ Tidak ada penghapusan DB lama tanpa izin owner.
 1. Panduan singkat: hentikan engine, salin `.sqlite`, `-wal`, `-shm`, folder `ticks/` dan `raw/`, catat SHA-256, buka salinan, bandingkan, baru pindah.
 2. `F-64`: PC tidak punya `sqlite3` maupun modul SQLite Python, dan membuka DB lewat worker langsung menaikkan versinya. Buat alat kecil `crates/storage/examples/db_inspect.rs` yang membuka DB dengan `SQLITE_OPEN_READ_ONLY` tanpa menjalankan migrasi, lalu mencetak JSON: versi skema, jumlah baris tiap tabel, `integrity_check`, dan `foreign_key_check`. Tanpa dependency baru dan tanpa alat luar. Daftarkan di `crates/storage/Cargo.toml` sebagai `[[example]]` dengan `test = true`, karena tanpa itu test di dalamnya tidak dijalankan `cargo test --workspace`.
 3. Rollback = memakai salinan lama dengan binary lama. Binary lama menolak DB versi baru; itu perilaku yang benar.
-4. Jalankan di PC pada **salinan** dua DB nyata: `data\aiges-p0a-bei-sample.sqlite` di repo dan DB forex di `%LOCALAPPDATA%\AIGES\p0a`. File asli tidak pernah dibuka oleh binary baru.
+4. Jalankan di VPS pada **salinan** dua DB nyata: `aiges-p0a-bei-sample.sqlite` dan DB forex p0a, dari `~/.local/share/AIGES`. Cocokkan dulu checksum-nya dengan manifest paket dari laptop. File di folder itu diperlakukan sebagai file asli: disalin lagi sebelum diuji, dan tidak pernah dibuka oleh binary baru.
 5. Sebelum dan sesudah: jumlah baris tiap tabel, `PRAGMA integrity_check`, `foreign_key_check`, versi skema. Selisih jumlah baris wajib dijelaskan per tabel.
 
 ### Bagian B — Windows Service bersama owner
@@ -72,7 +72,7 @@ Tidak ada penghapusan DB lama tanpa izin owner.
 
 ## 5. PoC, test, dan uji mutasi
 
-**PoC dibutuhkan:** Ya, inilah isi utamanya. Hipotesis: DB nyata naik ke skema terbaru tanpa kehilangan data. Lingkungan: PC owner, SHA `main` tercatat.
+**PoC dibutuhkan:** Ya, inilah isi utamanya. Hipotesis: DB nyata naik ke skema terbaru tanpa kehilangan data. Lingkungan: VPS, SHA `main` tercatat.
 
 | # | Mutasi | Harus ditangkap oleh |
 |---|---|---|

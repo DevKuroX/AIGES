@@ -102,8 +102,11 @@ Ada yang tidak terpenuhi: PR dibiarkan terbuka, alasannya ditulis di PR, dan aud
 - JANGAN sentuh `docs/dev-notes/2026-12-18-project-audit.md` (untracked milik owner).
 - Build dengan `CARGO_INCREMENTAL=0`. Uji mutasi di worktree `%TEMP%\aiges-mut-<ID>` dengan `CARGO_TARGET_DIR` di `%TEMP%`, lalu hapus. Tidak ada log di `target/`.
 - Berhenti dan laporkan kalau sisa disk C: < 8 GB.
-- Akses Exness dari PC owner: Tailscale aktif dengan "Use Tailscale DNS". `Resolve-DnsName api.exness.com` tidak boleh `::1` / `202.3.218.137` (blokir ISP, F-39). Kalau masih, verdict BLOCKED.
+- **Mesin (K-33):** default VPS. Laptop hanya bila yang dibuktikan memang perilaku Windows. Di batch yang ditulis sebelum 25 Des 2026, "di PC" untuk DB, data sampel, atau akses Exness berarti mesin tempat batch itu berjalan.
+- Akses Exness dari VPS: kredensial demo menurut [`dev-environment.md`](../../operations/dev-environment.md). Sebelum mulai, pastikan `api.exness.com` terjangkau; kalau tidak, verdict BLOCKED.
+- Akses Exness dari laptop: Tailscale aktif dengan "Use Tailscale DNS". `Resolve-DnsName api.exness.com` tidak boleh `::1` / `202.3.218.137` (blokir ISP, F-39). Kalau masih, verdict BLOCKED.
 - File JSON dan laporan harus UTF-8 dan ditulis oleh program (bukan `Tee-Object`).
+- Commit dan pesan squash tidak memuat `Co-authored-by` (keputusan owner 25 Des 2026). Penulis commit memakai identitas git owner.
 - Migrasi lama tidak pernah diubah. Dependency baru didaftar beserta alasannya.
 - Verdict hanya `PASS` / `FAIL` / `BLOCKED` / `INCONCLUSIVE` / `NOT RUN`. Kriteria yang tidak terpenuhi = FAIL. Jangan pernah mengubah BLOCKED, INCONCLUSIVE, atau NOT RUN menjadi PASS.
 - Dokumen baseline (PRD, ARCHITECTURE, RULES) tidak diubah. Di ROADMAP hanya kolom status/evidence task milik batch. Konflik spec dilaporkan sebagai temuan.

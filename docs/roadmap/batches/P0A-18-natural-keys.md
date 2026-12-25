@@ -26,7 +26,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-15` (Medium), `AUD-P0-STORAGE-30` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-18.md`.
 - **Dependensi:** P0A-11 (`Selesai`; migrasi terakhir 0011), P0A-13 bagian A (**belum** merge; prosedur salinan DB dan `db_inspect`; bagian B tidak dipakai batch ini). Tidak bersamaan dengan P0B-12, P0A-21, atau P0C-09 karena file atau nomor migrasinya sama. Urutan yang disarankan: sesudah P0B-12.
-- **Prasyarat owner:** PC menyala untuk PoC pada salinan DB. Coding tidak menunggu ini.
+- **Prasyarat owner:** Tidak ada. PoC memakai salinan DB di VPS (K-33).
 - **Di luar scope:** Mengubah migrasi lama, menghapus data owner, membersihkan baris ganda lama, menyatukan ejaan `origin_class` (P0A-16).
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
