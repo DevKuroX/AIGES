@@ -37,10 +37,10 @@ Pilihan owner di kartu tanya 25 Des (SL 4 ATR, tunggu tren berbalik, biaya terma
 | Larangan look-ahead | Keputusan pada candle close atau titik keputusan eksplisit yang tidak memakai data masa depan | `LOCKED` | `FR-RESEARCH-04` |
 | Model order dan fill | Limit sampai expiry, latency, SL dulu bila ambigu, exit sinyal sebagai event | `LOCKED` | `SAKSI-C01` s.d. `C04`, `SAKSI-C11` |
 | Besar posisi | Risk Engine; SL tidak digeser supaya muat | `LOCKED` | `FR-RISK-02`, `FR-RISK-06` |
-| Harga keputusan dan simulasi | Keputusan memakai harga yang diketahui saat itu; simulasi memakai harga terbaru | `LOCKED` | K-27 |
+| Harga keputusan dan simulasi | Keputusan memakai harga yang tersedia saat keputusan; simulasi memakai harga yang tersedia pada timestamp simulasi | `PROPOSED` | K-27, belum dikunci |
 | Timeout | Wajib ada sebagai batas atas | `LOCKED` (nilainya belum) | `FR-RISK-15`, `SAKSI-C09` |
 
-K-26 dan K-27 tercatat di ROADMAP dari jawaban owner 25 Des 2026. Penegasannya sedang diminta; bila owner menyebutnya kandidat, kedua baris itu turun menjadi `PROPOSED`. K-25 (kalender libur, Bab 6) juga menunggu penegasan yang sama.
+K-25 (kalender libur, Bab 6) disetujui owner 25 Des 2026 dengan batasan. Redaksi lama K-27 ditolak pada hari yang sama; definisinya menunggu dikunci. K-26 tercatat dari jawaban owner 25 Des 2026 dan penegasannya masih diminta; bila owner menyebutnya kandidat, barisnya turun menjadi `PROPOSED`.
 
 ### 3.2 Kandidat strategi
 

@@ -9,10 +9,10 @@
 //! 4. every batch file in `docs/roadmap/batches/` has a well-formed header, names only known
 //!    tasks, obeys the risk rules (a batch with a Critical task holds exactly that one task,
 //!    Single mode, agent class A), and every declared parallel pair is safe (no overlapping
-//!    paths, not both adding migrations, not both Critical, declared on both sides);
+//!    paths, not both adding migrations, declared on both sides; two Critical batches may pair, K-32);
 //! 5. batch references in STATUS point to existing batch files, the batch tables in STATUS agree
 //!    with the batch file headers, and finished batches have a committed report (plus an audit
-//!    report when their risk is Critical or High);
+//!    report when their risk is Critical);
 //! 6. the bug registry in `docs/reports/bug_finding.md` has unique IDs, known statuses, and no
 //!    `RESOLVED` entry without a fix and its verification.
 
@@ -42,7 +42,7 @@ pub const BATCH_STATUSES: &[&str] = &[
     "Dibatalkan",
 ];
 
-/// Critical/High batches that finished without `docs/reports/<ID>-audit.md`, with the reason.
+/// Critical batches that finished without `docs/reports/<ID>-audit.md`, with the reason.
 const AUDIT_FILE_EXCEPTIONS: &[(&str, &str)] = &[
     ("P0A-01", AUDITED_BEFORE_RULE),
     ("P0A-02", AUDITED_BEFORE_RULE),
@@ -761,7 +761,7 @@ pub fn check(input: &CheckInput) -> Vec<String> {
                 ));
             }
             let audit = format!("docs/reports/{id}-audit.md");
-            if risk >= Risk::High
+            if risk == Risk::Critical
                 && !AUDIT_FILE_EXCEPTIONS
                     .iter()
                     .any(|(exempt, _)| *exempt == id)
@@ -791,12 +791,6 @@ pub fn check(input: &CheckInput) -> Vec<String> {
                 ));
             }
             if id < other_id {
-                let risk_of = |x: &Batch| Risk::parse(&strip_markup(x.get("Risiko")));
-                if risk_of(b) == Some(Risk::Critical) && risk_of(other) == Some(Risk::Critical) {
-                    errs.push(format!(
-                        "batches {id} and {other_id}: two Critical batches may not run in parallel"
-                    ));
-                }
                 if b.adds_migration() && other.adds_migration() {
                     errs.push(format!(
                         "batches {id} and {other_id}: both add a migration; migration numbers would collide"
@@ -1118,6 +1112,31 @@ mod tests {
         assert_eq!(errs, Vec::<String>::new());
     }
 
+    /// K-32: independent Critical batches may pair; the overlap rules still apply to them.
+    #[test]
+    fn two_critical_batches_may_pair_only_when_their_files_do_not_overlap() {
+        let doc = |id: &str, task: &str, touches: &str, other: &str| {
+            batch_doc(
+                id, "Siap", task, "Critical", "Single", "A", touches, "tidak", other,
+            )
+        };
+        let a = doc("P0A-06", "A-01", "crates/storage/src/jobs.rs", "P0B-01");
+        for (touches, clash) in [
+            ("crates/storage/src/lib.rs", false),
+            ("crates/storage/src/", true),
+        ] {
+            let b = doc("P0B-01", "A-07", touches, "P0A-06");
+            let files = [("P0A-06-a.md", a.clone()), ("P0B-01-b.md", b)];
+            let errs = run_check(&full_status(), &files);
+            assert_eq!(
+                errs.iter().any(|e| e.contains("both touch")),
+                clash,
+                "{errs:?}"
+            );
+            assert_eq!(errs.is_empty(), !clash, "{errs:?}");
+        }
+    }
+
     #[test]
     fn finished_batch_needs_committed_report_and_status_batch_refs_must_exist() {
         let a = batch_doc(
@@ -1277,15 +1296,18 @@ mod tests {
     }
 
     #[test]
-    fn finished_critical_or_high_batch_needs_an_audit_report() {
+    fn only_a_finished_critical_batch_needs_an_audit_report() {
         let report = "docs/reports/P0B-03.md";
-        for (tasks, risk) in [("A-07", "Critical"), ("A-02", "High")] {
-            let errs = finished_errors("P0B-03", tasks, risk, &[report]);
-            assert_eq!(errs.len(), 1, "{errs:?}");
-            assert!(errs[0].contains("'docs/reports/P0B-03-audit.md' is not committed"));
-            let both = [report, "docs/reports/P0B-03-audit.md"];
-            assert!(finished_errors("P0B-03", tasks, risk, &both).is_empty());
-        }
+        let errs = finished_errors("P0B-03", "A-07", "Critical", &[report]);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("'docs/reports/P0B-03-audit.md' is not committed"));
+        let both = [report, "docs/reports/P0B-03-audit.md"];
+        assert!(finished_errors("P0B-03", "A-07", "Critical", &both).is_empty());
+        // The task's own classification counts, not only the header: a lower label is no way out.
+        let errs = finished_errors("P0B-03", "A-07", "High", &[report]).join("\n");
+        assert!(errs.contains("audit report"), "{errs}");
+        // K-30, K-32: High and Low rely on the executor's report and CI.
+        assert!(finished_errors("P0B-03", "A-02", "High", &[report]).is_empty());
         assert!(finished_errors("P0B-03", "A-02", "Low", &[report]).is_empty());
         // Only the listed batches are exempt.
         assert!(

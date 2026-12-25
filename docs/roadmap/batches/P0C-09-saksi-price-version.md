@@ -14,7 +14,7 @@
 | Branch | fix/p0c-09-saksi-price-version |
 | Laporan | docs/reports/P0C-09.md |
 
-> **Status Draft.** Definisinya lengkap. Satu-satunya yang ditunggu: owner menegaskan K-27 final. **Jangan dikerjakan selama masih Draft.**
+> **Status Draft.** Menunggu owner mengunci definisi K-27 di Bab 3. Bab 1, 4, dan 5 masih ditulis untuk redaksi lama (simulasi memakai harga terbaru) dan ditulis ulang sesudah dikunci. **Jangan dikerjakan selama masih Draft.**
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru dan checklist Bab 5.1. Rujukan kode diperiksa pada `2e436d4`.
 
@@ -26,7 +26,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-24` (Medium; usul High menunggu owner, tidak menahan batch), `AUD-P0-STORAGE-27` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0C-09.md`.
 - **Dependensi:** P0A-11 (`Selesai`). Task C-01 masih menunggu sisa OD-15 dan O-13, tetapi keduanya hanya menyangkut model fill di P0C-01, bukan batch ini. Tidak bersamaan dengan P0A-17, P0A-18, P0A-21, P0B-12, atau P0B-13 karena file atau nomor migrasinya sama.
-- **Prasyarat owner:** Penegasan K-27 (versi harga keputusan dan simulasi).
+- **Prasyarat owner:** Mengunci definisi K-27 (Bab 3).
 - **Di luar scope:** Model fill (P0C-01), rumus digest dan isi `SimulationManifest`, versi bar index dan corporate action (simulasi tidak memakai harganya), laporan bukti (P0C-06).
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
@@ -42,7 +42,16 @@ PRD FR-SAKSI-06, FR-SAKSI-07, NFR-05; ARCHITECTURE 7.5, 7.6, Bab 11; `docs/repor
 
 ## 3. Keputusan owner yang berlaku
 
-K-27: keputusan memakai harga yang diketahui saat itu, simulasi memakai harga terbaru, dan run yang mencampur dua versi ditandai serta tidak sah sebagai bukti.
+**K-27, aturan owner (25 Des 2026, belum dikunci):** keputusan memakai harga yang tersedia saat keputusan dibuat; harga, timestamp, dan sumbernya disimpan sebagai snapshot; simulasi historis memakai harga yang tersedia pada timestamp simulasi, bukan harga terkini; simulasi ulang bisa direproduksi dari data dan versi yang sama.
+
+**Usulan definisi teknis (auditor, menunggu owner):**
+
+1. Setiap bar dibaca dalam versi yang diketahui pada waktu bar itu dipakai. Berlaku sama untuk keputusan dan simulasi. Untuk simulasi, waktu itu adalah saat bar tersebut tutup (`available_at`).
+2. Bar yang belum tutup pada waktu itu tidak pernah terbaca. Koreksi provider yang baru diterima sesudahnya tidak dipakai, baik di keputusan maupun simulasi.
+3. Tiap keputusan menyimpan snapshot: harga, timestamp bar, `received_at`, sumber, dan identitas versi bar. Tiap run menyimpan hash seluruh versi bar yang dipakai, sehingga run ulang dengan hash sama memberi hasil sama.
+4. Bar yang kemudian dikoreksi provider tetap disimulasikan dengan harga lamanya. Run melaporkan jumlahnya, supaya harga yang ternyata salah tidak tersembunyi. Memakai harga hasil koreksi berarti run baru dengan data yang diberi identitas sendiri.
+
+**Yang berubah di kode:** `run_saksi_shadow` sekarang mensimulasikan bar versi terkini lewat `load_daily_bars_by_source`. Itu melanggar butir 1.
 
 ## 4. Pekerjaan
 

@@ -10,7 +10,7 @@
 | Kelas agen | A |
 | Touches | crates/storage/src/migrations.rs, crates/storage/src/lib.rs, crates/storage/src/integrity_tests.rs, docs/reports/P0B-12.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0A-12, P0A-13, P0A-17, P0B-10 |
+| Paralel dengan | P0A-12, P0A-13, P0A-17, P0B-10, P0B-13 |
 | Branch | fix/p0b-12-db-first-open |
 | Laporan | docs/reports/P0B-12.md |
 
@@ -23,7 +23,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Masalah:** Pemeriksaan versi di `migrations::migrate` dan `SqliteMarketStore::open` berjalan di luar transaksi tulis. Proses yang kalah mendapat "table already exists", "database is locked", atau anjuran menghapus DB.
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-14` (Medium), `AUD-P0-STORAGE-23`, `-25`, `-29` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0B-12.md`.
-- **Dependensi:** T0-15 (`Selesai`). Tidak bersamaan dengan P0B-11, P0A-11, atau P0B-13 karena file yang sama. Urutan yang disarankan: sesudah P0A-11.
+- **Dependensi:** T0-15 (`Selesai`). P0A-11 dan P0B-11 sudah `Selesai`. Boleh bersamaan dengan P0B-13 (K-32): batch itu tidak menyentuh `crates/storage/src/lib.rs`, `migrations.rs`, atau `integrity_tests.rs`, dan batch ini tidak menyentuh `jobs.rs` atau `teams.rs`.
 - **Prasyarat owner:** PC menyala untuk mengulang test dua proses di Windows. Tidak ada keputusan yang ditunggu.
 - **Di luar scope:** Mengubah file migrasi lama, menghapus atau memperbaiki DB otomatis, `AUD-P0-STORAGE-30`.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.

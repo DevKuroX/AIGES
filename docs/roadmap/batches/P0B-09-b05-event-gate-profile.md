@@ -5,9 +5,9 @@
 | ID | P0B-09 |
 | Status | Draft |
 | Task | B-05 |
-| Risiko | High |
-| Mode | Paralel |
-| Kelas agen | B |
+| Risiko | Critical |
+| Mode | Single |
+| Kelas agen | A |
 | Touches | crates/risk-event/src/lib.rs, apps/worker/src/runner.rs, apps/worker/tests/, docs/reports/P0B-09.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
@@ -16,7 +16,9 @@
 
 > **Status Draft.** Batch ini memetakan pekerjaan ke depan agar seluruh jalur 0→live terlihat. Isinya baru kerangka. Auditor melengkapi Bab 3–5 (keputusan owner, pekerjaan rinci, mutasi) dan memvalidasi `Touches` serta `Paralel dengan` saat dependensinya hampir selesai, lalu status naik ke `Siap`. **Jangan dikerjakan selama masih Draft.**
 
-Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
+Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat satu task, uji mutasi, audit independen sebelum merge.
+
+**Alasan Critical (K-32).** Batch ini mengubah `evaluate_event_gate` di `crates/risk-event/src/lib.rs` dan pemanggilnya di `runner.rs`. Bila salah, kandidat bisa lolos saat pasar tutup atau di jendela event, dan dicatat `CLEAR`. Hari ini kalender yang tidak ditemukan menghasilkan `WARNING`, bukan `LOCKOUT` (bukti P0A-12, 25 Des). **Yang terdampak:** setiap keputusan riset, seluruh hasil SAKSI yang memakai keputusan itu, dan jalur order bot di P2. Kesalahannya tidak terlihat dari hasil job, karena job tetap `SUCCEEDED`.
 
 **Penyambungan:** job asli mencari kalender lewat fungsi venue dari P0A-12, bukan lewat venue mentah di listing. Dibuktikan dengan job yang dijalankan pada 25 Des ([`../AUDIT.md`](../AUDIT.md) Bab 3 butir 9).
 
