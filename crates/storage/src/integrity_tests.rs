@@ -1699,10 +1699,15 @@ fn raw_page_failure_rolls_back_bars_and_checkpoint() {
 /// AUD-P0-STORAGE-14 (p17): two threads opening a brand-new SQLite database at the same
 /// instant must both succeed across 15 rounds, never seeing "table already exists",
 /// "database is locked", or a false "versionless legacy schema" error.
+/// Also proves deterministically that:
+/// - version/legacy checks run inside `BEGIN IMMEDIATE` (catches M1), and
+/// - each migration step re-reads the current version inside its own `BEGIN IMMEDIATE` (catches M2).
 #[test]
 fn p17_concurrent_first_open_must_succeed() {
     let expected = crate::migrations::MIGRATIONS.len() as i64;
     let mut errs = Vec::new();
+
+    // 1. 15 rounds: 2 threads racing on a brand-new DB (covers WAL switch + init + migrations).
     for i in 0..15 {
         let dir = TempDir::new(&format!("p17-thr-{i}"));
         let db = dir.db();
@@ -1740,6 +1745,97 @@ fn p17_concurrent_first_open_must_succeed() {
         "concurrent thread first-open failed ({} errors): {errs:#?}",
         errs.len()
     );
+
+    // 2. 15 rounds: 4 threads racing to upgrade a WAL database from version 1 to latest.
+    // Because WAL mode is already set, threads enter `migrate()` simultaneously and interleave
+    // across migration transactions; skipping the per-migration version re-read (M2) fails here.
+    let mut upgrade_errs = Vec::new();
+    for i in 0..15 {
+        let dir = TempDir::new(&format!("p17-upg-{i}"));
+        let db = dir.db();
+        {
+            let mut conn = Connection::open(&db).unwrap();
+            let _: String = conn
+                .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+                .unwrap();
+            conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+            crate::migrations::migrate(&mut conn, &crate::migrations::MIGRATIONS[..1]).unwrap();
+        }
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let (db, barrier) = (db.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    SqliteMarketStore::open(&db)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
+            })
+            .collect();
+        for h in handles {
+            if let Err(e) = h.join().unwrap() {
+                upgrade_errs.push(format!("upgrade round {i}: {e}"));
+            }
+        }
+        let store = SqliteMarketStore::open(&db).unwrap();
+        let n: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, expected, "upgrade round {i} migration count mismatch");
+    }
+    assert!(
+        upgrade_errs.is_empty(),
+        "concurrent WAL upgrade failed ({} errors): {upgrade_errs:#?}",
+        upgrade_errs.len()
+    );
+
+    // 3. Deterministic M1 check (migrations.rs): while another writer holds BEGIN IMMEDIATE and
+    // inserts a newer schema version (99), `open` must wait on IMMEDIATE before checking version
+    // and therefore see version 99 and reject the DB (an unlocked SELECT in WAL mode would read
+    // the pre-commit snapshot and return Ok).
+    {
+        let dir = TempDir::new("p17-m1-newer");
+        let db = dir.db();
+        drop(SqliteMarketStore::open(&db).unwrap());
+        let res = while_other_writer_commits(
+            &db,
+            "INSERT INTO schema_migrations (version, name, checksum)
+             VALUES (99, 'future_concurrent', 'deadbeef');",
+            || SqliteMarketStore::open(&db),
+        );
+        let err = res
+            .err()
+            .expect("open must wait for IMMEDIATE lock and reject concurrent version 99")
+            .to_string();
+        assert!(
+            err.contains("newer") && err.contains("99"),
+            "expected newer-version rejection after lock wait, got: {err}"
+        );
+    }
+
+    // 4. Deterministic M1 check (lib.rs): while another writer holds BEGIN IMMEDIATE on a fresh
+    // database and creates a versionless legacy table, `open` must wait on IMMEDIATE before
+    // checking legacy status and reject it without switching the database to WAL.
+    {
+        let dir = TempDir::new("p17-m1-legacy");
+        let db = dir.db();
+        drop(Connection::open(&db).unwrap());
+        let res = while_other_writer_commits(
+            &db,
+            "CREATE TABLE legacy_concurrent (id INTEGER PRIMARY KEY);",
+            || SqliteMarketStore::open(&db),
+        );
+        let err = res
+            .err()
+            .expect("open must wait for IMMEDIATE lock and reject concurrent legacy table")
+            .to_string();
+        assert!(
+            err.contains("versionless legacy schema"),
+            "expected versionless legacy rejection after lock wait, got: {err}"
+        );
+    }
 }
 
 /// AUD-P0-STORAGE-14 (two-process PoC): two separate OS processes opening a brand-new SQLite

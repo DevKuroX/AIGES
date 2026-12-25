@@ -284,7 +284,7 @@ fn insert_decision_record(
 }
 
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5_000);
-const OPEN_CONTENTION_SLEEP: std::time::Duration = std::time::Duration::from_millis(10);
+const OPEN_CONTENTION_SLEEP: std::time::Duration = std::time::Duration::from_millis(2);
 
 fn is_busy_or_locked(err: &rusqlite::Error) -> bool {
     matches!(
