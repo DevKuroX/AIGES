@@ -19,11 +19,13 @@ use aiges_data::providers::exness::{
     normalize_and_validate_exness_page, ExnessBarConditions, ExnessBlockingClient,
     ExnessCandleSource, EXNESS_PIPELINE_VERSION,
 };
-use aiges_data::{BeiMarketDataAdapter, HistoricalRequest};
+use aiges_data::recorder::{classify_instrument, InstrumentAssetClass};
+use aiges_data::{BeiMarketDataAdapter, HistoricalRequest, BEI_VENUE};
 use aiges_domain::{
-    decimal_from_canonical_text, utc_from_text, utc_to_text, Clock, DailyBar, DataOriginClass,
-    Decimal, ErrorClass, EvaluatedResearchRecord, JobContract, JobType, MarketProfile,
-    MarketProfileDerivation, NewJob, ReportContract, VenueCalendar, VenueId, REPORT_SCHEMA_VERSION,
+    decimal_from_canonical_text, load_market_profile_spec, utc_from_text, utc_to_text, Clock,
+    DailyBar, DataOriginClass, Decimal, ErrorClass, EvaluatedResearchRecord, InvocationMode,
+    JobContract, JobType, MarketClass, MarketProfile, MarketProfileDerivation, NewJob,
+    ReportContract, VenueCalendar, VenueId, REPORT_SCHEMA_VERSION,
 };
 use aiges_research::{
     build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
@@ -33,7 +35,9 @@ use aiges_risk_event::{
     combine_decisions, evaluate_event_gate, evaluate_market_clock, evaluate_risk, PortfolioState,
 };
 use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
-use aiges_storage::{BackfillCheckpoint, FinishOutcome, SqliteMarketStore};
+use aiges_storage::{
+    BackfillCheckpoint, FinishOutcome, ResearchJobSubmitOutcome, SqliteMarketStore,
+};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -1828,7 +1832,88 @@ fn cli_idempotency_key(job_type: JobType, clock: &dyn Clock) -> String {
     )
 }
 
-fn cli_scope(job_type: JobType) -> aiges_domain::JobScope {
+/// Derives `scope.market` and `scope.instruments` from job type and payload without network
+/// calls (`AUD-P0-WORKER-21`, batch `P0B-11`).
+///
+/// Rules:
+/// - BEI jobs (`IngestBei`, `VerifyReproducibility`): `market = "idx_equity"`, `instruments = []`.
+/// - Research jobs (`RunResearchBaseline`, `RunSaksiShadow`): `market = "idx_equity"`, `instruments = ["*"]`.
+/// - `BackfillProviderBars`: `instruments = [params.instrument]`, and `market`:
+///   - provider `"binance"` -> `"crypto"`;
+///   - provider `"exness"`: `exness_forex_registration` succeeds -> `"forex"`,
+///     else `classify_instrument(instrument, None) == CryptoCfd` -> `"crypto"`,
+///     else `"unclassified"`;
+///   - any other provider -> `"unclassified"`.
+pub fn derive_job_scope_market_and_instruments(
+    job_type: JobType,
+    payload: &serde_json::Value,
+) -> Result<(String, Vec<String>), String> {
+    match job_type {
+        JobType::IngestBei | JobType::VerifyReproducibility => {
+            Ok(("idx_equity".to_string(), vec![]))
+        }
+        JobType::RunResearchBaseline | JobType::RunSaksiShadow => {
+            Ok(("idx_equity".to_string(), vec!["*".to_string()]))
+        }
+        JobType::BackfillProviderBars => {
+            let params: BackfillProviderBarsParams = serde_json::from_value(payload.clone())
+                .map_err(|e| format!("invalid backfill_provider_bars payload: {e}"))?;
+            let provider = params.provider.trim();
+            let market = if provider.eq_ignore_ascii_case("binance") {
+                "crypto"
+            } else if provider.eq_ignore_ascii_case("exness") {
+                if exness_forex_registration(&params.instrument).is_ok() {
+                    "forex"
+                } else if classify_instrument(&params.instrument, None)
+                    == InstrumentAssetClass::CryptoCfd
+                {
+                    "crypto"
+                } else {
+                    "unclassified"
+                }
+            } else {
+                "unclassified"
+            };
+            Ok((market.to_string(), vec![params.instrument]))
+        }
+    }
+}
+
+/// Reads `market_class` from the job's Market Profile TOML config for research job admission
+/// (`FR-BOT-04`, batch `P0B-11`). Fails closed on missing or invalid config.
+pub fn resolve_research_market_class(
+    job_type: JobType,
+    payload: &serde_json::Value,
+) -> Result<MarketClass, String> {
+    let config_path = match job_type {
+        JobType::RunResearchBaseline => {
+            let params: RunResearchBaselineParams = serde_json::from_value(payload.clone())
+                .map_err(|e| format!("invalid run_research_baseline payload: {e}"))?;
+            params.market_profile_config
+        }
+        JobType::RunSaksiShadow => {
+            let params: RunSaksiShadowParams = serde_json::from_value(payload.clone())
+                .map_err(|e| format!("invalid run_saksi_shadow payload: {e}"))?;
+            params.market_profile_config
+        }
+        other => {
+            return Err(format!(
+                "job_type '{}' is not a research job",
+                other.as_str()
+            ));
+        }
+    };
+    let spec = load_market_profile_spec(std::path::Path::new(&config_path))
+        .map_err(|e| format!("failed to load market profile config '{config_path}': {e}"))?;
+    Ok(spec.market_class)
+}
+
+fn cli_scope(
+    job_type: JobType,
+    market: String,
+    instruments: Vec<String>,
+    team: String,
+) -> aiges_domain::JobScope {
     let role = match job_type {
         JobType::IngestBei => "ingest-bei",
         JobType::VerifyReproducibility => "verify-reproducibility",
@@ -1837,9 +1922,9 @@ fn cli_scope(job_type: JobType) -> aiges_domain::JobScope {
         JobType::BackfillProviderBars => "backfill-provider-bars",
     };
     aiges_domain::JobScope {
-        market: "idx_equity".to_string(),
-        instruments: vec![],
-        team: "research".to_string(),
+        market,
+        instruments,
+        team,
         role: role.to_string(),
         priority: 0,
         priority_reason: "one-shot CLI invocation requested by owner".to_string(),
@@ -1854,31 +1939,13 @@ pub struct CliJobOutcome {
     pub report: ReportContract,
 }
 
-/// Runs one one-shot CLI job through the same job runner used by the daemon.
-pub fn run_cli_job(
-    job_type: JobType,
-    payload: serde_json::Value,
-    input_refs: Vec<String>,
+fn claim_and_execute_cli_job(
+    job_id: &aiges_domain::JobId,
     store: &mut SqliteMarketStore,
     clock: &dyn Clock,
 ) -> Result<CliJobOutcome, String> {
-    let new_job = NewJob {
-        job_type,
-        scope: cli_scope(job_type),
-        input_refs,
-        idempotency_key: cli_idempotency_key(job_type, clock),
-        payload,
-        scheduled_at: None,
-        deadline: None,
-        timeout_seconds: DEFAULT_JOB_TIMEOUT_SECONDS,
-        max_attempts: 1,
-    };
-    let submitted = store
-        .submit_job(&new_job, clock.now())
-        .map_err(|e| e.to_string())?;
-    let job_id = submitted.job.job_id.clone();
     let Some(claimed) = store
-        .claim_job(&job_id, clock.now())
+        .claim_job(job_id, clock.now())
         .map_err(|e| e.to_string())?
     else {
         return Err(format!("job '{job_id}' could not be claimed"));
@@ -1891,7 +1958,7 @@ pub fn run_cli_job(
         ));
     }
     let job = store
-        .get_job(&job_id)
+        .get_job(job_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("job '{job_id}' disappeared after execution"))?;
     match result {
@@ -1911,6 +1978,85 @@ pub fn run_cli_job(
         }
         Err(JobExecutionError::Failed { message, .. }) => Err(message),
     }
+}
+
+/// Runs one one-shot non-research CLI job through the same job runner used by the daemon.
+/// Research job types are rejected by `store.submit_job` and must go through
+/// [`run_cli_research_job`].
+pub fn run_cli_job(
+    job_type: JobType,
+    payload: serde_json::Value,
+    input_refs: Vec<String>,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+) -> Result<CliJobOutcome, String> {
+    let (market, instruments) = derive_job_scope_market_and_instruments(job_type, &payload)?;
+    let new_job = NewJob {
+        job_type,
+        scope: cli_scope(job_type, market, instruments, "research".to_string()),
+        input_refs,
+        idempotency_key: cli_idempotency_key(job_type, clock),
+        payload,
+        scheduled_at: None,
+        deadline: None,
+        timeout_seconds: DEFAULT_JOB_TIMEOUT_SECONDS,
+        max_attempts: 1,
+    };
+    let submitted = store
+        .submit_job(&new_job, clock.now())
+        .map_err(|e| e.to_string())?;
+    claim_and_execute_cli_job(&submitted.job.job_id, store, clock)
+}
+
+/// Runs one one-shot research CLI job (`RunResearchBaseline`, `RunSaksiShadow`) through the
+/// team admission gate (`FR-BOT-04`, `InvocationMode::DirectUser`) and the standard job runner.
+pub fn run_cli_research_job(
+    job_type: JobType,
+    payload: serde_json::Value,
+    input_refs: Vec<String>,
+    team_id: &str,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+) -> Result<CliJobOutcome, String> {
+    if job_type.required_permission().is_none() {
+        return Err(format!(
+            "job_type '{}' is not a research job; use run_cli_job instead",
+            job_type.as_str()
+        ));
+    }
+    let market_class = resolve_research_market_class(job_type, &payload)?;
+    let (market, instruments) = derive_job_scope_market_and_instruments(job_type, &payload)?;
+    let new_job = NewJob {
+        job_type,
+        scope: cli_scope(job_type, market, instruments, team_id.to_string()),
+        input_refs,
+        idempotency_key: cli_idempotency_key(job_type, clock),
+        payload,
+        scheduled_at: None,
+        deadline: None,
+        timeout_seconds: DEFAULT_JOB_TIMEOUT_SECONDS,
+        max_attempts: 1,
+    };
+    let submitted = match store
+        .submit_research_job(
+            &new_job,
+            team_id,
+            market_class,
+            BEI_VENUE,
+            InvocationMode::DirectUser,
+            clock.now(),
+        )
+        .map_err(|e| e.to_string())?
+    {
+        ResearchJobSubmitOutcome::Admitted(sub) => sub,
+        ResearchJobSubmitOutcome::Rejected {
+            reason_code,
+            detail,
+        } => {
+            return Err(format!("job admission rejected ({reason_code}): {detail}"));
+        }
+    };
+    claim_and_execute_cli_job(&submitted.job.job_id, store, clock)
 }
 
 #[cfg(test)]
@@ -2022,5 +2168,98 @@ mod tests {
         assert!(require_complete_ledger(3, 0, 3).is_ok());
         assert!(require_complete_ledger(3, 1, 3).is_err());
         assert!(require_complete_ledger(2, 0, 3).is_err());
+    }
+
+    #[test]
+    fn derive_job_scope_classifies_bei_binance_and_exness_markets_and_instruments() {
+        let backfill = |provider: &str, instrument: &str| {
+            serde_json::to_value(BackfillProviderBarsParams {
+                provider: provider.to_string(),
+                instrument: instrument.to_string(),
+                timeframe: "H1".to_string(),
+                from: "2026-12-01T00:00:00Z".to_string(),
+                to: "2026-12-02T00:00:00Z".to_string(),
+                count_per_page: 100,
+            })
+            .unwrap()
+        };
+
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::BackfillProviderBars,
+                &backfill("exness", "EURUSD")
+            )
+            .unwrap(),
+            ("forex".to_string(), vec!["EURUSD".to_string()])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::BackfillProviderBars,
+                &backfill("exness", "EURGBP")
+            )
+            .unwrap(),
+            ("forex".to_string(), vec!["EURGBP".to_string()])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::BackfillProviderBars,
+                &backfill("exness", "BTCUSD")
+            )
+            .unwrap(),
+            ("crypto".to_string(), vec!["BTCUSD".to_string()])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::BackfillProviderBars,
+                &backfill("binance", "SOLUSDT")
+            )
+            .unwrap(),
+            ("crypto".to_string(), vec!["SOLUSDT".to_string()])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::BackfillProviderBars,
+                &backfill("exness", "XAUUSD")
+            )
+            .unwrap(),
+            ("unclassified".to_string(), vec!["XAUUSD".to_string()])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::BackfillProviderBars,
+                &backfill("exness", "SOLUSD")
+            )
+            .unwrap(),
+            ("unclassified".to_string(), vec!["SOLUSD".to_string()])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(JobType::IngestBei, &serde_json::json!({}))
+                .unwrap(),
+            ("idx_equity".to_string(), vec![])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::VerifyReproducibility,
+                &serde_json::json!({})
+            )
+            .unwrap(),
+            ("idx_equity".to_string(), vec![])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::RunResearchBaseline,
+                &serde_json::json!({})
+            )
+            .unwrap(),
+            ("idx_equity".to_string(), vec!["*".to_string()])
+        );
+        assert_eq!(
+            derive_job_scope_market_and_instruments(
+                JobType::RunSaksiShadow,
+                &serde_json::json!({})
+            )
+            .unwrap(),
+            ("idx_equity".to_string(), vec!["*".to_string()])
+        );
     }
 }

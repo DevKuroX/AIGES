@@ -2,12 +2,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use aiges_data::BEI_VENUE;
 use aiges_domain::{
-    decimal_to_canonical_text, Clock, Decimal, JobId, JobScope, JobType, MarketClass, NewJob,
-    TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
+    decimal_to_canonical_text, Clock, Decimal, InvocationMode, JobId, JobScope, JobType,
+    MarketClass, NewJob, TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
 };
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
-use aiges_storage::SqliteMarketStore;
+use aiges_storage::{ResearchJobSubmitOutcome, SqliteMarketStore};
 use aiges_worker::clock::SystemClock;
 use aiges_worker::instance_lock::InstanceLock;
 use aiges_worker::runner::{
@@ -75,6 +76,9 @@ enum Commands {
         /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
         event_gate_config: PathBuf,
+        /// Registered active research team id (required, FR-BOT-04)
+        #[arg(long)]
+        team: Option<String>,
     },
     /// Runs P0-C end-to-end Research -> Tier-1 Risk/Event -> SAKSI Shadow Simulation + Tier-2 Portfolio
     /// -> Append-Only Evidence Ledger + Golden Replay verification on SQLite BEI data.
@@ -109,6 +113,9 @@ enum Commands {
         /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
         #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
         event_gate_config: PathBuf,
+        /// Registered active research team id (required, FR-BOT-04)
+        #[arg(long)]
+        team: Option<String>,
     },
     /// Backfills Binance Spot klines (A-07, P0A-03) into SQLite using verified
     /// data.binance.vision archives and REST fallback. Resumable checkpoint, idempotent.
@@ -187,6 +194,9 @@ enum Commands {
         /// Maximum attempts for transient failures (bounded 1..=5)
         #[arg(long, default_value_t = 1)]
         max_attempts: u32,
+        /// Registered active research team id (required for research job types; rejected for non-research jobs)
+        #[arg(long)]
+        team: Option<String>,
     },
     /// Shows a job and its recorded reports from an engine database.
     JobStatus {
@@ -384,16 +394,43 @@ fn run_cli_job_command(
     job_type: JobType,
     payload: serde_json::Value,
     input_refs: Vec<String>,
+    team: Option<&str>,
     db: Option<&Path>,
     report_out: Option<&Path>,
     clock: &dyn Clock,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let required_team = if job_type.required_permission().is_some() {
+        let tid = team
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "job_type '{}' requires --team <team_id> (FR-BOT-04)",
+                    job_type.as_str()
+                )
+            })?;
+        Some(tid.to_string())
+    } else {
+        if team.is_some() {
+            return Err(format!(
+                "--team is not allowed for non-research job_type '{}'",
+                job_type.as_str()
+            )
+            .into());
+        }
+        None
+    };
     let (_lock, mut store) = match db {
         Some(path) => (Some(lock_for_db(path)?), SqliteMarketStore::open(path)?),
         None => (None, SqliteMarketStore::open_in_memory()?),
     };
-    let outcome = runner::run_cli_job(job_type, payload, input_refs, &mut store, clock)
-        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    let outcome = match required_team {
+        Some(team_id) => {
+            runner::run_cli_research_job(job_type, payload, input_refs, &team_id, &mut store, clock)
+        }
+        None => runner::run_cli_job(job_type, payload, input_refs, &mut store, clock),
+    }
+    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
     if let Some(out_path) = report_out {
         if let Some(parent) = out_path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -423,6 +460,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 JobType::IngestBei,
                 payload,
                 input_refs,
+                None,
                 Some(&db),
                 report_out.as_deref(),
                 &clock,
@@ -440,6 +478,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 input_refs,
                 None,
                 None,
+                None,
                 &clock,
             )
         }
@@ -452,6 +491,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             cost_model_config,
             market_profile_config,
             event_gate_config,
+            team,
         } => {
             let params = RunResearchBaselineParams {
                 date,
@@ -474,6 +514,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 JobType::RunResearchBaseline,
                 payload,
                 input_refs,
+                team.as_deref(),
                 Some(&db),
                 None,
                 &clock,
@@ -490,6 +531,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             cost_model_config,
             market_profile_config,
             event_gate_config,
+            team,
         } => {
             let params = RunSaksiShadowParams {
                 start_date,
@@ -514,6 +556,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 JobType::RunSaksiShadow,
                 payload,
                 input_refs,
+                team.as_deref(),
                 Some(&db),
                 None,
                 &clock,
@@ -558,6 +601,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             requester,
             timeout_seconds,
             max_attempts,
+            team,
         } => run_submit_job(
             db,
             job_type,
@@ -570,6 +614,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             requester,
             timeout_seconds,
             max_attempts,
+            team,
         ),
         Commands::JobStatus { db, job_id } => run_job_status(db, job_id),
         Commands::BackfillBinance {
@@ -756,6 +801,7 @@ fn run_submit_job(
     requester: String,
     timeout_seconds: u32,
     max_attempts: u32,
+    team: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let job_type = JobType::parse(&job_type)?;
     let raw_json_text = match (params_json, params_file) {
@@ -799,28 +845,89 @@ fn run_submit_job(
             BackfillProviderBarsParams,
         >(raw_payload)?)?,
     };
-    let new_job = NewJob {
-        job_type,
-        scope: JobScope {
-            market: "idx_equity".to_string(),
-            instruments: vec![],
-            team: "research".to_string(),
-            role: "operator-submitted".to_string(),
-            priority,
-            priority_reason,
-            requester,
-        },
-        input_refs,
-        idempotency_key,
-        payload,
-        scheduled_at: None,
-        deadline: None,
-        timeout_seconds,
-        max_attempts,
-    };
+    let (market, instruments) = runner::derive_job_scope_market_and_instruments(job_type, &payload)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
     let clock = SystemClock;
-    let mut store = SqliteMarketStore::open(&db)?;
-    let submitted = store.submit_job(&new_job, clock.now())?;
+    let submitted = if job_type.required_permission().is_some() {
+        let team_id = team
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "job_type '{}' requires --team <team_id> (FR-BOT-04)",
+                    job_type.as_str()
+                )
+            })?
+            .to_string();
+        let market_class = runner::resolve_research_market_class(job_type, &payload)
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+        let new_job = NewJob {
+            job_type,
+            scope: JobScope {
+                market,
+                instruments,
+                team: team_id.clone(),
+                role: "operator-submitted".to_string(),
+                priority,
+                priority_reason,
+                requester,
+            },
+            input_refs,
+            idempotency_key,
+            payload,
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds,
+            max_attempts,
+        };
+        let mut store = SqliteMarketStore::open(&db)?;
+        match store.submit_research_job(
+            &new_job,
+            &team_id,
+            market_class,
+            BEI_VENUE,
+            InvocationMode::DirectUser,
+            clock.now(),
+        )? {
+            ResearchJobSubmitOutcome::Admitted(sub) => sub,
+            ResearchJobSubmitOutcome::Rejected {
+                reason_code,
+                detail,
+            } => {
+                return Err(format!("job admission rejected ({reason_code}): {detail}").into());
+            }
+        }
+    } else {
+        if team.is_some() {
+            return Err(format!(
+                "--team is not allowed for non-research job_type '{}'",
+                job_type.as_str()
+            )
+            .into());
+        }
+        let new_job = NewJob {
+            job_type,
+            scope: JobScope {
+                market,
+                instruments,
+                team: "research".to_string(),
+                role: "operator-submitted".to_string(),
+                priority,
+                priority_reason,
+                requester,
+            },
+            input_refs,
+            idempotency_key,
+            payload,
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds,
+            max_attempts,
+        };
+        let mut store = SqliteMarketStore::open(&db)?;
+        store.submit_job(&new_job, clock.now())?
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
@@ -828,6 +935,7 @@ fn run_submit_job(
             "created": submitted.created,
             "status": submitted.job.status,
             "job_type": submitted.job.job_type,
+            "team_id": submitted.job.team_id,
             "payload_hash_sha256": submitted.job.payload_hash_sha256,
         }))?
     );

@@ -28,7 +28,10 @@ pub use intraday::{
     IntradaySpreadSummary, StoredIntradayRow,
 };
 pub use jobs::{CancelOutcome, FinishOutcome, SubmitJobResult};
-pub use teams::{JobAdmissionAuditEntry, TeamLifecycleEvent};
+pub use teams::{
+    JobAdmissionAuditEntry, ResearchJobSubmitOutcome, TeamLifecycleEvent,
+    ADMISSION_REJECT_IDEMPOTENCY_CONFLICT,
+};
 pub use tick_segments::{
     checksum_stored_ticks_v1, checksum_stored_ticks_v2, read_atks_segment_file, verify_atks_bytes,
     StartupScanReport, StoredTick, TickGapEventRow, TickRejectionRow, ATKS_FORMAT_VERSION_V1,
@@ -2720,7 +2723,8 @@ mod tests {
                 (6, "tick_recorder_v2".to_string()),
                 (7, "exit_event".to_string()),
                 (8, "team_registry".to_string()),
-                (9, "storage_integrity".to_string())
+                (9, "storage_integrity".to_string()),
+                (10, "job_team_admission".to_string())
             ]
         );
 
@@ -2733,7 +2737,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 9);
+        assert_eq!(count, 10);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2767,7 +2771,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 10, "rejected database must keep its version rows");
+        assert_eq!(rows, 11, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

@@ -80,6 +80,42 @@ fn submit_job_cli_enqueues_into_running_daemon_and_job_status_shows_report() {
     drop(build_synthetic_store(&db_path));
 
     let bin = env!("CARGO_BIN_EXE_aiges-worker");
+    // Register and activate a research team for B-07 admission (FR-BOT-04).
+    let reg = Command::new(bin)
+        .args(["team-register", "--db"])
+        .arg(&db_path)
+        .args([
+            "--team-id",
+            "idx-research-t018",
+            "--market-class",
+            "equity",
+            "--venue",
+            "IDX",
+            "--instrument",
+            "*",
+            "--permission",
+            "run_research",
+            "--max-concurrent-jobs",
+            "4",
+        ])
+        .output()
+        .expect("team-register must run");
+    assert!(
+        reg.status.success(),
+        "team-register failed: {}",
+        String::from_utf8_lossy(&reg.stderr)
+    );
+    let start = Command::new(bin)
+        .args(["team-start", "--db"])
+        .arg(&db_path)
+        .args(["--team-id", "idx-research-t018"])
+        .output()
+        .expect("team-start must run");
+    assert!(
+        start.status.success(),
+        "team-start failed: {}",
+        String::from_utf8_lossy(&start.stderr)
+    );
     let mut daemon = Command::new(bin)
         .args(["daemon", "--data-dir"])
         .arg(dir.path())
@@ -102,6 +138,8 @@ fn submit_job_cli_enqueues_into_running_daemon_and_job_status_shows_report() {
         .args([
             "--job-type",
             "run_research_baseline",
+            "--team",
+            "idx-research-t018",
             "--params-json",
             &params_json,
             "--input-ref",
@@ -128,7 +166,13 @@ fn submit_job_cli_enqueues_into_running_daemon_and_job_status_shows_report() {
     let submit_file = Command::new(bin)
         .args(["submit-job", "--db"])
         .arg(&db_path)
-        .args(["--job-type", "run_research_baseline", "--params-file"])
+        .args([
+            "--job-type",
+            "run_research_baseline",
+            "--team",
+            "idx-research-t018",
+            "--params-file",
+        ])
         .arg(&params_file_path)
         .args([
             "--input-ref",
@@ -151,6 +195,8 @@ fn submit_job_cli_enqueues_into_running_daemon_and_job_status_shows_report() {
         .args([
             "--job-type",
             "run_research_baseline",
+            "--team",
+            "idx-research-t018",
             "--params-json",
             &params_json,
             "--params-file",
@@ -175,6 +221,8 @@ fn submit_job_cli_enqueues_into_running_daemon_and_job_status_shows_report() {
         .args([
             "--job-type",
             "run_research_baseline",
+            "--team",
+            "idx-research-t018",
             "--params-json",
             &params_json,
             "--input-ref",

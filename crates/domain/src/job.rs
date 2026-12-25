@@ -17,8 +17,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{DomainError, DomainResult};
+use crate::team::TeamPermission;
 
-pub const JOB_CONTRACT_VERSION: &str = "job-contract-v1";
+pub const JOB_CONTRACT_VERSION_V1: &str = "job-contract-v1";
+pub const JOB_CONTRACT_VERSION: &str = "job-contract-v2";
 pub const REPORT_SCHEMA_VERSION: &str = "report-schema-v1";
 /// Upper bound for bounded transient retries (`FR-BOT-05`).
 pub const MAX_JOB_ATTEMPTS: u32 = 5;
@@ -134,6 +136,17 @@ impl JobType {
             _ => Err(DomainError::ValidationError(format!(
                 "unknown job_type '{raw}'"
             ))),
+        }
+    }
+
+    /// Returns the team permission required to admit this job type (`FR-BOT-04`, B-07),
+    /// or `None` for non-research jobs that do not pass the research team admission gate.
+    /// Exhaustive match (no wildcard) so any new `JobType` must explicitly declare its gate.
+    pub fn required_permission(&self) -> Option<TeamPermission> {
+        match self {
+            Self::RunResearchBaseline => Some(TeamPermission::RunResearch),
+            Self::RunSaksiShadow => Some(TeamPermission::EvaluateSaksi),
+            Self::IngestBei | Self::VerifyReproducibility | Self::BackfillProviderBars => None,
         }
     }
 }
@@ -307,6 +320,21 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// Computes the comparison digest for legacy `job-contract-v1` rows (hash v1 + sorted `input_refs`).
+/// Never written back to stored v1 rows; used solely for K-24 legacy comparison and conflict reporting.
+pub fn job_v1_comparison_hash(
+    payload_hash_v1: &str,
+    input_refs: &[String],
+) -> DomainResult<String> {
+    let mut sorted_input_refs = input_refs.to_vec();
+    sorted_input_refs.sort();
+    let value = serde_json::json!({
+        "payload_hash_v1": payload_hash_v1,
+        "input_refs": sorted_input_refs,
+    });
+    Ok(sha256_hex(canonical_json_string(&value)?.as_bytes()))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobPayload {
     pub job_type: JobType,
@@ -348,6 +376,25 @@ impl NewJob {
         }
     }
 
+    /// Contract v2 idempotency hash (`AUD-P0-STORAGE-19`, K-24): covers `job_type`, `parameters`,
+    /// `scope.market`, sorted `scope.instruments`, `scope.team`, and sorted `input_refs`.
+    /// Excludes `requester`, `role`, `priority`, and `priority_reason`.
+    pub fn payload_hash_v2(&self) -> DomainResult<String> {
+        let mut sorted_instruments = self.scope.instruments.clone();
+        sorted_instruments.sort();
+        let mut sorted_input_refs = self.input_refs.clone();
+        sorted_input_refs.sort();
+        let value = serde_json::json!({
+            "job_type": self.job_type,
+            "parameters": self.payload,
+            "market": self.scope.market,
+            "instruments": sorted_instruments,
+            "team": self.scope.team,
+            "input_refs": sorted_input_refs,
+        });
+        Ok(sha256_hex(canonical_json_string(&value)?.as_bytes()))
+    }
+
     pub fn validate(&self) -> DomainResult<()> {
         self.scope.validate()?;
         if self.idempotency_key.trim().is_empty() || self.idempotency_key.len() > 256 {
@@ -376,6 +423,9 @@ pub struct JobContract {
     pub job_type: JobType,
     pub contract_version: String,
     pub scope: JobScope,
+    /// Admitted research team id (`None` for non-research jobs and pre-0010 legacy rows).
+    #[serde(default)]
+    pub team_id: Option<String>,
     pub input_refs: Vec<String>,
     pub idempotency_key: String,
     pub payload_hash_sha256: String,
@@ -668,5 +718,95 @@ mod tests {
         let id = JobId::new("job-1").unwrap();
         assert_eq!(serde_json::to_string(&id).unwrap(), "\"job-1\"");
         assert_eq!(serde_json::from_str::<JobId>("\"job-1\"").unwrap(), id);
+    }
+
+    #[test]
+    fn job_type_required_permission_maps_research_and_non_research_exhaustively() {
+        assert_eq!(
+            JobType::RunResearchBaseline.required_permission(),
+            Some(TeamPermission::RunResearch)
+        );
+        assert_eq!(
+            JobType::RunSaksiShadow.required_permission(),
+            Some(TeamPermission::EvaluateSaksi)
+        );
+        assert_eq!(JobType::IngestBei.required_permission(), None);
+        assert_eq!(JobType::VerifyReproducibility.required_permission(), None);
+        assert_eq!(JobType::BackfillProviderBars.required_permission(), None);
+    }
+
+    #[test]
+    fn payload_hash_v2_covers_scope_and_inputs_order_independently_and_ignores_metadata() {
+        let base = NewJob {
+            job_type: JobType::BackfillProviderBars,
+            scope: JobScope {
+                market: "forex".to_string(),
+                instruments: vec!["GBPUSD".to_string(), "EURUSD".to_string()],
+                team: "team-a".to_string(),
+                role: "role-1".to_string(),
+                priority: 1,
+                priority_reason: "reason-1".to_string(),
+                requester: "alice".to_string(),
+            },
+            input_refs: vec!["ref:b".to_string(), "ref:a".to_string()],
+            idempotency_key: "k1".to_string(),
+            payload: json!({"b": 2, "a": {"y": 1, "x": 2}}),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 1,
+        };
+
+        let mut reordered_and_diff_meta = base.clone();
+        reordered_and_diff_meta.scope.instruments =
+            vec!["EURUSD".to_string(), "GBPUSD".to_string()];
+        reordered_and_diff_meta.input_refs = vec!["ref:a".to_string(), "ref:b".to_string()];
+        reordered_and_diff_meta.payload = json!({"a": {"x": 2, "y": 1}, "b": 2});
+        reordered_and_diff_meta.scope.requester = "bob".to_string();
+        reordered_and_diff_meta.scope.role = "role-2".to_string();
+        reordered_and_diff_meta.scope.priority = 99;
+        reordered_and_diff_meta.scope.priority_reason = "reason-2".to_string();
+        assert_eq!(
+            base.payload_hash_v2().unwrap(),
+            reordered_and_diff_meta.payload_hash_v2().unwrap()
+        );
+
+        let mut diff_market = base.clone();
+        diff_market.scope.market = "crypto".to_string();
+        assert_ne!(
+            base.payload_hash_v2().unwrap(),
+            diff_market.payload_hash_v2().unwrap()
+        );
+
+        let mut diff_inst = base.clone();
+        diff_inst.scope.instruments = vec!["EURUSD".to_string()];
+        assert_ne!(
+            base.payload_hash_v2().unwrap(),
+            diff_inst.payload_hash_v2().unwrap()
+        );
+
+        let mut diff_team = base.clone();
+        diff_team.scope.team = "team-b".to_string();
+        assert_ne!(
+            base.payload_hash_v2().unwrap(),
+            diff_team.payload_hash_v2().unwrap()
+        );
+
+        let mut diff_refs = base.clone();
+        diff_refs.input_refs = vec!["ref:a".to_string(), "ref:c".to_string()];
+        assert_ne!(
+            base.payload_hash_v2().unwrap(),
+            diff_refs.payload_hash_v2().unwrap()
+        );
+
+        let h1 = base.payload().payload_hash_sha256().unwrap();
+        assert_eq!(
+            job_v1_comparison_hash(&h1, &["ref:b".into(), "ref:a".into()]).unwrap(),
+            job_v1_comparison_hash(&h1, &["ref:a".into(), "ref:b".into()]).unwrap()
+        );
+        assert_ne!(
+            job_v1_comparison_hash(&h1, &["ref:a".into()]).unwrap(),
+            job_v1_comparison_hash(&h1, &["ref:b".into()]).unwrap()
+        );
     }
 }

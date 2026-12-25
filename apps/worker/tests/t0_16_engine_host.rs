@@ -6,13 +6,15 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use aiges_data::{
-    synthetic_decision_date, HistoricalRequest, SyntheticMarketDataAdapter, DEFAULT_SYNTHETIC_SEED,
+    synthetic_decision_date, HistoricalRequest, SyntheticMarketDataAdapter, BEI_VENUE,
+    DEFAULT_SYNTHETIC_SEED,
 };
 use aiges_domain::{
-    utc_from_text, AttemptOutcome, Clock, DataOriginClass, FixedClock, JobContract, JobScope,
-    JobStatus, JobType, NewJob,
+    utc_from_text, AttemptOutcome, Clock, DataOriginClass, FixedClock, InvocationMode, JobContract,
+    JobScope, JobStatus, JobType, MarketClass, NewJob, TeamLifecycle, TeamPermission, TeamRecord,
+    TeamRole,
 };
-use aiges_storage::SqliteMarketStore;
+use aiges_storage::{ResearchJobSubmitOutcome, SqliteMarketStore, SubmitJobResult};
 use aiges_worker::fetch_for_research_saksi;
 use aiges_worker::instance_lock::{is_held, InstanceLock, LOCK_FILE_NAME, STOP_FILE_NAME};
 use aiges_worker::runner::{
@@ -67,13 +69,64 @@ fn build_synthetic_store(db_path: &Path) -> SqliteMarketStore {
     store
 }
 
+const TEST_RESEARCH_TEAM: &str = "idx-research-t016";
+
+fn register_active_idx_team(store: &mut SqliteMarketStore) {
+    if store.team_exists(TEST_RESEARCH_TEAM).unwrap() {
+        return;
+    }
+    let now = utc_from_text("2026-12-15T00:00:00Z").unwrap();
+    let team = TeamRecord {
+        team_id: TEST_RESEARCH_TEAM.to_string(),
+        role: TeamRole::ResearchTeam,
+        market_class: MarketClass::Equity,
+        allowed_venues: vec![BEI_VENUE.to_string()],
+        allowed_instruments: vec!["*".to_string()],
+        permissions: vec![TeamPermission::RunResearch, TeamPermission::EvaluateSaksi],
+        lifecycle: TeamLifecycle::Active,
+        rules_version: "rules-v0.1".to_string(),
+        max_concurrent_jobs: 4,
+        last_heartbeat_at: None,
+        registered_at: now,
+        updated_at: now,
+    };
+    store
+        .register_team(&team, "test:t0_16", "register active team for T0-16")
+        .unwrap();
+}
+
+fn submit_test_research_job(
+    store: &mut SqliteMarketStore,
+    new_job: &NewJob,
+    now: chrono::DateTime<chrono::Utc>,
+) -> SubmitJobResult {
+    register_active_idx_team(store);
+    match store
+        .submit_research_job(
+            new_job,
+            TEST_RESEARCH_TEAM,
+            MarketClass::Equity,
+            BEI_VENUE,
+            InvocationMode::DirectUser,
+            now,
+        )
+        .unwrap()
+    {
+        ResearchJobSubmitOutcome::Admitted(sub) => sub,
+        ResearchJobSubmitOutcome::Rejected {
+            reason_code,
+            detail,
+        } => panic!("expected admitted research job, got {reason_code}: {detail}"),
+    }
+}
+
 fn research_job(idempotency_key: &str) -> NewJob {
     NewJob {
         job_type: JobType::RunResearchBaseline,
         scope: JobScope {
             market: "idx_equity".to_string(),
-            instruments: vec![],
-            team: "research".to_string(),
+            instruments: vec!["*".to_string()],
+            team: TEST_RESEARCH_TEAM.to_string(),
             role: "research-baseline".to_string(),
             priority: 0,
             priority_reason: "T0-16 integration test".to_string(),
@@ -104,9 +157,7 @@ fn runner_executes_research_baseline_job_and_records_append_only_report() {
     let mut store = build_synthetic_store(&db_path);
     let clock = FixedClock::new(utc_from_text("2030-01-01T00:00:00Z").unwrap());
 
-    let submitted = store
-        .submit_job(&research_job("runner-e2e"), clock.now())
-        .unwrap();
+    let submitted = submit_test_research_job(&mut store, &research_job("runner-e2e"), clock.now());
     assert!(submitted.created);
     let job_id = submitted.job.job_id.clone();
     let claimed = store.claim_job(&job_id, clock.now()).unwrap().unwrap();
@@ -126,7 +177,7 @@ fn runner_executes_research_baseline_job_and_records_append_only_report() {
     no_dt_params.decision_time = None;
     let mut no_dt_job = research_job("runner-e2e-no-dt");
     no_dt_job.payload = serde_json::to_value(no_dt_params).unwrap();
-    let sub_no_dt = store.submit_job(&no_dt_job, clock.now()).unwrap();
+    let sub_no_dt = submit_test_research_job(&mut store, &no_dt_job, clock.now());
     let claimed_no_dt = store
         .claim_job(&sub_no_dt.job.job_id, clock.now())
         .unwrap()
@@ -181,10 +232,7 @@ fn runner_checkpoints_observe_cooperative_cancel_and_timeout() {
 
     // Cooperative cancellation: cancel requested while RUNNING, observed at the first
     // checkpoint before any data work happens.
-    let cancel_job = store
-        .submit_job(&research_job("runner-cancel"), t0)
-        .unwrap()
-        .job;
+    let cancel_job = submit_test_research_job(&mut store, &research_job("runner-cancel"), t0).job;
     let claimed = store.claim_job(&cancel_job.job_id, t0).unwrap().unwrap();
     assert_eq!(
         store.request_cancel(&cancel_job.job_id, t0).unwrap(),
@@ -206,7 +254,7 @@ fn runner_checkpoints_observe_cooperative_cancel_and_timeout() {
     // Timeout: heartbeat is at t0, timeout 1s, clock advanced 2s -> checkpoint times out.
     let mut timeout_new = research_job("runner-timeout");
     timeout_new.timeout_seconds = 1;
-    let timeout_job = store.submit_job(&timeout_new, t0).unwrap().job;
+    let timeout_job = submit_test_research_job(&mut store, &timeout_new, t0).job;
     let claimed = store.claim_job(&timeout_job.job_id, t0).unwrap().unwrap();
     let late_clock = FixedClock::new(t0 + chrono::Duration::seconds(2));
     let result = execute_job(&claimed, &mut store, &late_clock);
@@ -230,9 +278,8 @@ fn daemon_processes_queue_stops_cleanly_and_refuses_second_instance() {
     let clock = aiges_worker::clock::SystemClock;
     let job_id = {
         let mut store = build_synthetic_store(&db_path);
-        let submitted = store
-            .submit_job(&research_job("daemon-queue"), clock.now())
-            .unwrap();
+        let submitted =
+            submit_test_research_job(&mut store, &research_job("daemon-queue"), clock.now());
         assert!(submitted.created);
         submitted.job.job_id
     };
@@ -378,9 +425,26 @@ fn timeout_bounds_total_run_time_of_each_attempt() {
     let mut store = SqliteMarketStore::open_in_memory().unwrap();
     let t0 = utc_from_text("2030-01-01T00:00:00Z").unwrap();
     let backfill = |store: &mut SqliteMarketStore, key: &str, timeout: u32, start| {
-        let mut new_job = research_job(key);
-        new_job.timeout_seconds = timeout;
-        new_job.max_attempts = 2;
+        let p = binance_params();
+        let new_job = NewJob {
+            job_type: JobType::BackfillProviderBars,
+            scope: JobScope {
+                market: "crypto".to_string(),
+                instruments: vec![p.instrument.clone()],
+                team: "research".to_string(),
+                role: "backfill".to_string(),
+                priority: 0,
+                priority_reason: "T0-16 timeout test".to_string(),
+                requester: "integration-test".to_string(),
+            },
+            input_refs: vec!["provider:binance".to_string()],
+            idempotency_key: key.to_string(),
+            payload: serde_json::to_value(&p).unwrap(),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds: timeout,
+            max_attempts: 2,
+        };
         let id = store.submit_job(&new_job, t0).unwrap().job.job_id;
         let claimed = store.claim_job(&id, start).unwrap().unwrap();
         (id, claimed)
@@ -504,14 +568,13 @@ fn stale_stop_file_does_not_end_a_restarted_daemon() {
     let db_path = dir.path().join("aiges.sqlite");
     let job_id = {
         let mut store = build_synthetic_store(&db_path);
-        store
-            .submit_job(
-                &research_job("after-crash"),
-                aiges_worker::clock::SystemClock.now(),
-            )
-            .unwrap()
-            .job
-            .job_id
+        submit_test_research_job(
+            &mut store,
+            &research_job("after-crash"),
+            aiges_worker::clock::SystemClock.now(),
+        )
+        .job
+        .job_id
     };
     aiges_worker::daemon::request_stop(dir.path()).unwrap();
     let bin = env!("CARGO_BIN_EXE_aiges-worker");
