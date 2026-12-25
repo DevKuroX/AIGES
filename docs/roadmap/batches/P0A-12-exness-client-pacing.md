@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-12 |
-| Status | Siap |
+| Status | Review |
 | Task | A-07, A-10 |
 | Risiko | High |
 | Mode | Paralel |
@@ -94,12 +94,12 @@ Keputusan owner 2.2: jam lokal tidak dikoreksi otomatis. Aturan `F-46`: 401 di-r
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | NOT RUN |
-| B — Design | Batas crate dan ADR terkait dipatuhi | NOT RUN |
-| C — PoC | PoC di Bab 5 | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
-| E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | NOT RUN |
-| F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | PASS |
+| B — Design | Batas crate dan ADR terkait dipatuhi | PASS |
+| C — PoC | PoC di Bab 5 | BLOCKED |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
+| E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | PASS |
+| F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 

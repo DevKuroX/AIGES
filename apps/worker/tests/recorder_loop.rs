@@ -730,7 +730,9 @@ fn daily_calendar_refresh_keeps_reading_ticks_and_retries_failures() {
     release.store(true, Ordering::SeqCst);
     wait_until("retry on the same day", || *calls.lock().unwrap() >= 3);
     rec.wait("second calendar version", |rec| {
-        rec.store().load_venue_calendars().unwrap().len() >= 2
+        let cals = rec.store().load_venue_calendars().unwrap_or_default();
+        let btcusd_venue = exness_instrument_venue_id("BTCUSD");
+        cals.iter().filter(|c| c.venue_id == btcusd_venue).count() >= 2
     });
     let (summary, ..) = rec.stop();
     assert_eq!(*calls.lock().unwrap(), 3, "success ends the retries");
@@ -935,7 +937,12 @@ fn holidays_stay_closed_for_majors_and_crosses_after_the_daily_refresh() {
         },
     );
     rec.wait("refreshed calendars", |rec| {
-        rec.store().load_venue_calendars().unwrap().len() >= 4
+        let cals = rec.store().load_venue_calendars().unwrap_or_default();
+        let eurusd_venue = exness_instrument_venue_id("EURUSD");
+        let eurgbp_venue = exness_instrument_venue_id("EURGBP");
+        let eurusd_count = cals.iter().filter(|c| c.venue_id == eurusd_venue).count();
+        let eurgbp_count = cals.iter().filter(|c| c.venue_id == eurgbp_venue).count();
+        eurusd_count >= 2 && eurgbp_count >= 2
     });
     let calendars = rec.store().load_venue_calendars().unwrap();
     rec.stop();
