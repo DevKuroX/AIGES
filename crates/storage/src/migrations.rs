@@ -95,6 +95,15 @@ pub(crate) enum MigrationError {
     ChecksumMismatch {
         version: u32,
     },
+    /// Applied migration versions in `schema_migrations` are not contiguous from 1..=max.
+    MissingSchemaVersions {
+        missing: Vec<u32>,
+        max_version: u32,
+    },
+    /// A non-positive version number was found in `schema_migrations`.
+    InvalidAppliedVersion {
+        version: i64,
+    },
     /// User tables exist but there is no schema-version table.
     VersionlessDatabase,
     /// Migration list itself is malformed (gaps or unordered versions).
@@ -127,6 +136,24 @@ impl fmt::Display for MigrationError {
             MigrationError::ChecksumMismatch { version } => write!(
                 f,
                 "applied migration {version} checksum does not match the migration embedded in this binary"
+            ),
+            MigrationError::MissingSchemaVersions {
+                missing,
+                max_version,
+            } => {
+                let list = missing
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(
+                    f,
+                    "database schema_migrations has missing version(s) [{list}] below max version {max_version}; refusing to open"
+                )
+            }
+            MigrationError::InvalidAppliedVersion { version } => write!(
+                f,
+                "database schema_migrations contains invalid non-positive version {version}; refusing to open"
             ),
             MigrationError::VersionlessDatabase => write!(
                 f,
@@ -188,21 +215,20 @@ pub(crate) fn has_user_objects(conn: &Connection) -> Result<bool, MigrationError
 /// Checks the applied migrations against the embedded ones and returns the database version.
 fn verify_applied(conn: &Connection, migrations: &[Migration]) -> Result<i64, MigrationError> {
     let binary_max = migrations.len() as u32;
-    let db_version: i64 = conn.query_row(
-        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-        [],
-        |r| r.get(0),
-    )?;
+    let mut recorded_versions: Vec<i64> = Vec::new();
 
     // Verify every applied migration still matches the embedded SQL. Versions above the
     // binary maximum are left to the explicit newer-version check below.
     {
         let mut stmt =
-            conn.prepare("SELECT version, checksum FROM schema_migrations ORDER BY version")?;
+            conn.prepare("SELECT version, checksum FROM schema_migrations ORDER BY version ASC")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         for row in rows {
             let (version, recorded) = row?;
-            if version >= 1 && version <= i64::from(binary_max) {
+            if version <= 0 {
+                return Err(MigrationError::InvalidAppliedVersion { version });
+            }
+            if version <= i64::from(binary_max) {
                 let embedded = &migrations[(version - 1) as usize];
                 if checksum(embedded.sql) != recorded {
                     return Err(MigrationError::ChecksumMismatch {
@@ -210,14 +236,35 @@ fn verify_applied(conn: &Connection, migrations: &[Migration]) -> Result<i64, Mi
                     });
                 }
             }
+            recorded_versions.push(version);
         }
     }
 
+    let db_version = recorded_versions.last().copied().unwrap_or(0);
     if db_version > i64::from(binary_max) {
         return Err(MigrationError::NewerSchemaVersion {
             db_version: db_version as u32,
             binary_max,
         });
+    }
+
+    // AUD-P0-STORAGE-23: applied versions must form a contiguous 1..=db_version sequence.
+    if db_version > 0 {
+        let mut missing = Vec::new();
+        let mut idx = 0usize;
+        for expected in 1..=(db_version as u32) {
+            if recorded_versions.get(idx).copied() == Some(i64::from(expected)) {
+                idx += 1;
+            } else {
+                missing.push(expected);
+            }
+        }
+        if !missing.is_empty() {
+            return Err(MigrationError::MissingSchemaVersions {
+                missing,
+                max_version: db_version as u32,
+            });
+        }
     }
 
     Ok(db_version)
@@ -253,14 +300,25 @@ pub(crate) fn migrate(
         }
     }
 
-    if !table_exists(conn, "schema_migrations")? {
-        if has_user_objects(conn)? {
-            return Err(MigrationError::VersionlessDatabase);
+    // AUD-P0-STORAGE-14: check schema_migrations, reject versionless legacy DBs, initialize
+    // the version table, and verify applied checksums/versions while holding an IMMEDIATE lock
+    // so concurrent first-openers never observe a split snapshot.
+    let db_version = {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut created_version_table = false;
+        if !table_exists(&tx, "schema_migrations")? {
+            if has_user_objects(&tx)? {
+                return Err(MigrationError::VersionlessDatabase);
+            }
+            tx.execute_batch(VERSION_TABLE)?;
+            created_version_table = true;
         }
-        conn.execute_batch(VERSION_TABLE)?;
-    }
-
-    let db_version = verify_applied(conn, migrations)?;
+        let version = verify_applied(&tx, migrations)?;
+        if created_version_table {
+            tx.commit()?;
+        }
+        version
+    };
 
     let mut applied = Vec::new();
     for m in migrations
@@ -268,6 +326,12 @@ pub(crate) fn migrate(
         .filter(|m| i64::from(m.version) > db_version)
     {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Re-read and verify current version inside this migration's IMMEDIATE lock so a
+        // concurrent opener that already applied `m.version` turns this step into a no-op.
+        let current_version = verify_applied(&tx, migrations)?;
+        if i64::from(m.version) <= current_version {
+            continue;
+        }
         if let Err(e) = tx.execute_batch(m.sql) {
             // Dropping `tx` without commit rolls back DDL and data of this migration.
             return Err(MigrationError::Sql {

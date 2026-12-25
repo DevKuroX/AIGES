@@ -490,10 +490,15 @@ fn daily_and_index_corrections_are_new_records_and_reads_are_point_in_time() {
     ingest(&mut s, "r3", &[daily(dec!(100), mar, Some(mar))], &[]).unwrap();
     assert_eq!(count(&s.conn, "daily_bars"), 3);
     assert_eq!(current(&s), vec![dec!(100)]);
-    // An unknown value that was received before the newest version cannot correct it.
+    // AUD-P0-STORAGE-25: a changed value received after the PC clock moved backwards
+    // (`jan < mar`) is recorded as a new revision ordered by `observation_id`, not rejected.
     let late = ingest(&mut s, "r4", &[daily(dec!(77), jan, Some(jan))], &[]);
-    assert!(late.is_err());
-    assert_eq!(count(&s.conn, "daily_bars"), 3);
+    assert!(
+        late.is_ok(),
+        "clock-backwards revision must succeed: {late:?}"
+    );
+    assert_eq!(count(&s.conn, "daily_bars"), 4);
+    assert_eq!(current(&s), vec![dec!(77)]);
 }
 
 #[test]
@@ -1685,5 +1690,572 @@ fn raw_page_failure_rolls_back_bars_and_checkpoint() {
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0, "{table} must be rolled back");
+    }
+}
+
+// --- P0B-12: STORAGE-14 (concurrent first open), STORAGE-23 (version gaps),
+// --- STORAGE-25 (clock moved backwards & sub-microsecond ordering), STORAGE-29 (daily bar as-of)
+
+/// AUD-P0-STORAGE-14 (p17): two threads opening a brand-new SQLite database at the same
+/// instant must both succeed across 15 rounds, never seeing "table already exists",
+/// "database is locked", or a false "versionless legacy schema" error.
+#[test]
+fn p17_concurrent_first_open_must_succeed() {
+    let expected = crate::migrations::MIGRATIONS.len() as i64;
+    let mut errs = Vec::new();
+    for i in 0..15 {
+        let dir = TempDir::new(&format!("p17-thr-{i}"));
+        let db = dir.db();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let (db, barrier) = (db.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    SqliteMarketStore::open(&db)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
+            })
+            .collect();
+        for h in handles {
+            if let Err(e) = h.join().unwrap() {
+                errs.push(format!("round {i}: {e}"));
+            }
+        }
+        let store = SqliteMarketStore::open(&db).unwrap();
+        let n: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, expected, "round {i} migration count mismatch");
+        let mode: String = store
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert!(mode.eq_ignore_ascii_case("wal"), "round {i} mode={mode}");
+    }
+    assert!(
+        errs.is_empty(),
+        "concurrent thread first-open failed ({} errors): {errs:#?}",
+        errs.len()
+    );
+}
+
+/// AUD-P0-STORAGE-14 (two-process PoC): two separate OS processes opening a brand-new SQLite
+/// database at the exact same instant must both succeed across 15 rounds.
+#[test]
+fn p17_concurrent_two_process_first_open_succeeds_15_of_15() {
+    if let Ok(db_str) = std::env::var("AIGES_P17_CHILD_DB") {
+        let ready = std::env::var("AIGES_P17_CHILD_READY").unwrap();
+        let go = std::env::var("AIGES_P17_CHILD_GO").unwrap();
+        std::fs::write(&ready, b"ready").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !Path::new(&go).exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for parent go barrier"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let store = SqliteMarketStore::open(Path::new(&db_str))
+            .unwrap_or_else(|e| panic!("child process open failed: {e}"));
+        let n: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, crate::migrations::MIGRATIONS.len() as i64);
+        return;
+    }
+
+    let exe = std::env::current_exe().unwrap();
+    let expected = crate::migrations::MIGRATIONS.len() as i64;
+    let mut errs = Vec::new();
+    for i in 0..15 {
+        let dir = TempDir::new(&format!("p17-proc-{i}"));
+        let db = dir.db();
+        let ready0 = dir.0.join("ready0");
+        let ready1 = dir.0.join("ready1");
+        let go = dir.0.join("go");
+
+        let spawn = |ready: &Path| {
+            std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "integrity_tests::p17_concurrent_two_process_first_open_succeeds_15_of_15",
+                    "--nocapture",
+                ])
+                .env("AIGES_P17_CHILD_DB", &db)
+                .env("AIGES_P17_CHILD_READY", ready)
+                .env("AIGES_P17_CHILD_GO", &go)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let c0 = spawn(&ready0);
+        let c1 = spawn(&ready1);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !(ready0.exists() && ready1.exists()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "round {i}: child processes did not reach ready barrier"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::fs::write(&go, b"go").unwrap();
+
+        for (idx, child) in [c0, c1].into_iter().enumerate() {
+            let out = child.wait_with_output().unwrap();
+            if !out.status.success() {
+                errs.push(format!(
+                    "round {i} child {idx} exit={:?}: stdout={} stderr={}",
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr),
+                ));
+            }
+        }
+
+        let store = SqliteMarketStore::open(&db).unwrap();
+        let n: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, expected, "round {i} migration count mismatch");
+        let check: String = store
+            .conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok", "round {i} integrity_check={check}");
+        let mode: String = store
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert!(mode.eq_ignore_ascii_case("wal"), "round {i} mode={mode}");
+    }
+    assert!(
+        errs.is_empty(),
+        "concurrent two-process first-open failed ({} failures):\n{}",
+        errs.len(),
+        errs.join("\n---\n")
+    );
+}
+
+/// AUD-P0-STORAGE-23 (p18): a database whose `schema_migrations` has missing version numbers
+/// must be rejected on both `open` and `open_existing_read_only`, naming the missing version(s).
+#[test]
+fn p18_gap_in_applied_versions_must_be_refused() {
+    // 1. Single missing middle version (version 3).
+    {
+        let dir = TempDir::new("p18-gap3");
+        let db = dir.db();
+        {
+            let s = SqliteMarketStore::open(&db).unwrap();
+            s.conn
+                .execute("DELETE FROM schema_migrations WHERE version = 3", [])
+                .unwrap();
+        }
+        let err = SqliteMarketStore::open(&db)
+            .err()
+            .expect("open must reject missing migration version 3")
+            .to_string();
+        assert!(
+            err.contains("missing") && err.contains('3'),
+            "error must name missing version 3: {err}"
+        );
+        let ro_err = SqliteMarketStore::open_existing_read_only(&db)
+            .err()
+            .expect("read-only open must reject missing migration version 3")
+            .to_string();
+        assert!(
+            ro_err.contains("missing") && ro_err.contains('3'),
+            "read-only error must name missing version 3: {ro_err}"
+        );
+    }
+
+    // 2. Multiple missing versions including version 1 (versions 1 and 4).
+    {
+        let dir = TempDir::new("p18-gap14");
+        let db = dir.db();
+        {
+            let s = SqliteMarketStore::open(&db).unwrap();
+            s.conn
+                .execute("DELETE FROM schema_migrations WHERE version IN (1, 4)", [])
+                .unwrap();
+        }
+        let err = SqliteMarketStore::open(&db)
+            .err()
+            .expect("open must reject missing migration versions 1 and 4")
+            .to_string();
+        assert!(
+            err.contains("missing") && err.contains('1') && err.contains('4'),
+            "error must name missing versions 1 and 4: {err}"
+        );
+    }
+
+    // 3. Invalid non-positive version (version 0) is rejected cleanly.
+    {
+        let dir = TempDir::new("p18-ver0");
+        let db = dir.db();
+        {
+            let s = SqliteMarketStore::open(&db).unwrap();
+            s.conn
+                .execute(
+                    "INSERT INTO schema_migrations (version, name, checksum)
+                     VALUES (0, 'bogus', '00')",
+                    [],
+                )
+                .unwrap();
+        }
+        let err = SqliteMarketStore::open(&db)
+            .err()
+            .expect("open must reject non-positive migration version 0")
+            .to_string();
+        assert!(
+            err.contains("non-positive") && err.contains('0'),
+            "error must name invalid version 0: {err}"
+        );
+    }
+}
+
+/// Criterion #2 & #3:
+/// - Opening a versionless legacy DB rejects it without creating `schema_migrations` or
+///   changing its journal mode to WAL.
+/// - A failing migration on a populated v8 database rolls back cleanly without losing rows,
+///   and a subsequent open upgrades cleanly to the latest version.
+#[test]
+fn legacy_db_keeps_journal_mode_and_failed_migration_rolls_back_cleanly() {
+    // 1. Versionless legacy DB keeps journal_mode != WAL and exact row intact.
+    {
+        let dir = TempDir::new("legacy-untouched");
+        let db = dir.db();
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE legacy_prices (id INTEGER PRIMARY KEY, close REAL NOT NULL);
+                 INSERT INTO legacy_prices VALUES (1, 123.45);",
+            )
+            .unwrap();
+        }
+        let err = SqliteMarketStore::open(&db)
+            .err()
+            .expect("legacy DB must be rejected")
+            .to_string();
+        assert!(err.contains("versionless legacy schema"), "{err}");
+        assert!(
+            !dir.0.join("aiges.sqlite-wal").exists(),
+            "refused legacy DB must not create a WAL file"
+        );
+        let conn = Connection::open(&db).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete", "legacy DB journal_mode must stay untouched");
+        let row_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM legacy_prices", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(row_count, 1);
+    }
+
+    // 2. Failing migration mid-upgrade rolls back completely; subsequent open upgrades cleanly.
+    {
+        let dir = TempDir::new("mig-fail-rollback");
+        let db = dir.db();
+        {
+            let mut conn = Connection::open(&db).unwrap();
+            conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+            crate::migrations::migrate(&mut conn, &crate::migrations::MIGRATIONS[..8]).unwrap();
+            conn.execute_batch(
+                "INSERT INTO venues (venue_id) VALUES ('IDX');
+                 INSERT INTO providers (provider_id) VALUES ('bei');",
+            )
+            .unwrap();
+            let mut bad_list = crate::migrations::MIGRATIONS[..8].to_vec();
+            bad_list.push(crate::migrations::Migration {
+                version: 9,
+                name: "broken_step",
+                sql: "CREATE TABLE half_applied (id INTEGER PRIMARY KEY);
+                      INSERT INTO venues (venue_id) VALUES ('SHOULD_ROLL_BACK');
+                      INSERT INTO non_existent_table VALUES (1);",
+            });
+            let err = crate::migrations::migrate(&mut conn, &bad_list).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    crate::migrations::MigrationError::Sql { version: 9, .. }
+                ),
+                "expected SQL rollback error on version 9, got {err:?}"
+            );
+            assert!(!crate::migrations::table_exists(&conn, "half_applied").unwrap());
+            let v: i64 = conn
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(v, 8);
+            let rolled_back: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM venues WHERE venue_id = 'SHOULD_ROLL_BACK'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(rolled_back, 0);
+        }
+        // Subsequent normal open upgrades cleanly from 8 to latest and preserves pre-existing data.
+        let store = SqliteMarketStore::open(&db).unwrap();
+        let max_v: i64 = store
+            .conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, crate::migrations::MIGRATIONS.len() as i64);
+        let kept: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM venues WHERE venue_id = 'IDX'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1);
+    }
+}
+
+/// AUD-P0-STORAGE-25 (verifikasi/STORAGE.md N2, N3, N4):
+/// - N2: PC clock moving backwards during a backfill revision must NOT fail the job; the newest
+///   revision is recorded and read back by `observation_id` order.
+/// - N3: Replaying an older delivery with sub-microsecond nanoseconds must be recognized as a
+///   duplicate, not a false correction.
+/// - N4: A -> B -> A within the exact same microsecond must keep A as the latest revision.
+#[test]
+fn storage_25_clock_moved_backwards_and_submicrosecond_ordering() {
+    // N2: Clock moved backwards on intraday backfill (12:00 -> 11:30).
+    {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        let first = page(
+            &mut s,
+            "r1",
+            intraday(dec!(1.05), DataQuality::Fresh, "2026-12-20T12:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(first.observations_inserted, 1);
+
+        // Simulated PC clock stepped backwards 30 minutes; provider revised close to 1.09,
+        // persisting both the revision and the backfill checkpoint in the same transaction.
+        let submitted = s
+            .submit_job(&job("clock-back", 1), t("2026-12-20T11:30:00Z"))
+            .unwrap()
+            .job;
+        let cp = BackfillCheckpoint {
+            job_id: submitted.job_id.clone(),
+            provider: "exness".into(),
+            instrument: "EURUSD".into(),
+            timeframe: "H1".into(),
+            next_cursor_utc: t("2026-12-14T01:00:00Z"),
+            last_bar_utc: Some(t("2026-12-14T00:00:00Z")),
+            pages_fetched: 2,
+            requests_made: 2,
+            rate_limit_429_count: 0,
+            bars_inserted: 1,
+            quarantine_count: 0,
+            weekday_gap_count: 0,
+            weekend_gap_count: 0,
+            updated_at: t("2026-12-20T11:30:00Z"),
+        };
+        let revised = s
+            .persist_intraday_page(
+                "r2",
+                "pv",
+                DataOriginClass::ReconstructedHistorical,
+                t("2026-12-20T11:30:00Z"),
+                &artifact("r2"),
+                &registration(),
+                "H1",
+                &[intraday(
+                    dec!(1.09),
+                    DataQuality::Fresh,
+                    "2026-12-20T11:30:00Z",
+                )],
+                &[],
+                Some(&cp),
+            )
+            .expect("clock moving backwards must not fail backfill revision");
+        assert_eq!(
+            (
+                revised.observations_inserted,
+                revised.observations_corrected,
+                revised.observations_duplicate_ignored
+            ),
+            (0, 1, 0)
+        );
+        assert_eq!(
+            s.load_backfill_checkpoint(&submitted.job_id)
+                .unwrap()
+                .expect("checkpoint saved")
+                .pages_fetched,
+            2
+        );
+        let latest = s.load_intraday_bars(&eurusd(), "H1").unwrap();
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].close, dec!(1.09));
+        // Canonical digest must match a fresh database that only observed the revised bar.
+        let mut fresh = SqliteMarketStore::open_in_memory().unwrap();
+        page(
+            &mut fresh,
+            "r2",
+            intraday(dec!(1.09), DataQuality::Fresh, "2026-12-20T11:30:00Z"),
+        )
+        .unwrap();
+        assert_eq!(
+            s.intraday_db_canonical_digest().unwrap(),
+            fresh.intraday_db_canonical_digest().unwrap()
+        );
+
+        // Index bars also handle backwards clock without failing.
+        ingest(
+            &mut s,
+            "ix1",
+            &[],
+            &[index(dec!(6000), "2026-12-20T12:00:00Z")],
+        )
+        .unwrap();
+        ingest(
+            &mut s,
+            "ix2",
+            &[],
+            &[index(dec!(5900), "2026-12-20T11:30:00Z")],
+        )
+        .unwrap();
+        assert_eq!(
+            s.load_index_bars_by_name("Composite Index").unwrap()[0].close,
+            dec!(5900)
+        );
+
+        // Replaying the first delivery (1.05 at 12:00:00Z) must be a duplicate, not a revert.
+        let replay = page(
+            &mut s,
+            "r1",
+            intraday(dec!(1.05), DataQuality::Fresh, "2026-12-20T12:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                replay.observations_corrected,
+                replay.observations_duplicate_ignored
+            ),
+            (0, 1)
+        );
+        assert_eq!(
+            s.load_intraday_bars(&eurusd(), "H1").unwrap()[0].close,
+            dec!(1.09)
+        );
+
+        // Genuine provider revert back to 1.05 at 11:31:00Z (still < 12:00:00Z) becomes latest.
+        let revert = page(
+            &mut s,
+            "r3",
+            intraday(dec!(1.05), DataQuality::Fresh, "2026-12-20T11:31:00Z"),
+        )
+        .unwrap();
+        assert_eq!(revert.observations_corrected, 1);
+        assert_eq!(
+            s.load_intraday_bars(&eurusd(), "H1").unwrap()[0].close,
+            dec!(1.05)
+        );
+    }
+
+    // N3: Sub-microsecond nanoseconds in replayed older delivery must be a duplicate.
+    {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        let mut bar_a = intraday(dec!(1.05), DataQuality::Fresh, "2026-12-20T10:00:00Z");
+        bar_a.timestamps.received_at = t("2026-12-20T10:00:00.123456789Z");
+        let bar_b = intraday(dec!(1.09), DataQuality::Fresh, "2026-12-20T11:00:00Z");
+        page(&mut s, "r1", bar_a.clone()).unwrap();
+        page(&mut s, "r2", bar_b).unwrap();
+        let replay_a = page(&mut s, "r1", bar_a).unwrap();
+        assert_eq!(
+            (
+                replay_a.observations_inserted,
+                replay_a.observations_corrected,
+                replay_a.observations_duplicate_ignored
+            ),
+            (0, 0, 1),
+            "sub-microsecond replay must not create a false correction"
+        );
+        assert_eq!(
+            s.load_intraday_bars(&eurusd(), "H1").unwrap()[0].close,
+            dec!(1.09)
+        );
+    }
+
+    // N4: A -> B -> A within the exact same microsecond keeps A as the latest revision.
+    {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        let same_ts = "2026-12-20T10:00:00.123456Z";
+        page(
+            &mut s,
+            "r1",
+            intraday(dec!(1.05), DataQuality::Fresh, same_ts),
+        )
+        .unwrap();
+        page(
+            &mut s,
+            "r2",
+            intraday(dec!(1.09), DataQuality::Fresh, same_ts),
+        )
+        .unwrap();
+        let third = page(
+            &mut s,
+            "r3",
+            intraday(dec!(1.05), DataQuality::Fresh, same_ts),
+        )
+        .unwrap();
+        assert_eq!(
+            third.observations_corrected, 1,
+            "third delivery A in same microsecond must become a new revision"
+        );
+        assert_eq!(
+            s.load_intraday_bars(&eurusd(), "H1").unwrap()[0].close,
+            dec!(1.05)
+        );
+    }
+}
+
+/// AUD-P0-STORAGE-29: daily bar corrections must take effect from `received_at` even when
+/// `available_at` is absent (`None`) or unchanged from the original trade date.
+#[test]
+fn storage_29_daily_bar_correction_counts_from_received_at_without_available_at() {
+    let (jan, feb) = ("2021-01-04T10:00:00Z", "2021-02-01T10:00:00Z");
+    let before_feb = "2021-02-01T09:59:59.999999Z";
+    let closes = |s: &SqliteMarketStore, at: &str| -> Vec<Decimal> {
+        s.load_daily_bars_as_of("src", t(at))
+            .unwrap()
+            .into_iter()
+            .map(|b| b.close)
+            .collect()
+    };
+
+    // Case A: available_at = None on both original and correction.
+    {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        ingest(&mut s, "r1", &[daily(dec!(100), jan, None)], &[]).unwrap();
+        ingest(&mut s, "r2", &[daily(dec!(90), feb, None)], &[]).unwrap();
+        assert_eq!(closes(&s, "2021-01-05T00:00:00Z"), vec![dec!(100)]);
+        assert_eq!(closes(&s, before_feb), vec![dec!(100)]);
+        assert_eq!(closes(&s, feb), vec![dec!(90)]);
+    }
+
+    // Case B: available_at = Some(jan) on both original and correction (only received_at differs).
+    {
+        let mut s = SqliteMarketStore::open_in_memory().unwrap();
+        ingest(&mut s, "r1", &[daily(dec!(100), jan, Some(jan))], &[]).unwrap();
+        ingest(&mut s, "r2", &[daily(dec!(90), feb, Some(jan))], &[]).unwrap();
+        assert_eq!(closes(&s, "2021-01-05T00:00:00Z"), vec![dec!(100)]);
+        assert_eq!(closes(&s, before_feb), vec![dec!(100)]);
+        assert_eq!(closes(&s, feb), vec![dec!(90)]);
     }
 }
