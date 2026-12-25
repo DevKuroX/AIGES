@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-10 |
-| Status | Siap |
+| Status | Berjalan |
 | Task | B-06 |
 | Risiko | High |
 | Mode | Paralel |
