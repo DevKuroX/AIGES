@@ -1150,7 +1150,6 @@ pub fn run_price_recorder_with(
         );
         // Learned from the provider: without pongs, a dead connection only shows as silence.
         let mut peer_answers_pings = false;
-        let mut last_pass = clock.now();
         let mut feed = FeedMonitor::new(&registered_entries, now_utc);
         let mut next_feed_check = Instant::now();
         let mut refresh_pending: Vec<WatchlistEntry> = Vec::new();
@@ -1265,6 +1264,14 @@ pub fn run_price_recorder_with(
                 }
             };
             feed.connected_at = clock.now();
+            let mut last_pass = feed.connected_at;
+            if feed.outage.is_none() {
+                for at in feed.last_tick.values_mut() {
+                    if *at < feed.connected_at {
+                        *at = feed.connected_at;
+                    }
+                }
+            }
             let connected = Instant::now();
             let mut link_heard = connected;
             let mut ping_sent: Option<Instant> = None;
@@ -1292,11 +1299,18 @@ pub fn run_price_recorder_with(
                     break;
                 }
 
-                let received =
-                    tokio::time::timeout(Duration::from_millis(500), stream.next()).await;
+                let read_timeout = Duration::from_millis(500);
+                let before_read = clock.now();
+                let received = tokio::time::timeout(read_timeout, stream.next()).await;
                 // Before the message counts as a sign of life: the machine may have slept.
+                // Time spent actively awaiting `stream.next()` up to `read_timeout` is reading
+                // the feed, not a stall.
                 let pass = clock.now();
-                if pass - last_pass > feed_threshold {
+                let read_timeout_chrono =
+                    chrono::Duration::from_std(read_timeout).unwrap_or_default();
+                if before_read - last_pass > feed_threshold
+                    || pass - last_pass > feed_threshold + read_timeout_chrono
+                {
                     begin_outage!(true, "recorder was not reading the feed".to_string());
                 }
                 last_pass = pass;
@@ -1316,7 +1330,7 @@ pub fn run_price_recorder_with(
                             if outcome == WsTickParseOutcome::IgnoredNonTick {
                                 non_tick_messages_total += 1;
                             } else {
-                                if received_at - feed.alive_at > silence_limit {
+                                if feed.silent_for(received_at) > silence_limit {
                                     // The silence ended before the periodic check below
                                     // could see it.
                                     begin_outage!(false, silent_reason.clone());
