@@ -390,16 +390,16 @@ fn path_string(path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("path '{}' is not valid UTF-8", path.display()))
 }
 
-/// One-shot jobs write the same database as the engine, so they take the same lock: otherwise a
-/// starting daemon treats the running CLI job as crashed and takes it over (ADR-037,
-/// AUD-P0-WORKER-11). While an engine is running, use `submit-job` instead.
-fn lock_for_db(db: &Path) -> Result<InstanceLock, Box<dyn std::error::Error>> {
-    let data_dir = match db.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    InstanceLock::acquire(data_dir)
-        .map_err(|e| format!("{e}; while an engine is running, use `submit-job`").into())
+/// One-shot jobs write the same database as the engine, so they take the same lock on the
+/// canonical database directory and open the database via its canonical path so `raw/` follows
+/// the real database (`ADR-037`, `AUD-P0-WORKER-11`, `AUD-P0-WORKER-29`). While an engine is
+/// running, use `submit-job` instead.
+fn lock_for_db(db: &Path) -> Result<(InstanceLock, PathBuf), Box<dyn std::error::Error>> {
+    let (canon_db, canon_dir) = aiges_worker::instance_lock::canonicalize_db_path(db)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    let lock = InstanceLock::acquire(&canon_dir)
+        .map_err(|e| format!("{e}; while an engine is running, use `submit-job`"))?;
+    Ok((lock, canon_db))
 }
 
 fn run_cli_job_command(
@@ -433,7 +433,10 @@ fn run_cli_job_command(
         None
     };
     let (_lock, mut store) = match db {
-        Some(path) => (Some(lock_for_db(path)?), SqliteMarketStore::open(path)?),
+        Some(path) => {
+            let (lock, canon_db) = lock_for_db(path)?;
+            (Some(lock), SqliteMarketStore::open(&canon_db)?)
+        }
         None => (None, SqliteMarketStore::open_in_memory()?),
     };
     let outcome = match required_team {
@@ -583,8 +586,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => aiges_worker::daemon::run_daemon(&data_dir, &db_file, poll_ms)
             .map_err(|e| -> Box<dyn std::error::Error> { e.into() }),
         Commands::StopDaemon { data_dir } => {
-            // A stop file without a running engine would only wait for the next start.
-            if !aiges_worker::instance_lock::is_held(&data_dir) {
+            // Only write a stop file when a daemon/recorder holds `engine.ready` (meaning it has
+            // cleared any stale stop file and is listening for `engine.stop`, AUD-P0-WORKER-29).
+            if !aiges_worker::instance_lock::is_ready_held(&data_dir) {
+                if aiges_worker::instance_lock::is_held(&data_dir) {
+                    return Err(format!(
+                        "engine lock is held for data directory '{}', but no engine is ready to \
+                         accept stop requests (holder is either not a daemon/recorder or is still \
+                         starting); refusing to write stop file",
+                        data_dir.display()
+                    )
+                    .into());
+                }
                 return Err(format!(
                     "no engine is running for data directory '{}'; nothing to stop",
                     data_dir.display()
@@ -828,6 +841,14 @@ fn run_submit_job(
     max_attempts: u32,
     team: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if idempotency_key.starts_with(runner::CLI_IDEMPOTENCY_KEY_PREFIX) {
+        return Err(format!(
+            "idempotency_key '{}' uses reserved prefix '{}' (reserved for internal one-shot CLI jobs)",
+            idempotency_key,
+            runner::CLI_IDEMPOTENCY_KEY_PREFIX
+        )
+        .into());
+    }
     let job_type = JobType::parse(&job_type)?;
     let raw_json_text = match (params_json, params_file) {
         (Some(json), None) => json,
@@ -1024,8 +1045,8 @@ fn run_backfill_binance(
         Some(raw) => normalize_utc_bound(&raw, true)?,
         None => aiges_domain::utc_to_text(&clock.now()),
     };
-    let _lock = lock_for_db(&db)?;
-    let mut store = SqliteMarketStore::open(&db)?;
+    let (_lock, canon_db) = lock_for_db(&db)?;
+    let mut store = SqliteMarketStore::open(&canon_db)?;
     let mut results: Vec<serde_json::Value> = Vec::new();
     for sym in &syms {
         let params = BackfillProviderBarsParams {
@@ -1185,4 +1206,25 @@ fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(not(windows))]
 fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
     Err("service-uninstall is only available on Windows".into())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// P0B-13 Bab 4 item 7: a one-shot job must open the canonical path that `lock_for_db`
+    /// returns, because `raw/` is created next to the path the store was opened with.
+    #[test]
+    fn lock_for_db_returns_the_canonical_database_path() {
+        let real = tempfile::tempdir().unwrap();
+        let alias = tempfile::tempdir().unwrap();
+        let real_db = real.path().join("real.sqlite");
+        drop(SqliteMarketStore::open(&real_db).unwrap());
+        let link = alias.path().join("link.sqlite");
+        std::os::unix::fs::symlink(&real_db, &link).unwrap();
+
+        let (lock, db) = lock_for_db(&link).unwrap();
+        assert_eq!(db, std::fs::canonicalize(&real_db).unwrap());
+        assert_eq!(lock.path().parent(), db.parent());
+    }
 }

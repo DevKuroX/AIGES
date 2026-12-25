@@ -16,7 +16,9 @@ use aiges_domain::{
 };
 use aiges_storage::{ResearchJobSubmitOutcome, SqliteMarketStore, SubmitJobResult};
 use aiges_worker::fetch_for_research_saksi;
-use aiges_worker::instance_lock::{is_held, InstanceLock, LOCK_FILE_NAME, STOP_FILE_NAME};
+use aiges_worker::instance_lock::{
+    is_held, is_ready_held, InstanceLock, LOCK_FILE_NAME, STOP_FILE_NAME,
+};
 use aiges_worker::runner::{
     execute_job, finish_job_result, JobExecutionError, JobInterrupt, RunResearchBaselineParams,
 };
@@ -316,6 +318,10 @@ fn daemon_processes_queue_stops_cleanly_and_refuses_second_instance() {
         assert!(reports[0].payload_hash_sha256.len() == 64);
     }
     assert!(is_held(dir.path()), "lock must be held while daemon runs");
+    assert!(
+        is_ready_held(dir.path()),
+        "ready lock must be held while daemon runs"
+    );
 
     // Second instance for the same data directory must refuse to run.
     let second = Command::new(bin)
@@ -356,6 +362,10 @@ fn daemon_processes_queue_stops_cleanly_and_refuses_second_instance() {
     };
     assert!(status.success(), "daemon must exit cleanly on stop request");
     assert!(!is_held(dir.path()), "lock must be released on clean stop");
+    assert!(
+        !is_ready_held(dir.path()),
+        "ready lock must be released on clean stop"
+    );
     assert!(
         !dir.path().join(STOP_FILE_NAME).exists(),
         "stop file must be consumed on clean stop"

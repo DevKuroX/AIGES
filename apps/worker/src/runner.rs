@@ -309,7 +309,7 @@ impl JobRuntime<'_> {
         if now - self.last_heartbeat_written >= Duration::seconds(1) {
             let updated = self
                 .store
-                .heartbeat_job(&self.job.job_id, now)
+                .heartbeat_job(&self.job.job_id, self.job.attempt_count, now)
                 .map_err(|e| ExecError::Failed(e.to_string()))?;
             if updated {
                 self.last_heartbeat_written = now;
@@ -1765,9 +1765,11 @@ pub fn finish_job_result(
     clock: &dyn Clock,
 ) -> Result<FinishOutcome, String> {
     let now = clock.now();
+    let attempt_number = job.attempt_count;
     let outcome = match result {
         Ok(output) => store.finish_attempt(
             &job.job_id,
+            attempt_number,
             aiges_domain::AttemptOutcome::Succeeded,
             None,
             None,
@@ -1777,6 +1779,7 @@ pub fn finish_job_result(
         ),
         Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => store.finish_attempt(
             &job.job_id,
+            attempt_number,
             aiges_domain::AttemptOutcome::Cancelled,
             None,
             Some("cancelled cooperatively".to_string()),
@@ -1786,6 +1789,7 @@ pub fn finish_job_result(
         ),
         Err(JobExecutionError::Interrupted(JobInterrupt::TimedOut)) => store.finish_attempt(
             &job.job_id,
+            attempt_number,
             aiges_domain::AttemptOutcome::TimedOut,
             None,
             Some("job timed out at checkpoint".to_string()),
@@ -1795,6 +1799,7 @@ pub fn finish_job_result(
         ),
         Err(JobExecutionError::Interrupted(JobInterrupt::EngineStopping)) => store.finish_attempt(
             &job.job_id,
+            attempt_number,
             aiges_domain::AttemptOutcome::FailedTransient,
             Some(ErrorClass::Transient),
             Some("interrupted at checkpoint because the engine is stopping".to_string()),
@@ -1805,6 +1810,7 @@ pub fn finish_job_result(
         Err(JobExecutionError::Failed { class, message }) => match class {
             ErrorClass::Transient => store.finish_attempt(
                 &job.job_id,
+                attempt_number,
                 aiges_domain::AttemptOutcome::FailedTransient,
                 Some(ErrorClass::Transient),
                 Some(message),
@@ -1814,6 +1820,7 @@ pub fn finish_job_result(
             ),
             ErrorClass::Permanent => store.finish_attempt(
                 &job.job_id,
+                attempt_number,
                 aiges_domain::AttemptOutcome::FailedPermanent,
                 Some(ErrorClass::Permanent),
                 Some(message),
@@ -1845,6 +1852,7 @@ pub fn finish_job_result(
                 .map_err(|e| format!("failed to build panic report: {e:?}"))?;
                 store.finish_attempt(
                     &job.job_id,
+                    attempt_number,
                     aiges_domain::AttemptOutcome::FailedPermanent,
                     Some(ErrorClass::Panic),
                     Some(message),
@@ -1858,12 +1866,17 @@ pub fn finish_job_result(
     outcome.map_err(|e| e.to_string())
 }
 
+/// Reserved prefix for one-shot CLI job idempotency keys (`P0B-11-A4`, batch `P0B-13`).
+/// Shared by `cli_idempotency_key`, `recover_interrupted_cli_research_jobs`, and `submit-job`
+/// rejection.
+pub const CLI_IDEMPOTENCY_KEY_PREFIX: &str = "cli-";
+
 static NEXT_CLI_JOB: AtomicU64 = AtomicU64::new(0);
 
 fn cli_idempotency_key(job_type: JobType, clock: &dyn Clock) -> String {
     let seq = NEXT_CLI_JOB.fetch_add(1, Ordering::SeqCst);
     format!(
-        "cli-{}-{}-{}-{}",
+        "{CLI_IDEMPOTENCY_KEY_PREFIX}{}-{}-{}-{}",
         job_type.as_str(),
         clock.now().timestamp_micros(),
         std::process::id(),
@@ -2060,14 +2073,9 @@ pub fn recover_interrupted_cli_research_jobs(
     store
         .recover_interrupted_running_jobs(now)
         .map_err(|e| e.to_string())?;
-    for job in store.list_jobs().map_err(|e| e.to_string())? {
-        if job.status == aiges_domain::JobStatus::Queued && job.idempotency_key.starts_with("cli-")
-        {
-            store
-                .request_cancel(&job.job_id, now)
-                .map_err(|e| e.to_string())?;
-        }
-    }
+    store
+        .cancel_queued_jobs_with_key_prefix(CLI_IDEMPOTENCY_KEY_PREFIX, now)
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 

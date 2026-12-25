@@ -23,6 +23,7 @@ use aiges_domain::{
     ReportContract, JOB_CONTRACT_VERSION,
 };
 use chrono::{DateTime, Duration, Utc};
+use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::SqliteMarketStore;
@@ -81,31 +82,46 @@ const JOB_COLUMNS: &str = "job_id, job_type, contract_version, scope_json, input
      finished_at, deadline, timeout_seconds, max_attempts, attempt_count, last_heartbeat_at, \
      status, result_ref, error_class, error_message, team_id";
 
-fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobContractRow> {
+fn job_from_row_at(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<JobContractRow> {
     Ok(JobContractRow {
-        job_id: row.get(0)?,
-        job_type: row.get(1)?,
-        contract_version: row.get(2)?,
-        scope_json: row.get(3)?,
-        input_refs_json: row.get(4)?,
-        idempotency_key: row.get(5)?,
-        payload_hash_sha256: row.get(6)?,
-        payload_json: row.get(7)?,
-        created_at: row.get(8)?,
-        scheduled_at: row.get(9)?,
-        started_at: row.get(10)?,
-        finished_at: row.get(11)?,
-        deadline: row.get(12)?,
-        timeout_seconds: row.get(13)?,
-        max_attempts: row.get(14)?,
-        attempt_count: row.get(15)?,
-        last_heartbeat_at: row.get(16)?,
-        status: row.get(17)?,
-        result_ref: row.get(18)?,
-        error_class: row.get(19)?,
-        error_message: row.get(20)?,
-        team_id: row.get(21)?,
+        job_id: row.get(offset)?,
+        job_type: row.get(offset + 1)?,
+        contract_version: row.get(offset + 2)?,
+        scope_json: row.get(offset + 3)?,
+        input_refs_json: row.get(offset + 4)?,
+        idempotency_key: row.get(offset + 5)?,
+        payload_hash_sha256: row.get(offset + 6)?,
+        payload_json: row.get(offset + 7)?,
+        created_at: row.get(offset + 8)?,
+        scheduled_at: row.get(offset + 9)?,
+        started_at: row.get(offset + 10)?,
+        finished_at: row.get(offset + 11)?,
+        deadline: row.get(offset + 12)?,
+        timeout_seconds: row.get(offset + 13)?,
+        max_attempts: row.get(offset + 14)?,
+        attempt_count: row.get(offset + 15)?,
+        last_heartbeat_at: row.get(offset + 16)?,
+        status: row.get(offset + 17)?,
+        result_ref: row.get(offset + 18)?,
+        error_class: row.get(offset + 19)?,
+        error_message: row.get(offset + 20)?,
+        team_id: row.get(offset + 21)?,
     })
+}
+
+fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobContractRow> {
+    job_from_row_at(row, 0)
+}
+
+fn is_row_decode_error(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..)
+            | rusqlite::Error::Utf8Error(..)
+            | rusqlite::Error::NulError(..)
+    )
 }
 
 struct JobContractRow {
@@ -179,6 +195,128 @@ pub(crate) fn load_job_from(
         .optional()
         .map_err(|e| storage_err(e.to_string()))?;
     row.map(JobContractRow::into_contract).transpose()
+}
+
+/// Inspects every `QUEUED` and `RUNNING` row one by one inside an open transaction.
+/// Rows with wrong column types, unparseable `JobContract` fields, or `QUEUED` rows whose
+/// `attempt_count >= max_attempts` are marked `FAILED` (`PERMANENT`,
+/// `error_message = "unreadable_job_row: <reason>"`, `finished_at = now`, `cancel_requested = 0`)
+/// addressed by `rowid` while leaving all other columns untouched, and any open attempt rows
+/// are closed as `FAILED_PERMANENT`.
+///
+/// Genuine SQLite errors (lock, disk, I/O) are propagated rather than treated as bad rows.
+/// Returns `(job_id_or_rowid, old_status, reason)` for each newly quarantined row.
+fn quarantine_unreadable_active_jobs_in_tx(
+    tx: &Connection,
+    now: DateTime<Utc>,
+) -> DomainResult<Vec<(String, String, String)>> {
+    let sql = format!(
+        "SELECT rowid, {JOB_COLUMNS}, cancel_requested, priority
+         FROM jobs
+         WHERE status IN ('QUEUED', 'RUNNING')
+         ORDER BY rowid ASC"
+    );
+    let mut stmt = tx.prepare(&sql).map_err(|e| storage_err(e.to_string()))?;
+    let mut rows = stmt.query([]).map_err(|e| storage_err(e.to_string()))?;
+
+    let mut bad_rows: Vec<(i64, String, String, String)> = Vec::new();
+    while let Some(row) = rows.next().map_err(|e| storage_err(e.to_string()))? {
+        let rowid: i64 = row.get(0).map_err(|e| storage_err(e.to_string()))?;
+        // `ValueRef` keeps the raw bytes: converting to an owned `Value` panics on invalid UTF-8.
+        let job_id_display = match row.get_ref(1).map_err(|e| storage_err(e.to_string()))? {
+            ValueRef::Text([]) => format!("rowid:{rowid}(empty)"),
+            ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+                Ok(id) => id.to_string(),
+                Err(_) => format!("rowid:{rowid}(invalid UTF-8)"),
+            },
+            ValueRef::Null => format!("rowid:{rowid}(NULL)"),
+            ValueRef::Integer(n) => format!("rowid:{rowid}(int:{n})"),
+            ValueRef::Real(f) => format!("rowid:{rowid}(real:{f})"),
+            ValueRef::Blob(b) => format!("rowid:{rowid}(blob:{}B)", b.len()),
+        };
+        let old_status = row
+            .get::<_, String>(18)
+            .unwrap_or_else(|_| "UNKNOWN".to_string());
+
+        let mut bad_reason: Option<String> = None;
+        let decoded = match job_from_row_at(row, 1) {
+            Ok(contract_row) => {
+                // Also verify columns used outside `JobContractRow` (cancel_requested, priority).
+                let cancel_ok: rusqlite::Result<i64> = row.get(23);
+                let prio_ok: rusqlite::Result<i64> = row.get(24);
+                match (cancel_ok, prio_ok) {
+                    (Ok(_), Ok(_)) => Some(contract_row),
+                    (Err(e), _) | (_, Err(e)) if is_row_decode_error(&e) => {
+                        bad_reason = Some(format!("column decode error: {e}"));
+                        None
+                    }
+                    (Err(e), _) | (_, Err(e)) => {
+                        return Err(storage_err(e.to_string()));
+                    }
+                }
+            }
+            Err(e) if is_row_decode_error(&e) => {
+                bad_reason = Some(format!("column decode error: {e}"));
+                None
+            }
+            Err(e) => {
+                return Err(storage_err(e.to_string()));
+            }
+        };
+
+        if let Some(contract_row) = decoded {
+            match contract_row.into_contract() {
+                Ok(contract) => {
+                    if contract.status == JobStatus::Queued
+                        && contract.attempt_count >= contract.max_attempts
+                    {
+                        bad_reason = Some(format!(
+                            "queued job has exhausted attempts ({}/{})",
+                            contract.attempt_count, contract.max_attempts
+                        ));
+                    }
+                }
+                Err(e) => {
+                    bad_reason = Some(e.to_string());
+                }
+            }
+        }
+
+        if let Some(reason) = bad_reason {
+            bad_rows.push((rowid, job_id_display, old_status, reason));
+        }
+    }
+    drop(rows);
+    drop(stmt);
+
+    let now_text = utc_to_text(&now);
+    let mut marked = Vec::with_capacity(bad_rows.len());
+    for (rowid, job_id_display, old_status, reason) in bad_rows {
+        let error_message = format!("unreadable_job_row: {reason}");
+        tx.execute(
+            "UPDATE jobs
+             SET status = 'FAILED',
+                 error_class = 'PERMANENT',
+                 error_message = ?2,
+                 finished_at = ?3,
+                 cancel_requested = 0
+             WHERE rowid = ?1 AND status IN ('QUEUED', 'RUNNING')",
+            params![rowid, &error_message, &now_text],
+        )
+        .map_err(|e| storage_err(e.to_string()))?;
+        tx.execute(
+            "UPDATE job_attempts
+             SET finished_at = ?2,
+                 outcome = 'FAILED_PERMANENT',
+                 error_class = 'PERMANENT',
+                 error_message = ?3
+             WHERE job_id = (SELECT job_id FROM jobs WHERE rowid = ?1) AND finished_at IS NULL",
+            params![rowid, &now_text, &error_message],
+        )
+        .map_err(|e| storage_err(e.to_string()))?;
+        marked.push((job_id_display, old_status, reason));
+    }
+    Ok(marked)
 }
 
 fn load_jobs_by_status(conn: &Connection, status: JobStatus) -> DomainResult<Vec<JobContract>> {
@@ -505,6 +643,52 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    /// Inspects all `QUEUED` and `RUNNING` rows one by one and marks any unreadable or
+    /// unclaimable row as `FAILED` (`PERMANENT`, `unreadable_job_row: <reason>`) while closing
+    /// any open attempt rows. Returns `(job_id_or_rowid, old_status, reason)` for each newly
+    /// marked row.
+    pub fn quarantine_unreadable_active_jobs(
+        &mut self,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Vec<(String, String, String)>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| storage_err(e.to_string()))?;
+        let marked = quarantine_unreadable_active_jobs_in_tx(&tx, now)?;
+        tx.commit().map_err(|e| storage_err(e.to_string()))?;
+        Ok(marked)
+    }
+
+    /// Cancels `QUEUED` jobs whose `idempotency_key` starts with exact case-sensitive `prefix`
+    /// without parsing unrelated or terminal rows. Any unreadable active rows are quarantined
+    /// first inside the same `IMMEDIATE` transaction.
+    pub fn cancel_queued_jobs_with_key_prefix(
+        &mut self,
+        prefix: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<usize> {
+        let prefix_len = i64::try_from(prefix.chars().count())
+            .map_err(|_| storage_err("idempotency key prefix length overflow"))?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| storage_err(e.to_string()))?;
+        quarantine_unreadable_active_jobs_in_tx(&tx, now)?;
+        let cancelled = tx
+            .execute(
+                "UPDATE jobs
+                 SET status = 'CANCELLED', finished_at = ?3, cancel_requested = 0
+                 WHERE status = 'QUEUED'
+                   AND typeof(idempotency_key) = 'text'
+                   AND substr(idempotency_key, 1, ?1) = ?2",
+                params![prefix_len, prefix, utc_to_text(&now)],
+            )
+            .map_err(|e| storage_err(e.to_string()))?;
+        tx.commit().map_err(|e| storage_err(e.to_string()))?;
+        Ok(cancelled)
+    }
+
     /// Simple priority-FIFO claim: highest `scope.priority`, then earliest `created_at`,
     /// then lowest `job_id`. Jobs with a future `scheduled_at` are not eligible yet.
     pub fn claim_next_job(&mut self, now: DateTime<Utc>) -> DomainResult<Option<JobContract>> {
@@ -512,6 +696,7 @@ impl SqliteMarketStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| storage_err(e.to_string()))?;
+        quarantine_unreadable_active_jobs_in_tx(&tx, now)?;
         let queued = load_jobs_by_status(&tx, JobStatus::Queued)?;
         let candidate = queued
             .into_iter()
@@ -555,16 +740,31 @@ impl SqliteMarketStore {
         Ok(Some(started))
     }
 
-    /// Records a heartbeat for a RUNNING job. Returns `false` (no change) for terminal or
-    /// non-running jobs.
-    pub fn heartbeat_job(&mut self, job_id: &JobId, now: DateTime<Utc>) -> DomainResult<bool> {
-        let rows = self
+    /// Records a heartbeat for the currently `RUNNING` attempt `attempt_number`.
+    /// Returns `false` (no change) when the job does not exist, is not `RUNNING`, or is
+    /// currently running a different attempt (`AUD-P0-STORAGE-12`).
+    pub fn heartbeat_job(
+        &mut self,
+        job_id: &JobId,
+        attempt_number: u32,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let tx = self
             .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| storage_err(e.to_string()))?;
+        let rows = tx
             .execute(
-                "UPDATE jobs SET last_heartbeat_at = ?2 WHERE job_id = ?1 AND status = 'RUNNING'",
-                params![job_id.as_str(), utc_to_text(&now)],
+                "UPDATE jobs SET last_heartbeat_at = ?3
+                 WHERE job_id = ?1 AND status = 'RUNNING' AND attempt_count = ?2",
+                params![
+                    job_id.as_str(),
+                    i64::from(attempt_number),
+                    utc_to_text(&now)
+                ],
             )
             .map_err(|e| storage_err(e.to_string()))?;
+        tx.commit().map_err(|e| storage_err(e.to_string()))?;
         Ok(rows == 1)
     }
 
@@ -633,6 +833,7 @@ impl SqliteMarketStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| storage_err(e.to_string()))?;
+        quarantine_unreadable_active_jobs_in_tx(&tx, now)?;
         let mut reaped = Vec::new();
         for job in load_jobs_by_status(&tx, JobStatus::Running)? {
             let heartbeat_ref = job
@@ -681,6 +882,7 @@ impl SqliteMarketStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| storage_err(e.to_string()))?;
+        quarantine_unreadable_active_jobs_in_tx(&tx, now)?;
         let mut stmt = tx
             .prepare("SELECT job_id FROM jobs WHERE status = 'RUNNING' ORDER BY created_at ASC")
             .map_err(|e| storage_err(e.to_string()))?;
@@ -782,6 +984,7 @@ impl SqliteMarketStore {
     pub fn finish_attempt(
         &mut self,
         job_id: &JobId,
+        attempt_number: u32,
         outcome: AttemptOutcome,
         error_class: Option<ErrorClass>,
         error_message: Option<String>,
@@ -844,6 +1047,19 @@ impl SqliteMarketStore {
             return Err(storage_err(format!("job '{job_id}' not found")));
         };
         if job.status.is_terminal() {
+            tx.commit().map_err(|e| storage_err(e.to_string()))?;
+            return Ok(FinishOutcome::IgnoredLate);
+        }
+        // Check attempt number inside the IMMEDIATE transaction before rejecting non-RUNNING:
+        // - If RUNNING on another attempt, ignore the stale result without changing state.
+        // - If back in QUEUED after an earlier attempt closed/recovered (1..=attempt_count),
+        //   ignore a late result from that earlier attempt rather than returning an error.
+        let is_stale_attempt = match job.status {
+            JobStatus::Running => attempt_number != job.attempt_count,
+            JobStatus::Queued => attempt_number > 0 && attempt_number <= job.attempt_count,
+            _ => false,
+        };
+        if is_stale_attempt {
             tx.commit().map_err(|e| storage_err(e.to_string()))?;
             return Ok(FinishOutcome::IgnoredLate);
         }
@@ -950,7 +1166,7 @@ impl SqliteMarketStore {
             "UPDATE jobs
              SET status = ?2, started_at = ?3, finished_at = ?4, last_heartbeat_at = ?5,
                  result_ref = ?6, error_class = ?7, error_message = ?8, cancel_requested = 0
-             WHERE job_id = ?1 AND status = 'RUNNING'",
+             WHERE job_id = ?1 AND status = 'RUNNING' AND attempt_count = ?9",
             params![
                 job_id.as_str(),
                 updated.status.as_str(),
@@ -960,6 +1176,7 @@ impl SqliteMarketStore {
                 updated.result_ref,
                 updated.error_class.map(|c| c.as_str().to_string()),
                 updated.error_message,
+                i64::from(attempt_number),
             ],
         )
         .map_err(|e| storage_err(e.to_string()))?;
@@ -1283,7 +1500,16 @@ mod tests {
         ] {
             assert!(
                 store
-                    .finish_attempt(&job_id, outcome, class, Some("x".into()), None, None, ts(2))
+                    .finish_attempt(
+                        &job_id,
+                        1,
+                        outcome,
+                        class,
+                        Some("x".into()),
+                        None,
+                        None,
+                        ts(2)
+                    )
                     .is_err(),
                 "{outcome:?} with {class:?} must be rejected"
             );
@@ -1306,6 +1532,7 @@ mod tests {
         let out = store
             .finish_attempt(
                 &job_id,
+                a1.attempt_count,
                 AttemptOutcome::FailedTransient,
                 Some(ErrorClass::Transient),
                 Some("database is locked".to_string()),
@@ -1327,6 +1554,7 @@ mod tests {
         let out = store
             .finish_attempt(
                 &job_id,
+                a2.attempt_count,
                 AttemptOutcome::FailedTransient,
                 Some(ErrorClass::Transient),
                 Some("database is locked".to_string()),
@@ -1360,6 +1588,7 @@ mod tests {
         store
             .finish_attempt(
                 &job_id,
+                1,
                 AttemptOutcome::FailedPermanent,
                 Some(ErrorClass::Permanent),
                 Some("missing config".to_string()),
@@ -1386,6 +1615,7 @@ mod tests {
         store
             .finish_attempt(
                 &job_id,
+                1,
                 AttemptOutcome::Succeeded,
                 None,
                 None,
@@ -1402,6 +1632,7 @@ mod tests {
         let late = store
             .finish_attempt(
                 &job_id,
+                1,
                 AttemptOutcome::FailedPermanent,
                 Some(ErrorClass::Permanent),
                 Some("late error".to_string()),
@@ -1414,6 +1645,7 @@ mod tests {
         let late_success_report = store
             .finish_attempt(
                 &job_id,
+                1,
                 AttemptOutcome::Succeeded,
                 None,
                 None,
@@ -1477,6 +1709,7 @@ mod tests {
         store
             .finish_attempt(
                 &running.job_id,
+                1,
                 AttemptOutcome::Succeeded,
                 None,
                 None,
@@ -1502,9 +1735,9 @@ mod tests {
         store.claim_next_job(ts(0)).unwrap().unwrap();
 
         assert_eq!(store.reap_stale_jobs(ts(10)).unwrap(), Vec::<JobId>::new());
-        assert!(store.heartbeat_job(&job_id, ts(5)).unwrap());
+        assert!(store.heartbeat_job(&job_id, 1, ts(5)).unwrap());
         assert!(!store
-            .heartbeat_job(&JobId::new("job-missing").unwrap(), ts(5))
+            .heartbeat_job(&JobId::new("job-missing").unwrap(), 1, ts(5))
             .unwrap());
         // last heartbeat at ts(5) + 10s => stale only strictly after ts(15).
         assert_eq!(store.reap_stale_jobs(ts(15)).unwrap(), Vec::<JobId>::new());
@@ -1518,7 +1751,7 @@ mod tests {
         assert_eq!(attempts[0].finished_at, Some(ts(16)));
         // Reaping is idempotent and terminal status cannot be overwritten.
         assert_eq!(store.reap_stale_jobs(ts(100)).unwrap(), Vec::<JobId>::new());
-        assert!(!store.heartbeat_job(&job_id, ts(101)).unwrap());
+        assert!(!store.heartbeat_job(&job_id, 1, ts(101)).unwrap());
     }
 
     #[test]
@@ -1558,6 +1791,7 @@ mod tests {
         store
             .finish_attempt(
                 &job.job_id,
+                1,
                 AttemptOutcome::Succeeded,
                 None,
                 None,
@@ -1827,5 +2061,720 @@ mod tests {
             err.to_string().contains("job-contract-v99"),
             "unexpected error: {err}"
         );
+    }
+
+    #[test]
+    fn p13_stale_attempt_must_not_finish_newer_attempt() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let id = store
+            .submit_job(&new_job("p13-key", json!({"x": 1}), 3), ts(0))
+            .unwrap()
+            .job
+            .job_id;
+        let a1 = store.claim_next_job(ts(1)).unwrap().unwrap();
+        assert_eq!(a1.attempt_count, 1);
+        store.recover_interrupted_running_jobs(ts(2)).unwrap();
+        let a2 = store.claim_next_job(ts(3)).unwrap().unwrap();
+        assert_eq!(a2.attempt_count, 2);
+
+        let late_report = sample_report(&a1, "report-p13-a1");
+        let late = store
+            .finish_attempt(
+                &id,
+                a1.attempt_count,
+                AttemptOutcome::Succeeded,
+                None,
+                None,
+                Some("result-of-attempt-1".to_string()),
+                Some(&late_report),
+                ts(4),
+            )
+            .unwrap();
+        assert_eq!(late, FinishOutcome::IgnoredLate);
+        let job = store.get_job(&id).unwrap().unwrap();
+        assert_eq!(job.status, JobStatus::Running);
+        assert_eq!(job.attempt_count, 2);
+        assert!(store.load_report("report-p13-a1").unwrap().is_none());
+        let attempts = store.load_job_attempts(&id).unwrap();
+        assert_eq!(attempts[1].outcome, None);
+        assert_eq!(attempts[1].result_ref, None);
+    }
+
+    #[test]
+    fn p15_unreadable_queued_row_must_not_block_queue() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let bad = store
+            .submit_job(&new_job("p15-bad", json!({"bad": 1}), 1), ts(0))
+            .unwrap()
+            .job
+            .job_id;
+        let good = store
+            .submit_job(&new_job("p15-good", json!({"good": 1}), 1), ts(1))
+            .unwrap()
+            .job
+            .job_id;
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET job_type = 'future_job_type' WHERE job_id = ?1",
+                params![bad.as_str()],
+            )
+            .unwrap();
+
+        let reaped = store.reap_stale_jobs(ts(2)).unwrap();
+        assert!(reaped.is_empty());
+        let claimed = store.claim_next_job(ts(2)).unwrap().unwrap();
+        assert_eq!(claimed.job_id, good);
+        let (status, error_class, error_message): (String, Option<String>, Option<String>) = store
+            .conn
+            .query_row(
+                "SELECT status, error_class, error_message FROM jobs WHERE job_id = ?1",
+                params![bad.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "FAILED");
+        assert_eq!(error_class.as_deref(), Some("PERMANENT"));
+        assert!(error_message
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("unreadable_job_row: "));
+    }
+
+    #[test]
+    fn p13_stale_attempt_heartbeat_and_queued_finish_are_ignored() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let id = store
+            .submit_job(&new_job("p13-hb-q", json!({"x": 2}), 3), ts(0))
+            .unwrap()
+            .job
+            .job_id;
+
+        // Never-claimed QUEUED job (attempt_count = 0): finish_attempt still returns an error.
+        let never_claimed = store.finish_attempt(
+            &id,
+            1,
+            AttemptOutcome::Succeeded,
+            None,
+            None,
+            None,
+            None,
+            ts(1),
+        );
+        assert!(
+            never_claimed.is_err(),
+            "finish_attempt on never-claimed QUEUED job must error"
+        );
+
+        // Claim attempt 1, then recover back to QUEUED (attempt_count remains 1).
+        let a1 = store.claim_next_job(ts(2)).unwrap().unwrap();
+        assert_eq!(a1.attempt_count, 1);
+        store.recover_interrupted_running_jobs(ts(3)).unwrap();
+        assert_eq!(
+            store.get_job(&id).unwrap().unwrap().status,
+            JobStatus::Queued
+        );
+
+        // Stale result from attempt 1 arriving while job is QUEUED must be IgnoredLate (not Err)
+        // and must not save any report or alter status (catches M7).
+        let stale_report = sample_report(&a1, "report-stale-queued");
+        let stale_while_queued = store
+            .finish_attempt(
+                &id,
+                1,
+                AttemptOutcome::Succeeded,
+                None,
+                None,
+                Some("report-stale-queued".to_string()),
+                Some(&stale_report),
+                ts(4),
+            )
+            .unwrap();
+        assert_eq!(stale_while_queued, FinishOutcome::IgnoredLate);
+        assert_eq!(
+            store.get_job(&id).unwrap().unwrap().status,
+            JobStatus::Queued
+        );
+        assert!(store.load_report("report-stale-queued").unwrap().is_none());
+
+        // Stale heartbeat while QUEUED returns false.
+        assert!(!store.heartbeat_job(&id, 1, ts(5)).unwrap());
+        assert_eq!(store.get_job(&id).unwrap().unwrap().last_heartbeat_at, None);
+
+        // Claim attempt 2 (RUNNING, last_heartbeat_at = ts(6)).
+        let a2 = store.claim_next_job(ts(6)).unwrap().unwrap();
+        assert_eq!(a2.attempt_count, 2);
+        assert_eq!(a2.last_heartbeat_at, Some(ts(6)));
+
+        // Heartbeat from stale attempt 1 must return false and not change last_heartbeat_at (catches M2).
+        assert!(!store.heartbeat_job(&id, 1, ts(50)).unwrap());
+        assert_eq!(
+            store.get_job(&id).unwrap().unwrap().last_heartbeat_at,
+            Some(ts(6))
+        );
+        assert!(!store.heartbeat_job(&id, 0, ts(51)).unwrap());
+        assert!(!store.heartbeat_job(&id, 3, ts(52)).unwrap());
+        assert_eq!(
+            store.get_job(&id).unwrap().unwrap().last_heartbeat_at,
+            Some(ts(6))
+        );
+
+        // Heartbeat from current attempt 2 succeeds.
+        assert!(store.heartbeat_job(&id, 2, ts(55)).unwrap());
+        assert_eq!(
+            store.get_job(&id).unwrap().unwrap().last_heartbeat_at,
+            Some(ts(55))
+        );
+
+        // Transient failure on attempt 2 requeues (attempt_count = 2, QUEUED).
+        assert_eq!(
+            store
+                .finish_attempt(
+                    &id,
+                    2,
+                    AttemptOutcome::FailedTransient,
+                    Some(ErrorClass::Transient),
+                    Some("transient".to_string()),
+                    None,
+                    None,
+                    ts(56),
+                )
+                .unwrap(),
+            FinishOutcome::Recorded
+        );
+        // Late result from attempt 1 or 2 while back in QUEUED is ignored, not error.
+        assert_eq!(
+            store
+                .finish_attempt(
+                    &id,
+                    1,
+                    AttemptOutcome::FailedPermanent,
+                    Some(ErrorClass::Permanent),
+                    Some("late-err".to_string()),
+                    None,
+                    None,
+                    ts(57),
+                )
+                .unwrap(),
+            FinishOutcome::IgnoredLate
+        );
+        assert_eq!(
+            store
+                .finish_attempt(
+                    &id,
+                    2,
+                    AttemptOutcome::Succeeded,
+                    None,
+                    None,
+                    None,
+                    None,
+                    ts(58),
+                )
+                .unwrap(),
+            FinishOutcome::IgnoredLate
+        );
+        assert_eq!(
+            store.get_job(&id).unwrap().unwrap().status,
+            JobStatus::Queued
+        );
+    }
+
+    #[test]
+    fn p15_all_corruption_kinds_quarantined_and_other_columns_preserved_byte_for_byte() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+
+        // 1. Corrupt QUEUED: unknown job_type.
+        let bad_type = store
+            .submit_job(&new_job("bad-type", json!({"kind": "type"}), 2), ts(0))
+            .unwrap()
+            .job
+            .job_id;
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET job_type = 'unknown_future_job' WHERE job_id = ?1",
+                params![bad_type.as_str()],
+            )
+            .unwrap();
+
+        // 2. Corrupt RUNNING: invalid scope_json, with an open attempt row (catches M8 & M9).
+        let bad_scope_running = store
+            .submit_job(
+                &new_job("bad-scope-run", json!({"kind": "scope"}), 2),
+                ts(1),
+            )
+            .unwrap()
+            .job
+            .job_id;
+        store.claim_job(&bad_scope_running, ts(2)).unwrap().unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET scope_json = '{not-valid-json' WHERE job_id = ?1",
+                params![bad_scope_running.as_str()],
+            )
+            .unwrap();
+
+        // 3. Corrupt QUEUED: invalid timestamp.
+        let bad_ts = store
+            .submit_job(&new_job("bad-ts", json!({"kind": "ts"}), 2), ts(3))
+            .unwrap()
+            .job
+            .job_id;
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET created_at = 'not-a-utc-timestamp' WHERE job_id = ?1",
+                params![bad_ts.as_str()],
+            )
+            .unwrap();
+
+        // 4. Corrupt QUEUED: wrong column type (TEXT in integer timeout_seconds).
+        let bad_col_type = store
+            .submit_job(&new_job("bad-col-type", json!({"kind": "col"}), 2), ts(4))
+            .unwrap()
+            .job
+            .job_id;
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET timeout_seconds = 'sixty' WHERE job_id = ?1",
+                params![bad_col_type.as_str()],
+            )
+            .unwrap();
+
+        // 5. Corrupt QUEUED: exhausted attempt_count >= max_attempts (catches M14).
+        let bad_attempts = store
+            .submit_job(
+                &new_job("bad-attempts", json!({"kind": "exhausted"}), 2),
+                ts(5),
+            )
+            .unwrap()
+            .job
+            .job_id;
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET attempt_count = 2 WHERE job_id = ?1",
+                params![bad_attempts.as_str()],
+            )
+            .unwrap();
+
+        // 6. Corrupt QUEUED: job_id is NULL (must be addressed by rowid).
+        store
+            .conn
+            .execute(
+                "INSERT INTO jobs
+                 (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+                  idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+                  max_attempts, attempt_count, cancel_requested, status)
+                 VALUES (NULL, 'verify_reproducibility', 'job-contract-v2', '{}', 0, '[]',
+                         'null-id-key', '00', '{\"k\":1}', '2026-12-20T00:00:00Z', 60, 1, 0, 1,
+                         'QUEUED')",
+                [],
+            )
+            .unwrap();
+        let null_rowid: i64 = store
+            .conn
+            .query_row(
+                "SELECT rowid FROM jobs WHERE idempotency_key = 'null-id-key'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        // Healthy QUEUED job that must still be claimable.
+        let healthy = store
+            .submit_job(&new_job("healthy-job", json!({"ok": true}), 2), ts(6))
+            .unwrap()
+            .job
+            .job_id;
+
+        // Snapshot all 19 non-transition columns of every corrupt row BEFORE quarantine.
+        let snapshot_row = |conn: &Connection, rowid: i64| -> Vec<rusqlite::types::Value> {
+            conn.query_row(
+                "SELECT job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+                        idempotency_key, payload_hash_sha256, payload_json, created_at,
+                        scheduled_at, started_at, deadline, timeout_seconds, max_attempts,
+                        attempt_count, last_heartbeat_at, result_ref, team_id
+                 FROM jobs WHERE rowid = ?1",
+                params![rowid],
+                |r| {
+                    let mut vals = Vec::with_capacity(19);
+                    for i in 0..19 {
+                        vals.push(rusqlite::types::Value::from(r.get_ref(i)?));
+                    }
+                    Ok(vals)
+                },
+            )
+            .unwrap()
+        };
+
+        let mut corrupt_rowids = vec![null_rowid];
+        for id in [
+            &bad_type,
+            &bad_scope_running,
+            &bad_ts,
+            &bad_col_type,
+            &bad_attempts,
+        ] {
+            let rid: i64 = store
+                .conn
+                .query_row(
+                    "SELECT rowid FROM jobs WHERE job_id = ?1",
+                    params![id.as_str()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            corrupt_rowids.push(rid);
+        }
+        let before: Vec<(i64, Vec<rusqlite::types::Value>)> = corrupt_rowids
+            .iter()
+            .map(|&rid| (rid, snapshot_row(&store.conn, rid)))
+            .collect();
+
+        let marked = store.quarantine_unreadable_active_jobs(ts(10)).unwrap();
+        assert_eq!(
+            marked.len(),
+            6,
+            "all 6 corrupt rows must be marked: {marked:?}"
+        );
+        assert!(marked.iter().any(|(_, st, _)| st == "RUNNING"));
+        assert!(marked.iter().any(|(id, _, _)| id.contains("NULL")));
+
+        // Calling again is idempotent (no newly marked rows).
+        assert!(store
+            .quarantine_unreadable_active_jobs(ts(11))
+            .unwrap()
+            .is_empty());
+
+        for (rid, before_vals) in before {
+            let after_vals = snapshot_row(&store.conn, rid);
+            assert_eq!(
+                before_vals, after_vals,
+                "other columns of rowid {rid} must stay identical byte-for-byte"
+            );
+            let (status, error_class, error_message, finished_at, cancel_req): (
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                i64,
+            ) = store
+                .conn
+                .query_row(
+                    "SELECT status, error_class, error_message, finished_at, cancel_requested
+                     FROM jobs WHERE rowid = ?1",
+                    params![rid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .unwrap();
+            assert_eq!(status, "FAILED");
+            assert_eq!(error_class.as_deref(), Some("PERMANENT"));
+            assert!(
+                error_message
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("unreadable_job_row: "),
+                "unexpected error_message: {error_message:?}"
+            );
+            assert_eq!(finished_at.as_deref(), Some(utc_to_text(&ts(10)).as_str()));
+            assert_eq!(cancel_req, 0);
+        }
+
+        // Open attempt of corrupt RUNNING row must be closed as FAILED_PERMANENT (catches M9).
+        let attempts = store.load_job_attempts(&bad_scope_running).unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].outcome, Some(AttemptOutcome::FailedPermanent));
+        assert_eq!(attempts[0].error_class, Some(ErrorClass::Permanent));
+        assert_eq!(attempts[0].finished_at, Some(ts(10)));
+        assert!(attempts[0]
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("unreadable_job_row: "));
+
+        // Healthy job is still claimable.
+        let claimed = store.claim_next_job(ts(12)).unwrap().unwrap();
+        assert_eq!(claimed.job_id, healthy);
+
+        // `list_jobs` MUST still fail on corrupt rows (even after they are marked FAILED).
+        assert!(
+            store.list_jobs().is_err(),
+            "list_jobs must still fail when corrupt rows exist"
+        );
+    }
+
+    #[test]
+    fn p15_claim_reap_and_recover_each_handle_corrupt_running_and_queued_rows() {
+        // Test claim_next_job, reap_stale_jobs, and recover_interrupted_running_jobs directly
+        // without calling quarantine_unreadable_active_jobs first (catches M3, M4, M8).
+        for mode in ["claim", "reap", "recover"] {
+            let mut store = SqliteMarketStore::open_in_memory().unwrap();
+            let bad_run = store
+                .submit_job(&new_job("bad-run", json!({"m": mode}), 2), ts(0))
+                .unwrap()
+                .job
+                .job_id;
+            store.claim_job(&bad_run, ts(1)).unwrap().unwrap();
+            store
+                .conn
+                .execute(
+                    "UPDATE jobs SET scope_json = 'not-json' WHERE job_id = ?1",
+                    params![bad_run.as_str()],
+                )
+                .unwrap();
+
+            let bad_q = store
+                .submit_job(&new_job("bad-q", json!({"m": mode}), 1), ts(2))
+                .unwrap()
+                .job
+                .job_id;
+            store
+                .conn
+                .execute(
+                    "UPDATE jobs SET attempt_count = 1 WHERE job_id = ?1",
+                    params![bad_q.as_str()],
+                )
+                .unwrap();
+
+            let good_q = store
+                .submit_job(&new_job("good-q", json!({"m": mode}), 2), ts(3))
+                .unwrap()
+                .job
+                .job_id;
+
+            match mode {
+                "claim" => {
+                    let c = store.claim_next_job(ts(4)).unwrap().unwrap();
+                    assert_eq!(c.job_id, good_q);
+                }
+                "reap" => {
+                    let r = store.reap_stale_jobs(ts(4)).unwrap();
+                    assert!(r.is_empty());
+                }
+                "recover" => {
+                    let good_run = store
+                        .submit_job(&new_job("good-run", json!({"m": mode}), 2), ts(3))
+                        .unwrap()
+                        .job
+                        .job_id;
+                    store.claim_job(&good_run, ts(4)).unwrap().unwrap();
+                    let n = store.recover_interrupted_running_jobs(ts(5)).unwrap();
+                    assert_eq!(n, 1);
+                    assert_eq!(
+                        store.get_job(&good_run).unwrap().unwrap().status,
+                        JobStatus::Queued
+                    );
+                }
+                _ => unreachable!(),
+            }
+
+            for bad_id in [&bad_run, &bad_q] {
+                let status: String = store
+                    .conn
+                    .query_row(
+                        "SELECT status FROM jobs WHERE job_id = ?1",
+                        params![bad_id.as_str()],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(status, "FAILED", "mode={mode} bad_id={bad_id}");
+            }
+            let att = store.load_job_attempts(&bad_run).unwrap();
+            assert_eq!(att[0].outcome, Some(AttemptOutcome::FailedPermanent));
+        }
+    }
+
+    #[test]
+    fn cancel_queued_jobs_with_key_prefix_is_case_sensitive_and_ignores_corrupt_terminal_rows() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let cli_lower = store
+            .submit_job(&new_job("cli-one", json!({"a": 1}), 1), ts(0))
+            .unwrap()
+            .job
+            .job_id;
+        let cli_upper = store
+            .submit_job(&new_job("CLI-upper", json!({"a": 2}), 1), ts(1))
+            .unwrap()
+            .job
+            .job_id;
+        let user_job = store
+            .submit_job(&new_job("operator-key", json!({"a": 3}), 1), ts(2))
+            .unwrap()
+            .job
+            .job_id;
+        // Corrupt terminal SUCCEEDED row must not break cancel_queued_jobs_with_key_prefix.
+        store
+            .conn
+            .execute(
+                "INSERT INTO jobs
+                 (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+                  idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+                  max_attempts, attempt_count, cancel_requested, status)
+                 VALUES ('job-bad-term', 'future_type', 'job-contract-v2', '{bad', 0, '[]',
+                         'cli-terminal', '00', '{}', 'bad-ts', 60, 1, 1, 0, 'SUCCEEDED')",
+                [],
+            )
+            .unwrap();
+
+        let cancelled = store
+            .cancel_queued_jobs_with_key_prefix("cli-", ts(5))
+            .unwrap();
+        assert_eq!(cancelled, 1);
+        assert_eq!(
+            store.get_job(&cli_lower).unwrap().unwrap().status,
+            JobStatus::Cancelled
+        );
+        assert_eq!(
+            store.get_job(&cli_upper).unwrap().unwrap().status,
+            JobStatus::Queued,
+            "prefix matching must be case-sensitive (not SQLite LIKE)"
+        );
+        assert_eq!(
+            store.get_job(&user_job).unwrap().unwrap().status,
+            JobStatus::Queued
+        );
+    }
+
+    #[test]
+    fn quarantine_propagates_genuine_sqlite_lock_errors() {
+        let dir = std::env::temp_dir().join(format!(
+            "aiges-p0b13-lock-err-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("locked.sqlite");
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        store
+            .conn
+            .busy_timeout(std::time::Duration::from_millis(0))
+            .unwrap();
+
+        let blocker = Connection::open(&db).unwrap();
+        blocker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+
+        let err = store.quarantine_unreadable_active_jobs(ts(1)).unwrap_err();
+        assert!(
+            matches!(err, DomainError::StorageError(_)),
+            "expected StorageError on locked DB, got {err:?}"
+        );
+
+        blocker.execute_batch("ROLLBACK;").unwrap();
+        drop(blocker);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P0B-13-A1: `job_id` itself may hold bytes that are not UTF-8. The row must be marked
+    /// `FAILED` like any other unreadable row, not panic and stop the daemon on every start.
+    #[test]
+    fn job_id_with_invalid_utf8_is_quarantined_without_panic() {
+        type Entry = fn(&mut SqliteMarketStore) -> DomainResult<()>;
+        let entries: [(&str, Entry); 3] = [
+            ("claim", |s| s.claim_next_job(ts(5)).map(|_| ())),
+            ("reap", |s| s.reap_stale_jobs(ts(5)).map(|_| ())),
+            ("recover", |s| {
+                s.recover_interrupted_running_jobs(ts(5)).map(|_| ())
+            }),
+        ];
+        for status in ["QUEUED", "RUNNING"] {
+            for (entry, call) in entries {
+                let mut store = SqliteMarketStore::open_in_memory().unwrap();
+                let bad = store
+                    .submit_job(&new_job("bad-id", json!({"x": 1}), 2), ts(0))
+                    .unwrap()
+                    .job
+                    .job_id;
+                let good = store
+                    .submit_job(&new_job("good-id", json!({"x": 2}), 2), ts(1))
+                    .unwrap()
+                    .job
+                    .job_id;
+                if status == "RUNNING" {
+                    store.claim_job(&bad, ts(2)).unwrap().unwrap();
+                }
+                store
+                    .conn
+                    .execute_batch(
+                        "PRAGMA foreign_keys = OFF;
+                         UPDATE job_attempts SET job_id = CAST(x'6a6f62ff' AS TEXT);
+                         UPDATE jobs SET job_id = CAST(x'6a6f62ff' AS TEXT)
+                         WHERE idempotency_key = 'bad-id';
+                         PRAGMA foreign_keys = ON;",
+                    )
+                    .unwrap();
+
+                call(&mut store).unwrap_or_else(|e| panic!("{status}/{entry}: {e}"));
+
+                let (row_status, message, id_hex): (String, String, String) = store
+                    .conn
+                    .query_row(
+                        "SELECT status, error_message, hex(job_id) FROM jobs
+                         WHERE idempotency_key = 'bad-id'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap();
+                assert_eq!(row_status, "FAILED", "{status}/{entry}");
+                assert!(
+                    message.starts_with("unreadable_job_row: "),
+                    "{status}/{entry}: {message}"
+                );
+                assert_eq!(id_hex, "6A6F62FF", "job_id bytes must stay untouched");
+                let open_attempts: i64 = store
+                    .conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM job_attempts
+                         WHERE finished_at IS NULL AND job_id = CAST(x'6a6f62ff' AS TEXT)",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(open_attempts, 0, "{status}/{entry}");
+                if entry != "claim" {
+                    let next = store.claim_next_job(ts(6)).unwrap().unwrap();
+                    assert_eq!(next.job_id, good, "{status}/{entry}");
+                }
+            }
+        }
+    }
+
+    /// Quarantine closes only the open attempt: the outcome of an earlier attempt is history and
+    /// must survive, and the stored message must carry the reason, not only its prefix.
+    #[test]
+    fn quarantine_keeps_closed_attempts_and_stores_the_reason() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let id = store
+            .submit_job(&new_job("two-attempts", json!({"x": 1}), 3), ts(0))
+            .unwrap()
+            .job
+            .job_id;
+        store.claim_next_job(ts(1)).unwrap().unwrap();
+        store.recover_interrupted_running_jobs(ts(2)).unwrap();
+        store.claim_next_job(ts(3)).unwrap().unwrap();
+        let before = store.load_job_attempts(&id).unwrap();
+        store
+            .conn
+            .execute("UPDATE jobs SET job_type = 'future_type'", [])
+            .unwrap();
+
+        assert_eq!(
+            store
+                .quarantine_unreadable_active_jobs(ts(4))
+                .unwrap()
+                .len(),
+            1
+        );
+        let after = store.load_job_attempts(&id).unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0], before[0], "closed attempt 1 must not change");
+        assert_eq!(after[1].outcome, Some(AttemptOutcome::FailedPermanent));
+        let message: String = store
+            .conn
+            .query_row("SELECT error_message FROM jobs", [], |r| r.get(0))
+            .unwrap();
+        assert!(message.contains("future_type"), "{message}");
     }
 }

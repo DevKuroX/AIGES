@@ -1069,6 +1069,7 @@ mod tests {
         store
             .finish_attempt(
                 &j1_id,
+                1,
                 aiges_domain::AttemptOutcome::Succeeded,
                 None,
                 None,
@@ -1417,6 +1418,95 @@ mod tests {
         assert!(
             matches!(j_c1, ResearchJobSubmitOutcome::Admitted(ref sub) if sub.created),
             "team-c must be admitted while team-a is full (RUNNING), got {j_c1:?}"
+        );
+    }
+
+    #[test]
+    fn corrupt_running_team_job_is_quarantined_and_frees_max_concurrent_jobs_cap() {
+        use aiges_domain::{JobType, ADMISSION_REJECT_CONCURRENCY_LIMIT};
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let now = ts("2026-12-20T06:00:00Z");
+        store
+            .register_team(&active_idx_team("team-cap1", 1), "op", "init")
+            .unwrap();
+
+        let first = match store
+            .submit_research_job(
+                &research_new_job("k-corrupt-run", "team-cap1", JobType::RunResearchBaseline),
+                "team-cap1",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap()
+        {
+            ResearchJobSubmitOutcome::Admitted(sub) => sub.job.job_id,
+            other => panic!("expected admitted, got {other:?}"),
+        };
+        store.claim_job(&first, now).unwrap().unwrap();
+
+        // While RUNNING, cap 1 blocks a second job.
+        let blocked = store
+            .submit_research_job(
+                &research_new_job("k-next-blocked", "team-cap1", JobType::RunResearchBaseline),
+                "team-cap1",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            blocked,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_CONCURRENCY_LIMIT
+        ));
+
+        // Corrupt the RUNNING row's scope_json, then run reap_stale_jobs (which quarantines active rows).
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET scope_json = '{corrupt' WHERE job_id = ?1",
+                params![first.as_str()],
+            )
+            .unwrap();
+        let reaped = store.reap_stale_jobs(now).unwrap();
+        assert!(reaped.is_empty());
+
+        // Corrupt RUNNING row is now FAILED, its open attempt is closed, and team-cap1 can submit again.
+        let status: String = store
+            .conn
+            .query_row(
+                "SELECT status FROM jobs WHERE job_id = ?1",
+                params![first.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "FAILED");
+        let attempts = store.load_job_attempts(&first).unwrap();
+        assert_eq!(
+            attempts[0].outcome,
+            Some(aiges_domain::AttemptOutcome::FailedPermanent)
+        );
+
+        let next = store
+            .submit_research_job(
+                &research_new_job(
+                    "k-after-quarantine",
+                    "team-cap1",
+                    JobType::RunResearchBaseline,
+                ),
+                "team-cap1",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(
+            matches!(next, ResearchJobSubmitOutcome::Admitted(ref sub) if sub.created),
+            "team cap 1 must be freed once corrupt RUNNING row is quarantined, got {next:?}"
         );
     }
 }
