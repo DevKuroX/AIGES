@@ -1791,33 +1791,36 @@ fn p17_concurrent_first_open_must_succeed() {
         upgrade_errs.len()
     );
 
-    // 3. Deterministic M1 check (migrations.rs): while another writer holds BEGIN IMMEDIATE and
-    // inserts a newer schema version (99), `open` must wait on IMMEDIATE before checking version
-    // and therefore see version 99 and reject the DB (an unlocked SELECT in WAL mode would read
-    // the pre-commit snapshot and return Ok).
+    // 3. Deterministic M1 check (migrations.rs): while another writer holds BEGIN IMMEDIATE on a
+    // WAL DB at the latest version and inserts version 99, `migrations::migrate` must wait on
+    // IMMEDIATE before reading versions and therefore reject version 99 (an unlocked SELECT in WAL
+    // mode would read the pre-commit snapshot and return Ok).
     {
         let dir = TempDir::new("p17-m1-newer");
         let db = dir.db();
         drop(SqliteMarketStore::open(&db).unwrap());
+        let mut conn = Connection::open(&db).unwrap();
+        conn.busy_timeout(Duration::from_millis(5_000)).unwrap();
         let res = while_other_writer_commits(
             &db,
             "INSERT INTO schema_migrations (version, name, checksum)
              VALUES (99, 'future_concurrent', 'deadbeef');",
-            || SqliteMarketStore::open(&db),
+            || crate::migrations::migrate(&mut conn, crate::migrations::MIGRATIONS),
         );
-        let err = res
-            .err()
-            .expect("open must wait for IMMEDIATE lock and reject concurrent version 99")
-            .to_string();
-        assert!(
-            err.contains("newer") && err.contains("99"),
-            "expected newer-version rejection after lock wait, got: {err}"
+        assert_eq!(
+            res.unwrap_err(),
+            crate::migrations::MigrationError::NewerSchemaVersion {
+                db_version: 99,
+                binary_max: crate::migrations::MIGRATIONS.len() as u32,
+            },
+            "migrate() must wait for IMMEDIATE lock and see concurrent version 99"
         );
     }
 
     // 4. Deterministic M1 check (lib.rs): while another writer holds BEGIN IMMEDIATE on a fresh
     // database and creates a versionless legacy table, `open` must wait on IMMEDIATE before
-    // checking legacy status and reject it without switching the database to WAL.
+    // checking legacy status and reject it with the pre-WAL legacy error WITHOUT switching the
+    // database to WAL.
     {
         let dir = TempDir::new("p17-m1-legacy");
         let db = dir.db();
@@ -1832,9 +1835,90 @@ fn p17_concurrent_first_open_must_succeed() {
             .expect("open must wait for IMMEDIATE lock and reject concurrent legacy table")
             .to_string();
         assert!(
-            err.contains("versionless legacy schema"),
-            "expected versionless legacy rejection after lock wait, got: {err}"
+            err.contains("legacy REAL decimal schema"),
+            "expected pre-WAL legacy rejection after lock wait, got: {err}"
         );
+        assert!(
+            !dir.0.join("aiges.sqlite-wal").exists(),
+            "refused legacy DB must not have been switched to WAL"
+        );
+        let check_conn = Connection::open(&db).unwrap();
+        let mode: String = check_conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete", "legacy DB journal_mode must stay delete");
+    }
+
+    // 5. Deterministic M2 check (per-migration version re-read): thread 1 starts a slow multi-step
+    // migration (`m2..m4`); thread 2 enters `migrate()` while `m2` holds the IMMEDIATE lock so
+    // thread 2's initial version read wakes up right after `m2` commits (`db_version == 2`),
+    // causing both threads to schedule `m3`/`m4`. Without per-migration re-read (M2), one thread
+    // deterministically fails with "table t3/t4 already exists".
+    {
+        let m1 = crate::migrations::Migration {
+            version: 1,
+            name: "m1",
+            sql: "CREATE TABLE t1 (id INTEGER PRIMARY KEY);",
+        };
+        let m2 = crate::migrations::Migration {
+            version: 2,
+            name: "m2_slow",
+            sql: concat!(
+                "CREATE TABLE t2 (id INTEGER PRIMARY KEY); ",
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 150000) SELECT COUNT(*) FROM cnt;"
+            ),
+        };
+        let m3 = crate::migrations::Migration {
+            version: 3,
+            name: "m3_slow",
+            sql: concat!(
+                "CREATE TABLE t3 (id INTEGER PRIMARY KEY); ",
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 150000) SELECT COUNT(*) FROM cnt;"
+            ),
+        };
+        let m4 = crate::migrations::Migration {
+            version: 4,
+            name: "m4_slow",
+            sql: concat!(
+                "CREATE TABLE t4 (id INTEGER PRIMARY KEY); ",
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 150000) SELECT COUNT(*) FROM cnt;"
+            ),
+        };
+        let list = [m1, m2, m3, m4];
+
+        for round in 0..5 {
+            let dir = TempDir::new(&format!("p17-m2-{round}"));
+            let db = dir.db();
+            {
+                let mut conn = Connection::open(&db).unwrap();
+                let _: String = conn
+                    .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+                    .unwrap();
+                crate::migrations::migrate(&mut conn, &list[..1]).unwrap();
+            }
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let db1 = db.clone();
+            let h1 = std::thread::spawn(move || {
+                let mut conn = Connection::open(&db1).unwrap();
+                conn.busy_timeout(Duration::from_millis(5_000)).unwrap();
+                started_tx.send(()).unwrap();
+                crate::migrations::migrate(&mut conn, &list).map_err(|e| e.to_string())
+            });
+            started_rx.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+            let mut conn2 = Connection::open(&db).unwrap();
+            conn2.busy_timeout(Duration::from_millis(5_000)).unwrap();
+            let r2 = crate::migrations::migrate(&mut conn2, &list).map_err(|e| e.to_string());
+            let r1 = h1.join().unwrap();
+            assert!(
+                r1.is_ok() && r2.is_ok(),
+                "round {round} concurrent multi-step migrate failed: r1={r1:?} r2={r2:?}"
+            );
+            let count: i64 = conn2
+                .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 4);
+        }
     }
 }
 
