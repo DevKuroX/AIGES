@@ -3950,3 +3950,217 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
         assert_eq!(reopened.readback_summary().unwrap(), summary);
     }
 }
+
+/// P0A-18-A2: a row that differs from a stored one in any single content column is a new row,
+/// never a skipped one, and rows of one batch are counted per full content.
+#[test]
+fn p0a18_every_content_column_separates_rows() {
+    let day = NaiveDate::from_ymd_opt(2021, 3, 1);
+    let at = Some(t("2021-03-01T00:00:00Z"));
+    let text = || Some("x".to_string());
+    let isin = || Some(Isin::new("ID1000109507").unwrap());
+
+    let ca_edits: Vec<Box<dyn Fn(&mut CorporateActionEvent)>> = vec![
+        Box::new(|_| {}),
+        Box::new(|c| c.form_code = "E0X4".into()),
+        Box::new(|c| c.form_name = "E".into()),
+        Box::new(|c| c.data_id = Some("d2".into())),
+        Box::new(|c| c.data_id = None),
+        Box::new(|c| c.data_id = Some(String::new())),
+        Box::new(|c| c.data_version = 2),
+        Box::new(move |c| c.correction_from = text()),
+        Box::new(|c| {
+            c.canonical_instrument_id = CanonicalInstrumentId::new("IDX:BBRI").unwrap();
+        }),
+        Box::new(|c| c.symbol = Symbol::new("BBRI").unwrap()),
+        Box::new(move |c| c.isin = isin()),
+        Box::new(move |c| c.issuer_name = text()),
+        Box::new(move |c| c.issuer_status = text()),
+        Box::new(|c| c.action_type = CorporateActionType::StockSplit),
+        Box::new(|c| c.raw_jenis_form = "Lain".into()),
+        Box::new(move |c| c.letter_number = text()),
+        Box::new(move |c| c.subject = text()),
+        Box::new(move |c| c.submit_datetime = text()),
+        Box::new(move |c| c.effective_date = day),
+        Box::new(move |c| c.cum_date = day),
+        Box::new(move |c| c.ex_date = day),
+        Box::new(move |c| c.dps_datetime = text()),
+        Box::new(move |c| c.payment_date = day),
+        Box::new(move |c| c.ratio_numerator = text()),
+        Box::new(move |c| c.ratio_denominator = text()),
+        Box::new(|c| c.is_post_ex_revision = true),
+        Box::new(|c| c.source_product = "y".into()),
+        Box::new(|c| c.source_file = "y".into()),
+        Box::new(move |c| c.timestamps.event_time = at),
+        Box::new(move |c| c.timestamps.source_published_at = at),
+        Box::new(move |c| c.timestamps.available_at = at),
+        Box::new(move |c| c.timestamps.valid_from = at),
+        Box::new(move |c| c.timestamps.valid_to = at),
+        Box::new(move |c| c.timestamps.source_time_raw = text()),
+    ];
+    let ts_edits: Vec<Box<dyn Fn(&mut TradingStateEvent)>> = vec![
+        Box::new(|_| {}),
+        Box::new(|e| e.venue_id = VenueId::new("XIDX").unwrap()),
+        Box::new(move |e| e.session_date = day.unwrap()),
+        Box::new(|e| e.orderbook_id = 43),
+        Box::new(|e| e.symbol = Some(Symbol::new("BBRI").unwrap())),
+        Box::new(move |e| e.isin = isin()),
+        Box::new(|e| e.segment = Some(VenueSegment::new("RG").unwrap())),
+        Box::new(|e| e.timestamp_ns = 2),
+        Box::new(|e| e.trading_state = "HALTED".into()),
+        Box::new(|e| e.reason = "close".into()),
+        Box::new(|e| e.source_product = "y".into()),
+        Box::new(|e| e.source_file = "y".into()),
+    ];
+    let q_edits: Vec<Box<dyn Fn(&mut QuarantineRecord)>> = vec![
+        Box::new(|_| {}),
+        Box::new(|q| q.source_product = "y".into()),
+        Box::new(|q| q.source_file = "y".into()),
+        Box::new(|q| q.record_locator = "entry:2".into()),
+        Box::new(|q| q.symbol = Some("BBRI".into())),
+        Box::new(|q| q.symbol = Some(String::new())),
+        Box::new(|q| q.severity = QuarantineSeverity::Rejected),
+        Box::new(|q| q.reason = QuarantineReason::InvalidIsin),
+        Box::new(|q| q.detail = "y".into()),
+        Box::new(|q| q.raw_excerpt = "y".into()),
+    ];
+    fn variants<T: Clone>(base: &T, edits: &[Box<dyn Fn(&mut T)>]) -> Vec<T> {
+        edits
+            .iter()
+            .map(|edit| {
+                let mut row = base.clone();
+                edit(&mut row);
+                row
+            })
+            .collect()
+    }
+    let cas = variants(&p0a18_ca("2026-12-15T10:00:00Z"), &ca_edits);
+    let tss = variants(&p0a18_ts(None), &ts_edits);
+    let qs = variants(&p0a18_q(None), &q_edits);
+
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    // Every content column has a variant above (content = all but id, times, run_id, occurrence).
+    for (table, edited, not_content) in [
+        ("corporate_action_events", 31, 4),
+        ("trading_state_events", 11, 2),
+        ("quarantine_records", 8, 3),
+    ] {
+        let columns: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info(?1)",
+                params![table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, edited + not_content, "{table} has a new column");
+    }
+
+    let run = provenance("run-a");
+    let mut persist = |run: &ProvenanceRecord,
+                       cas: &[CorporateActionEvent],
+                       tss: &[TradingStateEvent],
+                       qs: &[QuarantineRecord]| {
+        s.persist_ingestion(run, &[], &[], &[], &[], cas, tss, qs)
+            .unwrap();
+        (
+            count(&s.conn, "corporate_action_events") as usize,
+            count(&s.conn, "trading_state_events") as usize,
+            count(&s.conn, "quarantine_records") as usize,
+        )
+    };
+    // One call per row, so nothing but the content separates them.
+    for (i, ca) in cas.iter().enumerate() {
+        let n = persist(&run, std::slice::from_ref(ca), &[], &[]);
+        assert_eq!(n.0, i + 1, "corporate action edit {i} was dropped");
+    }
+    for (i, ts) in tss.iter().enumerate() {
+        let n = persist(&run, &[], std::slice::from_ref(ts), &[]);
+        assert_eq!(n.1, i + 1, "trading state edit {i} was dropped");
+    }
+    for (i, q) in qs.iter().enumerate() {
+        let n = persist(&run, &[], &[], std::slice::from_ref(q));
+        assert_eq!(n.2, i + 1, "quarantine edit {i} was dropped");
+    }
+    // The same rows as one batch, in both orders, are all known already.
+    let all = (cas.len(), tss.len(), qs.len());
+    assert_eq!(persist(&run, &cas, &tss, &qs), all);
+    let rev = |n: usize| (0..n).rev();
+    let cas_rev: Vec<_> = rev(cas.len()).map(|i| cas[i].clone()).collect();
+    let tss_rev: Vec<_> = rev(tss.len()).map(|i| tss[i].clone()).collect();
+    let qs_rev: Vec<_> = rev(qs.len()).map(|i| qs[i].clone()).collect();
+    assert_eq!(persist(&run, &cas_rev, &tss_rev, &qs_rev), all);
+    // Quarantine belongs to a run: another run keeps its own rows.
+    let other = persist(&provenance("run-b"), &cas, &tss, &qs);
+    assert_eq!(other, (all.0, all.1, 2 * all.2));
+}
+
+/// P0A-18-A2: the backfill of `occurrence` numbers only fully identical rows. A legacy row that
+/// differs in one column must get 1, or re-ingesting it would store it again.
+#[test]
+fn p0a18_backfill_numbers_only_identical_rows() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    migrations::migrate(&mut conn, &migrations::MIGRATIONS[..12]).unwrap();
+    conn.execute_batch(
+        "INSERT INTO ingestion_runs VALUES ('r1','v','o','t',0,'','[]'), ('r2','v','o','t',0,'','[]');",
+    )
+    .unwrap();
+    for table in [
+        "corporate_action_events",
+        "trading_state_events",
+        "quarantine_records",
+    ] {
+        let columns: Vec<(String, String)> = conn
+            .prepare("SELECT name, type FROM pragma_table_info(?1) WHERE name <> 'id'")
+            .unwrap()
+            .query_map(params![table], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let names: Vec<&str> = columns.iter().map(|(n, _)| n.as_str()).collect();
+        let insert = |changed: &str| {
+            let values: Vec<&str> = columns
+                .iter()
+                .map(|(name, kind)| match (name.as_str(), kind.as_str()) {
+                    ("run_id", _) if changed == "run_id" => "'r2'",
+                    ("run_id", _) => "'r1'",
+                    (n, "INTEGER") if n == changed => "2",
+                    (_, "INTEGER") => "1",
+                    (n, _) if n == changed => "'b'",
+                    _ => "'a'",
+                })
+                .collect();
+            conn.execute(
+                &format!(
+                    "INSERT INTO {table} ({}) VALUES ({})",
+                    names.join(", "),
+                    values.join(", ")
+                ),
+                [],
+            )
+            .unwrap();
+        };
+        insert("");
+        for name in &names {
+            insert(name);
+        }
+    }
+    migrations::migrate(&mut conn, migrations::MIGRATIONS).unwrap();
+    // Only the ingest times are not content, so those two rows repeat the first one.
+    for (table, expected) in [
+        ("corporate_action_events", vec![2, 3]),
+        ("trading_state_events", vec![]),
+        ("quarantine_records", vec![]),
+    ] {
+        let repeated: Vec<i64> = conn
+            .prepare(&format!(
+                "SELECT occurrence FROM {table} WHERE occurrence > 1 ORDER BY id"
+            ))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(repeated, expected, "{table}");
+    }
+}
