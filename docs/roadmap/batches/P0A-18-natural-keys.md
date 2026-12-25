@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-18 |
-| Status | Siap |
+| Status | Berjalan |
 | Task | T0-15 |
 | Risiko | Critical |
 | Mode | Single |
