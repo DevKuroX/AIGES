@@ -225,6 +225,18 @@ enum Commands {
         #[arg(long)]
         category: Option<String>,
     },
+    /// Rebuilds a brand-new SQLite database from stored gzip raw payloads without network calls (P0A-11).
+    RebuildFromRaw {
+        /// Source SQLite database holding the append-only raw_payload_pages index
+        #[arg(long)]
+        source_db: PathBuf,
+        /// Target SQLite database path (must not already exist)
+        #[arg(long)]
+        target_db: PathBuf,
+        /// Optional directory holding `raw/<provider>/.../*.gz`; defaults to source_db's parent directory
+        #[arg(long)]
+        raw_dir: Option<PathBuf>,
+    },
     /// Prints Market Clock availability for every venue registered in an engine database (A-10).
     MarketClockStatus {
         /// SQLite database file used by the engine daemon/service
@@ -634,6 +646,17 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             provider,
             category,
         } => run_intraday_summary(db, instrument, timeframe, provider, category),
+        Commands::RebuildFromRaw {
+            source_db,
+            target_db,
+            raw_dir,
+        } => {
+            let summary =
+                runner::rebuild_db_from_raw_payloads(&source_db, &target_db, raw_dir.as_deref())
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+            Ok(())
+        }
         Commands::MarketClockStatus { db, at_utc } => {
             let store = aiges_storage::SqliteMarketStore::open(&db)?;
             let eval_at = match at_utc {

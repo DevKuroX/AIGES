@@ -9,11 +9,15 @@
 //! and heartbeats. Research/Risk/SAKSI core logic stays synchronous; the daemon calls
 //! this module from `tokio::task::spawn_blocking`.
 
-use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
+use aiges_data::providers::binance::{
+    archive_timestamp_unit_for_date, binance_spot_registration,
+    normalize_and_validate_binance_page, parse_archive_kline_csv_line, parse_rest_kline_array,
+};
 use aiges_data::providers::exness::{
     exness_forex_registration, exness_registration_for_category, has_unexplained_missing_bars,
     normalize_and_validate_exness_page, ExnessBarConditions, ExnessBlockingClient,
@@ -36,9 +40,14 @@ use aiges_risk_event::{
 };
 use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
 use aiges_storage::{
-    BackfillCheckpoint, FinishOutcome, ResearchJobSubmitOutcome, SqliteMarketStore,
+    mask_locator_account_ids, read_and_verify_raw_payload, read_single_zip_entry_utf8,
+    write_raw_payload_file, BackfillCheckpoint, FinishOutcome, RawPayloadPageRecord,
+    ResearchJobSubmitOutcome, SqliteMarketStore,
 };
-use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, Days, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
+    Utc,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::fetch_for_research_saksi;
@@ -1357,6 +1366,7 @@ fn run_backfill_with_source_inner(
     let conditions =
         ExnessBarConditions::from_provider_condition(&registration, provider_condition)?;
     let symbol = registration.listing.symbol.as_str().to_string();
+    let data_dir = rt.store.require_data_dir()?.to_path_buf();
     let run_id = format!("backfill-{}", rt.job.job_id.as_str());
     let started_at = rt.clock.now();
     let wall_start = Instant::now();
@@ -1436,11 +1446,17 @@ fn run_backfill_with_source_inner(
         let prev_last = last_valid_ts;
         let received_at = rt.clock.now();
         last_response_at = received_at;
+        let locator_masked = mask_locator_account_ids(&page.path_and_query);
+        // Mandatory order (P0A-11 Bab 4 #3): persist & fsync raw payload file BEFORE normalizing
+        // or committing to SQLite. A file write failure aborts before normalization/commit.
+        let raw_payload =
+            write_raw_payload_file(&data_dir, "exness", &page.raw_bytes, received_at)?;
+
         let norm = normalize_and_validate_exness_page(
             &registration,
             &conditions,
             &timeframe,
-            &page.path_and_query,
+            &locator_masked,
             &page.raw_bytes,
             &filtered_json,
             origin_class,
@@ -1493,7 +1509,29 @@ fn run_backfill_with_source_inner(
             updated_at: received_at,
         };
 
-        let persist = rt.store.persist_intraday_page(
+        let request_context_json = serde_json::to_string(&serde_json::json!({
+            "from_utc": utc_to_text(&from_utc),
+            "to_utc": utc_to_text(&to_utc),
+            "cursor_utc": utc_to_text(&cursor_utc),
+            "count_per_page": count_per_page,
+            "provider_condition": provider_condition,
+        }))?;
+        let raw_page = RawPayloadPageRecord {
+            job_id: rt.job.job_id.clone(),
+            page_seq: pages_fetched,
+            provider: "exness".to_string(),
+            source_kind: "rest_candles".to_string(),
+            instrument: symbol.clone(),
+            timeframe: timeframe.clone(),
+            origin_class,
+            payload_sha256: raw_payload.payload_sha256.clone(),
+            locator_masked,
+            received_at,
+            pipeline_version: EXNESS_PIPELINE_VERSION.to_string(),
+            request_context_json,
+        };
+
+        let persist = rt.store.persist_intraday_page_with_raw(
             &run_id,
             EXNESS_PIPELINE_VERSION,
             origin_class,
@@ -1504,6 +1542,7 @@ fn run_backfill_with_source_inner(
             &bars_for_storage(&norm.bars),
             &norm.quarantine,
             Some(&cp),
+            Some((&raw_payload, &raw_page)),
         )?;
         bars_inserted_total += persist.observations_inserted as u64;
         duplicate_ignored_total += persist.observations_duplicate_ignored;
@@ -2081,6 +2120,437 @@ pub fn run_cli_research_job(
         }
     };
     claim_and_execute_cli_job(&submitted.job.job_id, store, clock)
+}
+
+/// Summary returned by [`rebuild_db_from_raw_payloads`] (`P0A-11`, ARCHITECTURE Bab 7.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RebuildFromRawSummary {
+    pub source_db: String,
+    pub target_db: String,
+    pub raw_dir: String,
+    pub pages_replayed: usize,
+    pub observations_inserted: usize,
+    pub observations_corrected: usize,
+    pub observations_duplicate_ignored: usize,
+    pub quarantine_total: usize,
+    pub source_db_digest_sha256: String,
+    pub target_db_digest_sha256: String,
+    pub digest_exact_match: bool,
+}
+
+/// The database file and the two files SQLite keeps beside it.
+fn sqlite_files(db: &Path) -> [PathBuf; 3] {
+    ["", "-wal", "-shm"].map(|suffix| {
+        let mut path = db.as_os_str().to_os_string();
+        path.push(suffix);
+        PathBuf::from(path)
+    })
+}
+
+/// Removes the target after `error` and returns the error, extended when removal fails.
+fn cleanup_failed_target_db(target_db: &Path, error: String) -> String {
+    let mut message = error;
+    for file in sqlite_files(target_db) {
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                message.push_str(&format!(
+                    "; incomplete file '{}' could not be removed: {e}",
+                    file.display()
+                ));
+            }
+            _ => {}
+        }
+    }
+    message
+}
+
+fn binance_archive_period_dates(
+    source_kind: &str,
+    cursor_utc: DateTime<Utc>,
+) -> Result<(NaiveDate, NaiveDate), String> {
+    match source_kind {
+        "archive_monthly" => {
+            let start = NaiveDate::from_ymd_opt(cursor_utc.year(), cursor_utc.month(), 1)
+                .ok_or_else(|| "invalid archive_monthly cursor date".to_string())?;
+            let (ny, nm) = if cursor_utc.month() == 12 {
+                (cursor_utc.year() + 1, 1)
+            } else {
+                (cursor_utc.year(), cursor_utc.month() + 1)
+            };
+            let end = NaiveDate::from_ymd_opt(ny, nm, 1)
+                .ok_or_else(|| "invalid archive_monthly next month date".to_string())?;
+            Ok((start, end))
+        }
+        "archive_daily" => {
+            let start = cursor_utc.date_naive();
+            let end = start + Days::new(1);
+            Ok((start, end))
+        }
+        other => Err(format!("unsupported binance archive source_kind '{other}'")),
+    }
+}
+
+/// Rebuilds a brand-new SQLite database strictly from stored gzip raw payloads and the
+/// append-only `raw_payload_pages` index in `source_db` with zero network calls (`P0A-11`).
+///
+/// - Refuses to overwrite an existing `target_db` (fail-closed).
+/// - Verifies SHA-256 over the decompressed bytes of every page; any missing or corrupted file
+///   aborts and names the failing `job_id`, `page_seq`, and `relative_path`.
+/// - Uses each page's original `received_at` (never wall-clock time) so running-bar guards and
+///   correction ordering reproduce the exact canonical digest of `source_db`.
+/// - Reads `source_db` read-only: it is never created, migrated, or changed.
+/// - Fails and removes `target_db` when the rebuilt bars differ from the source (digest of the
+///   current bars, and the number of stored versions), e.g. when the source holds bars stored
+///   before raw payloads were kept. Raw files already copied beside the target stay.
+/// - Covers provider intraday bars only; other tables of the source are not rebuilt.
+pub fn rebuild_db_from_raw_payloads(
+    source_db: &Path,
+    target_db: &Path,
+    raw_dir_override: Option<&Path>,
+) -> Result<RebuildFromRawSummary, String> {
+    for file in sqlite_files(target_db) {
+        if std::fs::symlink_metadata(&file).is_ok() {
+            return Err(format!(
+                "target database '{}' already exists; refusing to overwrite during rebuild",
+                file.display()
+            ));
+        }
+    }
+    let source_store =
+        SqliteMarketStore::open_existing_read_only(source_db).map_err(|e| e.to_string())?;
+    let raw_dir = match raw_dir_override {
+        Some(dir) => dir.to_path_buf(),
+        None => source_store
+            .require_data_dir()
+            .map_err(|e| e.to_string())?
+            .to_path_buf(),
+    };
+    let pages = source_store
+        .list_raw_payload_pages()
+        .map_err(|e| e.to_string())?;
+    if pages.is_empty() {
+        return Err(format!(
+            "source database '{}' has no raw_payload_pages to rebuild from",
+            source_db.display()
+        ));
+    }
+    let source_digest = source_store
+        .intraday_db_canonical_digest()
+        .map_err(|e| e.to_string())?;
+
+    let source_counts = source_store
+        .intraday_db_bar_counts()
+        .map_err(|e| e.to_string())?;
+    drop(source_store);
+
+    // Claim the path: the cleanup below may only ever delete a file this run created.
+    let claim_error = |e: std::io::Error| {
+        format!(
+            "cannot create target database '{}': {e}",
+            target_db.display()
+        )
+    };
+    if let Some(parent) = target_db.parent() {
+        std::fs::create_dir_all(parent).map_err(claim_error)?;
+    }
+    std::fs::File::create_new(target_db).map_err(claim_error)?;
+    let mut target_store = SqliteMarketStore::open(target_db)
+        .map_err(|e| cleanup_failed_target_db(target_db, e.to_string()))?;
+    let target_data_dir = target_store
+        .require_data_dir()
+        .map_err(|e| e.to_string())?
+        .to_path_buf();
+
+    let replay_res: Result<(usize, usize, usize, usize), String> = (|| {
+        type ReplayJobState = (HashSet<DateTime<Utc>>, Option<DateTime<Utc>>);
+        let mut job_state: HashMap<String, ReplayJobState> = HashMap::new();
+        let mut total_inserted = 0usize;
+        let mut total_corrected = 0usize;
+        let mut total_dup = 0usize;
+        let mut total_quarantine = 0usize;
+
+        for page in &pages {
+            let page_label = format!(
+                "job_id='{}' page_seq={} provider='{}' path='{}'",
+                page.job_id, page.page_seq, page.provider, page.relative_path
+            );
+            let raw_bytes =
+                read_and_verify_raw_payload(&raw_dir, &page.relative_path, &page.payload_sha256)
+                    .map_err(|e| format!("rebuild failed at {page_label}: {e}"))?;
+
+            // Keep the rebuilt database directory self-contained with its own verified raw files.
+            let target_raw = write_raw_payload_file(
+                &target_data_dir,
+                &page.provider,
+                &raw_bytes,
+                page.received_at,
+            )
+            .map_err(|e| format!("rebuild failed storing raw file at {page_label}: {e}"))?;
+            let target_page_rec = RawPayloadPageRecord {
+                job_id: page.job_id.clone(),
+                page_seq: page.page_seq,
+                provider: page.provider.clone(),
+                source_kind: page.source_kind.clone(),
+                instrument: page.instrument.clone(),
+                timeframe: page.timeframe.clone(),
+                origin_class: page.origin_class,
+                payload_sha256: target_raw.payload_sha256.clone(),
+                locator_masked: page.locator_masked.clone(),
+                received_at: page.received_at,
+                pipeline_version: page.pipeline_version.clone(),
+                request_context_json: page.request_context_json.clone(),
+            };
+
+            let ctx: serde_json::Value = serde_json::from_str(&page.request_context_json)
+                .map_err(|e| format!("invalid request_context_json at {page_label}: {e}"))?;
+            let to_utc_str = ctx
+                .get("to_utc")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("missing to_utc in context at {page_label}"))?;
+            let to_utc = utc_from_text(to_utc_str)
+                .map_err(|e| format!("invalid to_utc at {page_label}: {e}"))?;
+
+            let run_id = format!("rebuild-{}", page.job_id.as_str());
+            let (seen_timestamps, last_valid_ts) = job_state
+                .entry(page.job_id.as_str().to_string())
+                .or_insert_with(|| (HashSet::new(), None));
+            let received_at = page.received_at;
+
+            let persist = match page.provider.as_str() {
+                "exness" => {
+                    let provider_condition = ctx.get("provider_condition").ok_or_else(|| {
+                        format!("missing provider_condition in context at {page_label}")
+                    })?;
+                    let registration = match provider_condition.get("category") {
+                        Some(cat) => {
+                            exness_registration_for_category(&page.instrument, cat.as_str())
+                        }
+                        None => exness_forex_registration(&page.instrument),
+                    }
+                    .map_err(|e| format!("registration failed at {page_label}: {e}"))?;
+                    let conditions = ExnessBarConditions::from_provider_condition(
+                        &registration,
+                        provider_condition,
+                    )
+                    .map_err(|e| format!("conditions failed at {page_label}: {e}"))?;
+                    let mut filtered_json: serde_json::Value =
+                        serde_json::from_slice(&raw_bytes)
+                            .map_err(|e| format!("invalid Exness JSON at {page_label}: {e}"))?;
+                    if let Some(arr) = filtered_json
+                        .get_mut("candles")
+                        .and_then(|v| v.as_array_mut())
+                    {
+                        arr.retain(|item| {
+                            item.get("time")
+                                .and_then(|v| v.as_str())
+                                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                                .map(|dt| dt.with_timezone(&Utc) <= to_utc)
+                                .unwrap_or(true)
+                        });
+                    }
+                    let norm = normalize_and_validate_exness_page(
+                        &registration,
+                        &conditions,
+                        &page.timeframe,
+                        &page.locator_masked,
+                        &raw_bytes,
+                        &filtered_json,
+                        page.origin_class,
+                        received_at,
+                        seen_timestamps,
+                        last_valid_ts,
+                    )
+                    .map_err(|e| format!("Exness normalization failed at {page_label}: {e}"))?;
+                    target_store
+                        .persist_intraday_page_with_raw(
+                            &run_id,
+                            &page.pipeline_version,
+                            page.origin_class,
+                            received_at,
+                            &norm.artifact,
+                            &registration,
+                            &page.timeframe,
+                            &bars_for_storage(&norm.bars),
+                            &norm.quarantine,
+                            None,
+                            Some((&target_raw, &target_page_rec)),
+                        )
+                        .map_err(|e| format!("persist failed at {page_label}: {e}"))?
+                }
+                "binance" => {
+                    let binance_interval = ctx
+                        .get("binance_interval")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| {
+                            format!("missing binance_interval in context at {page_label}")
+                        })?;
+                    let cursor_utc_str = ctx
+                        .get("cursor_utc")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| format!("missing cursor_utc in context at {page_label}"))?;
+                    let cursor_utc = utc_from_text(cursor_utc_str)
+                        .map_err(|e| format!("invalid cursor_utc at {page_label}: {e}"))?;
+                    let count_per_page = ctx
+                        .get("count_per_page")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1000)
+                        .clamp(1, 1000) as usize;
+                    let registration = binance_spot_registration(&page.instrument)
+                        .map_err(|e| format!("binance registration failed at {page_label}: {e}"))?;
+
+                    let mut parsed_bars = match page.source_kind.as_str() {
+                        "rest_klines" => {
+                            let val: serde_json::Value = serde_json::from_slice(&raw_bytes)
+                                .map_err(|e| {
+                                    format!("invalid Binance REST JSON at {page_label}: {e}")
+                                })?;
+                            let arr = val.as_array().ok_or_else(|| {
+                                format!("Binance REST payload is not JSON array at {page_label}")
+                            })?;
+                            let mut bars = Vec::with_capacity(arr.len());
+                            for item in arr {
+                                let bar = parse_rest_kline_array(item).map_err(|e| {
+                                    format!("Binance REST kline parse failed at {page_label}: {e}")
+                                })?;
+                                bars.push(bar);
+                            }
+                            bars
+                        }
+                        "archive_monthly" | "archive_daily" => {
+                            let (period_start, period_end_exclusive) =
+                                binance_archive_period_dates(&page.source_kind, cursor_utc)
+                                    .map_err(|e| format!("{e} at {page_label}"))?;
+                            let unit = archive_timestamp_unit_for_date(period_start);
+                            let midnight_ms = |d: NaiveDate| {
+                                d.and_time(NaiveTime::MIN).and_utc().timestamp_millis()
+                            };
+                            let period_ms =
+                                midnight_ms(period_start)..midnight_ms(period_end_exclusive);
+                            let csv_text = read_single_zip_entry_utf8(&raw_bytes).map_err(|e| {
+                                format!("Binance ZIP read failed at {page_label}: {e}")
+                            })?;
+                            let start_ms = cursor_utc.timestamp_millis();
+                            let mut bars = Vec::new();
+                            for line in csv_text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                                let bar =
+                                    parse_archive_kline_csv_line(line, unit).map_err(|e| {
+                                        format!("Binance CSV parse failed at {page_label}: {e}")
+                                    })?;
+                                if !period_ms.contains(&bar.open_time_ms) {
+                                    return Err(format!(
+                                        "Binance archive row open_time_ms {} outside period {period_start}..{period_end_exclusive} at {page_label}",
+                                        bar.open_time_ms
+                                    ));
+                                }
+                                if bar.open_time_ms >= start_ms {
+                                    bars.push(bar);
+                                }
+                            }
+                            bars.sort_by_key(|b| b.open_time_ms);
+                            bars.truncate(count_per_page);
+                            bars
+                        }
+                        other => {
+                            return Err(format!(
+                                "unsupported binance source_kind '{other}' at {page_label}"
+                            ));
+                        }
+                    };
+                    let to_ms = to_utc.timestamp_millis();
+                    parsed_bars.retain(|b| b.open_time_ms <= to_ms);
+                    let norm = normalize_and_validate_binance_page(
+                        &registration,
+                        binance_interval,
+                        &page.locator_masked,
+                        &page.source_kind,
+                        &raw_bytes,
+                        &parsed_bars,
+                        page.origin_class,
+                        received_at,
+                        received_at,
+                        seen_timestamps,
+                        last_valid_ts,
+                    )
+                    .map_err(|e| format!("Binance normalization failed at {page_label}: {e}"))?;
+                    target_store
+                        .persist_intraday_page_with_raw(
+                            &run_id,
+                            &page.pipeline_version,
+                            page.origin_class,
+                            received_at,
+                            &norm.artifact,
+                            &registration,
+                            &page.timeframe,
+                            &bars_for_storage(&norm.bars),
+                            &norm.quarantine,
+                            None,
+                            Some((&target_raw, &target_page_rec)),
+                        )
+                        .map_err(|e| format!("persist failed at {page_label}: {e}"))?
+                }
+                other => {
+                    return Err(format!(
+                        "unsupported provider '{other}' during rebuild at {page_label}"
+                    ));
+                }
+            };
+
+            total_inserted += persist.observations_inserted;
+            total_corrected += persist.observations_corrected;
+            total_dup += persist.observations_duplicate_ignored;
+            total_quarantine += persist.quarantine_inserted;
+        }
+        Ok((total_inserted, total_corrected, total_dup, total_quarantine))
+    })();
+
+    let (
+        observations_inserted,
+        observations_corrected,
+        observations_duplicate_ignored,
+        quarantine_total,
+    ) = match replay_res {
+        Ok(totals) => totals,
+        Err(err) => {
+            drop(target_store);
+            return Err(cleanup_failed_target_db(target_db, err));
+        }
+    };
+
+    let verified = (|| {
+        let target_digest = target_store
+            .intraday_db_canonical_digest()
+            .map_err(|e| e.to_string())?;
+        let counts = target_store
+            .intraday_db_bar_counts()
+            .map_err(|e| e.to_string())?;
+        if target_digest != source_digest || counts != source_counts {
+            return Err(format!(
+                "rebuilt data does not match the source database: source={} bars ({} versions), rebuilt={} bars ({} versions); bars stored without a raw payload cannot be rebuilt, and equal counts mean the bar content differs",
+                source_counts.0, source_counts.1, counts.0, counts.1
+            ));
+        }
+        Ok(target_digest)
+    })();
+    let target_digest = match verified {
+        Ok(digest) => digest,
+        Err(err) => {
+            drop(target_store);
+            return Err(cleanup_failed_target_db(target_db, err));
+        }
+    };
+    Ok(RebuildFromRawSummary {
+        source_db: source_db.display().to_string(),
+        target_db: target_db.display().to_string(),
+        raw_dir: raw_dir.display().to_string(),
+        pages_replayed: pages.len(),
+        observations_inserted,
+        observations_corrected,
+        observations_duplicate_ignored,
+        quarantine_total,
+        digest_exact_match: source_digest == target_digest,
+        source_db_digest_sha256: source_digest,
+        target_db_digest_sha256: target_digest,
+    })
 }
 
 #[cfg(test)]

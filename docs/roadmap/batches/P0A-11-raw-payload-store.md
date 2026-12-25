@@ -3,12 +3,12 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-11 |
-| Status | Siap |
+| Status | Selesai |
 | Task | A-07 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/storage/migrations/, crates/storage/src/, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/tests/a06_exness_backfill.rs, apps/worker/tests/aud_p0_data_backfill.rs, apps/worker/tests/raw_payload_store.rs, docs/reports/P0A-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/storage/migrations/, crates/storage/src/, apps/worker/src/runner.rs, apps/worker/src/binance_job.rs, apps/worker/src/main.rs, apps/worker/tests/a06_exness_backfill.rs, apps/worker/tests/aud_p0_data_backfill.rs, apps/worker/tests/t0_16_engine_host.rs, apps/worker/tests/raw_payload_store.rs, docs/reports/P0A-11.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya |
 | Paralel dengan | P0A-12, P0A-13, P0B-10 |
 | Branch | feat/p0a-11-raw-payload-store |
@@ -67,12 +67,12 @@ K-9: payload hanya untuk riset pribadi dan tetap lokal di data dir. Tidak ada ke
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | NOT RUN |
-| B — Design | Batas crate dan ADR terkait dipatuhi | NOT RUN |
-| C — PoC | PoC di Bab 5 | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
-| E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | NOT RUN |
-| F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | PASS |
+| B — Design | Batas crate dan ADR terkait dipatuhi | PASS |
+| C — PoC | PoC di Bab 5 | PASS |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
+| E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | PASS |
+| F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 

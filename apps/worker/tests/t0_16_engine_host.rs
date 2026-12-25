@@ -422,7 +422,8 @@ impl Clock for SteppingClock {
 /// checkpoints keep the heartbeat fresh but must not extend the job.
 #[test]
 fn timeout_bounds_total_run_time_of_each_attempt() {
-    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let t0 = utc_from_text("2030-01-01T00:00:00Z").unwrap();
     let backfill = |store: &mut SqliteMarketStore, key: &str, timeout: u32, start| {
         let p = binance_params();

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aiges_domain::{
     decimal_from_canonical_text, decimal_legacy_debug_text, decimal_to_canonical_text,
@@ -12,7 +12,7 @@ use aiges_domain::{
 };
 use aiges_domain::{utc_from_text, utc_to_text};
 use chrono::{DateTime, NaiveDate, Utc};
-use rusqlite::{params, Connection, OptionalExtension, ToSql, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, ToSql, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -20,6 +20,7 @@ mod exit_events;
 mod intraday;
 mod jobs;
 mod migrations;
+mod raw_payloads;
 mod teams;
 mod tick_segments;
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
@@ -28,6 +29,11 @@ pub use intraday::{
     IntradaySpreadSummary, StoredIntradayRow,
 };
 pub use jobs::{CancelOutcome, FinishOutcome, SubmitJobResult};
+pub use raw_payloads::{
+    encode_single_entry_zip_deflate, mask_locator_account_ids, raw_payload_relative_path,
+    read_and_verify_raw_payload, read_single_zip_entry_utf8, sha256_hex_bytes,
+    write_raw_payload_file, RawPayloadPageRecord, RawPayloadRecord, StoredRawPayloadPage,
+};
 pub use teams::{
     JobAdmissionAuditEntry, ResearchJobSubmitOutcome, TeamLifecycleEvent,
     ADMISSION_REJECT_IDEMPOTENCY_CONFLICT,
@@ -269,16 +275,19 @@ fn insert_decision_record(
 
 pub struct SqliteMarketStore {
     conn: Connection,
+    data_dir: Option<PathBuf>,
 }
 
 impl SqliteMarketStore {
     pub fn open(path: &Path) -> DomainResult<Self> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
+        let data_dir = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                parent.to_path_buf()
             }
-        }
+            _ => PathBuf::from("."),
+        };
         let mut conn =
             Connection::open(path).map_err(|e| DomainError::StorageError(e.to_string()))?;
         // The engine daemon holds the single writer connection (ADR-037); short operator
@@ -313,7 +322,40 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         migrations::migrate(&mut conn, migrations::MIGRATIONS)
             .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            data_dir: Some(data_dir),
+        })
+    }
+
+    /// Opens an existing database for reading only: a missing path is an error and creates
+    /// nothing, and a database on another schema version is refused instead of migrated.
+    /// The database file is not changed, but SQLite may leave its `-wal` and `-shm` files
+    /// beside it. All reads share one snapshot until the store is dropped.
+    pub fn open_existing_read_only(path: &Path) -> DomainResult<Self> {
+        let storage_error = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
+        if !path.is_file() {
+            return Err(DomainError::StorageError(format!(
+                "database '{}' does not exist",
+                path.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(storage_error)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5_000))
+            .map_err(storage_error)?;
+        conn.execute_batch("BEGIN").map_err(storage_error)?;
+        migrations::require_current(&conn, migrations::MIGRATIONS).map_err(|e| {
+            DomainError::StorageError(format!("cannot read database '{}': {e}", path.display()))
+        })?;
+        let data_dir = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        Ok(Self {
+            conn,
+            data_dir: Some(data_dir),
+        })
     }
 
     pub fn open_in_memory() -> DomainResult<Self> {
@@ -323,7 +365,31 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         migrations::migrate(&mut conn, migrations::MIGRATIONS)
             .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            data_dir: None,
+        })
+    }
+
+    /// Opens an in-memory SQLite database paired with an explicit `data_dir` for raw payload
+    /// persistence (required by backfill jobs; `open_in_memory()` without a folder fails closed).
+    pub fn open_in_memory_with_data_dir(data_dir: &Path) -> DomainResult<Self> {
+        std::fs::create_dir_all(data_dir).map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let mut store = Self::open_in_memory()?;
+        store.data_dir = Some(data_dir.to_path_buf());
+        Ok(store)
+    }
+
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.data_dir.as_deref()
+    }
+
+    pub fn require_data_dir(&self) -> DomainResult<&Path> {
+        self.data_dir.as_deref().ok_or_else(|| {
+            DomainError::StorageError(
+                "in-memory SQLite store has no data_dir for raw payload persistence; open a file-backed DB or use open_in_memory_with_data_dir".to_string(),
+            )
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2724,7 +2790,8 @@ mod tests {
                 (7, "exit_event".to_string()),
                 (8, "team_registry".to_string()),
                 (9, "storage_integrity".to_string()),
-                (10, "job_team_admission".to_string())
+                (10, "job_team_admission".to_string()),
+                (11, "raw_payload_store".to_string())
             ]
         );
 
@@ -2737,7 +2804,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 10);
+        assert_eq!(count, 11);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2771,7 +2838,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 11, "rejected database must keep its version rows");
+        assert_eq!(rows, 12, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

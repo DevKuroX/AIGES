@@ -1175,6 +1175,26 @@ fn migrated_rows_stay_unverified_and_can_be_corrected() {
 fn append_only_tables_refuse_update_delete_and_replace() {
     let dir = TempDir::new("append-only");
     let s = migrated_store(&dir);
+    // Seed 1 row in the migration 0011 append-only tables so UPDATE/DELETE/REPLACE triggers fire.
+    let sha = crate::sha256_hex_bytes(b"{}");
+    s.conn
+        .execute(
+            "INSERT INTO raw_payloads
+             (provider, payload_sha256, uncompressed_bytes, compressed_bytes, relative_path, created_at)
+             VALUES ('exness', ?1, 2, 22, ?2, '2026-12-25T00:00:00Z')",
+            params![sha, crate::raw_payload_relative_path("exness", &sha).unwrap()],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO raw_payload_pages
+             (job_id, page_seq, provider, source_kind, instrument, timeframe, origin_class,
+              payload_sha256, locator_masked, received_at, pipeline_version, request_context_json)
+             VALUES ('job-ao', 1, 'exness', 'rest_candles', 'EURUSD', 'H1', 'synthetic_fixture',
+                     ?1, '/v1/market-data/accounts/***0001/candles', '2026-12-25T00:00:00Z', 'v1', '{}')",
+            params![sha],
+        )
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
@@ -1207,6 +1227,8 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "job_reports",
             "ledger_segment_refs",
             "raw_artifacts",
+            "raw_payload_pages",
+            "raw_payloads",
             "research_decision_records",
             "saksi_evidence_ledger",
             "saksi_runs",
@@ -1586,4 +1608,82 @@ fn mid_transaction_failures_roll_back_cleanly_and_unknown_version_is_rejected() 
     assert!(err.to_string().contains("job-contract-v99"), "{err}");
     assert_eq!(store.list_jobs().unwrap().len(), 1);
     assert_eq!(store.load_job_admission_audit("t-atom").unwrap().len(), 1);
+}
+
+/// P0A-11-A3(c): when the raw payload page cannot be recorded, nothing of the page stays.
+#[test]
+fn raw_page_failure_rolls_back_bars_and_checkpoint() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let now = t("2026-12-20T00:00:00Z");
+    let sha = crate::sha256_hex_bytes(b"{}");
+    let payload = crate::RawPayloadRecord {
+        provider: "exness".into(),
+        payload_sha256: sha.clone(),
+        uncompressed_bytes: 2,
+        compressed_bytes: 22,
+        relative_path: format!("raw/exness/{}/{sha}.gz", &sha[..2]),
+        created_at: now,
+    };
+    let raw_page = crate::RawPayloadPageRecord {
+        job_id: JobId::new("job-1").unwrap(),
+        page_seq: 1,
+        provider: "exness".into(),
+        source_kind: "rest_candles".into(),
+        instrument: "EURUSD".into(),
+        timeframe: "H1".into(),
+        origin_class: DataOriginClass::ReconstructedHistorical,
+        // Does not match the payload, so recording it is refused.
+        payload_sha256: crate::sha256_hex_bytes(b"other"),
+        locator_masked: "x".into(),
+        received_at: now,
+        pipeline_version: "pv".into(),
+        request_context_json: "{}".into(),
+    };
+    let checkpoint = BackfillCheckpoint {
+        job_id: JobId::new("job-1").unwrap(),
+        provider: "exness".into(),
+        instrument: "EURUSD".into(),
+        timeframe: "H1".into(),
+        next_cursor_utc: now,
+        last_bar_utc: None,
+        pages_fetched: 1,
+        requests_made: 1,
+        rate_limit_429_count: 0,
+        bars_inserted: 1,
+        quarantine_count: 0,
+        weekday_gap_count: 0,
+        weekend_gap_count: 0,
+        updated_at: now,
+    };
+    let bar = intraday(dec!(1.06), DataQuality::Fresh, "2026-12-20T00:00:00Z");
+    let mut persist = |raw: &crate::RawPayloadPageRecord| {
+        s.persist_intraday_page_with_raw(
+            "run",
+            "pv",
+            DataOriginClass::ReconstructedHistorical,
+            now,
+            &artifact("run"),
+            &registration(),
+            "H1",
+            std::slice::from_ref(&bar),
+            &[],
+            Some(&checkpoint),
+            Some((&payload, raw)),
+        )
+    };
+    let err = persist(&raw_page).unwrap_err().to_string();
+    assert!(err.contains("raw payload metadata mismatch"), "{err}");
+    for table in [
+        "ingestion_runs",
+        "raw_artifacts",
+        "intraday_bars",
+        "backfill_checkpoints",
+        "raw_payloads",
+    ] {
+        let rows: i64 = s
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "{table} must be rolled back");
+    }
 }
