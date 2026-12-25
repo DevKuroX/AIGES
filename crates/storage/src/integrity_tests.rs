@@ -1914,12 +1914,20 @@ fn p17_concurrent_first_open_must_succeed() {
                     let (db, barrier) = (db.clone(), barrier.clone());
                     std::thread::spawn(move || {
                         let mut conn = Connection::open(&db).unwrap();
+                        // Give up by time, not by number of tries: on a slow disk 50,000 yields can
+                        // pass before another thread commits.
                         conn.busy_handler(Some(|tries| {
-                            if tries > 50_000 {
-                                return false;
+                            thread_local! {
+                                static SINCE: std::cell::Cell<Option<std::time::Instant>> =
+                                    const { std::cell::Cell::new(None) };
+                            }
+                            if tries == 0 {
+                                SINCE.set(Some(std::time::Instant::now()));
                             }
                             std::thread::yield_now();
-                            true
+                            SINCE
+                                .get()
+                                .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
                         }))
                         .unwrap();
                         barrier.wait();

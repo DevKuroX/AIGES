@@ -16,7 +16,7 @@
 
 Diperiksa terhadap `ffab66f` (25 Des 2026), sesudah P0B-13 masuk.
 
-**Lingkungan:** coding dan test di VPS. Hanya pengulangan test butir 5 (kriteria 3) yang wajib di Windows (laptop); selama belum dijalankan bagian itu `BLOCKED` dan batch tetap `Review`.
+**Lingkungan:** coding dan test di VPS. Hanya pengulangan test butir 5 (kriteria 3) yang wajib di Windows (laptop atau runner Windows di CI); selama belum dijalankan bagian itu `BLOCKED` dan batch tetap `Review`.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru dan checklist Bab 5.1.
 
@@ -24,11 +24,11 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 - **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Penolakan akun real dan pelepasan lock dijaga test, bukan hanya benar di kode.
-- **Masalah:** Kedua perilaku benar saat dibaca, tetapi mutasinya tidak tertangkap test mana pun. `connect_exness_demo` tidak bisa diuji sekarang: kredensialnya hanya dari Windows Credential Manager, dan klien hanya percaya sertifikat publik.
+- **Masalah:** Kedua perilaku benar saat dibaca, tetapi mutasinya tidak tertangkap test mana pun. `connect_exness_demo` tidak bisa diuji sekarang: kredensialnya hanya dari Windows Credential Manager atau file demo milik user (K-33), dan klien hanya percaya sertifikat publik.
 - **Temuan yang ditutup:** `AUD-P0-WORKER-30` (Medium), `AUD-P0-WORKER-35` (Medium)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-19.md`.
 - **Dependensi:** P0B-13 (`Selesai`, #100).
-- **Prasyarat owner:** PC menyala untuk pengulangan test di Windows. Coding tidak menunggu ini.
+- **Prasyarat owner:** Laptop menyala untuk pengulangan test di Windows, bila tidak memakai runner CI. Coding tidak menunggu ini.
 - **Di luar scope:** Mengubah perilaku produksi, kecuali bila penyebab `AUD-P0-WORKER-35` terbukti ada di recorder. Penjaga demo di jalur backfill (`run_backfill_provider_bars`) juga belum punya test jalur asli; catat sebagai temuan, jangan diperluas di sini.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**

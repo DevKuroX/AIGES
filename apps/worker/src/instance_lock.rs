@@ -30,7 +30,7 @@ const ACQUIRE_RETRY_SLEEP: Duration = Duration::from_millis(5);
 pub struct InstanceLock {
     path: PathBuf,
     // Holding the handle keeps the OS lock; dropping it (or process death) releases it.
-    _file: File,
+    file: File,
 }
 
 /// Secondary OS-level exclusive lock on `engine.ready`, acquired ONLY AFTER `InstanceLock`
@@ -42,7 +42,7 @@ pub struct InstanceLock {
 #[derive(Debug)]
 pub struct ReadyLock {
     path: PathBuf,
-    _file: File,
+    file: File,
 }
 
 fn open_lock_file(path: &Path) -> std::io::Result<File> {
@@ -108,7 +108,7 @@ impl InstanceLock {
             }
         }
         write_lock_pid(&mut file);
-        Ok(Self { path, _file: file })
+        Ok(Self { path, file })
     }
 
     pub fn path(&self) -> &Path {
@@ -150,11 +150,26 @@ impl ReadyLock {
             }
         }
         write_lock_pid(&mut file);
-        Ok(Self { path, _file: file })
+        Ok(Self { path, file })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+// Closing the file is not enough on Unix: a child process that another thread is starting holds a
+// copy of the descriptor until it runs its own program, and the lock lives as long as any copy.
+// An explicit unlock releases it for every copy.
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+impl Drop for ReadyLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -369,6 +384,35 @@ mod tests {
         // After release a new instance can acquire the lock.
         let again = InstanceLock::acquire(dir.path()).unwrap();
         drop(again);
+    }
+
+    /// AUD-P0-WORKER-38: a child process being started by another thread must not keep a released
+    /// lock alive.
+    #[cfg(unix)]
+    #[test]
+    fn released_locks_are_free_while_other_threads_start_processes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let still_held = std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::SeqCst) {
+                        std::process::Command::new("true").status().unwrap();
+                    }
+                });
+            }
+            let held = (0..2_000)
+                .filter(|_| {
+                    drop(InstanceLock::acquire(dir.path()));
+                    drop(ReadyLock::acquire(dir.path()));
+                    is_held(dir.path()) || is_ready_held(dir.path())
+                })
+                .count();
+            stop.store(true, Ordering::SeqCst);
+            held
+        });
+        assert_eq!(still_held, 0, "of 2000 releases");
     }
 
     #[test]

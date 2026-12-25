@@ -24,7 +24,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `AUD-P0-WORKER-33` (Low); bukti yang dibutuhkan `AUD-P0-WORKER-05` dan `-34`; `F-16` (Medium)
 - **Deliverable:** satu PR berisi isi Bab 4 dan laporan `docs/reports/P0A-14.md`.
 - **Dependensi:** A-06 (`Selesai`), P0A-10 (`Selesai`).
-- **Prasyarat owner:** **Wajib sebelum mulai:** (1) owner hadir sekitar 2,5 jam dan mematikan internet dua kali sesuai Bab 4; (2) PC menyala dengan Tailscale aktif; (3) owner menyetujui jam mulai.
+- **Prasyarat owner:** **Wajib sebelum mulai:** owner menyetujui jam mulai dan pemakaian `sudo` untuk memutus jaringan recorder. Owner tidak perlu hadir.
 - **Di luar scope:** Perbaikan kode, forex dan saham, recorder di dalam daemon (P0A-08), endpoint order.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
@@ -44,12 +44,14 @@ Akun demo saja. Owner harus hadir untuk memutus internet.
 
 ## 4. Pekerjaan
 
-1. Folder data **baru** di `%LOCALAPPDATA%\AIGES\p0a-14`. DB lama tidak disentuh. Tailscale aktif sesuai README Bab 5.
+1. Di VPS (K-33), folder data **baru** `~/.local/share/AIGES/p0a-14`. DB lama tidak disentuh.
+   - Recorder berjalan di network namespace sendiri. Memutus internet berarti mematikan antarmuka namespace itu (`ip link set … down`), sehingga SSH dan agen lain tidak ikut putus.
+   - Cara ini belum diuji. Buktikan dulu dengan putus 1 menit sebelum run yang dinilai. Bila tidak berhasil, berhenti dan laporkan; jangan memblokir jaringan seluruh VPS.
 2. Run 1: `record-ticks --discovery BTCUSD` 60 menit tanpa gangguan.
-3. Run 2: 60 menit; di menit 15 owner mematikan internet 3 menit, di menit 35 selama 10 detik. Catat jam mulai dan selesai. Jangan pakai `--simulate-disconnects`.
+3. Run 2: 60 menit; di menit 15 internet recorder diputus 3 menit, di menit 35 selama 10 detik. Jam putus dan sambung dicatat oleh perintah yang memutusnya (UTC); jam itulah yang dicocokkan di kriteria 2. Jangan pakai `--simulate-disconnects`.
 4. Run 3: proses dihentikan paksa di tengah rekaman, lalu dijalankan lagi.
 5. Ukur: apakah server membalas ping, isi balasan subscribe (tanpa data akun), tick per menit, jumlah tolak, gap tercatat, dan hasil pindai segmen.
-6. Uji revisi histori: jalankan `revision-check` terhadap `data/poc05/revision_run1.json` (20 Des 2026) dengan `--results-dir` ke folder di `%TEMP%`, supaya hasil lama di repo tidak tertimpa. Catat jumlah bar yang berubah.
+6. Uji revisi histori: jalankan `revision-check` terhadap `data/poc05/revision_run1.json` (20 Des 2026) dengan `--results-dir` ke folder sementara, supaya hasil lama di repo tidak tertimpa. Catat jumlah bar yang berubah.
 
 ## 5. PoC, test, dan uji mutasi
 

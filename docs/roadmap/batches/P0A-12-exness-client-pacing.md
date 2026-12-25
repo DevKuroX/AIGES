@@ -28,7 +28,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `P0A-03-F2` (Medium), `P0A-04-F2` (Medium), `F-33` (Low), `AUD-P0-WORKER-36` (Medium, hanya test), `AUD-P0-DATA-14` (Medium)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-12.md`.
 - **Dependensi:** A-06 (`Selesai`). Bagian B wajib selesai sebelum B-05 dan B-02.
-- **Prasyarat owner:** Untuk Gate C: PC menyala, Tailscale aktif, dan kredensial demo di Windows Credential Manager. Coding tidak menunggu ini.
+- **Prasyarat owner:** Untuk Gate C: izin menjalankan uji ke Exness, dan kredensial demo di mesin yang dipakai (default VPS, K-33). Coding tidak menunggu ini.
 - **Di luar scope:** Endpoint selain GET, adapter dan registrasi instrumen, perubahan headroom 0,75, saham (`P0A-04-F1`). Pemakaian kalender di jalur riset Exness (B-02, B-05), kalender ekonomi (OD-06), perubahan `listing_id`.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
@@ -75,7 +75,7 @@ Keputusan owner 2.2: jam lokal tidak dikoreksi otomatis. Aturan `F-46`: 401 di-r
 
 ## 5. PoC, test, dan uji mutasi
 
-**PoC dibutuhkan:** Ya, hanya bagian A. Hipotesis: jeda menghilangkan 429 pada beban yang dulu memicunya. Prosedur: di PC, minimal 337 permintaan `getInstrumentCondition` berurutan, yaitu beban yang memicu 429 di P0A-04. Permintaan candle tidak membuktikan apa-apa karena batasnya sudah satu per detik. Jalankan sebelum dan sesudah fix, hentikan run pertama pada 429 kelima, dan catat jumlah 429 dan 401. Bila Exness tidak terjangkau, Gate C `BLOCKED`.
+**PoC dibutuhkan:** Ya, hanya bagian A. Hipotesis: jeda menghilangkan 429 pada beban yang dulu memicunya. Prosedur: di satu mesin yang sama (default VPS), minimal 337 permintaan `getInstrumentCondition` berurutan, yaitu beban yang memicu 429 di P0A-04. Permintaan candle tidak membuktikan apa-apa karena batasnya sudah satu per detik. Jalankan sebelum dan sesudah fix, hentikan run pertama pada 429 kelima, dan catat jumlah 429 dan 401. Bila Exness tidak terjangkau, Gate C `BLOCKED`.
 
 | # | Mutasi | Harus ditangkap oleh |
 |---|---|---|

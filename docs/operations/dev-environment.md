@@ -58,9 +58,24 @@ Yang perlu diketahui:
 
 **DB utama hanya satu.** Hasil restore adalah salinan. Untuk eksperimen, salin lagi ke nama baru dan perlakukan sebagai DB eksperimen. Jangan menggabungkan dua DB dan jangan mengirim salinan kembali sebagai pengganti DB utama. Backup, upgrade versi, dan rollback DB ada di batch [`P0A-13`](../roadmap/batches/P0A-13-db-backup-upgrade.md), bukan di sini.
 
+## Kredensial demo Exness di VPS (K-33)
+
+Worker di Linux membaca `~/.config/aiges/exness-demo.env` (atau `$XDG_CONFIG_HOME/aiges/exness-demo.env`). Hanya untuk akun demo; akun real ditolak sebelum data apa pun diminta.
+
+| Baris | Isi |
+|---|---|
+| `EXN_APIKEY=` | API key |
+| `EXN_PRIVATE_KEY=` | Private key Ed25519: hex, Base64, atau PEM di dalam tanda kutip |
+| `EXN_DEMO_ACCOUNT_ID=` | Nomor akun demo |
+| `EXN_DISCOVERY_BASE_URL=` | Alamat discovery Exness, `https://` |
+
+- Isi yang sama dengan Windows Credential Manager (JSON atau Base64) juga diterima.
+- Nama baris selain di atas diabaikan. Pesan error menyebut baris atau nama field, tidak pernah isinya.
+- Jangan membuka file ini di sesi agen, dan jangan menaruhnya di repo, Drive, atau paket data.
+
 ## Yang masih hanya bisa di Windows
 
-- **Exness**: kredensial hanya dibaca dari Windows Credential Manager (`apps/worker/src/exness_credentials.rs`). Di Linux fungsinya selalu mengembalikan error; gantinya tercatat di `TO-02`. Jangan mengakali dengan file atau environment variable.
+- Windows Credential Manager sebagai tempat kredensial. Akses Exness sendiri bisa di kedua mesin.
 - **Windows Service** (`apps/worker/src/service_windows.rs`) dan PoC-02.
 - PoC jembatan MT5.
 

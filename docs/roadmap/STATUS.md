@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu. `Selesai` dengan Alasan diawali **Modul saja** berarti kodenya lengkap dan teruji, tetapi belum dipanggil job mana pun ([`batches/README.md`](batches/README.md) Bab 4).
 
-Terakhir disinkronkan: 25 Des 2026 (jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
+Terakhir disinkronkan: 25 Des 2026 (K-33: kredensial demo di VPS, laptop hanya untuk bukti Windows; jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
 
 ## Ringkasan
 
@@ -38,10 +38,10 @@ Maksimal 2 sesi bersamaan di tiap mesin (K-31). Dua batch Critical boleh bersama
 
 | Gelombang | Sesi 1 | Sesi 2 | Mulai sesudah | Yang masih menahan |
 |---|---|---|---|---|
-| 1 | P0A-17 (VPS) | P0A-13 bagian A (laptop) | — | — |
+| 1 | P0A-17 (VPS) | P0A-13 bagian A (VPS) | — | — |
 | 2 | P0C-09 (VPS) | P0A-19 (VPS) | P0A-17 merge | — |
 | 3 | P0A-18 (VPS) | P0B-09 (VPS) | P0A-18: P0C-09 dan P0A-13 bagian A merge. P0B-09: P0A-17 merge dan P0A-12 `Selesai` | Keduanya `Draft`; P0A-12 menunggu uji live |
-| 4 | P0A-21 (VPS) | P0A-16 (laptop) | P0A-18 merge; P0A-16 juga P0A-12 dan P0A-13 `Selesai` | Keduanya `Draft`; bagian B P0A-13 |
+| 4 | P0A-21 (VPS) | P0A-16 (VPS) | P0A-18 merge; P0A-16 juga P0A-12 dan P0A-13 `Selesai` | Keduanya `Draft`; bagian B P0A-13 |
 
 Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi):
 
@@ -54,9 +54,11 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | P0C-09, P0A-18, P0A-21 | **Berurutan.** Ketiganya menambah migrasi |
 | Gelombang 3 dan 4 | Sementara. Diperiksa ulang saat batch-nya naik ke `Siap` |
 
-**Pemakaian mesin:** VPS tempat utama. Dua sesi di VPS bukan dua build: hanya satu build Rust berat pada satu waktu. Laptop dipakai hanya untuk yang butuh Windows atau DB asli.
+**Pemakaian mesin:** VPS tempat utama. Dua sesi di VPS bukan dua build: hanya satu build Rust berat pada satu waktu. Laptop dipakai hanya bila yang dibuktikan memang perilaku Windows (K-33).
 
-**Pekerjaan di laptop bersama owner:** uji live P0A-12, P0A-13 bagian B, P0A-14 (kapan saja), dan pengulangan test Windows P0A-19. Bagian B P0A-13 tidak bersamaan dengan yang lain, karena me-restart laptop.
+**Di laptop:** P0A-13 bagian B (Windows Service, owner hadir) dan pengulangan test Windows P0A-19. Keduanya tidak bersamaan, karena bagian B me-restart laptop.
+
+**Uji live di VPS:** P0A-12 dan P0A-14, begitu akses Exness dari VPS terbukti. Tidak bersamaan, karena batas permintaan berlaku per akun.
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
@@ -84,16 +86,16 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | A-06; data saham bisa diambil (`P0A-04-F1`); **prasyarat owner:** PoC histori MT5 di laptop (K-29) |
 | [P0A-06](batches/P0A-06-a10-calendar-closure.md) | Kalender ekonomi, `WARM_UP`, dan metadata berita | A-10, A-13 | High | Draft | P0A-17, P0A-08 (ukuran `WARM_UP`), P0A-07 bagian forex dan crypto (berita); keputusan: OD-06, OD-14 |
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, P0A-17; bagian saham menunggu A-08 |
-| [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, P0A-14, P0B-13, P0A-19; bagian saham menunggu A-08; prasyarat owner: PC menyala |
+| [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, P0A-14, P0B-13, P0A-19; bagian saham menunggu A-08 |
 | [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Selesai | — |
 | [P0A-11](batches/P0A-11-raw-payload-store.md) | Simpan payload mentah provider dan normalisasi ulang dari situ | A-07 | Critical | Selesai | — (tidak bersamaan dengan P0B-11, P0B-12, P0B-13) |
-| [P0A-12](batches/P0A-12-exness-client-pacing.md) | Exness: jeda klien, 401/1001, dan kalender venue | A-07, A-10 | High | Review | uji live Exness (Gate C) di laptop; kode sudah merge, belum ada bukti live |
-| [P0A-13](batches/P0A-13-db-backup-upgrade.md) | Operasi engine di PC owner: backup/upgrade DB dan Windows Service | T0-15, T0-18, PoC-02 | High | Siap | prasyarat owner: PC menyala; untuk bagian service owner hadir, Administrator, dan restart OS |
-| [P0A-14](batches/P0A-14-live-recorder-btcusd.md) | Bukti live recorder dengan kode sekarang (BTCUSD, 24/7) | A-11 | Critical | Siap | **prasyarat owner:** hadir ±2,5 jam untuk memutus internet |
-| [P0A-16](batches/P0A-16-reingest-forex-crypto.md) | Ingest ulang forex dan crypto ke DB baru, baseline digest baru | A-07 | High | Draft | P0A-11, P0A-12, P0A-13, P0A-17, P0A-18; prasyarat owner: PC menyala |
+| [P0A-12](batches/P0A-12-exness-client-pacing.md) | Exness: jeda klien, 401/1001, dan kalender venue | A-07, A-10 | High | Review | uji live Exness (Gate C) di VPS; kode sudah merge, belum ada bukti live |
+| [P0A-13](batches/P0A-13-db-backup-upgrade.md) | Operasi engine di PC owner: backup/upgrade DB dan Windows Service | T0-15, T0-18, PoC-02 | High | Siap | — untuk bagian A (VPS); bagian B: owner hadir di laptop, Administrator, dan restart OS |
+| [P0A-14](batches/P0A-14-live-recorder-btcusd.md) | Bukti live recorder dengan kode sekarang (BTCUSD, 24/7) | A-11 | Critical | Siap | **prasyarat owner:** persetujuan jam mulai dan `sudo` di VPS |
+| [P0A-16](batches/P0A-16-reingest-forex-crypto.md) | Ingest ulang forex dan crypto ke DB baru, baseline digest baru | A-07 | High | Draft | P0A-11, P0A-12, P0A-13, P0A-17, P0A-18; prasyarat owner: izin backfill |
 | [P0A-17](batches/P0A-17-provider-currency-units.md) | Mata uang, satuan spread, dan kalender venue lengkap | A-07, A-10 | High | Siap | — |
 | [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Draft | P0A-13 bagian A, P0C-09 (urutan migrasi) |
-| [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Siap | — (sesudah P0A-17 merge; pengulangan test Windows di laptop) |
+| [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Siap | — (sesudah P0A-17 merge; pengulangan satu test di Windows) |
 | [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Draft | P0A-11 |
 
 **P0-B Research Baseline**
@@ -113,7 +115,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-11](batches/P0B-11-b07-admission-wiring.md) | B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar | B-07 | Critical | Selesai | — |
 | [P0B-12](batches/P0B-12-db-first-open.md) | DB dibuka dua proses bersamaan tanpa gagal | T0-15 | Critical | Selesai | — (tidak bersamaan dengan P0A-18) |
 | [P0B-13](batches/P0B-13-queue-robustness.md) | Antrean job tahan attempt basi dan baris rusak | T0-16 | Critical | Selesai | — |
-| [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Draft | P0A-16; konfirmasi aturan profil historis (Bab 4 butir 4); prasyarat owner: PC menyala |
+| [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Draft | P0A-16; konfirmasi aturan profil historis (Bab 4 butir 4) |
 
 **P0-C SAKSI**
 
@@ -220,12 +222,11 @@ Tindakan owner yang ditunggu batch. Keputusan produk (`OD-*`) ada di tabel berik
 
 | Batch | Yang dibutuhkan dari owner | Sifat |
 |---|---|---|
-| P0A-14 | Hadir ±2,5 jam dan mematikan internet dua kali; PC menyala dengan Tailscale | Wajib sebelum mulai |
-| P0A-13 bagian A | Laptop menyala (kedua DB asli ada di sana) | Wajib sebelum mulai |
+| P0A-14 | Persetujuan jam mulai dan `sudo` di VPS untuk memutus jaringan recorder | Wajib sebelum mulai |
 | P0A-13 bagian B | Hadir, hak Administrator, dan izin restart OS | Wajib sebelum mulai bagian B; tidak menahan bagian A |
-| P0A-12 | Laptop menyala, Tailscale, dan izin menjalankan uji live Exness. `Selesai` hanya dengan bukti uji itu di laporan | Menahan P0B-09 dan P0A-16 |
-| P0A-11, P0A-18, P0A-19, P0B-12 | PC menyala (dan Tailscale untuk P0A-11) saat PoC | Hanya untuk gate PoC; coding tidak menunggu |
-| P0A-08, P0A-16, P0B-14 | PC menyala selama rekaman, backfill, atau kalibrasi | Wajib sebelum mulai |
+| P0A-12 | Izin menjalankan uji live Exness dari VPS. `Selesai` hanya dengan bukti uji itu di laporan | Menahan P0B-09 dan P0A-16 |
+| P0A-19 | Laptop menyala untuk mengulang satu test di Windows, bila tidak memakai runner CI | Hanya untuk satu kriteria; coding tidak menunggu |
+| P0A-08, P0A-16 | Izin rekaman dan backfill Exness dari VPS | Wajib sebelum mulai |
 | P0A-05 | PoC histori H1 saham lewat MT5 di laptop, tanpa order (K-29): [`research/poc/mt5-history/README.md`](../../research/poc/mt5-history/README.md). Sesudahnya owner memutuskan adapter MT5 di P0 | Wajib sebelum mulai |
 | P0C-01 | O-13: dua cacat evaluator referensi (`AUD-P0-SAKSI-14`) | Wajib sebelum mulai |
 | P0C-02 | Definisi forward exposure (`AUD-P0-RISK-15`) | Wajib sebelum mulai |
