@@ -20,7 +20,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor; me-merge PR sendiri sesuai README Bab 4.1.
 - **Tujuan:** DB lama di PC bisa dinaikkan versinya dan dikembalikan tanpa kehilangan data, terbukti pada salinan. Engine terbukti hidup lagi sebagai Windows Service sesudah crash dan restart OS tanpa login.
 - **Masalah:** Migrasi 0009 baru diuji di DB sintetis. Panduan backup dan rollback belum ada, padahal engine menaikkan versi DB otomatis saat dibuka. PoC-02 langkah a–e belum pernah dijalankan karena butuh admin dan restart.
 - **Temuan yang ditutup:** Celah bukti PoC-7 di laporan baseline (belum ada bukti upgrade di DB nyata); `F-64` (Low)

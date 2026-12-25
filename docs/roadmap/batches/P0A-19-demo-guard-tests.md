@@ -20,7 +20,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Penolakan akun real dan pelepasan lock dijaga test, bukan hanya benar di kode.
 - **Masalah:** Kedua perilaku benar saat dibaca, tetapi mutasinya tidak tertangkap test mana pun. `connect_exness_demo` tidak bisa diuji sekarang: kredensialnya hanya dari Windows Credential Manager, dan klien hanya percaya sertifikat publik.
 - **Temuan yang ditutup:** `AUD-P0-WORKER-30` (Medium), `AUD-P0-WORKER-35` (Medium)

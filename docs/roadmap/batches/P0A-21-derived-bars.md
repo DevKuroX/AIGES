@@ -20,7 +20,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Bar harian dibangun AIGES dari H1 dengan batas hari eksplisit.
 - **Masalah:** Agregasi H1 ke harian belum ada, dan tidak ada batch lain yang memuatnya. Strategi harian (`OD-17`) membutuhkannya.
 - **Temuan yang ditutup:** `F-10` (High, desain): bar harian broker berisi bar Minggu pendek dan tidak boleh dipakai langsung

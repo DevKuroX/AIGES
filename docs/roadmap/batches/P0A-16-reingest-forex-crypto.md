@@ -20,7 +20,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor; me-merge PR sendiri sesuai README Bab 4.1.
 - **Tujuan:** Histori forex dan crypto dibangun ulang dengan kode sekarang, dan digest-nya menjadi baseline baru.
 - **Masalah:** Baseline lama `c696b8a6…` dibuat sebelum harga dipetakan ke grid provider, dan DB lama menyimpan `origin_class` dua ejaan.
 - **Temuan yang ditutup:** `P0A-03-F1` (High; kode sudah benar, baseline belum), `F-31`, `AUD-P0-STORAGE-21`, `AUD-P0-STORAGE-26` (Low), `P0B-03-F1` (Low)

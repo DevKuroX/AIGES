@@ -25,7 +25,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Profil gap untuk periode uji hanya memakai data sebelum periode itu.
 - **Masalah:**
   - `aiges-gapcal` memakai semua bar di DB (2019–2026) dan tidak punya batas akhir data.

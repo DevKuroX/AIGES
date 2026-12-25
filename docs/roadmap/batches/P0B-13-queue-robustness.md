@@ -18,7 +18,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Hasil attempt lama tidak bisa menutup attempt baru, dan satu baris rusak tidak menghentikan daemon.
 - **Masalah:**
   - `finish_attempt` dan `heartbeat_job` hanya menerima `job_id`.
