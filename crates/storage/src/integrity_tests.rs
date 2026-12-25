@@ -2066,7 +2066,7 @@ fn p18_gap_in_applied_versions_must_be_refused() {
             .expect("open must reject missing migration version 3")
             .to_string();
         assert!(
-            err.contains("missing") && err.contains('3'),
+            err.contains("missing version(s) [3]"),
             "error must name missing version 3: {err}"
         );
         let ro_err = SqliteMarketStore::open_existing_read_only(&db)
@@ -2074,7 +2074,7 @@ fn p18_gap_in_applied_versions_must_be_refused() {
             .expect("read-only open must reject missing migration version 3")
             .to_string();
         assert!(
-            ro_err.contains("missing") && ro_err.contains('3'),
+            ro_err.contains("missing version(s) [3]"),
             "read-only error must name missing version 3: {ro_err}"
         );
     }
@@ -2094,7 +2094,8 @@ fn p18_gap_in_applied_versions_must_be_refused() {
             .expect("open must reject missing migration versions 1 and 4")
             .to_string();
         assert!(
-            err.contains("missing") && err.contains('1') && err.contains('4'),
+            // The full list: a bare '1' would also match "max version 11".
+            err.contains("missing version(s) [1, 4]"),
             "error must name missing versions 1 and 4: {err}"
         );
     }
