@@ -828,6 +828,38 @@ mod tests {
         assert!(read_single_zip_entry_utf8(&bad).is_err());
     }
 
+    /// P0A-11-A3(a): an existing file that is valid gzip but holds other data is refused, and
+    /// it is left as it was.
+    #[test]
+    fn existing_valid_gzip_with_other_content_is_refused_and_kept() {
+        let dir = temp_dir("swapped");
+        let now = utc_from_text("2026-12-25T00:00:00Z").unwrap();
+        let rec = write_raw_payload_file(&dir, "exness", b"payload-a", now).unwrap();
+        let other = write_raw_payload_file(&dir, "exness", b"payload-b", now).unwrap();
+        let path = dir.join(&rec.relative_path);
+        let swapped = fs::read(dir.join(&other.relative_path)).unwrap();
+        fs::write(&path, &swapped).unwrap();
+
+        let err = write_raw_payload_file(&dir, "exness", b"payload-a", now)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("failed integrity verification"), "{err}");
+        assert_eq!(fs::read(&path).unwrap(), swapped);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// P0A-11-A3(b): both ZIP headers agree on a CRC that the data does not have.
+    #[test]
+    fn zip_with_consistent_but_wrong_crc_is_rejected() {
+        let mut zip = encode_single_entry_zip_deflate("a.csv", b"1,2,3\n");
+        let eocd = zip.len() - 22;
+        let cd = u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+        zip[14] ^= 0x01;
+        zip[cd + 16] ^= 0x01;
+        let err = read_single_zip_entry_utf8(&zip).unwrap_err().to_string();
+        assert!(err.contains("ZIP CRC-32 mismatch"), "{err}");
+    }
+
     #[test]
     fn raw_payload_tables_reject_update_and_delete_by_trigger() {
         let store = SqliteMarketStore::open_in_memory().unwrap();

@@ -1609,3 +1609,75 @@ fn mid_transaction_failures_roll_back_cleanly_and_unknown_version_is_rejected() 
     assert_eq!(store.list_jobs().unwrap().len(), 1);
     assert_eq!(store.load_job_admission_audit("t-atom").unwrap().len(), 1);
 }
+
+/// P0A-11-A3(c): when the raw payload page cannot be recorded, nothing of the page stays.
+#[test]
+fn raw_page_failure_rolls_back_bars_and_checkpoint() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let now = t("2026-12-20T00:00:00Z");
+    let sha = crate::sha256_hex_bytes(b"{}");
+    let payload = crate::RawPayloadRecord {
+        provider: "exness".into(),
+        payload_sha256: sha.clone(),
+        uncompressed_bytes: 2,
+        compressed_bytes: 22,
+        relative_path: format!("raw/exness/{}/{sha}.gz", &sha[..2]),
+        created_at: now,
+    };
+    let raw_page = crate::RawPayloadPageRecord {
+        job_id: JobId::new("job-1").unwrap(),
+        page_seq: 1,
+        provider: "exness".into(),
+        source_kind: "rest_candles".into(),
+        instrument: "EURUSD".into(),
+        timeframe: "H1".into(),
+        origin_class: DataOriginClass::ReconstructedHistorical,
+        // Does not match the payload, so recording it is refused.
+        payload_sha256: crate::sha256_hex_bytes(b"other"),
+        locator_masked: "x".into(),
+        received_at: now,
+        pipeline_version: "pv".into(),
+        request_context_json: "{}".into(),
+    };
+    let checkpoint = BackfillCheckpoint {
+        job_id: JobId::new("job-1").unwrap(),
+        provider: "exness".into(),
+        instrument: "EURUSD".into(),
+        timeframe: "H1".into(),
+        next_cursor_utc: now,
+        last_bar_utc: None,
+        pages_fetched: 1,
+        requests_made: 1,
+        rate_limit_429_count: 0,
+        bars_inserted: 1,
+        quarantine_count: 0,
+        weekday_gap_count: 0,
+        weekend_gap_count: 0,
+        updated_at: now,
+    };
+    let bar = intraday(dec!(1.06), DataQuality::Fresh, "2026-12-20T00:00:00Z");
+    let mut persist = |raw: &crate::RawPayloadPageRecord| {
+        s.persist_intraday_page_with_raw(
+            "run",
+            "pv",
+            DataOriginClass::ReconstructedHistorical,
+            now,
+            &artifact("run"),
+            &registration(),
+            "H1",
+            std::slice::from_ref(&bar),
+            &[],
+            Some(&checkpoint),
+            Some((&payload, raw)),
+        )
+    };
+    let err = persist(&raw_page).unwrap_err().to_string();
+    assert!(err.contains("raw payload metadata mismatch"), "{err}");
+    for table in ["intraday_bars", "backfill_checkpoints", "raw_payloads"] {
+        let rows: i64 = s
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "{table} must be rolled back");
+    }
+}

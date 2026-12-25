@@ -975,3 +975,126 @@ fn in_memory_store_without_data_dir_fails_closed_for_exness_and_binance() {
         "expected data_dir error, got {bn_err:?}"
     );
 }
+
+fn h1_candle(time: &str, close: &str) -> Value {
+    json!({
+        "time": time,
+        "bid": {"open": "1.05000", "high": "1.05900", "low": "1.04000", "close": close},
+        "ask": {"open": "1.05010", "high": "1.05910", "low": "1.04010", "close": "1.05500"},
+        "volume": 100
+    })
+}
+
+fn exness_backfill(store: &mut SqliteMarketStore, key: &str, from: &str, to: &str, body: Value) {
+    let clock = FixedClock::new(utc_from_text("2026-12-20T01:00:00Z").unwrap());
+    let params = BackfillProviderBarsParams {
+        provider: "exness".to_string(),
+        instrument: "EURUSD".to_string(),
+        timeframe: "H1".to_string(),
+        from: from.to_string(),
+        to: to.to_string(),
+        count_per_page: 10,
+    };
+    let job = submit_and_claim(store, key, &params, &clock);
+    let src = MultiPageExness::new(vec![body], "***0001", None);
+    let out = run_backfill_with_source(
+        &job,
+        store,
+        &clock,
+        &params,
+        &src,
+        DataOriginClass::SyntheticFixture,
+        "***0001",
+        &json!({"point_digits": 5}),
+    )
+    .unwrap();
+    finish_job_result(store, &job, Ok(out), &clock).unwrap();
+}
+
+fn rebuild(source: &Path, target: &Path) -> std::process::Output {
+    Command::new(bin())
+        .args(["rebuild-from-raw", "--source-db"])
+        .arg(source)
+        .arg("--target-db")
+        .arg(target)
+        .output()
+        .unwrap()
+}
+
+/// P0A-11-A3(d, e): bars the backfill left out of a page (after `to`, or past
+/// `count_per_page`) stay out of the rebuild.
+#[test]
+fn rebuild_applies_the_same_page_limits_as_the_backfill() {
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_db = src_dir.path().join("src.sqlite");
+    let mut store = SqliteMarketStore::open(&src_db).unwrap();
+    let t0 = "2026-12-14T00:00:00Z";
+    exness_backfill(
+        &mut store,
+        "to-limit",
+        t0,
+        t0,
+        json!({"candles": [
+            h1_candle(t0, "1.05050"),
+            h1_candle("2026-12-14T01:00:00Z", "1.05060"),
+        ]}),
+    );
+
+    let clock = FixedClock::new(utc_from_text("2025-01-03T00:00:00Z").unwrap());
+    let params = BackfillProviderBarsParams {
+        provider: "binance".to_string(),
+        instrument: "BTCUSDT".to_string(),
+        timeframe: "1h".to_string(),
+        from: "2025-01-01T00:00:00Z".to_string(),
+        to: "2025-01-01T03:00:00Z".to_string(),
+        count_per_page: 2,
+    };
+    let start = utc_from_text(&params.from).unwrap().timestamp_millis();
+    let rows: Vec<(i64, &str)> = ["1.0", "2.0", "3.0", "4.0"]
+        .into_iter()
+        .zip(0..)
+        .map(|(price, i)| (start + i * 3_600_000, price))
+        .collect();
+    let archive = build_zip_page(
+        "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01-01.zip",
+        BinanceSourceKind::DailyArchive,
+        "BTCUSDT-1h-2025-01-01.csv",
+        &rows,
+        TimestampUnit::Microseconds,
+    );
+    // The client returns the whole ZIP as raw bytes but at most `count_per_page` bars.
+    let pages = archive
+        .bars
+        .chunks(2)
+        .map(|bars| BinanceKlinePage {
+            bars: bars.to_vec(),
+            ..archive.clone()
+        })
+        .collect();
+    let job = submit_and_claim(&mut store, "count-limit", &params, &clock);
+    let out = run_binance_backfill_with_source(
+        &job,
+        &mut store,
+        &clock,
+        &params,
+        &ScriptedBinanceSource::new(pages),
+        DataOriginClass::SyntheticFixture,
+    )
+    .unwrap();
+    finish_job_result(&mut store, &job, Ok(out), &clock).unwrap();
+    assert_eq!(store.list_raw_payload_pages().unwrap().len(), 3);
+    drop(store);
+
+    let dst_dir = tempfile::tempdir().unwrap();
+    let out = rebuild(&src_db, &dst_dir.path().join("rebuilt.sqlite"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+    // 1 EURUSD bar (bid + ask) and 4 BTCUSDT bars, each replayed once.
+    assert_eq!(summary["observations_inserted"], 6);
+    assert_eq!(summary["observations_duplicate_ignored"], 0);
+    assert_eq!(summary["quarantine_total"], 0);
+}
