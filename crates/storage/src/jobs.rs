@@ -16,6 +16,7 @@
 //!   `deadline`) -> TIMED_OUT; QUEUED past `deadline` -> TIMED_OUT;
 //! - reports are insert-only and stored unmodified; DB triggers refuse UPDATE/DELETE.
 
+use aiges_domain::job::{job_v1_comparison_hash, JOB_CONTRACT_VERSION_V1};
 use aiges_domain::{
     job_id_for_idempotency_key, utc_from_text, utc_to_text, AttemptOutcome, DomainError,
     DomainResult, ErrorClass, JobAttempt, JobContract, JobId, JobStatus, JobType, NewJob,
@@ -78,7 +79,7 @@ fn parse_opt_outcome(v: Option<String>) -> DomainResult<Option<AttemptOutcome>> 
 const JOB_COLUMNS: &str = "job_id, job_type, contract_version, scope_json, input_refs_json, \
      idempotency_key, payload_hash_sha256, payload_json, created_at, scheduled_at, started_at, \
      finished_at, deadline, timeout_seconds, max_attempts, attempt_count, last_heartbeat_at, \
-     status, result_ref, error_class, error_message";
+     status, result_ref, error_class, error_message, team_id";
 
 fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobContractRow> {
     Ok(JobContractRow {
@@ -103,6 +104,7 @@ fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobContractRow> {
         result_ref: row.get(18)?,
         error_class: row.get(19)?,
         error_message: row.get(20)?,
+        team_id: row.get(21)?,
     })
 }
 
@@ -128,6 +130,7 @@ struct JobContractRow {
     result_ref: Option<String>,
     error_class: Option<String>,
     error_message: Option<String>,
+    team_id: Option<String>,
 }
 
 impl JobContractRow {
@@ -141,6 +144,7 @@ impl JobContractRow {
             job_type: JobType::parse(&self.job_type)?,
             contract_version: self.contract_version,
             scope,
+            team_id: self.team_id,
             input_refs,
             idempotency_key: self.idempotency_key,
             payload_hash_sha256: self.payload_hash_sha256,
@@ -162,7 +166,10 @@ impl JobContractRow {
     }
 }
 
-fn load_job_from(conn: &Connection, job_id: &JobId) -> DomainResult<Option<JobContract>> {
+pub(crate) fn load_job_from(
+    conn: &Connection,
+    job_id: &JobId,
+) -> DomainResult<Option<JobContract>> {
     let row = conn
         .query_row(
             &format!("SELECT {JOB_COLUMNS} FROM jobs WHERE job_id = ?1"),
@@ -192,7 +199,7 @@ fn load_jobs_by_status(conn: &Connection, status: JobStatus) -> DomainResult<Vec
     Ok(out)
 }
 
-fn insert_job_row(conn: &Connection, job: &JobContract) -> DomainResult<()> {
+pub(crate) fn insert_job_row(conn: &Connection, job: &JobContract) -> DomainResult<()> {
     let scope_json = serde_json::to_string(&job.scope)
         .map_err(|e| storage_err(format!("scope encoding failed: {e}")))?;
     let input_refs_json = serde_json::to_string(&job.input_refs)
@@ -202,8 +209,9 @@ fn insert_job_row(conn: &Connection, job: &JobContract) -> DomainResult<()> {
          (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
           idempotency_key, payload_hash_sha256, payload_json, created_at, scheduled_at,
           started_at, finished_at, deadline, timeout_seconds, max_attempts, attempt_count,
-          last_heartbeat_at, cancel_requested, status, result_ref, error_class, error_message)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 0, ?19, ?20, ?21, ?22)",
+          last_heartbeat_at, cancel_requested, status, result_ref, error_class, error_message,
+          team_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 0, ?19, ?20, ?21, ?22, ?23)",
         params![
             job.job_id.as_str(),
             job.job_type.as_str(),
@@ -227,10 +235,89 @@ fn insert_job_row(conn: &Connection, job: &JobContract) -> DomainResult<()> {
             job.result_ref,
             job.error_class.map(|c| c.as_str().to_string()),
             job.error_message,
+            job.team_id,
         ],
     )
     .map_err(|e| storage_err(e.to_string()))?;
     Ok(())
+}
+
+/// Compares an incoming job against an existing row under the existing row's contract version
+/// (`K-24`, `AUD-P0-STORAGE-19`):
+/// - `job-contract-v2`: compares stored v2 hash against incoming v2 hash.
+/// - `job-contract-v1`: compares legacy hash v1 + sorted `input_refs` (does not compare
+///   market, instruments, or team because old CLI rows wrote fixed placeholders).
+/// - unknown version: fails closed with `ValidationError` (never treated as identical or as
+///   `IdempotencyConflict`).
+pub(crate) fn verify_existing_job_idempotency(
+    existing: &JobContract,
+    new_job: &NewJob,
+    incoming_hash_v2: &str,
+) -> DomainResult<()> {
+    match existing.contract_version.as_str() {
+        JOB_CONTRACT_VERSION => {
+            if existing.payload_hash_sha256 != incoming_hash_v2 {
+                return Err(DomainError::IdempotencyConflict {
+                    idempotency_key: new_job.idempotency_key.clone(),
+                    existing_payload_hash: existing.payload_hash_sha256.clone(),
+                    incoming_payload_hash: incoming_hash_v2.to_string(),
+                });
+            }
+            Ok(())
+        }
+        JOB_CONTRACT_VERSION_V1 => {
+            let existing_cmp =
+                job_v1_comparison_hash(&existing.payload_hash_sha256, &existing.input_refs)?;
+            let incoming_v1 = new_job.payload().payload_hash_sha256()?;
+            let incoming_cmp = job_v1_comparison_hash(&incoming_v1, &new_job.input_refs)?;
+            if existing_cmp != incoming_cmp {
+                return Err(DomainError::IdempotencyConflict {
+                    idempotency_key: new_job.idempotency_key.clone(),
+                    existing_payload_hash: existing_cmp,
+                    incoming_payload_hash: incoming_cmp,
+                });
+            }
+            Ok(())
+        }
+        other => Err(DomainError::ValidationError(format!(
+            "unsupported job contract_version '{other}' for existing job '{}'",
+            existing.job_id
+        ))),
+    }
+}
+
+pub(crate) fn build_queued_contract(
+    new_job: &NewJob,
+    job_id: JobId,
+    payload_hash_v2: String,
+    payload_json: String,
+    team_id: Option<String>,
+    now: DateTime<Utc>,
+) -> JobContract {
+    JobContract {
+        job_id,
+        job_type: new_job.job_type,
+        contract_version: JOB_CONTRACT_VERSION.to_string(),
+        scope: new_job.scope.clone(),
+        team_id,
+        input_refs: new_job.input_refs.clone(),
+        idempotency_key: new_job.idempotency_key.clone(),
+        payload_hash_sha256: payload_hash_v2,
+        payload_json,
+        created_at: now,
+        scheduled_at: new_job.scheduled_at,
+        started_at: None,
+        finished_at: None,
+        deadline: new_job.deadline,
+        timeout_seconds: new_job.timeout_seconds,
+        max_attempts: new_job.max_attempts,
+        attempt_count: 0,
+        last_heartbeat_at: None,
+        status: JobStatus::Queued,
+        result_ref: None,
+        error_class: None,
+        error_message: None,
+    }
 }
 
 fn insert_report_in_tx(conn: &Connection, report: &ReportContract) -> DomainResult<()> {
@@ -348,18 +435,29 @@ fn timeout_running_job_in_tx(
 }
 
 impl SqliteMarketStore {
-    /// Submits a job contract. Idempotency (ARCHITECTURE Bab 5.2):
-    /// same key + same payload returns the existing job; same key + different payload is
+    /// Submits a non-research job contract. Research job types that require team admission
+    /// (`JobType::required_permission().is_some()`) are rejected here so no shortcut can bypass
+    /// the admission gate (`FR-BOT-04`, `B-07`).
+    ///
+    /// Idempotency (ARCHITECTURE Bab 5.2, K-24):
+    /// same key + matching content returns the existing job; same key + different content is
     /// rejected with `DomainError::IdempotencyConflict`.
     pub fn submit_job(
         &mut self,
         new_job: &NewJob,
         now: DateTime<Utc>,
     ) -> DomainResult<SubmitJobResult> {
+        if let Some(required_permission) = new_job.job_type.required_permission() {
+            return Err(DomainError::ValidationError(format!(
+                "job_type '{}' requires research team admission (permission '{}'); use submit_research_job instead of submit_job (FR-BOT-04)",
+                new_job.job_type.as_str(),
+                required_permission.as_str()
+            )));
+        }
         new_job.validate()?;
         let payload = new_job.payload();
         let payload_json = payload.canonical_json()?;
-        let payload_hash = payload.payload_hash_sha256()?;
+        let payload_hash = new_job.payload_hash_v2()?;
         let job_id = job_id_for_idempotency_key(&new_job.idempotency_key)?;
 
         let tx = self
@@ -367,13 +465,7 @@ impl SqliteMarketStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| storage_err(e.to_string()))?;
         if let Some(existing) = load_job_from(&tx, &job_id)? {
-            if existing.payload_hash_sha256 != payload_hash {
-                return Err(DomainError::IdempotencyConflict {
-                    idempotency_key: new_job.idempotency_key.clone(),
-                    existing_payload_hash: existing.payload_hash_sha256,
-                    incoming_payload_hash: payload_hash,
-                });
-            }
+            verify_existing_job_idempotency(&existing, new_job, &payload_hash)?;
             tx.commit().map_err(|e| storage_err(e.to_string()))?;
             return Ok(SubmitJobResult {
                 job: existing,
@@ -381,29 +473,8 @@ impl SqliteMarketStore {
             });
         }
 
-        let contract = JobContract {
-            job_id,
-            job_type: new_job.job_type,
-            contract_version: JOB_CONTRACT_VERSION.to_string(),
-            scope: new_job.scope.clone(),
-            input_refs: new_job.input_refs.clone(),
-            idempotency_key: new_job.idempotency_key.clone(),
-            payload_hash_sha256: payload_hash,
-            payload_json,
-            created_at: now,
-            scheduled_at: new_job.scheduled_at,
-            started_at: None,
-            finished_at: None,
-            deadline: new_job.deadline,
-            timeout_seconds: new_job.timeout_seconds,
-            max_attempts: new_job.max_attempts,
-            attempt_count: 0,
-            last_heartbeat_at: None,
-            status: JobStatus::Queued,
-            result_ref: None,
-            error_class: None,
-            error_message: None,
-        };
+        let contract =
+            build_queued_contract(new_job, job_id, payload_hash, payload_json, None, now);
         insert_job_row(&tx, &contract)?;
         tx.commit().map_err(|e| storage_err(e.to_string()))?;
         Ok(SubmitJobResult {
@@ -1008,6 +1079,69 @@ impl SqliteMarketStore {
         }
         Ok(out)
     }
+
+    /// Creates a brand-new schema-0009 database at a non-existent `path` containing one
+    /// `job-contract-v1` row (prior to migration `0010`, so `jobs.team_id` does not exist yet).
+    /// Refuses if `path` already exists so it can never bypass admission on a live database.
+    /// Used by upgrade/legacy-queue integration tests in `aiges-worker`.
+    pub fn seed_pre_0010_database_with_legacy_job(
+        path: &std::path::Path,
+        legacy_job: &NewJob,
+        now: DateTime<Utc>,
+    ) -> DomainResult<JobId> {
+        if path.exists() {
+            return Err(DomainError::ValidationError(format!(
+                "refusing to seed pre-0010 fixture over existing database '{}'",
+                path.display()
+            )));
+        }
+        legacy_job.validate()?;
+        let job_id = job_id_for_idempotency_key(&legacy_job.idempotency_key)?;
+        let payload = legacy_job.payload();
+        let payload_json = payload.canonical_json()?;
+        let payload_hash_v1 = payload.payload_hash_sha256()?;
+        let scope_json = serde_json::to_string(&legacy_job.scope)
+            .map_err(|e| storage_err(format!("scope encoding failed: {e}")))?;
+        let input_refs_json = serde_json::to_string(&legacy_job.input_refs)
+            .map_err(|e| storage_err(format!("input_refs encoding failed: {e}")))?;
+
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| DomainError::IoError(e.to_string()))?;
+            }
+        }
+        let mut conn = Connection::open(path).map_err(|e| storage_err(e.to_string()))?;
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+            .map_err(|e| storage_err(e.to_string()))?;
+        crate::migrations::migrate(&mut conn, &crate::migrations::MIGRATIONS[..9])
+            .map_err(|e| storage_err(e.to_string()))?;
+        conn.execute(
+            "INSERT INTO jobs
+             (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+              idempotency_key, payload_hash_sha256, payload_json, created_at, scheduled_at,
+              started_at, finished_at, deadline, timeout_seconds, max_attempts, attempt_count,
+              last_heartbeat_at, cancel_requested, status, result_ref, error_class, error_message)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, NULL, ?12, ?13, ?14, 0, NULL, 0, 'QUEUED', NULL, NULL, NULL)",
+            params![
+                job_id.as_str(),
+                legacy_job.job_type.as_str(),
+                JOB_CONTRACT_VERSION_V1,
+                scope_json,
+                i64::from(legacy_job.scope.priority),
+                input_refs_json,
+                legacy_job.idempotency_key,
+                payload_hash_v1,
+                payload_json,
+                utc_to_text(&now),
+                opt_ts(&legacy_job.scheduled_at),
+                opt_ts(&legacy_job.deadline),
+                i64::from(legacy_job.timeout_seconds),
+                i64::from(legacy_job.max_attempts),
+            ],
+        )
+        .map_err(|e| storage_err(e.to_string()))?;
+        Ok(job_id)
+    }
 }
 
 #[cfg(test)]
@@ -1038,7 +1172,7 @@ mod tests {
 
     fn new_job(key: &str, payload: serde_json::Value, max_attempts: u32) -> NewJob {
         NewJob {
-            job_type: JobType::RunResearchBaseline,
+            job_type: JobType::VerifyReproducibility,
             scope: scope(0),
             input_refs: vec!["input:test".to_string()],
             idempotency_key: key.to_string(),
@@ -1501,5 +1635,197 @@ mod tests {
     fn fixed_clock_returns_its_instant_without_system_clock() {
         let clock = FixedClock::new(ts(42));
         assert_eq!(clock.now(), ts(42));
+    }
+
+    #[test]
+    fn submit_job_rejects_research_job_types_to_prevent_bypass() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        for jt in [JobType::RunResearchBaseline, JobType::RunSaksiShadow] {
+            let mut j = new_job("research-shortcut", json!({}), 1);
+            j.job_type = jt;
+            let err = store.submit_job(&j, ts(0)).unwrap_err();
+            assert!(
+                matches!(err, DomainError::ValidationError(_)),
+                "submit_job must reject {} with ValidationError, got {err:?}",
+                jt.as_str()
+            );
+        }
+        assert!(store.list_jobs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn submit_job_v2_conflicts_on_different_market_instruments_or_input_refs_and_ignores_order() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let base = NewJob {
+            job_type: JobType::BackfillProviderBars,
+            scope: JobScope {
+                market: "forex".to_string(),
+                instruments: vec!["GBPUSD".to_string(), "EURUSD".to_string()],
+                team: "research".to_string(),
+                role: "backfill".to_string(),
+                priority: 1,
+                priority_reason: "r1".to_string(),
+                requester: "alice".to_string(),
+            },
+            input_refs: vec!["ref:b".to_string(), "ref:a".to_string()],
+            idempotency_key: "backfill-k1".to_string(),
+            payload: json!({"b": 2, "a": {"y": 1, "x": 2}}),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 1,
+        };
+        let first = store.submit_job(&base, ts(0)).unwrap();
+        assert!(first.created);
+        assert_eq!(first.job.contract_version, JOB_CONTRACT_VERSION);
+        assert_eq!(first.job.team_id, None);
+
+        // Different JSON key order, instrument order, input_refs order, requester/role/priority -> same job.
+        let mut same = base.clone();
+        same.payload = json!({"a": {"x": 2, "y": 1}, "b": 2});
+        same.scope.instruments = vec!["EURUSD".to_string(), "GBPUSD".to_string()];
+        same.input_refs = vec!["ref:a".to_string(), "ref:b".to_string()];
+        same.scope.requester = "bob".to_string();
+        same.scope.role = "other-role".to_string();
+        same.scope.priority = 9;
+        let again = store.submit_job(&same, ts(1)).unwrap();
+        assert!(!again.created);
+        assert_eq!(again.job.job_id, first.job.job_id);
+        assert_eq!(store.list_jobs().unwrap().len(), 1);
+
+        // Different market -> IdempotencyConflict.
+        let mut diff_market = base.clone();
+        diff_market.scope.market = "crypto".to_string();
+        assert!(matches!(
+            store.submit_job(&diff_market, ts(2)).unwrap_err(),
+            DomainError::IdempotencyConflict { .. }
+        ));
+
+        // Different instruments -> IdempotencyConflict (non-research BackfillProviderBars).
+        let mut diff_inst = base.clone();
+        diff_inst.scope.instruments = vec!["USDJPY".to_string()];
+        assert!(matches!(
+            store.submit_job(&diff_inst, ts(3)).unwrap_err(),
+            DomainError::IdempotencyConflict { .. }
+        ));
+
+        // Different input_refs -> IdempotencyConflict.
+        let mut diff_refs = base.clone();
+        diff_refs.input_refs = vec!["ref:a".to_string(), "ref:c".to_string()];
+        assert!(matches!(
+            store.submit_job(&diff_refs, ts(4)).unwrap_err(),
+            DomainError::IdempotencyConflict { .. }
+        ));
+
+        // Existing job must remain untouched.
+        assert_eq!(store.list_jobs().unwrap().len(), 1);
+        assert_eq!(
+            store.get_job(&first.job.job_id).unwrap().unwrap(),
+            first.job
+        );
+    }
+
+    #[test]
+    fn submit_job_recognizes_legacy_v1_row_and_conflicts_on_different_input_refs() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let legacy = NewJob {
+            job_type: JobType::BackfillProviderBars,
+            scope: JobScope {
+                market: "idx_equity".to_string(),
+                instruments: vec![],
+                team: "research".to_string(),
+                role: "operator-submitted".to_string(),
+                priority: 0,
+                priority_reason: "legacy".to_string(),
+                requester: "old-cli".to_string(),
+            },
+            input_refs: vec!["ref:b".to_string(), "ref:a".to_string()],
+            idempotency_key: "legacy-v1-key".to_string(),
+            payload: json!({"provider": "exness", "instrument": "EURUSD"}),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 1,
+        };
+        let job_id = job_id_for_idempotency_key(&legacy.idempotency_key).unwrap();
+        let v1_hash = legacy.payload().payload_hash_sha256().unwrap();
+        let v1_json = legacy.payload().canonical_json().unwrap();
+        let legacy_contract = JobContract {
+            job_id: job_id.clone(),
+            job_type: legacy.job_type,
+            contract_version: JOB_CONTRACT_VERSION_V1.to_string(),
+            scope: legacy.scope.clone(),
+            team_id: None,
+            input_refs: legacy.input_refs.clone(),
+            idempotency_key: legacy.idempotency_key.clone(),
+            payload_hash_sha256: v1_hash.clone(),
+            payload_json: v1_json,
+            created_at: ts(0),
+            scheduled_at: None,
+            started_at: None,
+            finished_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 1,
+            attempt_count: 0,
+            last_heartbeat_at: None,
+            status: JobStatus::Queued,
+            result_ref: None,
+            error_class: None,
+            error_message: None,
+        };
+        insert_job_row(&store.conn, &legacy_contract).unwrap();
+
+        // Resubmitting with derived v2 scope (forex, ["EURUSD"]) and reordered input_refs -> matches v1!
+        let mut resend_same = legacy.clone();
+        resend_same.scope.market = "forex".to_string();
+        resend_same.scope.instruments = vec!["EURUSD".to_string()];
+        resend_same.input_refs = vec!["ref:a".to_string(), "ref:b".to_string()];
+        let out = store.submit_job(&resend_same, ts(1)).unwrap();
+        assert!(!out.created);
+        assert_eq!(out.job.job_id, job_id);
+        assert_eq!(out.job.contract_version, JOB_CONTRACT_VERSION_V1);
+        assert_eq!(out.job.payload_hash_sha256, v1_hash);
+
+        // Resubmitting with different input_refs -> IdempotencyConflict with two distinct hashes, v1 row unchanged.
+        let mut resend_diff_refs = resend_same;
+        resend_diff_refs.input_refs = vec!["ref:c".to_string()];
+        let err = store.submit_job(&resend_diff_refs, ts(2)).unwrap_err();
+        match err {
+            DomainError::IdempotencyConflict {
+                existing_payload_hash,
+                incoming_payload_hash,
+                ..
+            } => {
+                assert_ne!(existing_payload_hash, incoming_payload_hash);
+            }
+            other => panic!("expected IdempotencyConflict, got {other:?}"),
+        }
+        let stored = store.get_job(&job_id).unwrap().unwrap();
+        assert_eq!(stored.contract_version, JOB_CONTRACT_VERSION_V1);
+        assert_eq!(stored.payload_hash_sha256, v1_hash);
+    }
+
+    #[test]
+    fn submit_job_rejects_unknown_contract_version_even_when_hash_matches_v2() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let j = new_job("unknown-ver", json!({"dir": "x"}), 1);
+        let first = store.submit_job(&j, ts(0)).unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE jobs SET contract_version = 'job-contract-v99' WHERE job_id = ?1",
+                params![first.job.job_id.as_str()],
+            )
+            .unwrap();
+        let err = store.submit_job(&j, ts(1)).unwrap_err();
+        assert!(
+            !matches!(err, DomainError::IdempotencyConflict { .. }),
+            "unknown contract_version must not be reported as IdempotencyConflict, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("job-contract-v99"),
+            "unexpected error: {err}"
+        );
     }
 }

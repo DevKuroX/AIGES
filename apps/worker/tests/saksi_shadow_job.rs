@@ -2,16 +2,17 @@
 //! research -> risk -> event -> SAKSI -> ledger pipeline is rebuilt here.
 
 use aiges_data::{
-    synthetic_decision_date, HistoricalRequest, SyntheticMarketDataAdapter, DEFAULT_SYNTHETIC_SEED,
-    SYNTHETIC_TICKER_STOP_LOSS,
+    synthetic_decision_date, HistoricalRequest, SyntheticMarketDataAdapter, BEI_VENUE,
+    DEFAULT_SYNTHETIC_SEED, SYNTHETIC_TICKER_STOP_LOSS,
 };
 use aiges_domain::{
-    utc_from_text, Availability, DailyBar, DataOriginClass, FixedClock, JobType, VenueCalendar,
-    VenueCalendarDay, VenueCalendarSession,
+    utc_from_text, Availability, DailyBar, DataOriginClass, FixedClock, JobType, MarketClass,
+    TeamLifecycle, TeamPermission, TeamRecord, TeamRole, VenueCalendar, VenueCalendarDay,
+    VenueCalendarSession,
 };
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::fetch_for_research_saksi;
-use aiges_worker::runner::{run_cli_job, RunSaksiShadowParams};
+use aiges_worker::runner::{run_cli_research_job, RunSaksiShadowParams};
 use chrono::{Duration, NaiveDate};
 use rust_decimal_macros::dec;
 use serde_json::Value;
@@ -51,6 +52,24 @@ fn store_with(edit: impl Fn(&mut DailyBar)) -> SqliteMarketStore {
             &batch.quarantine,
         )
         .unwrap();
+    let now = utc_from_text("2026-12-15T00:00:00Z").unwrap();
+    let team = TeamRecord {
+        team_id: "idx-saksi-test".to_string(),
+        role: TeamRole::SaksiEvaluator,
+        market_class: MarketClass::Equity,
+        allowed_venues: vec![BEI_VENUE.to_string()],
+        allowed_instruments: vec!["*".to_string()],
+        permissions: vec![TeamPermission::RunResearch, TeamPermission::EvaluateSaksi],
+        lifecycle: TeamLifecycle::Active,
+        rules_version: "rules-v0.1".to_string(),
+        max_concurrent_jobs: 4,
+        last_heartbeat_at: None,
+        registered_at: now,
+        updated_at: now,
+    };
+    store
+        .register_team(&team, "test:saksi_shadow", "register active team for SAKSI")
+        .unwrap();
     store
 }
 
@@ -75,10 +94,11 @@ fn run(
         market_profile_config: config("market_profile.idx_equity_v0_1.toml"),
         event_gate_config: config("event_gate.idx_exploratory_v0_1.toml"),
     };
-    run_cli_job(
+    run_cli_research_job(
         JobType::RunSaksiShadow,
         serde_json::to_value(params).unwrap(),
         vec!["db:memory".to_string()],
+        "idx-saksi-test",
         store,
         &FixedClock::new(utc_from_text("2026-12-20T00:00:00Z").unwrap()),
     )
