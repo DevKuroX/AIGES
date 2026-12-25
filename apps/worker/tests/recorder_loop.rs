@@ -985,7 +985,10 @@ fn holidays_stay_closed_for_majors_and_crosses_after_the_daily_refresh() {
         if eurusd_count >= 2 && eurgbp_count >= 2 {
             break cals;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for refreshed calendars");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for refreshed calendars"
+        );
         std::thread::sleep(Duration::from_millis(50));
     };
     std::fs::write(dir.path().join("engine.stop"), b"stop\n").unwrap();

@@ -336,12 +336,10 @@ pub fn parse_exness_trade_sessions_to_calendar_with_warnings(
                     }
                     VenueClosureKind::EarlyClose => {
                         let cfg_close_str = closure.close_utc.as_deref().ok_or_else(|| {
-                            format!(
-                                "early_close closure for '{sym}' on {cur} missing close_utc"
-                            )
+                            format!("early_close closure for '{sym}' on {cur} missing close_utc")
                         })?;
-                        let cfg_close =
-                            NaiveTime::parse_from_str(cfg_close_str, "%H:%M:%S").map_err(|e| {
+                        let cfg_close = NaiveTime::parse_from_str(cfg_close_str, "%H:%M:%S")
+                            .map_err(|e| {
                                 format!(
                                     "invalid close_utc '{cfg_close_str}' for '{sym}' on {cur}: {e}"
                                 )
@@ -979,8 +977,7 @@ mod tests {
 
     #[test]
     fn provider_trade_sessions_and_holiday_config_drive_clock_without_hardcode() {
-        const CALENDAR_TOML: &str =
-            include_str!("../../../config/venue_calendar.exness_v0_3.toml");
+        const CALENDAR_TOML: &str = include_str!("../../../config/venue_calendar.exness_v0_3.toml");
         let holidays = load_venue_holidays_config_from_str(CALENDAR_TOML).unwrap();
         let rec_at = utc_from_text("2026-12-20T07:00:00Z").unwrap();
         let cal = parse_exness_trade_sessions_to_calendar(

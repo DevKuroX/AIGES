@@ -45,10 +45,8 @@ pub const EXNESS_SCHEMA_VERSION: &str = "exness-trader-api-v1-candles-both";
 pub const EXNESS_PIPELINE_VERSION: &str = "aiges-exness-p0a-v0.3.0";
 /// Previous pipeline versions whose `raw_payload_pages` may lack currency fields in
 /// `request_context_json` and may copy currency/class from the source DB listing during rebuild.
-pub const EXNESS_LEGACY_PIPELINE_VERSIONS: &[&str] = &[
-    "aiges-exness-p0a-v0.1.0",
-    "aiges-exness-p0a-v0.2.0",
-];
+pub const EXNESS_LEGACY_PIPELINE_VERSIONS: &[&str] =
+    &["aiges-exness-p0a-v0.1.0", "aiges-exness-p0a-v0.2.0"];
 
 /// Parses a JSON string or number directly into [`Decimal`] from its exact decimal text
 /// representation, never converting through `f64`.
@@ -1304,41 +1302,29 @@ mod tests {
     #[test]
     fn registration_by_provider_condition_maps_classes_and_rejects_unknown_or_non_iso() {
         // Non-ISO / non-fiat under forex category must be rejected.
-        assert!(exness_registration_from_condition(
-            "BTCUSD",
-            &fx_cond("BTC", "USD", "Majors")
-        )
-        .is_err());
-        assert!(exness_registration_from_condition(
-            "ETHUSD",
-            &fx_cond("ETH", "USD", "Majors")
-        )
-        .is_err());
-        assert!(exness_registration_from_condition(
-            "XNGUSD",
-            &fx_cond("XNG", "USD", "Majors")
-        )
-        .is_err());
-        assert!(exness_registration_from_condition(
-            "XAUUSD",
-            &fx_cond("XAU", "USD", "Exotic")
-        )
-        .is_err());
-        assert!(exness_registration_from_condition(
-            "USDCNH",
-            &fx_cond("USD", "CNH", "Exotic")
-        )
-        .is_err());
-        assert!(exness_registration_from_condition(
-            "USDUSD",
-            &fx_cond("USD", "USD", "Majors")
-        )
-        .is_err());
+        assert!(
+            exness_registration_from_condition("BTCUSD", &fx_cond("BTC", "USD", "Majors")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("ETHUSD", &fx_cond("ETH", "USD", "Majors")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("XNGUSD", &fx_cond("XNG", "USD", "Majors")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("XAUUSD", &fx_cond("XAU", "USD", "Exotic")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("USDCNH", &fx_cond("USD", "CNH", "Exotic")).is_err()
+        );
+        assert!(
+            exness_registration_from_condition("USDUSD", &fx_cond("USD", "USD", "Majors")).is_err()
+        );
         // Supranational ISO 4217 X-currencies remain allowed.
         for x_ccy in ["XAF", "XCD", "XOF", "XPF"] {
             let sym = format!("USD{x_ccy}");
-            let reg = exness_registration_from_condition(&sym, &fx_cond("USD", x_ccy, "Exotic"))
-                .unwrap();
+            let reg =
+                exness_registration_from_condition(&sym, &fx_cond("USD", x_ccy, "Exotic")).unwrap();
             assert_eq!(reg.instrument.market_class, MarketClass::Forex);
             assert_eq!(reg.listing.price_currency.as_str(), x_ccy);
         }
@@ -1477,10 +1463,8 @@ mod tests {
 
     fn conditions(reg: &InstrumentRegistration, digits: u8) -> ExnessBarConditions {
         let cfg = repo_calendar_config();
-        let cal = HistoricalGapCalendar::from_venue_calendar_config(
-            reg.listing.symbol.as_str(),
-            &cfg,
-        );
+        let cal =
+            HistoricalGapCalendar::from_venue_calendar_config(reg.listing.symbol.as_str(), &cfg);
         ExnessBarConditions::from_provider_condition_with_calendar(
             reg,
             &json!({"point_digits": digits, "trade_sessions": fx_sessions()}),
@@ -1587,8 +1571,8 @@ mod tests {
             .iter()
             .all(|q| q.reason == QuarantineReason::UnparseableRow));
 
-        let reg = exness_registration_from_condition("USDJPY", &fx_cond("USD", "JPY", "Majors"))
-            .unwrap();
+        let reg =
+            exness_registration_from_condition("USDJPY", &fx_cond("USD", "JPY", "Majors")).unwrap();
         let jpy = [candle(
             "2026-12-14T00:00:00Z",
             "155.12345",

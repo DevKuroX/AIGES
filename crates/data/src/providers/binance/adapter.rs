@@ -743,7 +743,8 @@ mod tests {
 
     #[test]
     fn registration_and_capability_separate_binance_provider_and_venue_from_exness() {
-        let reg = binance_spot_registration("BTCUSDT", &sym_info("BTCUSDT", "BTC", "USDT")).unwrap();
+        let reg =
+            binance_spot_registration("BTCUSDT", &sym_info("BTCUSDT", "BTC", "USDT")).unwrap();
         assert_eq!(reg.instrument.market_class, MarketClass::Crypto);
         assert_eq!(reg.listing.contract_type, ContractType::Spot);
         assert_eq!(reg.listing.provider_id.as_str(), "binance");
@@ -802,7 +803,8 @@ mod tests {
 
     #[test]
     fn normalization_skips_running_bar_and_quarantines_invalid_rows() {
-        let reg = binance_spot_registration("BTCUSDT", &sym_info("BTCUSDT", "BTC", "USDT")).unwrap();
+        let reg =
+            binance_spot_registration("BTCUSDT", &sym_info("BTCUSDT", "BTC", "USDT")).unwrap();
         let now = utc_from_text("2026-12-22T00:30:00Z").unwrap();
         let t0 = utc_from_text("2026-12-21T22:00:00Z")
             .unwrap()

@@ -814,10 +814,7 @@ struct RawVenueCalendarConfig {
     closure: Option<Vec<RawVenueClosureEntry>>,
 }
 
-fn parse_explicit_instruments(
-    raw: Option<Vec<String>>,
-    field: &str,
-) -> DomainResult<Vec<String>> {
+fn parse_explicit_instruments(raw: Option<Vec<String>>, field: &str) -> DomainResult<Vec<String>> {
     let list = required(raw, field)?;
     if list.is_empty() {
         return Err(DomainError::ValidationError(format!(
@@ -2468,8 +2465,7 @@ leverage = "100"
 
     #[test]
     fn repo_venue_holidays_config_loads_with_hash_and_rejects_unknown_fields() {
-        const CALENDAR_TOML: &str =
-            include_str!("../../../config/venue_calendar.exness_v0_3.toml");
+        const CALENDAR_TOML: &str = include_str!("../../../config/venue_calendar.exness_v0_3.toml");
         let cfg = load_venue_holidays_config_from_str(CALENDAR_TOML)
             .expect("repo venue calendar config must load");
         assert_eq!(cfg.version, VENUE_CALENDAR_EXNESS_VERSION);
@@ -2720,8 +2716,7 @@ max_price = "0.00600"
     /// non-empty source, no duplicate (instrument, date) closures, and no overlapping regular_week.
     #[test]
     fn venue_holidays_config_rejects_empty_list_and_other_venue() {
-        const CALENDAR_TOML: &str =
-            include_str!("../../../config/venue_calendar.exness_v0_3.toml");
+        const CALENDAR_TOML: &str = include_str!("../../../config/venue_calendar.exness_v0_3.toml");
         let head = CALENDAR_TOML.split("[[regular_week]]").next().unwrap();
         let empty = format!("{head}\nclosure = []\n");
         let err = load_venue_holidays_config_from_str(&empty).unwrap_err();
@@ -2772,7 +2767,10 @@ max_price = "0.00600"
         let err = load_venue_holidays_config_from_str(&dup_closure)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("EURUSD") && err.contains("2026-12-25"), "{err}");
+        assert!(
+            err.contains("EURUSD") && err.contains("2026-12-25"),
+            "{err}"
+        );
 
         // Overlapping regular_week for the same instrument is rejected and names the instrument.
         let overlap_rw = format!(
@@ -2781,7 +2779,10 @@ max_price = "0.00600"
         let err = load_venue_holidays_config_from_str(&overlap_rw)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("AUDUSD") && err.contains("overlapping"), "{err}");
+        assert!(
+            err.contains("AUDUSD") && err.contains("overlapping"),
+            "{err}"
+        );
     }
 
     /// AUD-P0-RESEARCH-07: a calibrated profile never yields G = 0 and never claims data from

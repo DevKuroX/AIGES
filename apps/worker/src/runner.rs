@@ -597,22 +597,20 @@ fn parse_equity(raw: &str) -> Result<Decimal, ExecError> {
 
 fn parse_fixed_timezone_offset(tz: &str) -> Result<Option<FixedOffset>, String> {
     match tz.trim() {
-        "UTC" | "Etc/UTC" | "Z" => Ok(Some(
-            FixedOffset::east_opt(0)
-                .ok_or_else(|| "internal error constructing UTC offset".to_string())?,
-        )),
-        "WIB" => Ok(Some(
-            FixedOffset::east_opt(7 * 3600)
-                .ok_or_else(|| "internal error constructing WIB offset".to_string())?,
-        )),
-        "WITA" => Ok(Some(
-            FixedOffset::east_opt(8 * 3600)
-                .ok_or_else(|| "internal error constructing WITA offset".to_string())?,
-        )),
-        "WIT" => Ok(Some(
-            FixedOffset::east_opt(9 * 3600)
-                .ok_or_else(|| "internal error constructing WIT offset".to_string())?,
-        )),
+        "UTC" | "Etc/UTC" | "Z" => {
+            Ok(Some(FixedOffset::east_opt(0).ok_or_else(|| {
+                "internal error constructing UTC offset".to_string()
+            })?))
+        }
+        "WIB" => Ok(Some(FixedOffset::east_opt(7 * 3600).ok_or_else(|| {
+            "internal error constructing WIB offset".to_string()
+        })?)),
+        "WITA" => Ok(Some(FixedOffset::east_opt(8 * 3600).ok_or_else(|| {
+            "internal error constructing WITA offset".to_string()
+        })?)),
+        "WIT" => Ok(Some(FixedOffset::east_opt(9 * 3600).ok_or_else(|| {
+            "internal error constructing WIT offset".to_string()
+        })?)),
         other => {
             // Support fixed offsets like "+07:00" or "-05:00"
             let bytes = other.as_bytes();
@@ -2639,8 +2637,11 @@ pub fn rebuild_db_from_raw_payloads(
                     let is_legacy =
                         BINANCE_LEGACY_PIPELINE_VERSIONS.contains(&page.pipeline_version.as_str());
                     let registration = match ctx.get("symbol_info") {
-                        Some(info) => binance_spot_registration(&page.instrument, info)
-                            .map_err(|e| format!("binance registration failed at {page_label}: {e}"))?,
+                        Some(info) => {
+                            binance_spot_registration(&page.instrument, info).map_err(|e| {
+                                format!("binance registration failed at {page_label}: {e}")
+                            })?
+                        }
                         None if is_legacy => {
                             let (norm_sym, _) = binance_spot_listing_id(&page.instrument)
                                 .map_err(|e| format!("invalid symbol at {page_label}: {e}"))?;
