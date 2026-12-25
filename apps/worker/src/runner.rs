@@ -20,17 +20,22 @@ use aiges_data::providers::binance::{
     BINANCE_LEGACY_PIPELINE_VERSIONS,
 };
 use aiges_data::providers::exness::{
-    exness_listing_id, exness_registration_from_condition, has_unexplained_missing_bars,
-    normalize_and_validate_exness_page, ExnessBarConditions, ExnessBlockingClient,
-    ExnessCandleSource, EXNESS_LEGACY_PIPELINE_VERSIONS, EXNESS_PIPELINE_VERSION,
+    exness_listing_id, exness_registration_from_condition,
+    has_unexplained_missing_bars_with_schedule, normalize_and_validate_exness_page,
+    ExnessBarConditions, ExnessBlockingClient, ExnessCandleSource, HistoricalGapCalendar,
+    EXNESS_LEGACY_PIPELINE_VERSIONS, EXNESS_PIPELINE_VERSION,
 };
-use aiges_data::recorder::{classify_instrument, InstrumentAssetClass};
+use aiges_data::recorder::{
+    classify_instrument, parse_exness_trade_sessions_to_calendar, InstrumentAssetClass,
+};
 use aiges_data::{BeiMarketDataAdapter, HistoricalRequest, BEI_VENUE};
+use aiges_domain::config::VENUE_CALENDAR_EXNESS_DEFAULT_PATH;
 use aiges_domain::{
-    decimal_from_canonical_text, load_market_profile_spec, utc_from_text, utc_to_text, Clock,
-    DailyBar, DataOriginClass, Decimal, ErrorClass, EvaluatedResearchRecord, InvocationMode,
-    JobContract, JobType, MarketClass, MarketProfile, MarketProfileDerivation, NewJob,
-    ReportContract, VenueCalendar, VenueId, REPORT_SCHEMA_VERSION,
+    decimal_from_canonical_text, load_market_profile_spec, load_venue_holidays_config,
+    utc_from_text, utc_to_text, Clock, DailyBar, DataOriginClass, Decimal, ErrorClass,
+    EvaluatedResearchRecord, InvocationMode, JobContract, JobType, MarketClass, MarketProfile,
+    MarketProfileDerivation, NewJob, ReportContract, VenueCalendar, VenueHolidayConfig, VenueId,
+    REPORT_SCHEMA_VERSION,
 };
 use aiges_research::{
     build_market_context, derive_market_profile, evaluate_strategy, ResearchContext,
@@ -590,16 +595,24 @@ fn parse_equity(raw: &str) -> Result<Decimal, ExecError> {
         .map_err(|e| ExecError::Failed(format!("invalid equity_idr '{raw}': {e}")))
 }
 
-fn parse_timezone_offset(tz: &str) -> Result<FixedOffset, String> {
+fn parse_fixed_timezone_offset(tz: &str) -> Result<Option<FixedOffset>, String> {
     match tz.trim() {
-        "UTC" | "Etc/UTC" | "Z" => FixedOffset::east_opt(0)
-            .ok_or_else(|| "internal error constructing UTC offset".to_string()),
-        "Asia/Jakarta" | "WIB" => FixedOffset::east_opt(7 * 3600)
-            .ok_or_else(|| "internal error constructing Asia/Jakarta offset".to_string()),
-        "Asia/Makassar" | "WITA" => FixedOffset::east_opt(8 * 3600)
-            .ok_or_else(|| "internal error constructing Asia/Makassar offset".to_string()),
-        "Asia/Jayapura" | "WIT" => FixedOffset::east_opt(9 * 3600)
-            .ok_or_else(|| "internal error constructing Asia/Jayapura offset".to_string()),
+        "UTC" | "Etc/UTC" | "Z" => Ok(Some(
+            FixedOffset::east_opt(0)
+                .ok_or_else(|| "internal error constructing UTC offset".to_string())?,
+        )),
+        "WIB" => Ok(Some(
+            FixedOffset::east_opt(7 * 3600)
+                .ok_or_else(|| "internal error constructing WIB offset".to_string())?,
+        )),
+        "WITA" => Ok(Some(
+            FixedOffset::east_opt(8 * 3600)
+                .ok_or_else(|| "internal error constructing WITA offset".to_string())?,
+        )),
+        "WIT" => Ok(Some(
+            FixedOffset::east_opt(9 * 3600)
+                .ok_or_else(|| "internal error constructing WIT offset".to_string())?,
+        )),
         other => {
             // Support fixed offsets like "+07:00" or "-05:00"
             let bytes = other.as_bytes();
@@ -613,14 +626,49 @@ fn parse_timezone_offset(tz: &str) -> Result<FixedOffset, String> {
                     .map_err(|_| format!("unsupported venue calendar timezone '{other}'"))?;
                 if hours <= 23 && mins <= 59 {
                     let total_secs = sign * (hours * 3600 + mins * 60);
-                    return FixedOffset::east_opt(total_secs)
-                        .ok_or_else(|| format!("invalid timezone offset '{other}'"));
+                    return Ok(Some(
+                        FixedOffset::east_opt(total_secs)
+                            .ok_or_else(|| format!("invalid timezone offset '{other}'"))?,
+                    ));
                 }
             }
-            Err(format!(
-                "unsupported venue calendar timezone '{other}'; pass explicit --decision-time in UTC RFC 3339"
-            ))
+            Ok(None)
         }
+    }
+}
+
+/// Converts a local calendar datetime to UTC using fixed aliases (`WIB`, `WITA`, `WIT`,
+/// `±HH:MM`, `UTC`) or DST-aware IANA timezone rules (`chrono-tz`, `F-27`, P0A-17 B4).
+/// Ambiguous (fall-back) and non-existent (spring-forward) local times fail closed.
+fn resolve_local_datetime_to_utc(
+    tz: &str,
+    local_naive: NaiveDateTime,
+    decision_date: NaiveDate,
+) -> Result<DateTime<Utc>, String> {
+    if let Some(offset) = parse_fixed_timezone_offset(tz)? {
+        let local_dt = offset
+            .from_local_datetime(&local_naive)
+            .single()
+            .ok_or_else(|| {
+                format!(
+                    "ambiguous local session close '{local_naive}' in timezone '{tz}' for {decision_date}"
+                )
+            })?;
+        return Ok(local_dt.with_timezone(&Utc));
+    }
+    let iana: chrono_tz::Tz = tz.trim().parse().map_err(|_| {
+        format!(
+            "unsupported venue calendar timezone '{tz}'; pass explicit --decision-time in UTC RFC 3339"
+        )
+    })?;
+    match iana.from_local_datetime(&local_naive) {
+        chrono::LocalResult::Single(dt) => Ok(dt.with_timezone(&Utc)),
+        chrono::LocalResult::Ambiguous(_, _) => Err(format!(
+            "ambiguous local session close '{local_naive}' in DST timezone '{tz}' for {decision_date}"
+        )),
+        chrono::LocalResult::None => Err(format!(
+            "non-existent local session close '{local_naive}' in DST timezone '{tz}' for {decision_date}"
+        )),
     }
 }
 
@@ -714,18 +762,8 @@ fn derive_session_close(
                 last_session.close_time_local
             )
         })?;
-    let offset = parse_timezone_offset(&last_session.timezone)?;
     let local_naive = NaiveDateTime::new(decision_date, close_time);
-    let local_dt = offset
-        .from_local_datetime(&local_naive)
-        .single()
-        .ok_or_else(|| {
-            format!(
-                "ambiguous local session close '{local_naive}' in timezone '{}' for {decision_date}",
-                last_session.timezone
-            )
-        })?;
-    Ok(local_dt.with_timezone(&Utc))
+    resolve_local_datetime_to_utc(&last_session.timezone, local_naive, decision_date)
 }
 
 fn run_research_baseline(
@@ -1300,10 +1338,30 @@ fn first_expected_bar_start(from_utc: DateTime<Utc>, grid: Duration) -> DateTime
     }
 }
 
+fn load_default_exness_calendar_config() -> Result<Option<VenueHolidayConfig>, String> {
+    let default_path = PathBuf::from(VENUE_CALENDAR_EXNESS_DEFAULT_PATH);
+    if default_path.exists() {
+        return load_venue_holidays_config(&default_path)
+            .map(Some)
+            .map_err(|e| format!("failed to load '{}': {e}", default_path.display()));
+    }
+    if let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
+        let workspace_path = PathBuf::from(manifest_dir)
+            .join("../..")
+            .join(VENUE_CALENDAR_EXNESS_DEFAULT_PATH);
+        if workspace_path.exists() {
+            return load_venue_holidays_config(&workspace_path)
+                .map(Some)
+                .map_err(|e| format!("failed to load '{}': {e}", workspace_path.display()));
+        }
+    }
+    Ok(None)
+}
+
 /// Executes a paginated Exness H1 backfill against any [`ExnessCandleSource`] (live HTTP
 /// client or offline synthetic test fixture) with per-page atomic SQLite persistence and
 /// crash-resume checkpointing. `provider_condition` is the instrument's `getInstrumentCondition`
-/// payload; `point_digits` is mandatory, `category` and `trade_sessions` are used when present.
+/// payload; `point_digits`, `category`, `base_currency`, and `quote_currency` are mandatory.
 #[allow(clippy::too_many_arguments)]
 pub fn run_backfill_with_source(
     job: &JobContract,
@@ -1314,6 +1372,37 @@ pub fn run_backfill_with_source(
     origin_class: DataOriginClass,
     account_id_masked: &str,
     provider_condition: &serde_json::Value,
+) -> Result<JobRunOutput, JobExecutionError> {
+    let default_cal = match load_default_exness_calendar_config() {
+        Ok(cfg) => cfg,
+        Err(msg) => return Err(classify_failure(msg)),
+    };
+    run_backfill_with_source_and_calendar(
+        job,
+        store,
+        clock,
+        params,
+        source,
+        origin_class,
+        account_id_masked,
+        provider_condition,
+        default_cal.as_ref(),
+    )
+}
+
+/// Same as [`run_backfill_with_source`], with an explicit per-instrument venue calendar config
+/// (`K-25`, P0A-17 B9).
+#[allow(clippy::too_many_arguments)]
+pub fn run_backfill_with_source_and_calendar(
+    job: &JobContract,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+    params: &BackfillProviderBarsParams,
+    source: &dyn ExnessCandleSource,
+    origin_class: DataOriginClass,
+    account_id_masked: &str,
+    provider_condition: &serde_json::Value,
+    calendar_cfg: Option<&VenueHolidayConfig>,
 ) -> Result<JobRunOutput, JobExecutionError> {
     let mut rt = JobRuntime {
         job,
@@ -1329,6 +1418,7 @@ pub fn run_backfill_with_source(
         origin_class,
         account_id_masked,
         provider_condition,
+        calendar_cfg,
     ) {
         Ok(out) => Ok(out),
         Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
@@ -1343,6 +1433,7 @@ fn run_backfill_with_source_inner(
     origin_class: DataOriginClass,
     account_id_masked: &str,
     provider_condition: &serde_json::Value,
+    calendar_cfg: Option<&VenueHolidayConfig>,
 ) -> Result<JobRunOutput, ExecError> {
     if !params.provider.trim().eq_ignore_ascii_case("exness") {
         return Err(ExecError::Failed(format!(
@@ -1361,13 +1452,60 @@ fn run_backfill_with_source_inner(
     }
     let count_per_page = params.count_per_page.clamp(1, 1000);
     let registration = exness_registration_from_condition(&params.instrument, provider_condition)?;
-    let conditions =
-        ExnessBarConditions::from_provider_condition(&registration, provider_condition)?;
     let symbol = registration.listing.symbol.as_str().to_string();
+    let historical_calendar: Option<HistoricalGapCalendar> =
+        match registration.instrument.market_class {
+            MarketClass::Crypto => None,
+            _ => calendar_cfg
+                .map(|cfg| HistoricalGapCalendar::from_venue_calendar_config(&symbol, cfg)),
+        };
+    let conditions = ExnessBarConditions::from_provider_condition_with_calendar(
+        &registration,
+        provider_condition,
+        historical_calendar.as_ref(),
+    )?;
     let data_dir = rt.store.require_data_dir()?.to_path_buf();
     let run_id = format!("backfill-{}", rt.job.job_id.as_str());
     let started_at = rt.clock.now();
     let wall_start = Instant::now();
+
+    // P0A-17 B7 (P0A-03-F4): Exness crypto backfill persists the instrument's provider
+    // venue calendar (without forex holiday overlay) BEFORE fetching page 1.
+    let mut crypto_calendar_id: Option<String> = None;
+    if registration.instrument.market_class == MarketClass::Crypto {
+        let ts_val = provider_condition.get("trade_sessions").ok_or_else(|| {
+            ExecError::Failed(format!(
+                "Exness crypto backfill for '{symbol}' requires 'trade_sessions' in provider_condition (fail-closed)"
+            ))
+        })?;
+        let cal = parse_exness_trade_sessions_to_calendar(
+            &symbol,
+            ts_val,
+            started_at,
+            crate::recorder_runner::CALENDAR_PROJECTION_HORIZON_DAYS,
+            None,
+        )
+        .map_err(|e| {
+            ExecError::Failed(format!(
+                "Exness crypto backfill for '{symbol}' failed to parse trade_sessions calendar: {e}"
+            ))
+        })?;
+        let existing_cals = rt.store.load_venue_calendars()?;
+        if let Some(existing) = existing_cals
+            .iter()
+            .find(|c| c.calendar_id == cal.calendar_id)
+        {
+            if existing != &cal {
+                return Err(ExecError::Failed(format!(
+                    "conflicting venue calendar already stored with id '{}' for '{symbol}'",
+                    cal.calendar_id
+                )));
+            }
+        } else {
+            rt.store.persist_venue_calendar(&cal)?;
+        }
+        crypto_calendar_id = Some(cal.calendar_id);
+    }
 
     // Load prior checkpoint if resuming after crash / retry on the same job_id.
     let existing_cp = rt.store.load_backfill_checkpoint(&rt.job.job_id)?;
@@ -1477,11 +1615,11 @@ fn run_backfill_with_source_inner(
         incomplete_skipped_total += norm.incomplete_bars_skipped as u64;
         if prev_last.is_none() {
             if let Some(first_valid) = norm.bars.first().and_then(|b| b.timestamps.valid_from) {
-                weekday_gap_total += u64::from(has_unexplained_missing_bars(
+                weekday_gap_total += u64::from(has_unexplained_missing_bars_with_schedule(
                     first_expected,
                     first_valid,
                     step_dur,
-                    conditions.sessions.as_ref(),
+                    conditions.gap_schedule.as_ref(),
                 ));
             }
         }
@@ -1513,6 +1651,7 @@ fn run_backfill_with_source_inner(
             "cursor_utc": utc_to_text(&cursor_utc),
             "count_per_page": count_per_page,
             "provider_condition": provider_condition,
+            "historical_calendar": historical_calendar,
         }))?;
         let raw_page = RawPayloadPageRecord {
             job_id: rt.job.job_id.clone(),
@@ -1555,8 +1694,12 @@ fn run_backfill_with_source_inner(
     // Bars that should exist between the last valid bar and the end of the requested range.
     let tail_start = last_valid_ts.map_or(first_expected, |ts| ts + step_dur);
     let tail_end = last_expected_bar_start(to_utc, last_response_at, step_dur, grid) + grid;
-    let trailing_gap =
-        has_unexplained_missing_bars(tail_start, tail_end, step_dur, conditions.sessions.as_ref());
+    let trailing_gap = has_unexplained_missing_bars_with_schedule(
+        tail_start,
+        tail_end,
+        step_dur,
+        conditions.gap_schedule.as_ref(),
+    );
     weekday_gap_total += u64::from(trailing_gap);
     if last_valid_ts.is_none() && trailing_gap {
         return Err(ExecError::Failed(format!(
@@ -1623,6 +1766,7 @@ fn run_backfill_with_source_inner(
         "trade_sessions_entries": cond_sessions_entries,
         "trade_sessions_enabled_entries": cond_sessions_enabled,
         "provider_trade_sessions": cond_trade_sessions,
+        "venue_calendar_persisted": crypto_calendar_id,
         "storage_summary": summary,
     }))?;
 
@@ -1689,7 +1833,7 @@ fn run_backfill_with_source_inner(
     let limitations = vec![
         "license=research_personal_no_redistribution (owner decision 2026-12-20; Exness ToS confirmation required before P2 distribution)".to_string(),
         "Sunday session H1 bars preserved as-is; D1 aggregation owned by B-11".to_string(),
-        "gaps are classified with the provider's current trade_sessions (+/-1h DST); holidays and older schedules stay GAP".to_string(),
+        "historical gaps are classified per instrument on each missing bar's date via the versioned venue calendar (K-25); unlisted instruments and unverified past holidays remain GAP".to_string(),
     ];
     let source_refs = vec![format!(
         "provider:exness:account:{account_id_masked}:instrument:{symbol}:tf:{timeframe}"
@@ -1746,6 +1890,7 @@ fn run_backfill_provider_bars(
         )));
     }
 
+    let calendar_cfg = load_default_exness_calendar_config().map_err(ExecError::Failed)?;
     run_backfill_with_source_inner(
         rt,
         &params,
@@ -1753,6 +1898,7 @@ fn run_backfill_provider_bars(
         DataOriginClass::ReconstructedHistorical,
         &account_masked,
         &condition,
+        calendar_cfg.as_ref(),
     )
 }
 
@@ -2404,10 +2550,29 @@ pub fn rebuild_db_from_raw_payloads(
                             return Err(format!("registration failed at {page_label}: {err}"));
                         }
                     };
-                    let conditions = ExnessBarConditions::from_provider_condition(
-                        &registration,
-                        provider_condition,
-                    )
+                    let conditions = if is_legacy {
+                        ExnessBarConditions::from_legacy_provider_condition(
+                            &registration,
+                            provider_condition,
+                        )
+                    } else {
+                        let historical_cal: Option<HistoricalGapCalendar> =
+                            match ctx.get("historical_calendar") {
+                                None | Some(serde_json::Value::Null) => None,
+                                Some(val) => Some(serde_json::from_value(val.clone()).map_err(
+                                    |e| {
+                                        format!(
+                                            "invalid historical_calendar in context at {page_label}: {e}"
+                                        )
+                                    },
+                                )?),
+                            };
+                        ExnessBarConditions::from_provider_condition_with_calendar(
+                            &registration,
+                            provider_condition,
+                            historical_cal.as_ref(),
+                        )
+                    }
                     .map_err(|e| format!("conditions failed at {page_label}: {e}"))?;
                     let mut filtered_json: serde_json::Value =
                         serde_json::from_slice(&raw_bytes)

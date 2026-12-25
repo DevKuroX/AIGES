@@ -14,15 +14,17 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
+use aiges_domain::calendar::{VenueClosureKind, VenueRegularWeekEntry};
 use aiges_domain::{
     BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, CanonicalInstrument,
     CanonicalInstrumentId, ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal,
     DomainError, DomainResult, InstrumentRegistration, IntegrityReport, Listing, ListingId,
     MarketClass, Observation, ObservationKind, ObservationValue, PriceSemantic, ProvenanceRecord,
     QuarantineReason, QuarantineRecord, QuarantineSeverity, RawArtifact, Symbol, TimestampSet,
-    VenueId, VenueSegment, VolumeKind,
+    VenueHolidayConfig, VenueHolidayEntry, VenueId, VenueSegment, VolumeKind,
 };
-use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Timelike, Utc, Weekday};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::adapter::{
@@ -150,19 +152,250 @@ pub fn has_unexplained_missing_bars(
     })
 }
 
-/// Provider facts required to validate candles, from `getInstrumentCondition`.
+/// Per-instrument historical gap calendar snapshot (`K-25`, `AUD-P0-DATA-15`, P0A-17 B9).
+///
+/// Contains only the `regular_week` and `closure` rows explicitly listing `instrument`.
+/// Serialized into `request_context_json` for new pipeline pages so `rebuild-from-raw`
+/// reproduces the exact same `data_quality` and digest even if the on-disk config changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoricalGapCalendar {
+    pub instrument: String,
+    pub config_version: String,
+    pub regular_weeks: Vec<VenueRegularWeekEntry>,
+    pub closures: Vec<VenueHolidayEntry>,
+}
+
+fn weekday_from_short_label(label: &str) -> Option<Weekday> {
+    match label.trim() {
+        "Mon" => Some(Weekday::Mon),
+        "Tue" => Some(Weekday::Tue),
+        "Wed" => Some(Weekday::Wed),
+        "Thu" => Some(Weekday::Thu),
+        "Fri" => Some(Weekday::Fri),
+        "Sat" => Some(Weekday::Sat),
+        "Sun" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
+fn regular_week_open_windows(rw: &VenueRegularWeekEntry) -> Option<Vec<(i64, i64)>> {
+    let mut windows = Vec::with_capacity(rw.sessions.len());
+    for s in &rw.sessions {
+        let wd = weekday_from_short_label(&s.weekday)?;
+        let base = i64::from(wd.num_days_from_monday()) * 86_400;
+        let open_t = NaiveTime::parse_from_str(s.open_utc.trim(), "%H:%M:%S").ok()?;
+        let close_t = NaiveTime::parse_from_str(s.close_utc.trim(), "%H:%M:%S").ok()?;
+        let open_s = base + i64::from(open_t.num_seconds_from_midnight());
+        let close_s = base + i64::from(close_t.num_seconds_from_midnight());
+        if close_s < open_s {
+            return None;
+        }
+        windows.push((open_s, close_s));
+    }
+    (!windows.is_empty()).then_some(windows)
+}
+
+fn slot_open_in_windows(
+    windows: &[(i64, i64)],
+    start: DateTime<Utc>,
+    step: Duration,
+    shift_seconds: i64,
+) -> bool {
+    let from = (i64::from(start.weekday().num_days_from_monday()) * 86_400
+        + i64::from(start.time().num_seconds_from_midnight())
+        - shift_seconds)
+        .rem_euclid(WEEK_SECONDS);
+    let to = from + step.num_seconds();
+    windows.iter().any(|(open, close)| {
+        [0, WEEK_SECONDS]
+            .iter()
+            .any(|week| open + week < to && close + week >= from)
+    })
+}
+
+impl HistoricalGapCalendar {
+    /// Extracts the exact calendar slice for `instrument` from a loaded [`VenueHolidayConfig`].
+    /// Instruments not listed in the config receive empty slices (never inheriting another
+    /// instrument's schedule or closures, `K-25`).
+    pub fn from_venue_calendar_config(instrument: &str, cfg: &VenueHolidayConfig) -> Self {
+        let norm = instrument.trim().to_ascii_uppercase();
+        let regular_weeks = cfg
+            .regular_weeks
+            .iter()
+            .filter(|rw| rw.covers_instrument(&norm))
+            .cloned()
+            .collect();
+        let closures = cfg
+            .holidays
+            .iter()
+            .filter(|h| h.instruments.iter().any(|s| s == &norm))
+            .cloned()
+            .collect();
+        Self {
+            instrument: norm,
+            config_version: cfg.version.clone(),
+            regular_weeks,
+            closures,
+        }
+    }
+
+    fn closure_on(&self, date: NaiveDate) -> Option<&VenueHolidayEntry> {
+        self.closures
+            .iter()
+            .find(|c| c.date == date && c.instruments.iter().any(|s| s == &self.instrument))
+    }
+
+    fn regular_week_on(&self, date: NaiveDate) -> Option<&VenueRegularWeekEntry> {
+        self.regular_weeks
+            .iter()
+            .find(|rw| rw.covers_instrument(&self.instrument) && rw.covers_date(date))
+    }
+
+    /// Evaluates every missing bar slot in `[first_missing, end)` against this instrument's
+    /// calendar on each slot's own date (`closure` first, then `regular_week` with `±1h` DST
+    /// shift). Returns `Some(bases)` when every missing slot is explained, or `None` when any
+    /// slot is unexplained (`DataQuality::Gap`).
+    pub fn explain_gap(
+        &self,
+        first_missing: DateTime<Utc>,
+        end: DateTime<Utc>,
+        step: Duration,
+    ) -> Option<Vec<String>> {
+        if first_missing >= end {
+            return Some(Vec::new());
+        }
+        for shift in [0i64, -3_600, 3_600] {
+            let mut slot = first_missing;
+            let mut all_explained = true;
+            let mut bases: Vec<String> = Vec::new();
+            let mut push_basis = |b: String| {
+                if !bases.contains(&b) {
+                    bases.push(b);
+                }
+            };
+            while slot < end {
+                let slot_date = slot.date_naive();
+                let mut slot_closed = false;
+                if let Some(closure) = self.closure_on(slot_date) {
+                    match closure.kind {
+                        VenueClosureKind::FullDay => {
+                            slot_closed = true;
+                            push_basis(format!("closure:{slot_date}"));
+                        }
+                        VenueClosureKind::EarlyClose => {
+                            if let Some(close_t) = closure
+                                .close_utc
+                                .as_deref()
+                                .and_then(|s| NaiveTime::parse_from_str(s.trim(), "%H:%M:%S").ok())
+                            {
+                                if slot.time() > close_t {
+                                    slot_closed = true;
+                                    push_basis(format!("closure:{slot_date}"));
+                                }
+                            }
+                        }
+                    }
+                }
+                if !slot_closed {
+                    let Some(rw) = self.regular_week_on(slot_date) else {
+                        all_explained = false;
+                        break;
+                    };
+                    let Some(windows) = regular_week_open_windows(rw) else {
+                        all_explained = false;
+                        break;
+                    };
+                    if slot_open_in_windows(&windows, slot, step, shift) {
+                        all_explained = false;
+                        break;
+                    }
+                    let label = if rw.is_extrapolated(slot_date) {
+                        "regular_week_extrapolated"
+                    } else {
+                        "regular_week"
+                    };
+                    push_basis(label.to_string());
+                }
+                slot += step;
+            }
+            if all_explained {
+                return Some(bases);
+            }
+        }
+        None
+    }
+}
+
+/// Schedule source used to classify missing bars during Exness normalization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExnessGapSchedule {
+    /// K-25 / P0A-17: per-instrument historical calendar evaluated on each bar's own date.
+    Historical(HistoricalGapCalendar),
+    /// Pre-P0A-17 rebuild compatibility only (`EXNESS_LEGACY_PIPELINE_VERSIONS`).
+    LegacyWeekly(ProviderWeeklySessions),
+}
+
+/// True when at least one bar slot in `[first_missing, end)` is not explained by `schedule`.
+pub fn has_unexplained_missing_bars_with_schedule(
+    first_missing: DateTime<Utc>,
+    end: DateTime<Utc>,
+    step: Duration,
+    schedule: Option<&ExnessGapSchedule>,
+) -> bool {
+    explain_missing_bars_with_schedule(first_missing, end, step, schedule).is_none()
+}
+
+/// Returns `Some(basis)` when every missing slot in `[first_missing, end)` is explained by
+/// `schedule`, or `None` when any slot is unexplained (`DataQuality::Gap`).
+pub fn explain_missing_bars_with_schedule(
+    first_missing: DateTime<Utc>,
+    end: DateTime<Utc>,
+    step: Duration,
+    schedule: Option<&ExnessGapSchedule>,
+) -> Option<String> {
+    if first_missing >= end {
+        return Some(String::new());
+    }
+    match schedule {
+        None => None,
+        Some(ExnessGapSchedule::Historical(cal)) => cal
+            .explain_gap(first_missing, end, step)
+            .map(|bases| bases.join(",")),
+        Some(ExnessGapSchedule::LegacyWeekly(sessions)) => {
+            if has_unexplained_missing_bars(first_missing, end, step, Some(sessions)) {
+                None
+            } else {
+                Some(String::new())
+            }
+        }
+    }
+}
+
+/// Provider facts required to validate candles, from `getInstrumentCondition` plus the
+/// per-instrument historical calendar (`K-25`, P0A-17 B9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExnessBarConditions {
     pub point_digits: u8,
-    pub sessions: Option<ProviderWeeklySessions>,
+    pub gap_schedule: Option<ExnessGapSchedule>,
 }
 
 impl ExnessBarConditions {
-    /// Fails closed when `point_digits` is absent or implausible. Crypto trades 24/7, so its
-    /// schedule never explains a gap.
+    /// Fails closed when `point_digits` is absent or implausible. Does NOT use response
+    /// `trade_sessions` for historical gap classification (`AUD-P0-DATA-15`, K-25).
     pub fn from_provider_condition(
         registration: &InstrumentRegistration,
         condition: &serde_json::Value,
+    ) -> DomainResult<Self> {
+        Self::from_provider_condition_with_calendar(registration, condition, None)
+    }
+
+    /// Same as [`Self::from_provider_condition`], attaching an explicit per-instrument
+    /// [`HistoricalGapCalendar`] for non-crypto instruments. Crypto trades 24/7, so its
+    /// schedule is always `None`.
+    pub fn from_provider_condition_with_calendar(
+        registration: &InstrumentRegistration,
+        condition: &serde_json::Value,
+        historical_calendar: Option<&HistoricalGapCalendar>,
     ) -> DomainResult<Self> {
         let symbol = registration.listing.symbol.as_str();
         let point_digits = condition
@@ -175,16 +408,33 @@ impl ExnessBarConditions {
                     "provider condition for '{symbol}' has no valid 'point_digits' (fail-closed)"
                 ))
             })?;
-        let sessions = match registration.instrument.market_class {
+        let gap_schedule = match registration.instrument.market_class {
             MarketClass::Crypto => None,
-            _ => condition
-                .get("trade_sessions")
-                .and_then(|v| ProviderWeeklySessions::from_trade_sessions(symbol, v)),
+            _ => historical_calendar
+                .cloned()
+                .map(ExnessGapSchedule::Historical),
         };
         Ok(Self {
             point_digits,
-            sessions,
+            gap_schedule,
         })
+    }
+
+    /// Legacy pre-P0A-17 constructor for rebuilding old `EXNESS_LEGACY_PIPELINE_VERSIONS` pages
+    /// using the `trade_sessions` embedded in their `provider_condition`.
+    pub fn from_legacy_provider_condition(
+        registration: &InstrumentRegistration,
+        condition: &serde_json::Value,
+    ) -> DomainResult<Self> {
+        let mut base = Self::from_provider_condition(registration, condition)?;
+        if registration.instrument.market_class != MarketClass::Crypto {
+            let symbol = registration.listing.symbol.as_str();
+            base.gap_schedule = condition
+                .get("trade_sessions")
+                .and_then(|v| ProviderWeeklySessions::from_trade_sessions(symbol, v))
+                .map(ExnessGapSchedule::LegacyWeekly);
+        }
+        Ok(base)
     }
 }
 
@@ -908,15 +1158,21 @@ pub fn normalize_and_validate_exness_page(
         if let Some(prev) = *last_valid_ts {
             let delta = ts_utc - prev;
             if delta > step_dur {
-                if !has_unexplained_missing_bars(
+                if let Some(basis) = explain_missing_bars_with_schedule(
                     prev + step_dur,
                     ts_utc,
                     step_dur,
-                    conditions.sessions.as_ref(),
+                    conditions.gap_schedule.as_ref(),
                 ) {
                     weekend_or_holiday_gap_count += 1;
-                    availability_note =
-                        Some(format!("weekend_or_holiday_gap:{}s", delta.num_seconds()));
+                    availability_note = Some(if basis.is_empty() {
+                        format!("weekend_or_holiday_gap:{}s", delta.num_seconds())
+                    } else {
+                        format!(
+                            "weekend_or_holiday_gap:{}s;basis={basis}",
+                            delta.num_seconds()
+                        )
+                    });
                 } else {
                     weekday_gap_count += 1;
                     data_quality = DataQuality::Gap;
@@ -1212,10 +1468,23 @@ mod tests {
         ])
     }
 
+    fn repo_calendar_config() -> VenueHolidayConfig {
+        aiges_domain::load_venue_holidays_config_from_str(include_str!(
+            "../../../../../config/venue_calendar.exness_v0_3.toml"
+        ))
+        .expect("committed venue calendar v0.3 config must load")
+    }
+
     fn conditions(reg: &InstrumentRegistration, digits: u8) -> ExnessBarConditions {
-        ExnessBarConditions::from_provider_condition(
+        let cfg = repo_calendar_config();
+        let cal = HistoricalGapCalendar::from_venue_calendar_config(
+            reg.listing.symbol.as_str(),
+            &cfg,
+        );
+        ExnessBarConditions::from_provider_condition_with_calendar(
             reg,
             &json!({"point_digits": digits, "trade_sessions": fx_sessions()}),
+            Some(&cal),
         )
         .unwrap()
     }

@@ -17,11 +17,12 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use aiges_domain::calendar::VenueClosureKind;
 use aiges_domain::{
     evaluate_market_clock_at, Availability, VenueCalendar, VenueCalendarDay, VenueCalendarSession,
     VenueHolidayConfig, VenueId, HOLIDAY_OWNER_CONFIG_REASON,
 };
-use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc, Weekday};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -158,10 +159,32 @@ fn weekday_index_mon0(wd: Weekday) -> usize {
     wd.num_days_from_monday() as usize
 }
 
+fn sunday_week_start(date: NaiveDate) -> NaiveDate {
+    let offset = i64::from(date.weekday().num_days_from_sunday());
+    date - Duration::days(offset)
+}
+
+fn same_utc_sunday_week(a: NaiveDate, b: NaiveDate) -> bool {
+    sunday_week_start(a) == sunday_week_start(b)
+}
+
+fn weekday_from_label(label: &str) -> Option<Weekday> {
+    match label.trim() {
+        "Mon" => Some(Weekday::Mon),
+        "Tue" => Some(Weekday::Tue),
+        "Wed" => Some(Weekday::Wed),
+        "Thu" => Some(Weekday::Thu),
+        "Fri" => Some(Weekday::Fri),
+        "Sat" => Some(Weekday::Sat),
+        "Sun" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
 /// Parses Exness `getInstrumentCondition.trade_sessions` (UTC, proven via OpenAPI
 /// `trading.public.yaml:4737-4745`) into a versioned [`VenueCalendar`] covering
 /// `[recorded_at.date_naive(), recorded_at.date_naive() + horizon_days]`, optionally overlaying
-/// an owner-maintained [`VenueHolidayConfig`] (`F-34`).
+/// a per-instrument [`VenueHolidayConfig`] (`K-25`, `F-34`, P0A-17).
 pub fn parse_exness_trade_sessions_to_calendar(
     instrument: &str,
     trade_sessions: &serde_json::Value,
@@ -169,6 +192,26 @@ pub fn parse_exness_trade_sessions_to_calendar(
     horizon_days: i64,
     holidays: Option<&VenueHolidayConfig>,
 ) -> Result<VenueCalendar, String> {
+    let (cal, _warnings) = parse_exness_trade_sessions_to_calendar_with_warnings(
+        instrument,
+        trade_sessions,
+        recorded_at,
+        horizon_days,
+        holidays,
+    )?;
+    Ok(cal)
+}
+
+/// Same as [`parse_exness_trade_sessions_to_calendar`], also returning any provider-vs-config
+/// mismatch warnings (`K-25`, P0A-17 B6). When provider `trade_sessions` and the venue calendar
+/// config disagree on a day, the earliest close wins and a warning naming both sources is emitted.
+pub fn parse_exness_trade_sessions_to_calendar_with_warnings(
+    instrument: &str,
+    trade_sessions: &serde_json::Value,
+    recorded_at: DateTime<Utc>,
+    horizon_days: i64,
+    holidays: Option<&VenueHolidayConfig>,
+) -> Result<(VenueCalendar, Vec<String>), String> {
     let arr = trade_sessions
         .as_array()
         .ok_or_else(|| format!("instrument '{instrument}' trade_sessions is not a JSON array"))?;
@@ -258,32 +301,223 @@ pub fn parse_exness_trade_sessions_to_calendar(
     let calendar_id = format!("cal-{version}");
 
     let mut days = Vec::with_capacity((span + 1) as usize);
+    let mut warnings = Vec::new();
     let mut cur = valid_from;
     while cur <= valid_to {
-        if let Some(hol) = holidays.and_then(|cfg| cfg.holiday_on(cur)) {
+        let wd_idx = weekday_index_mon0(cur.weekday());
+        let mut windows = by_weekday[wd_idx].clone();
+        windows.sort();
+        windows.dedup();
+        let in_current_week = same_utc_sunday_week(cur, valid_from);
+
+        if let Some(cfg) = holidays {
+            if let Some(closure) = cfg.holiday_on(&sym, cur) {
+                match closure.kind {
+                    VenueClosureKind::FullDay => {
+                        if in_current_week && !windows.is_empty() {
+                            warnings.push(format!(
+                                "WARNING: calendar mismatch for {sym} on {cur}: provider ({EXNESS_TRADE_SESSIONS_SOURCE}) reports open sessions while config '{}' ({}) declares full_day closure; applying earliest close (CLOSED)",
+                                cfg.version, closure.source
+                            ));
+                        }
+                        days.push(VenueCalendarDay {
+                            calendar_date: cur,
+                            availability: Availability::Closed,
+                            note: Some(format!(
+                                "{} ({}; {}; status={}; source={})",
+                                closure.reason,
+                                closure.name,
+                                closure.date,
+                                closure.status,
+                                closure.source
+                            )),
+                            sessions: Vec::new(),
+                        });
+                    }
+                    VenueClosureKind::EarlyClose => {
+                        let cfg_close_str = closure.close_utc.as_deref().ok_or_else(|| {
+                            format!(
+                                "early_close closure for '{sym}' on {cur} missing close_utc"
+                            )
+                        })?;
+                        let cfg_close =
+                            NaiveTime::parse_from_str(cfg_close_str, "%H:%M:%S").map_err(|e| {
+                                format!(
+                                    "invalid close_utc '{cfg_close_str}' for '{sym}' on {cur}: {e}"
+                                )
+                            })?;
+                        if windows.is_empty() {
+                            if in_current_week {
+                                warnings.push(format!(
+                                    "WARNING: calendar mismatch for {sym} on {cur}: provider ({EXNESS_TRADE_SESSIONS_SOURCE}) reports full-day closed while config '{}' ({}) declares early_close at {cfg_close_str}; applying earliest close (CLOSED)",
+                                    cfg.version, closure.source
+                                ));
+                            }
+                            days.push(VenueCalendarDay {
+                                calendar_date: cur,
+                                availability: Availability::Closed,
+                                note: Some(format!(
+                                    "provider_trade_sessions_disabled (earlier than config early_close {cfg_close_str}; source={})",
+                                    closure.source
+                                )),
+                                sessions: Vec::new(),
+                            });
+                        } else {
+                            let provider_max_close = windows
+                                .iter()
+                                .filter_map(|(_, c)| NaiveTime::parse_from_str(c, "%H:%M:%S").ok())
+                                .max();
+                            if in_current_week
+                                && provider_max_close.is_some_and(|pc| pc != cfg_close)
+                            {
+                                let pc_str = provider_max_close
+                                    .map(|t| t.format("%H:%M:%S").to_string())
+                                    .unwrap_or_default();
+                                let effective = provider_max_close
+                                    .map(|pc| pc.min(cfg_close))
+                                    .unwrap_or(cfg_close)
+                                    .format("%H:%M:%S")
+                                    .to_string();
+                                warnings.push(format!(
+                                    "WARNING: calendar mismatch for {sym} on {cur}: provider ({EXNESS_TRADE_SESSIONS_SOURCE}) closes at {pc_str} while config '{}' ({}) declares early_close at {cfg_close_str}; applying earliest close ({effective})",
+                                    cfg.version, closure.source
+                                ));
+                            }
+                            let mut clamped = Vec::new();
+                            for (open_s, close_s) in &windows {
+                                let open_t = NaiveTime::parse_from_str(open_s, "%H:%M:%S")
+                                    .map_err(|e| format!("invalid open time '{open_s}': {e}"))?;
+                                let close_t = NaiveTime::parse_from_str(close_s, "%H:%M:%S")
+                                    .map_err(|e| format!("invalid close time '{close_s}': {e}"))?;
+                                if open_t > cfg_close {
+                                    continue;
+                                }
+                                let eff_close = close_t.min(cfg_close);
+                                clamped.push((
+                                    open_t.format("%H:%M:%S").to_string(),
+                                    eff_close.format("%H:%M:%S").to_string(),
+                                ));
+                            }
+                            if clamped.is_empty() {
+                                days.push(VenueCalendarDay {
+                                    calendar_date: cur,
+                                    availability: Availability::Closed,
+                                    note: Some(format!(
+                                        "{} ({}; close_utc={cfg_close_str})",
+                                        closure.reason, closure.name
+                                    )),
+                                    sessions: Vec::new(),
+                                });
+                            } else {
+                                let sessions = clamped
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, (open_s, close_s))| VenueCalendarSession {
+                                        sequence: (i + 1) as u32,
+                                        open_time_local: open_s,
+                                        close_time_local: close_s,
+                                        timezone: "UTC".to_string(),
+                                    })
+                                    .collect();
+                                days.push(VenueCalendarDay {
+                                    calendar_date: cur,
+                                    availability: Availability::Open,
+                                    note: Some(format!(
+                                        "{} ({}; close_utc={cfg_close_str}; source={})",
+                                        closure.reason, closure.name, closure.source
+                                    )),
+                                    sessions,
+                                });
+                            }
+                        }
+                    }
+                }
+                cur += Duration::days(1);
+                continue;
+            }
+        }
+
+        // No closure entry for (sym, cur) in config.
+        if in_current_week {
+            if let Some(cfg) = holidays {
+                if let Some(rw) = cfg.regular_week_on(&sym, cur) {
+                    let cfg_max_close = rw
+                        .sessions
+                        .iter()
+                        .filter(|s| weekday_from_label(&s.weekday) == Some(cur.weekday()))
+                        .filter_map(|s| NaiveTime::parse_from_str(&s.close_utc, "%H:%M:%S").ok())
+                        .max();
+                    let prov_max_close = windows
+                        .iter()
+                        .filter_map(|(_, c)| NaiveTime::parse_from_str(c, "%H:%M:%S").ok())
+                        .max();
+                    if cfg_max_close != prov_max_close {
+                        let prov_desc = prov_max_close
+                            .map(|t| t.format("%H:%M:%S").to_string())
+                            .unwrap_or_else(|| "CLOSED".to_string());
+                        let cfg_desc = cfg_max_close
+                            .map(|t| t.format("%H:%M:%S").to_string())
+                            .unwrap_or_else(|| "CLOSED".to_string());
+                        warnings.push(format!(
+                            "WARNING: calendar mismatch for {sym} on {cur}: provider ({EXNESS_TRADE_SESSIONS_SOURCE}) close={prov_desc} differs from config '{}' regular_week ({}) close={cfg_desc}; applying earliest close",
+                            cfg.version, rw.source
+                        ));
+                    }
+                }
+            }
+        }
+
+        if windows.is_empty() {
             days.push(VenueCalendarDay {
                 calendar_date: cur,
                 availability: Availability::Closed,
-                note: Some(format!(
-                    "{} ({}; {}; hours={})",
-                    hol.reason, hol.name, hol.date, hol.hours_status
-                )),
+                note: Some("provider_trade_sessions_disabled".to_string()),
                 sessions: Vec::new(),
             });
-        } else {
-            let wd_idx = weekday_index_mon0(cur.weekday());
-            let mut windows = by_weekday[wd_idx].clone();
-            windows.sort();
-            windows.dedup();
-            if windows.is_empty() {
+        } else if holidays.is_none_or(|cfg| cfg.covers_date(cur)) {
+            // Apply earliest close if config regular_week in current week closes earlier.
+            let cfg_close_limit = if in_current_week {
+                holidays
+                    .and_then(|cfg| cfg.regular_week_on(&sym, cur))
+                    .map(|rw| {
+                        rw.sessions
+                            .iter()
+                            .filter(|s| weekday_from_label(&s.weekday) == Some(cur.weekday()))
+                            .filter_map(|s| {
+                                NaiveTime::parse_from_str(&s.close_utc, "%H:%M:%S").ok()
+                            })
+                            .max()
+                    })
+            } else {
+                None
+            };
+            let effective_windows: Vec<(String, String)> = match cfg_close_limit {
+                Some(None) => Vec::new(),
+                Some(Some(limit)) => windows
+                    .into_iter()
+                    .filter_map(|(open_s, close_s)| {
+                        let open_t = NaiveTime::parse_from_str(&open_s, "%H:%M:%S").ok()?;
+                        let close_t = NaiveTime::parse_from_str(&close_s, "%H:%M:%S").ok()?;
+                        if open_t > limit {
+                            return None;
+                        }
+                        Some((
+                            open_t.format("%H:%M:%S").to_string(),
+                            close_t.min(limit).format("%H:%M:%S").to_string(),
+                        ))
+                    })
+                    .collect(),
+                None => windows,
+            };
+            if effective_windows.is_empty() {
                 days.push(VenueCalendarDay {
                     calendar_date: cur,
                     availability: Availability::Closed,
-                    note: Some("provider_trade_sessions_disabled".to_string()),
+                    note: Some("config_regular_week_closed".to_string()),
                     sessions: Vec::new(),
                 });
-            } else if holidays.is_none_or(|cfg| cfg.covers_date(cur)) {
-                let sessions = windows
+            } else {
+                let sessions = effective_windows
                     .into_iter()
                     .enumerate()
                     .map(|(i, (open_s, close_s))| VenueCalendarSession {
@@ -300,23 +534,26 @@ pub fn parse_exness_trade_sessions_to_calendar(
                     sessions,
                 });
             }
-            // Otherwise the holiday config says nothing about this date: leave the day out, so
-            // the Market Clock reports `deferred_no_provider` instead of OPEN (AUD-P0-RESEARCH-02).
         }
+        // Otherwise the holiday config says nothing about this date: leave the day out, so
+        // the Market Clock reports `deferred_no_provider` instead of OPEN (AUD-P0-RESEARCH-02).
         cur += Duration::days(1);
     }
 
-    Ok(VenueCalendar {
-        calendar_id,
-        venue_id,
-        calendar_version: version,
-        source: EXNESS_TRADE_SESSIONS_SOURCE.to_string(),
-        source_status: PROVIDER_REPORTED_STATUS.to_string(),
-        valid_from,
-        valid_to,
-        recorded_at,
-        days,
-    })
+    Ok((
+        VenueCalendar {
+            calendar_id,
+            venue_id,
+            calendar_version: version,
+            source: EXNESS_TRADE_SESSIONS_SOURCE.to_string(),
+            source_status: PROVIDER_REPORTED_STATUS.to_string(),
+            valid_from,
+            valid_to,
+            recorded_at,
+            days,
+        },
+        warnings,
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -742,9 +979,9 @@ mod tests {
 
     #[test]
     fn provider_trade_sessions_and_holiday_config_drive_clock_without_hardcode() {
-        const HOLIDAYS_TOML: &str =
-            include_str!("../../../config/venue_holidays.exness_fx_v0_2.toml");
-        let holidays = load_venue_holidays_config_from_str(HOLIDAYS_TOML).unwrap();
+        const CALENDAR_TOML: &str =
+            include_str!("../../../config/venue_calendar.exness_v0_3.toml");
+        let holidays = load_venue_holidays_config_from_str(CALENDAR_TOML).unwrap();
         let rec_at = utc_from_text("2026-12-20T07:00:00Z").unwrap();
         let cal = parse_exness_trade_sessions_to_calendar(
             "EURUSD",
@@ -770,13 +1007,22 @@ mod tests {
         let (k, _) = classify_feed_interruption(&venue, sun_open, &cals, true);
         assert_eq!(k, FeedEventKind::ProviderUnavailable);
 
-        // Friday 21:59 UTC (after provider Fri 21:57:59 close) -> CLOSED
+        // Dec 25 2026 (Christmas) -> CLOSED with provider-verified holiday reason (K-25)
         let fri_after = utc_from_text("2026-12-25T10:00:00Z").unwrap();
         let (k, reason) = classify_feed_interruption(&venue, fri_after, &cals, true);
         assert_eq!(k, FeedEventKind::Closed);
         assert!(
-            reason.contains(HOLIDAY_OWNER_CONFIG_REASON),
-            "Christmas 2026 must carry holiday_owner_config_unverified reason, got: {reason}"
+            reason.contains("holiday_provider_trade_sessions"),
+            "Christmas 2026 must carry provider-verified holiday reason, got: {reason}"
+        );
+
+        // Jan 1 2027 (New Year) -> CLOSED with unverified owner config reason (K-25)
+        let new_year = utc_from_text("2027-01-01T10:00:00Z").unwrap();
+        let (k_ny, reason_ny) = classify_feed_interruption(&venue, new_year, &cals, true);
+        assert_eq!(k_ny, FeedEventKind::Closed);
+        assert!(
+            reason_ny.contains(HOLIDAY_OWNER_CONFIG_REASON),
+            "New Year 2027 must carry holiday_owner_config_unverified reason, got: {reason_ny}"
         );
     }
 
@@ -785,7 +1031,7 @@ mod tests {
     #[test]
     fn dates_outside_holiday_config_coverage_are_deferred_not_open() {
         let holidays = load_venue_holidays_config_from_str(include_str!(
-            "../../../config/venue_holidays.exness_fx_v0_2.toml"
+            "../../../config/venue_calendar.exness_v0_3.toml"
         ))
         .unwrap();
         let venue = exness_instrument_venue_id("EURUSD");

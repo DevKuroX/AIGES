@@ -276,7 +276,7 @@ enum Commands {
         /// Optional number of simulated WS disconnects to test gap recording + reconnect
         #[arg(long, default_value_t = 0)]
         simulate_disconnects: u32,
-        /// Optional versioned venue holiday TOML config (F-34; defaults to config/venue_holidays.exness_fx_v0_2.toml if present)
+        /// Optional versioned venue calendar TOML config (K-25, F-34; defaults to config/venue_calendar.exness_v0_3.toml if present)
         #[arg(long)]
         holidays_config: Option<PathBuf>,
         /// Optional output path to write UTF-8 summary JSON directly (avoids shell encoding issues)

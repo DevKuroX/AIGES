@@ -347,6 +347,7 @@ fn run_binance_backfill_inner(
         "coverage_status": coverage_status,
         "trailing_gap": trailing_gap,
         "gap_count_total": gap_total,
+        "venue_calendar": aiges_domain::DEFERRED_NO_PROVIDER,
         "storage_summary": summary,
     }))?;
 
@@ -366,6 +367,7 @@ fn run_binance_backfill_inner(
         format!("incomplete_bars_skipped_total={incomplete_skipped_total}"),
         format!("coverage_status={coverage_status} trailing_gap={trailing_gap}"),
         format!("gap_count_total={gap_total}"),
+        format!("venue_calendar={}", aiges_domain::DEFERRED_NO_PROVIDER),
         format!("requests_made={requests_made} rate_limit_429_count={rate_limit_429_count}"),
         format!(
             "canonical_digest_sha256={}",
