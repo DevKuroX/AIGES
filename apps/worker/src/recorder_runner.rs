@@ -35,7 +35,9 @@ use crate::exness_ws::{
     connect_and_subscribe_ticks, extract_tick_field_structure, parse_exness_ws_tick,
     WsConnectError, WsTickParseOutcome,
 };
-use crate::instance_lock::{clear_stale_stop_file, InstanceLock, STOP_FILE_NAME};
+use crate::instance_lock::{
+    acquire_engine_locks, canonicalize_db_path, clear_stale_stop_file, ReadyLock, STOP_FILE_NAME,
+};
 
 #[derive(Debug, Clone)]
 pub struct RecorderRunParams {
@@ -812,11 +814,19 @@ pub fn run_price_recorder_with(
 ) -> Result<RecorderRunSummary, String> {
     std::fs::create_dir_all(&params.data_dir)
         .map_err(|e| format!("failed to create data_dir: {e}"))?;
-    let _lock = InstanceLock::acquire(&params.data_dir)?;
-    clear_stale_stop_file(&params.data_dir)?;
-    let db_path = params.data_dir.join(&params.db_file);
-    let segments_dir = params.data_dir.join("ticks");
-    let mut store = SqliteMarketStore::open(&db_path).map_err(|e| e.to_string())?;
+    let canon_data_dir = std::fs::canonicalize(&params.data_dir).map_err(|e| {
+        format!(
+            "failed to canonicalize data_dir '{}': {e}",
+            params.data_dir.display()
+        )
+    })?;
+    let raw_db_path = canon_data_dir.join(&params.db_file);
+    let (canon_db_path, canon_db_dir) = canonicalize_db_path(&raw_db_path)?;
+    let _locks = acquire_engine_locks(&canon_data_dir, &canon_db_dir)?;
+    clear_stale_stop_file(&canon_data_dir)?;
+    let ready_lock = ReadyLock::acquire(&canon_data_dir)?;
+    let segments_dir = canon_data_dir.join("ticks");
+    let mut store = SqliteMarketStore::open(&canon_db_path).map_err(|e| e.to_string())?;
 
     let holiday_cfg = load_optional_holiday_config(params.holidays_config.as_ref())?;
 
@@ -974,7 +984,7 @@ pub fn run_price_recorder_with(
         .build()
         .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
 
-    let stop_file = params.data_dir.join(STOP_FILE_NAME);
+    let stop_file = canon_data_dir.join(STOP_FILE_NAME);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let ctrlc_flag = stop_flag.clone();
 
@@ -1482,6 +1492,7 @@ pub fn run_price_recorder_with(
     });
     // A calendar refresh may still be waiting for HTTP; do not hold the shutdown for it.
     runtime.shutdown_background();
+    drop(ready_lock);
     loop_result?;
 
     flush_all_instruments(

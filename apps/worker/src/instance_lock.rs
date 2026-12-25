@@ -15,14 +15,33 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub const LOCK_FILE_NAME: &str = "engine.lock";
+pub const READY_LOCK_FILE_NAME: &str = "engine.ready";
 pub const STOP_FILE_NAME: &str = "engine.stop";
+
+/// Short retry budget when acquiring locks so a transient `is_held` / `is_ready_held` probe
+/// never causes a starting engine to fail (`AUD-P0-WORKER-29`).
+const ACQUIRE_RETRY_BUDGET: Duration = Duration::from_millis(200);
+const ACQUIRE_RETRY_SLEEP: Duration = Duration::from_millis(5);
 
 #[derive(Debug)]
 pub struct InstanceLock {
     path: PathBuf,
     // Holding the handle keeps the OS lock; dropping it (or process death) releases it.
+    _file: File,
+}
+
+/// Secondary OS-level exclusive lock on `engine.ready`, acquired ONLY AFTER `InstanceLock`
+/// and `clear_stale_stop_file` succeed, and released when the stop-listening loop exits
+/// (`AUD-P0-WORKER-29`).
+///
+/// Only long-running processes that read `engine.stop` (daemon and price recorder) acquire
+/// `ReadyLock`; one-shot CLI jobs hold `InstanceLock` only.
+#[derive(Debug)]
+pub struct ReadyLock {
+    path: PathBuf,
     _file: File,
 }
 
@@ -33,6 +52,29 @@ fn open_lock_file(path: &Path) -> std::io::Result<File> {
         .create(true)
         .truncate(false)
         .open(path)
+}
+
+fn try_lock_with_retry(file: &File) -> Result<(), TryLockError> {
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) => {
+                if start.elapsed() >= ACQUIRE_RETRY_BUDGET {
+                    return Err(TryLockError::WouldBlock);
+                }
+                std::thread::sleep(ACQUIRE_RETRY_SLEEP);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn write_lock_pid(file: &mut File) {
+    // Informational only; liveness is decided by the OS lock, not by this content.
+    let _ = file.set_len(0);
+    let _ = writeln!(file, "pid={}", std::process::id());
+    let _ = file.flush();
 }
 
 impl InstanceLock {
@@ -48,7 +90,7 @@ impl InstanceLock {
         let path = data_dir.join(LOCK_FILE_NAME);
         let mut file = open_lock_file(&path)
             .map_err(|e| format!("failed to open engine lock file '{}': {e}", path.display()))?;
-        match file.try_lock() {
+        match try_lock_with_retry(&file) {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
                 return Err(format!(
@@ -65,10 +107,49 @@ impl InstanceLock {
                 ));
             }
         }
-        // Informational only; liveness is decided by the OS lock, not by this content.
-        let _ = file.set_len(0);
-        let _ = writeln!(file, "pid={}", std::process::id());
-        let _ = file.flush();
+        write_lock_pid(&mut file);
+        Ok(Self { path, _file: file })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl ReadyLock {
+    /// Acquires the `engine.ready` lock for `data_dir`. Call ONLY AFTER `InstanceLock::acquire`
+    /// and `clear_stale_stop_file` have completed.
+    pub fn acquire(data_dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(data_dir).map_err(|e| {
+            format!(
+                "failed to create engine data directory '{}': {e}",
+                data_dir.display()
+            )
+        })?;
+        let path = data_dir.join(READY_LOCK_FILE_NAME);
+        let mut file = open_lock_file(&path).map_err(|e| {
+            format!(
+                "failed to open engine ready lock file '{}': {e}",
+                path.display()
+            )
+        })?;
+        match try_lock_with_retry(&file) {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                return Err(format!(
+                    "another engine instance already holds ready lock '{}' for data directory '{}'",
+                    path.display(),
+                    data_dir.display()
+                ));
+            }
+            Err(TryLockError::Error(e)) => {
+                return Err(format!(
+                    "failed to lock engine ready lock file '{}': {e}",
+                    path.display()
+                ));
+            }
+        }
+        write_lock_pid(&mut file);
         Ok(Self { path, _file: file })
     }
 
@@ -93,14 +174,11 @@ pub fn clear_stale_stop_file(data_dir: &Path) -> Result<bool, String> {
     }
 }
 
-/// Reports whether a live engine instance currently holds the lock for `data_dir`.
-/// A missing or stale (unlocked) `engine.lock` file reports `false`.
-pub fn is_held(data_dir: &Path) -> bool {
-    let path = data_dir.join(LOCK_FILE_NAME);
+fn is_lock_file_held(path: &Path) -> bool {
     if !path.exists() {
         return false;
     }
-    match open_lock_file(&path) {
+    match open_lock_file(path) {
         Ok(file) => match file.try_lock() {
             Ok(()) => {
                 let _ = file.unlock();
@@ -112,6 +190,163 @@ pub fn is_held(data_dir: &Path) -> bool {
         // Cannot open: be conservative and report it as held.
         Err(_) => true,
     }
+}
+
+/// Reports whether a live engine instance (daemon, recorder, or one-shot CLI job) currently
+/// holds `engine.lock` for `data_dir`. Never reads the lock file contents (Windows locks
+/// prevent reading locked files from another process).
+pub fn is_held(data_dir: &Path) -> bool {
+    is_lock_file_held(&data_dir.join(LOCK_FILE_NAME))
+}
+
+/// Reports whether a live daemon or recorder has finished startup stale-stop cleanup and
+/// currently holds `engine.ready` for `data_dir` (`AUD-P0-WORKER-29`).
+pub fn is_ready_held(data_dir: &Path) -> bool {
+    is_lock_file_held(&data_dir.join(READY_LOCK_FILE_NAME))
+}
+
+fn canonicalize_dir_allowing_missing_leaf(dir: &Path) -> Result<PathBuf, String> {
+    let mut tail = Vec::new();
+    let mut cur = dir;
+    loop {
+        match fs::symlink_metadata(cur) {
+            Ok(_) => {
+                let mut canon = fs::canonicalize(cur).map_err(|e| {
+                    format!(
+                        "failed to canonicalize directory '{}' for '{}' \
+                         (broken symlink or inaccessible target): {e}",
+                        cur.display(),
+                        dir.display()
+                    )
+                })?;
+                if !canon.is_dir() {
+                    return Err(format!(
+                        "database parent path '{}' is not a directory",
+                        canon.display()
+                    ));
+                }
+                for comp in tail.into_iter().rev() {
+                    canon.push(comp);
+                }
+                return Ok(canon);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let Some(name) = cur.file_name() else {
+                    let mut canon = fs::canonicalize(Path::new("."))
+                        .map_err(|e| format!("failed to canonicalize current directory: {e}"))?;
+                    for comp in tail.into_iter().rev() {
+                        canon.push(comp);
+                    }
+                    return Ok(canon);
+                };
+                tail.push(name.to_os_string());
+                cur = match cur.parent() {
+                    Some(p) if !p.as_os_str().is_empty() => p,
+                    _ => Path::new("."),
+                };
+            }
+            Err(err) => {
+                return Err(format!(
+                    "failed to inspect directory '{}': {err}",
+                    cur.display()
+                ));
+            }
+        }
+    }
+}
+
+/// Resolves a database path to `(canonical_db_path, canonical_db_dir)` (`AUD-P0-WORKER-29`):
+/// - Existing DB file (or symlink to existing DB file): canonicalizes the file itself.
+/// - Dangling symlink pointing to a missing target: returns an error (never creates anything).
+/// - Missing DB file (not a symlink): canonicalizes its parent directory (or deepest existing
+///   ancestor if nested directories do not exist yet) and joins the file name.
+pub fn canonicalize_db_path(db: &Path) -> Result<(PathBuf, PathBuf), String> {
+    if db.as_os_str().is_empty() {
+        return Err("database path must not be empty".to_string());
+    }
+    match fs::symlink_metadata(db) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            let canon_db = fs::canonicalize(db).map_err(|e| {
+                format!(
+                    "database path '{}' is a symlink whose target does not exist: {e}",
+                    db.display()
+                )
+            })?;
+            if canon_db.is_dir() {
+                return Err(format!(
+                    "database path '{}' resolves to a directory '{}'",
+                    db.display(),
+                    canon_db.display()
+                ));
+            }
+            let canon_dir = canon_db
+                .parent()
+                .ok_or_else(|| {
+                    format!(
+                        "canonical database path '{}' has no parent directory",
+                        canon_db.display()
+                    )
+                })?
+                .to_path_buf();
+            Ok((canon_db, canon_dir))
+        }
+        Ok(meta) => {
+            if meta.is_dir() {
+                return Err(format!(
+                    "database path '{}' is a directory, not a file",
+                    db.display()
+                ));
+            }
+            let canon_db = fs::canonicalize(db).map_err(|e| {
+                format!(
+                    "failed to canonicalize database path '{}': {e}",
+                    db.display()
+                )
+            })?;
+            let canon_dir = canon_db
+                .parent()
+                .ok_or_else(|| {
+                    format!(
+                        "canonical database path '{}' has no parent directory",
+                        canon_db.display()
+                    )
+                })?
+                .to_path_buf();
+            Ok((canon_db, canon_dir))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let file_name = db
+                .file_name()
+                .ok_or_else(|| format!("database path '{}' has no file name", db.display()))?;
+            let parent = match db.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p,
+                _ => Path::new("."),
+            };
+            let canon_dir = canonicalize_dir_allowing_missing_leaf(parent)?;
+            let canon_db = canon_dir.join(file_name);
+            Ok((canon_db, canon_dir))
+        }
+        Err(err) => Err(format!(
+            "failed to inspect database path '{}': {err}",
+            db.display()
+        )),
+    }
+}
+
+/// Acquires `InstanceLock` for `data_dir`, and also for `db_dir` when the canonical database
+/// directory differs from `data_dir` (for example when `data_dir/aiges.sqlite` is a symlink to
+/// another directory). Locks are acquired in sorted path order to avoid AB/BA contention.
+pub fn acquire_engine_locks(data_dir: &Path, db_dir: &Path) -> Result<Vec<InstanceLock>, String> {
+    if data_dir == db_dir {
+        return Ok(vec![InstanceLock::acquire(data_dir)?]);
+    }
+    let mut dirs = [data_dir, db_dir];
+    dirs.sort();
+    let mut locks = Vec::with_capacity(2);
+    for dir in dirs {
+        locks.push(InstanceLock::acquire(dir)?);
+    }
+    Ok(locks)
 }
 
 #[cfg(test)]
@@ -152,5 +387,63 @@ mod tests {
     fn missing_lock_file_is_not_held() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!is_held(dir.path()));
+        assert!(!is_ready_held(dir.path()));
+    }
+
+    #[test]
+    fn ready_lock_lifecycle_and_retry_past_brief_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = InstanceLock::acquire(dir.path()).unwrap();
+        assert!(is_held(dir.path()));
+        assert!(!is_ready_held(dir.path()));
+
+        let ready = ReadyLock::acquire(dir.path()).unwrap();
+        assert!(is_ready_held(dir.path()));
+        drop(ready);
+        assert!(!is_ready_held(dir.path()));
+        assert!(is_held(dir.path()));
+        drop(lock);
+        assert!(!is_held(dir.path()));
+
+        // A transient hold shorter than ACQUIRE_RETRY_BUDGET (200ms) must not fail acquire.
+        let holder = InstanceLock::acquire(dir.path()).unwrap();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(holder);
+        });
+        let acquired = InstanceLock::acquire(dir.path())
+            .expect("acquire must retry briefly past transient lock hold");
+        handle.join().unwrap();
+        drop(acquired);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonicalize_db_path_resolves_symlinks_and_rejects_dangling_symlink() {
+        let real_dir = tempfile::tempdir().unwrap();
+        let alias_dir = tempfile::tempdir().unwrap();
+        let real_db = real_dir.path().join("real.sqlite");
+        fs::write(&real_db, b"").unwrap();
+
+        // Symlink to existing DB.
+        let link_db = alias_dir.path().join("link.sqlite");
+        std::os::unix::fs::symlink(&real_db, &link_db).unwrap();
+        let (canon_db, canon_dir) = canonicalize_db_path(&link_db).unwrap();
+        assert_eq!(canon_db, fs::canonicalize(&real_db).unwrap());
+        assert_eq!(canon_dir, fs::canonicalize(real_dir.path()).unwrap());
+
+        // Dangling symlink -> error.
+        let dangling = alias_dir.path().join("dangling.sqlite");
+        std::os::unix::fs::symlink(real_dir.path().join("missing.sqlite"), &dangling).unwrap();
+        let err = canonicalize_db_path(&dangling).unwrap_err();
+        assert!(err.contains("symlink"), "unexpected error: {err}");
+
+        // Non-existent DB inside symlinked directory -> canonicalizes parent dir.
+        let dir_link = alias_dir.path().join("dir_link");
+        std::os::unix::fs::symlink(real_dir.path(), &dir_link).unwrap();
+        let (canon_new, canon_new_dir) =
+            canonicalize_db_path(&dir_link.join("brand_new.sqlite")).unwrap();
+        assert_eq!(canon_new_dir, fs::canonicalize(real_dir.path()).unwrap());
+        assert_eq!(canon_new, canon_new_dir.join("brand_new.sqlite"));
     }
 }

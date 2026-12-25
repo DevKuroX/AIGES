@@ -30,7 +30,9 @@ use aiges_domain::{Clock, ErrorClass, JobContract};
 use aiges_storage::SqliteMarketStore;
 
 use crate::clock::SystemClock;
-use crate::instance_lock::{clear_stale_stop_file, InstanceLock, STOP_FILE_NAME};
+use crate::instance_lock::{
+    acquire_engine_locks, canonicalize_db_path, clear_stale_stop_file, ReadyLock, STOP_FILE_NAME,
+};
 use crate::runner::{
     execute_job_until_stopped, finish_job_result, JobExecutionError, JobRunOutput,
 };
@@ -53,13 +55,13 @@ pub fn run_daemon(data_dir: &Path, db_file: &str, poll_ms: u64) -> Result<(), St
         data_dir,
         db_file,
         poll_ms,
-        &|_| {},
+        &|msg| eprintln!("{msg}"),
         Arc::new(AtomicBool::new(false)),
     )
 }
 
 /// Same as [`run_daemon`], forwarding daemon events to `log` (used by the Windows Service
-/// to write its log file; console mode uses the no-op wrapper above). Setting `stop_flag`
+/// to write its log file; console mode logs to stderr via the wrapper above). Setting `stop_flag`
 /// requests a clean stop from inside this process, even before the loop has started.
 pub fn run_daemon_with_log(
     data_dir: &Path,
@@ -74,16 +76,36 @@ pub fn run_daemon_with_log(
         db_file,
         poll_ms
     ));
-    let lock = InstanceLock::acquire(data_dir)?;
-    log(&format!(
-        "instance lock acquired: '{}'",
-        lock.path().display()
-    ));
-    if clear_stale_stop_file(data_dir)? {
+    std::fs::create_dir_all(data_dir).map_err(|e| {
+        format!(
+            "failed to create engine data directory '{}': {e}",
+            data_dir.display()
+        )
+    })?;
+    let canon_data_dir = std::fs::canonicalize(data_dir).map_err(|e| {
+        format!(
+            "failed to canonicalize engine data directory '{}': {e}",
+            data_dir.display()
+        )
+    })?;
+    let raw_db_path = canon_data_dir.join(db_file);
+    let (canon_db_path, canon_db_dir) = canonicalize_db_path(&raw_db_path)?;
+    let locks = acquire_engine_locks(&canon_data_dir, &canon_db_dir)?;
+    for lock in &locks {
+        log(&format!(
+            "instance lock acquired: '{}'",
+            lock.path().display()
+        ));
+    }
+    if clear_stale_stop_file(&canon_data_dir)? {
         log("removed a stale stop file left by a previous engine process");
     }
-    let db_path = data_dir.join(db_file);
-    let store = SqliteMarketStore::open(&db_path).map_err(|e| e.to_string())?;
+    let ready_lock = ReadyLock::acquire(&canon_data_dir)?;
+    log(&format!(
+        "engine ready lock acquired: '{}'",
+        ready_lock.path().display()
+    ));
+    let store = SqliteMarketStore::open(&canon_db_path).map_err(|e| e.to_string())?;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -92,22 +114,23 @@ pub fn run_daemon_with_log(
     let result = runtime.block_on(daemon_loop(
         store,
         clock,
-        data_dir.to_path_buf(),
+        canon_data_dir,
         poll_ms,
         log,
         stop_flag,
     ));
     // Never wait here for a job thread that missed its checkpoint.
     runtime.shutdown_background();
+    drop(ready_lock);
     match &result {
         Ok(LoopEnd::Clean) => {
-            drop(lock);
+            drop(locks);
             log("engine daemon stopped; instance lock released");
         }
         Ok(LoopEnd::JobAbandoned) => {
             // The job thread may still write to the database, so the lock must live exactly as
             // long as this process.
-            std::mem::forget(lock);
+            std::mem::forget(locks);
             log("engine daemon stopped; instance lock is held until the process exits");
         }
         Err(err) => log(&format!("engine daemon error: {err}")),
@@ -191,6 +214,22 @@ type JobExecutor = Arc<
         + Sync,
 >;
 
+fn quarantine_and_log_unreadable_rows(
+    store: &mut SqliteMarketStore,
+    now: chrono::DateTime<chrono::Utc>,
+    log: DaemonLog<'_>,
+) -> Result<(), String> {
+    let marked = store
+        .quarantine_unreadable_active_jobs(now)
+        .map_err(|e| format!("failed to inspect active job rows: {e}"))?;
+    for (job_id, old_status, reason) in marked {
+        log(&format!(
+            "quarantined unreadable job row: job_id={job_id} old_status={old_status} reason={reason}"
+        ));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn daemon_loop_with_executor(
     store: SqliteMarketStore,
@@ -205,6 +244,7 @@ async fn daemon_loop_with_executor(
     spawn_signal_listeners(stop_flag.clone());
     let stop_file = data_dir.join(STOP_FILE_NAME);
     let mut store = store;
+    quarantine_and_log_unreadable_rows(&mut store, clock.now(), log)?;
     match store.recover_interrupted_running_jobs(clock.now()) {
         Ok(0) => {}
         Ok(n) => log(&format!(
@@ -224,6 +264,7 @@ async fn daemon_loop_with_executor(
             .take()
             .ok_or_else(|| "internal error: store slot empty".to_string())?;
         let now = clock.now();
+        quarantine_and_log_unreadable_rows(&mut store, now, log)?;
         if let Err(e) = store.reap_stale_jobs(now) {
             return Err(format!("failed to reap stale jobs: {e}"));
         }
@@ -742,5 +783,155 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("job_not_admitted"));
+    }
+
+    /// P0B-13 (M11): `engine.ready` MUST be acquired strictly AFTER `clear_stale_stop_file`,
+    /// so a stop file written once `engine.ready` is held is never deleted as stale.
+    #[test]
+    fn ready_lock_is_acquired_after_clearing_stale_stop_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // Place a stale stop file before startup.
+        request_stop(dir.path()).unwrap();
+
+        let dir_path = dir.path().to_path_buf();
+        let saw_stale_cleared = Arc::new(AtomicBool::new(false));
+        let saw_ready_acquired = Arc::new(AtomicBool::new(false));
+        let stale_flag = saw_stale_cleared.clone();
+        let ready_flag = saw_ready_acquired.clone();
+
+        let handle = std::thread::spawn(move || {
+            let log = |msg: &str| {
+                if msg.contains("removed a stale stop file") {
+                    // Ready lock must NOT be held yet when clearing stale stop file (catches M11).
+                    assert!(
+                        !crate::instance_lock::is_ready_held(&dir_path),
+                        "engine.ready must not be held before/during clear_stale_stop_file"
+                    );
+                    stale_flag.store(true, Ordering::SeqCst);
+                }
+                if msg.contains("engine ready lock acquired") {
+                    assert!(
+                        crate::instance_lock::is_ready_held(&dir_path),
+                        "engine.ready must be held once announced"
+                    );
+                    assert!(
+                        !dir_path.join(STOP_FILE_NAME).exists(),
+                        "stale stop file must already be gone before ready lock"
+                    );
+                    // Simulate `stop-daemon` arriving the instant engine.ready is held.
+                    request_stop(&dir_path).unwrap();
+                    ready_flag.store(true, Ordering::SeqCst);
+                }
+            };
+            run_daemon_with_log(
+                &dir_path,
+                "aiges.sqlite",
+                10,
+                &log,
+                Arc::new(AtomicBool::new(false)),
+            )
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !handle.is_finished() {
+            if Instant::now() > deadline {
+                // Unstick thread so test reports failure cleanly.
+                let _ = request_stop(dir.path());
+                let _ = handle.join();
+                panic!("daemon did not stop after stop file was written post-ready (M11!)");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        handle.join().unwrap().unwrap();
+        assert!(saw_stale_cleared.load(Ordering::SeqCst));
+        assert!(saw_ready_acquired.load(Ordering::SeqCst));
+        assert!(!crate::instance_lock::is_ready_held(dir.path()));
+        assert!(!crate::instance_lock::is_held(dir.path()));
+    }
+
+    /// P0B-13: daemon logs one line per quarantined corrupt row (`job_id`, old status, reason)
+    /// without logging payload contents, and keeps executing healthy jobs.
+    #[test]
+    fn daemon_logs_quarantined_rows_without_payload_and_runs_healthy_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("aiges.sqlite");
+        let now = chrono::Utc::now();
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        let bad_q = store
+            .submit_job(&plain_job("bad-q-log", 60, 1), now)
+            .unwrap()
+            .job;
+        let healthy = store
+            .submit_job(&plain_job("healthy-after-bad", 60, 1), now)
+            .unwrap()
+            .job;
+        drop(store);
+
+        // Inject a corrupt job_type and a payload sentinel via SQLite (outside storage).
+        let py_code = r#"
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute(
+    "UPDATE jobs SET job_type = 'future_unknown_type', payload_json = ? WHERE job_id = ?",
+    ('{"secret_sentinel":"PAYLOAD_NEVER_LOG_ME_991"}', sys.argv[2]),
+)
+conn.commit()
+conn.close()
+"#;
+        let ok = ["python3", "python"].iter().any(|exe| {
+            std::process::Command::new(exe)
+                .args(["-c", py_code])
+                .arg(&db)
+                .arg(bad_q.job_id.as_str())
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        });
+        assert!(ok, "python sqlite helper failed");
+
+        let store = SqliteMarketStore::open(&db).unwrap();
+        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = ran.clone();
+        let executor: JobExecutor = Arc::new(move |job, _, _, stop| {
+            seen.lock().unwrap().push(job.job_id.clone());
+            stop.store(true, Ordering::SeqCst);
+            Err(JobExecutionError::Failed {
+                class: ErrorClass::Permanent,
+                message: "done".to_string(),
+            })
+        });
+        let logs = std::sync::Mutex::new(Vec::new());
+        let log = |m: &str| logs.lock().unwrap().push(m.to_string());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let end = runtime.block_on(daemon_loop_with_executor(
+            store,
+            Arc::new(SystemClock),
+            dir.path().to_path_buf(),
+            10,
+            &log,
+            executor,
+            Arc::new(AtomicBool::new(false)),
+            STOP_GRACE,
+        ));
+        runtime.shutdown_background();
+        assert_eq!(end, Ok(LoopEnd::Clean));
+        assert_eq!(*ran.lock().unwrap(), vec![healthy.job_id]);
+
+        let logs = logs.into_inner().unwrap();
+        let q_lines: Vec<&String> = logs
+            .iter()
+            .filter(|l| l.contains("quarantined unreadable job row"))
+            .collect();
+        assert_eq!(q_lines.len(), 1, "expected 1 quarantine log line: {logs:?}");
+        assert!(q_lines[0].contains(bad_q.job_id.as_str()));
+        assert!(q_lines[0].contains("QUEUED"));
+        assert!(q_lines[0].contains("future_unknown_type"));
+        assert!(
+            logs.iter().all(|l| !l.contains("PAYLOAD_NEVER_LOG_ME_991")),
+            "payload must never be written to daemon logs: {logs:?}"
+        );
     }
 }

@@ -17,7 +17,7 @@ use aiges_domain::{
 };
 use aiges_storage::{SqliteMarketStore, ADMISSION_REJECT_IDEMPOTENCY_CONFLICT};
 use aiges_worker::fetch_for_research_saksi;
-use aiges_worker::instance_lock::is_held;
+use aiges_worker::instance_lock::{is_held, is_ready_held};
 use aiges_worker::runner::{
     BackfillProviderBarsParams, RunResearchBaselineParams, RunSaksiShadowParams,
 };
@@ -127,7 +127,7 @@ fn register_and_start_team(
 fn wait_until_locked(data_dir: &Path, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if is_held(data_dir) {
+        if is_held(data_dir) && is_ready_held(data_dir) {
             return true;
         }
         std::thread::sleep(Duration::from_millis(50));
