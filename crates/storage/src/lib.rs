@@ -21,6 +21,7 @@ mod intraday;
 mod jobs;
 mod migrations;
 mod raw_payloads;
+mod saksi_versions;
 mod teams;
 mod tick_segments;
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
@@ -33,6 +34,14 @@ pub use raw_payloads::{
     encode_single_entry_zip_deflate, mask_locator_account_ids, raw_payload_relative_path,
     read_and_verify_raw_payload, read_single_zip_entry_utf8, sha256_hex_bytes,
     write_raw_payload_file, RawPayloadPageRecord, RawPayloadRecord, StoredRawPayloadPage,
+};
+use saksi_versions::{insert_saksi_price_versions_tx, load_decision_price_snapshots_conn};
+pub use saksi_versions::{
+    hash_daily_bar_version, hash_daily_bar_versions, pick_version_known_at,
+    select_daily_bar_versions_as_of, select_daily_bars_as_of, select_daily_bars_for_simulation,
+    DailyBarChain, DailyBarVersion, DailyBarVersionTable, DecisionBarsHasher, ListingBarChains,
+    SaksiDecisionPriceSnapshot, SaksiRunEvidenceRecord, SaksiRunPriceVersionRecord,
+    SimulationBarSelection, SAKSI_PRICE_VERSION_RULE_V1,
 };
 pub use teams::{
     JobAdmissionAuditEntry, ResearchJobSubmitOutcome, TeamLifecycleEvent,
@@ -1222,6 +1231,141 @@ impl SqliteMarketStore {
         self.load_daily_bars(source_product, Some(decision_time))
     }
 
+    /// Loads every stored version of every daily bar for `source_product` in a single query,
+    /// carrying `observation_id` and `corrects` in exact `load_daily_bars` order followed by
+    /// `observation_id ASC` (`P0C-09`, `AUD-P0-STORAGE-27`, `K-27`).
+    pub fn load_daily_bar_versions_by_source(
+        &self,
+        source_product: &str,
+    ) -> DomainResult<Vec<DailyBarVersion>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT symbol, isin, venue_segment, trade_date, prev_close, open, high, low, close, change,
+                        volume, value, frequency, offer, offer_volume, bid, bid_volume, remarks,
+                        adjustment_basis, availability, availability_note, data_quality,
+                        source_product, source_file,
+                        event_time, source_published_at, received_at, available_at, valid_from, valid_to,
+                        listing_id, source_time_raw, recorded_at,
+                        observation_id, corrects
+                 FROM daily_bars
+                 WHERE source_product = ?1
+                 ORDER BY symbol ASC, trade_date ASC, venue_segment ASC, listing_id ASC, observation_id ASC",
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        let rows = stmt
+            .query_map(params![source_product], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, Option<String>>(9)?,
+                    r.get::<_, Option<i64>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                    r.get::<_, Option<i64>>(12)?,
+                    r.get::<_, Option<String>>(13)?,
+                    r.get::<_, Option<i64>>(14)?,
+                    r.get::<_, Option<String>>(15)?,
+                    r.get::<_, Option<i64>>(16)?,
+                    r.get::<_, Option<String>>(17)?,
+                    r.get::<_, String>(18)?,
+                    r.get::<_, Option<String>>(19)?,
+                    r.get::<_, Option<String>>(20)?,
+                    r.get::<_, String>(21)?,
+                    r.get::<_, String>(22)?,
+                    r.get::<_, String>(23)?,
+                    r.get::<_, Option<String>>(24)?,
+                    r.get::<_, Option<String>>(25)?,
+                    r.get::<_, String>(26)?,
+                    r.get::<_, Option<String>>(27)?,
+                    r.get::<_, Option<String>>(28)?,
+                    r.get::<_, Option<String>>(29)?,
+                    r.get::<_, String>(30)?,
+                    r.get::<_, Option<String>>(31)?,
+                    r.get::<_, Option<String>>(32)?,
+                    r.get::<_, i64>(33)?,
+                    r.get::<_, Option<i64>>(34)?,
+                ))
+            })
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let t = row.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let trade_date = NaiveDate::parse_from_str(&t.3, "%Y-%m-%d")
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let ticker = Symbol::new(&t.0)?;
+            let isin = match t.1 {
+                Some(ref s) if !s.is_empty() => Some(Isin::new(s)?),
+                _ => None,
+            };
+            let adjustment_basis = match t.18.as_str() {
+                "raw_unadjusted" => PriceAdjustmentBasis::RawUnadjusted,
+                "retroactively_adjusted" => PriceAdjustmentBasis::RetroactivelyAdjusted,
+                _ => PriceAdjustmentBasis::Unknown,
+            };
+            let availability = match t.19.as_deref() {
+                Some(raw) => Some(Availability::parse(raw).ok_or_else(|| {
+                    DomainError::StorageError(format!("unknown availability '{raw}'"))
+                })?),
+                None => None,
+            };
+            let data_quality = DataQuality::parse(&t.21).ok_or_else(|| {
+                DomainError::StorageError(format!("unknown data_quality '{}'", t.21))
+            })?;
+
+            out.push(DailyBarVersion {
+                observation_id: t.33,
+                corrects: t.34,
+                bar: DailyBar {
+                    listing_id: ListingId::new(&t.30)?,
+                    symbol: ticker,
+                    isin,
+                    segment: VenueSegment::new(&t.2)?,
+                    trade_date,
+                    prev_close: parse_opt_dec(t.4)?,
+                    open: parse_opt_dec(t.5)?,
+                    high: parse_opt_dec(t.6)?,
+                    low: parse_opt_dec(t.7)?,
+                    close: parse_dec(&t.8)?,
+                    change: parse_opt_dec(t.9)?,
+                    volume: t.10,
+                    value: parse_opt_dec(t.11)?,
+                    frequency: t.12,
+                    offer: parse_opt_dec(t.13)?,
+                    offer_volume: t.14,
+                    bid: parse_opt_dec(t.15)?,
+                    bid_volume: t.16,
+                    remarks: t.17,
+                    adjustment_basis,
+                    availability,
+                    availability_note: t.20,
+                    data_quality,
+                    source_product: t.22,
+                    source_file: t.23,
+                    timestamps: TimestampSet {
+                        event_time: parse_opt_ts(t.24)?,
+                        source_published_at: parse_opt_ts(t.25)?,
+                        source_time_raw: t.31,
+                        received_at: parse_ts(&t.26)?,
+                        available_at: parse_opt_ts(t.27)?,
+                        valid_from: parse_opt_ts(t.28)?,
+                        valid_to: parse_opt_ts(t.29)?,
+                        recorded_at: parse_opt_ts(t.32)?,
+                    },
+                },
+            });
+        }
+        Ok(out)
+    }
+
     fn load_daily_bars(
         &self,
         source_product: &str,
@@ -2031,6 +2175,41 @@ impl SqliteMarketStore {
         results: &[SaksiTradeResult],
         decision_record_ids: &BTreeMap<String, String>,
     ) -> DomainResult<SaksiPersistOutcome> {
+        self.persist_saksi_run_inner(report, results, decision_record_ids, None)
+    }
+
+    /// Persists a SAKSI run, its Evidence Ledger, and its K-27 price-version metadata +
+    /// per-decision price snapshots atomically in one `IMMEDIATE` transaction (`P0C-09`).
+    ///
+    /// - Re-running with an identical run + ledger + price-version metadata/snapshots returns
+    ///   `DuplicateIdentical`.
+    /// - Re-running with conflicting price-version metadata or snapshots is rejected.
+    /// - Re-running an identical legacy run (written before migration 0012 without a price-version
+    ///   record) attaches the price-version record and snapshots in the same transaction and
+    ///   returns `DuplicateIdentical`.
+    pub fn persist_saksi_run_with_price_versions(
+        &mut self,
+        report: &SaksiReport,
+        results: &[SaksiTradeResult],
+        decision_record_ids: &BTreeMap<String, String>,
+        price_version: &SaksiRunPriceVersionRecord,
+        decision_snapshots: &[SaksiDecisionPriceSnapshot],
+    ) -> DomainResult<SaksiPersistOutcome> {
+        self.persist_saksi_run_inner(
+            report,
+            results,
+            decision_record_ids,
+            Some((price_version, decision_snapshots)),
+        )
+    }
+
+    fn persist_saksi_run_inner(
+        &mut self,
+        report: &SaksiReport,
+        results: &[SaksiTradeResult],
+        decision_record_ids: &BTreeMap<String, String>,
+        price_versions: Option<(&SaksiRunPriceVersionRecord, &[SaksiDecisionPriceSnapshot])>,
+    ) -> DomainResult<SaksiPersistOutcome> {
         let manifest_json = serde_json::to_string(&report.manifest)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         let report_json =
@@ -2066,6 +2245,52 @@ impl SqliteMarketStore {
             })?;
             prepared_results.push((result, payload_json, payload_hash, record_id));
         }
+
+        let validated_pv = if let Some((pv, snapshots)) = price_versions {
+            if pv.run_id != report.manifest.run_id {
+                return Err(DomainError::StorageError(format!(
+                    "price version run_id '{}' does not match report run_id '{}'",
+                    pv.run_id, report.manifest.run_id
+                )));
+            }
+            if pv.price_version_rule != SAKSI_PRICE_VERSION_RULE_V1 {
+                return Err(DomainError::StorageError(format!(
+                    "unsupported SAKSI price_version_rule '{}' (expected '{SAKSI_PRICE_VERSION_RULE_V1}')",
+                    pv.price_version_rule
+                )));
+            }
+            if pv.decision_bars_sha256.trim().is_empty()
+                || pv.simulation_bars_sha256.trim().is_empty()
+            {
+                return Err(DomainError::StorageError(
+                    "SAKSI price version record requires non-empty decision and simulation bar hashes"
+                        .to_string(),
+                ));
+            }
+            let mut snap_by_signal: BTreeMap<String, SaksiDecisionPriceSnapshot> = BTreeMap::new();
+            for snap in snapshots {
+                if snap_by_signal
+                    .insert(snap.signal_id.clone(), snap.clone())
+                    .is_some()
+                {
+                    return Err(DomainError::StorageError(format!(
+                        "duplicate decision price snapshot for run_id={} signal_id={}",
+                        report.manifest.run_id, snap.signal_id
+                    )));
+                }
+            }
+            for result in results {
+                if !snap_by_signal.contains_key(&result.signal_id) {
+                    return Err(DomainError::StorageError(format!(
+                        "missing decision price snapshot for simulated signal: run_id={} signal_id={}",
+                        report.manifest.run_id, result.signal_id
+                    )));
+                }
+            }
+            Some((pv, snap_by_signal))
+        } else {
+            None
+        };
 
         let tx = self
             .conn
@@ -2151,12 +2376,54 @@ impl SqliteMarketStore {
                 };
                 existing_hashes.insert((signal_id, cohort), hash);
             }
+            drop(stmt);
 
             if existing_hashes != incoming_hashes {
                 return Err(DomainError::StorageError(format!(
                     "SAKSI evidence identity already exists with different payload: run_id={}",
                     report.manifest.run_id
                 )));
+            }
+
+            if let Some((pv, snap_by_signal)) = validated_pv {
+                let existing_pv: Option<(String, String, String)> = tx
+                    .query_row(
+                        "SELECT price_version_rule, decision_bars_sha256, simulation_bars_sha256
+                         FROM saksi_run_price_versions WHERE run_id = ?1",
+                        params![report.manifest.run_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                if let Some((rule, dec_hash, sim_hash)) = existing_pv {
+                    if rule != pv.price_version_rule
+                        || dec_hash != pv.decision_bars_sha256
+                        || sim_hash != pv.simulation_bars_sha256
+                    {
+                        return Err(DomainError::StorageError(format!(
+                            "SAKSI run price version record already exists with different metadata: run_id={}",
+                            report.manifest.run_id
+                        )));
+                    }
+                    let existing_snaps = load_decision_price_snapshots_conn(
+                        &tx,
+                        &report.manifest.run_id,
+                    )?;
+                    let incoming_snaps: Vec<SaksiDecisionPriceSnapshot> =
+                        snap_by_signal.into_values().collect();
+                    if existing_snaps != incoming_snaps {
+                        return Err(DomainError::StorageError(format!(
+                            "SAKSI decision price snapshots already exist with different values: run_id={}",
+                            report.manifest.run_id
+                        )));
+                    }
+                } else {
+                    // Legacy run (pre-0012) re-executed identically: attach price-version record
+                    // and snapshots atomically, still reporting `DuplicateIdentical`.
+                    insert_saksi_price_versions_tx(&tx, pv, &snap_by_signal)?;
+                    tx.commit()
+                        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                }
             }
             return Ok(SaksiPersistOutcome::DuplicateIdentical);
         }
@@ -2257,9 +2524,100 @@ impl SqliteMarketStore {
             }
         }
 
+        if let Some((pv, snap_by_signal)) = validated_pv {
+            insert_saksi_price_versions_tx(&tx, pv, &snap_by_signal)?;
+        }
+
         tx.commit()
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         Ok(SaksiPersistOutcome::Inserted)
+    }
+
+    /// Loads a SAKSI run through the evidence gate (`P0C-09`, `K-27`).
+    ///
+    /// Refuses unknown runs, legacy runs without a `saksi_run_price_versions` row, runs with an
+    /// unsupported `price_version_rule`, or runs missing a decision price snapshot for any
+    /// simulated ledger signal.
+    pub fn load_saksi_run_for_evidence(&self, run_id: &str) -> DomainResult<SaksiRunEvidenceRecord> {
+        let report_json: String = self
+            .conn
+            .query_row(
+                "SELECT report_json FROM saksi_runs WHERE run_id = ?1",
+                params![run_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?
+            .ok_or_else(|| {
+                DomainError::StorageError(format!(
+                    "SAKSI run '{run_id}' not found; cannot load as evidence"
+                ))
+            })?;
+
+        let pv_row: Option<(String, String, String)> = self
+            .conn
+            .query_row(
+                "SELECT price_version_rule, decision_bars_sha256, simulation_bars_sha256
+                 FROM saksi_run_price_versions WHERE run_id = ?1",
+                params![run_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        let (price_version_rule, decision_bars_sha256, simulation_bars_sha256) =
+            pv_row.ok_or_else(|| {
+                DomainError::StorageError(format!(
+                    "SAKSI run '{run_id}' is not eligible as evidence: missing price version record (legacy run without K-27 provenance)"
+                ))
+            })?;
+
+        if price_version_rule != SAKSI_PRICE_VERSION_RULE_V1 {
+            return Err(DomainError::StorageError(format!(
+                "SAKSI run '{run_id}' is not eligible as evidence: unsupported price_version_rule '{price_version_rule}' (expected '{SAKSI_PRICE_VERSION_RULE_V1}')"
+            )));
+        }
+
+        let decision_snapshots = load_decision_price_snapshots_conn(&self.conn, run_id)?;
+        let snapshot_signals: std::collections::BTreeSet<&str> = decision_snapshots
+            .iter()
+            .map(|s| s.signal_id.as_str())
+            .collect();
+
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT signal_id FROM saksi_evidence_ledger
+                 WHERE run_id = ?1 ORDER BY signal_id ASC",
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let ledger_signals = stmt
+            .query_map(params![run_id], |r| r.get::<_, String>(0))
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        for sig_res in ledger_signals {
+            let sig = sig_res.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            if !snapshot_signals.contains(sig.as_str()) {
+                return Err(DomainError::StorageError(format!(
+                    "SAKSI run '{run_id}' is not eligible as evidence: missing decision price snapshot for signal '{sig}'"
+                )));
+            }
+        }
+
+        let report: SaksiReport = serde_json::from_str(&report_json).map_err(|e| {
+            DomainError::StorageError(format!("corrupt report_json for run '{run_id}': {e}"))
+        })?;
+
+        Ok(SaksiRunEvidenceRecord {
+            run_id: run_id.to_string(),
+            report,
+            price_version: SaksiRunPriceVersionRecord {
+                run_id: run_id.to_string(),
+                price_version_rule,
+                decision_bars_sha256,
+                simulation_bars_sha256,
+            },
+            decision_snapshots,
+        })
     }
 
     /// Audits Evidence Ledger referential integrity (`PRD FR-SAKSI-07`):
@@ -2860,7 +3218,8 @@ mod tests {
                 (8, "team_registry".to_string()),
                 (9, "storage_integrity".to_string()),
                 (10, "job_team_admission".to_string()),
-                (11, "raw_payload_store".to_string())
+                (11, "raw_payload_store".to_string()),
+                (12, "saksi_price_versions".to_string())
             ]
         );
 
@@ -2873,7 +3232,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 11);
+        assert_eq!(count, 12);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -2907,7 +3266,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 12, "rejected database must keep its version rows");
+        assert_eq!(rows, 13, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

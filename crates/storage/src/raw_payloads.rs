@@ -878,8 +878,9 @@ mod tests {
         store
             .conn
             .execute_batch(
-                "DROP TABLE raw_payload_pages; DROP TABLE raw_payloads;
-                 DELETE FROM schema_migrations WHERE version = 11;",
+                "DROP TABLE saksi_decision_price_snapshots; DROP TABLE saksi_run_price_versions;
+                 DROP TABLE raw_payload_pages; DROP TABLE raw_payloads;
+                 DELETE FROM schema_migrations WHERE version >= 11;",
             )
             .unwrap();
         drop(store);

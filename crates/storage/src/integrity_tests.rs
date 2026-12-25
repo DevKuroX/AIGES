@@ -1200,6 +1200,32 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             params![sha],
         )
         .unwrap();
+    // Seed 1 row in the migration 0012 append-only tables so UPDATE/DELETE/REPLACE triggers fire.
+    let first_obs_id: i64 = s
+        .conn
+        .query_row("SELECT MIN(observation_id) FROM daily_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO saksi_run_price_versions
+             (run_id, price_version_rule, decision_bars_sha256, simulation_bars_sha256, recorded_at)
+             VALUES ('old-run', 'known_at_use_v1', ?1, ?1, '2026-12-25T00:00:00Z')",
+            params![sha],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO saksi_decision_price_snapshots
+             (run_id, signal_id, listing_id, symbol, trade_date, open, high, low, close,
+              bid, offer, available_at, received_at, source_product, source_file, observation_id)
+             VALUES ('old-run', 'signal-1', 'bei:IDX:BBCA:MB', 'BBCA', '2021-01-04',
+                     NULL, NULL, NULL, '100', NULL, NULL, NULL, '2026-12-25T00:00:00Z',
+                     'src', 'f', ?1)",
+            params![first_obs_id],
+        )
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
@@ -1235,7 +1261,9 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "raw_payload_pages",
             "raw_payloads",
             "research_decision_records",
+            "saksi_decision_price_snapshots",
             "saksi_evidence_ledger",
+            "saksi_run_price_versions",
             "saksi_runs",
             "shared_team_reports",
             "team_lifecycle_events",

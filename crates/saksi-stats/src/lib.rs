@@ -213,6 +213,36 @@ pub fn run_saksi_simulation(
     horizon_bars: u32,
     received_at: chrono::DateTime<chrono::Utc>,
 ) -> aiges_domain::DomainResult<SaksiRunOutput> {
+    run_saksi_simulation_with_decision_bars(
+        records,
+        bars_by_listing,
+        None,
+        profiles_by_listing,
+        rules,
+        cost_model,
+        initial_equity_idr,
+        origin_class,
+        horizon_bars,
+        received_at,
+    )
+}
+
+/// Same as [`run_saksi_simulation`], except when `decision_bars_by_signal` is `Some`,
+/// [`capture_pre_signal_snapshot`] reads the exact bar versions seen by each decision instead of
+/// the simulation bars (`P0C-09`, `K-27`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_saksi_simulation_with_decision_bars(
+    records: &[EvaluatedResearchRecord],
+    bars_by_listing: &BTreeMap<String, Vec<DailyBar>>,
+    decision_bars_by_signal: Option<&BTreeMap<String, Vec<DailyBar>>>,
+    profiles_by_listing: &BTreeMap<String, MarketProfile>,
+    rules: &RiskMasterRules,
+    cost_model: &CostModel,
+    initial_equity_idr: Decimal,
+    origin_class: DataOriginClass,
+    horizon_bars: u32,
+    received_at: chrono::DateTime<chrono::Utc>,
+) -> aiges_domain::DomainResult<SaksiRunOutput> {
     let mut sorted_records: Vec<&EvaluatedResearchRecord> = records.iter().collect();
     sorted_records.sort_by(|a, b| {
         (a.research.decision_date, a.research.signal_id.as_str())
@@ -270,8 +300,20 @@ pub fn run_saksi_simulation(
             return Err(missing("positive lot size"));
         }
 
-        let pre_snapshot =
-            capture_pre_signal_snapshot(rec, ticker_bars, Some(profile), origin_class, received_at);
+        let snapshot_bars: &[DailyBar] = match decision_bars_by_signal {
+            Some(map) => map
+                .get(&rec.research.signal_id)
+                .map(Vec::as_slice)
+                .ok_or_else(|| missing("decision-time price bars"))?,
+            None => ticker_bars,
+        };
+        let pre_snapshot = capture_pre_signal_snapshot(
+            rec,
+            snapshot_bars,
+            Some(profile),
+            origin_class,
+            received_at,
+        );
 
         let sim_lots = if rec.risk.lot_size_calculated > Decimal::ZERO {
             rec.risk.lot_size_calculated
