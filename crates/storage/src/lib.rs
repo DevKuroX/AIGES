@@ -217,10 +217,18 @@ pub(crate) fn insert_quarantine_records_tx(
              )",
         )
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
-    let mut occurrences: HashMap<
-        (&str, &str, &str, &str, Option<&str>, &str, &str, &str, &str),
-        i64,
-    > = HashMap::new();
+    type QuarantineKey<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        Option<&'a str>,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+    );
+    let mut occurrences: HashMap<QuarantineKey<'_>, i64> = HashMap::new();
     let mut inserted = 0usize;
     for q in quarantine {
         let key = (
@@ -1088,22 +1096,20 @@ impl SqliteMarketStore {
                      )",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            let mut occurrences: HashMap<
-                (
-                    &str,
-                    String,
-                    i64,
-                    Option<&str>,
-                    Option<&str>,
-                    Option<&str>,
-                    i64,
-                    &str,
-                    &str,
-                    &str,
-                    &str,
-                ),
+            type TradingStateKey<'a> = (
+                &'a str,
+                String,
                 i64,
-            > = HashMap::new();
+                Option<&'a str>,
+                Option<&'a str>,
+                Option<&'a str>,
+                i64,
+                &'a str,
+                &'a str,
+                &'a str,
+                &'a str,
+            );
+            let mut occurrences: HashMap<TradingStateKey<'_>, i64> = HashMap::new();
             for ts in trading_states {
                 let session_date = ts.session_date.to_string();
                 let key = (
