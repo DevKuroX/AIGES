@@ -23,9 +23,9 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor; me-merge PR sendiri sesuai README Bab 4.1.
 - **Tujuan:** Histori forex dan crypto dibangun ulang dengan kode sekarang, dan digest-nya menjadi baseline baru.
 - **Masalah:** Baseline lama `c696b8a6…` dibuat sebelum harga dipetakan ke grid provider, dan DB lama menyimpan `origin_class` dua ejaan.
-- **Temuan yang ditutup:** `P0A-03-F1` (High; kode sudah benar, baseline belum), `F-31`, `AUD-P0-STORAGE-21`, `AUD-P0-STORAGE-26` (Low), `P0B-03-F1` (Low)
+- **Temuan yang ditutup:** `P0A-03-F1` (High; kode sudah benar, baseline belum), `F-31`, `AUD-P0-STORAGE-21`, `AUD-P0-STORAGE-26` (Low), `P0B-03-F1` (Low). Bukti untuk `P0A-04-F2` (Medium, K-34)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-16.md`.
-- **Dependensi:** P0A-11, P0A-12, P0A-13, P0A-17, P0A-18 (`Selesai`). P0A-17 termasuk kalender crypto yang disimpan saat backfill; tanpa itu ingest harus diulang.
+- **Dependensi:** P0A-11, P0A-12, P0A-17, P0A-18 (`Selesai`), dan P0A-13 bagian A (sudah merge; bagian B soal Windows Service tidak dipakai di sini). P0A-17 termasuk kalender crypto yang disimpan saat backfill; tanpa itu ingest harus diulang.
 - **Prasyarat owner:** Izin backfill dari VPS (K-33). DB baru di VPS menjadi salinan utamanya. DB lama tidak dihapus. P0A-17 menghapus ketergantungan pada minggu saat backfill dijalankan (`AUD-P0-DATA-15`).
 - **Di luar scope:** Mengubah kode, menghapus DB lama, saham.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
@@ -47,6 +47,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 1. Backfill 7 forex major dan BTCUSD, ETHUSD ke DB baru; dua kali ke dua folder data.
 2. Bandingkan jumlah bar dengan DB lama dan jelaskan setiap selisih, termasuk satu bar USDCHF (`F-31`).
+3. Catat jumlah 429 dan 401 kode 1001 dari laporan setiap job, beserta jumlah permintaan dan lamanya (`P0A-04-F2`, `P0A-03-F2`).
 
 ## 5. PoC, test, dan uji mutasi
 

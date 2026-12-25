@@ -14,7 +14,7 @@
 | Branch | feat/p0b-09-b05-event-gate-profile |
 | Laporan | docs/reports/P0B-09.md |
 
-> **Status Draft.** Batch ini memetakan pekerjaan ke depan agar seluruh jalur 0→live terlihat. Isinya baru kerangka. Auditor melengkapi Bab 3–5 (keputusan owner, pekerjaan rinci, mutasi) dan memvalidasi `Touches` serta `Paralel dengan` saat dependensinya hampir selesai, lalu status naik ke `Siap`. **Jangan dikerjakan selama masih Draft.**
+> **Status Draft.** Diperiksa terhadap kode `32790b5` pada 26 Des 2026 dan **belum bisa `Siap`**. Yang menahan ada di Bab 1. Auditor melengkapi Bab 4 dan 5 serta memvalidasi `Touches` sesudah penahannya selesai. **Jangan dikerjakan selama masih Draft.**
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat satu task, uji mutasi, audit independen sebelum merge.
 
@@ -25,8 +25,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 1. MVP
 
 - **Masalah / tujuan:** B-05 Event Gate per profile. Isi task dan acceptance ada di ROADMAP (B-05) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** P0A-12, P0A-17. A-10 masih `Sebagian`
-- **Keputusan owner yang dibutuhkan:** OD-06 untuk bagian kalender ekonomi. Sampai diputuskan, kalender ekonomi tetap `deferred_no_provider` (FR-EVENT-08)
+- **Dependensi (harus `Selesai` di STATUS):** P0A-12, P0A-17 (keduanya selesai), dan **P0A-21**. Job riset dan SAKSI hanya membaca bar harian `idx_equity_eod_professional` (`runner.rs:787`, `:1049`), jadi EURUSD dan BTCUSD belum bisa lewat job asli. A-10 masih `Sebagian`
+- **Keputusan owner yang dibutuhkan:** (1) ambang shock untuk forex dan crypto. Satu-satunya config memakai angka saham IDX: gerak harian 15% dan rentang harian 18% (`config/event_gate.idx_exploratory_v0_1.toml`). Angka usulan harus diukur dari data, bukan ditebak. (2) OD-06 untuk bagian kalender ekonomi. Sampai diputuskan, kalender ekonomi tetap `deferred_no_provider` (FR-EVENT-08)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
 
 ## 2. Wajib dibaca
@@ -38,11 +38,17 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+K-16, K-25 (kalender per instrumen), K-26 (bar harian 00:00 UTC), K-32 (Critical). `FR-EVENT-08`: provider yang belum ada menghasilkan status eksplisit, bukan `LOCKOUT` otomatis.
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+_Diisi saat batch naik ke Siap._ Fakta kode yang harus dijawab saat itu:
+
+1. **Waktu yang dinilai.** Kedua pemanggil memakai `evaluate_market_clock`, yang menilai tanggal bar. Menurut usulan spesifikasi EWMAC (belum dikunci), keputusan harian forex terbit pada hari bursa berikutnya, jadi pasarnya perlu dinilai pada waktu keputusan (`evaluate_market_clock_at`). Hasil saham IDX tidak boleh berubah.
+2. **Kalender untuk histori.** Kalender yang dicatat sesudah waktu keputusan tidak dipakai. Akibatnya keputusan lama akan `WARNING` (`deferred_no_provider`), termasuk hari libur. Tetapkan apakah itu diterima atau ditangani.
+3. **Satu jalur bersama.** Pencarian venue, Market Clock, dan gate ditulis dua kali di `runner.rs` (sekitar baris 851 dan 1221). Keduanya harus memakai aturan venue yang sama.
+4. **`Touches` belum lengkap.** `FR-EVENT-05` menambah data sesi, jarak ke event, kelas event, dan kondisi pasar pada sinyal, serta potongan laporan SAKSI. Itu menyentuh `crates/domain/src/decision.rs` dan crate SAKSI, yang belum tercantum. Pengaruhnya ke digest lama harus diperiksa.
+5. **Shock volume dan spread** (`FR-EVENT-02`) belum ada di kode; yang ada hanya harga.
 
 ## 5. Test dan uji mutasi
 

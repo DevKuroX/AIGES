@@ -40,7 +40,7 @@ Dua batch boleh berjalan bersamaan **hanya** bila keduanya saling menyebut di fi
 1. daftar `Touches` keduanya tidak bertumpuk (path sama, atau folder yang memuat path lain);
 2. tidak keduanya menambah migrasi (`Migrasi: ya`), karena nomor migrasi akan bentrok;
 3. dependensinya independen. Dua batch Critical boleh bersamaan dengan syarat yang sama (K-32), dan masing-masing tetap diaudit independen sebelum merge;
-4. maksimal 2 batch build bersamaan di tiap mesin (laptop dan VPS, K-31), masing-masing dengan worktree dan `CARGO_TARGET_DIR` sendiri di `%TEMP%`.
+4. maksimal 3 batch bersamaan di VPS dan 2 di laptop (K-31, K-36), masing-masing dengan worktree dan `CARGO_TARGET_DIR` sendiri. Build Rust berat tetap satu per satu di tiap mesin.
 
 `docs/roadmap/STATUS.md` dan `docs/roadmap/ROADMAP.md` boleh disentuh semua batch, tetapi **hanya baris task milik batch itu sendiri**.
 
