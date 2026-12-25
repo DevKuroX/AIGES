@@ -24,7 +24,7 @@ pub const ADMISSION_REJECT_IDEMPOTENCY_CONFLICT: &str = "idempotency_conflict";
 /// Outcome of atomically admitting and enqueuing a research job (`FR-BOT-04`, `K-24`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResearchJobSubmitOutcome {
-    Admitted(SubmitJobResult),
+    Admitted(Box<SubmitJobResult>),
     Rejected { reason_code: String, detail: String },
 }
 
@@ -508,10 +508,12 @@ impl SqliteMarketStore {
             match verify_existing_job_idempotency(&existing, new_job, &payload_hash) {
                 Ok(()) => {
                     tx.commit().map_err(storage_err)?;
-                    return Ok(ResearchJobSubmitOutcome::Admitted(SubmitJobResult {
-                        job: existing,
-                        created: false,
-                    }));
+                    return Ok(ResearchJobSubmitOutcome::Admitted(Box::new(
+                        SubmitJobResult {
+                            job: existing,
+                            created: false,
+                        },
+                    )));
                 }
                 Err(err @ DomainError::IdempotencyConflict { .. }) => {
                     let conflict_decision = JobAdmissionDecision::Rejected {
@@ -555,10 +557,12 @@ impl SqliteMarketStore {
                 );
                 insert_job_row(&tx, &contract)?;
                 tx.commit().map_err(storage_err)?;
-                Ok(ResearchJobSubmitOutcome::Admitted(SubmitJobResult {
-                    job: contract,
-                    created: true,
-                }))
+                Ok(ResearchJobSubmitOutcome::Admitted(Box::new(
+                    SubmitJobResult {
+                        job: contract,
+                        created: true,
+                    },
+                )))
             }
         }
     }

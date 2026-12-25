@@ -890,7 +890,7 @@ fn run_submit_job(
             InvocationMode::DirectUser,
             clock.now(),
         )? {
-            ResearchJobSubmitOutcome::Admitted(sub) => sub,
+            ResearchJobSubmitOutcome::Admitted(sub) => *sub,
             ResearchJobSubmitOutcome::Rejected {
                 reason_code,
                 detail,

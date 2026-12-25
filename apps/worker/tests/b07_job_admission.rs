@@ -88,7 +88,6 @@ fn register_and_start_team(
     instrument: &str,
     permissions: &[&str],
     max_concurrent: u32,
-    start: bool,
 ) {
     let mut cmd = Command::new(bin());
     cmd.args(["team-register", "--db"]).arg(db).args([
@@ -112,19 +111,17 @@ fn register_and_start_team(
         "team-register failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    if start {
-        let s = Command::new(bin())
-            .args(["team-start", "--db"])
-            .arg(db)
-            .args(["--team-id", team_id])
-            .output()
-            .expect("team-start must run");
-        assert!(
-            s.status.success(),
-            "team-start failed: {}",
-            String::from_utf8_lossy(&s.stderr)
-        );
-    }
+    let s = Command::new(bin())
+        .args(["team-start", "--db"])
+        .arg(db)
+        .args(["--team-id", team_id])
+        .output()
+        .expect("team-start must run");
+    assert!(
+        s.status.success(),
+        "team-start failed: {}",
+        String::from_utf8_lossy(&s.stderr)
+    );
 }
 
 fn wait_until_locked(data_dir: &Path, timeout: Duration) -> bool {
@@ -243,16 +240,7 @@ fn cli_rejects_paused_scope_mismatch_and_missing_permission_with_exact_reason_co
     })
     .unwrap();
 
-    register_and_start_team(
-        &db,
-        "t-paused",
-        "equity",
-        "IDX",
-        "*",
-        &["run_research"],
-        2,
-        true,
-    );
+    register_and_start_team(&db, "t-paused", "equity", "IDX", "*", &["run_research"], 2);
     let stop = Command::new(bin())
         .args(["team-stop", "--db"])
         .arg(&db)
@@ -261,16 +249,7 @@ fn cli_rejects_paused_scope_mismatch_and_missing_permission_with_exact_reason_co
         .unwrap();
     assert!(stop.status.success());
 
-    register_and_start_team(
-        &db,
-        "t-forex",
-        "forex",
-        "IDX",
-        "*",
-        &["run_research"],
-        2,
-        true,
-    );
+    register_and_start_team(&db, "t-forex", "forex", "IDX", "*", &["run_research"], 2);
     register_and_start_team(
         &db,
         "t-exness-venue",
@@ -279,7 +258,6 @@ fn cli_rejects_paused_scope_mismatch_and_missing_permission_with_exact_reason_co
         "*",
         &["run_research"],
         2,
-        true,
     );
     register_and_start_team(
         &db,
@@ -289,7 +267,6 @@ fn cli_rejects_paused_scope_mismatch_and_missing_permission_with_exact_reason_co
         "BBCA",
         &["run_research"],
         2,
-        true,
     );
     register_and_start_team(
         &db,
@@ -299,7 +276,6 @@ fn cli_rejects_paused_scope_mismatch_and_missing_permission_with_exact_reason_co
         "*",
         &["run_research"],
         2,
-        true,
     );
 
     let cases = [
@@ -378,16 +354,7 @@ fn cli_two_processes_concurrent_submit_respects_team_limit_one() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("aiges.sqlite");
     // Pre-migrate DB and activate team with limit 1.
-    register_and_start_team(
-        &db,
-        "t-limit-1",
-        "equity",
-        "IDX",
-        "*",
-        &["run_research"],
-        1,
-        true,
-    );
+    register_and_start_team(&db, "t-limit-1", "equity", "IDX", "*", &["run_research"], 1);
     let params_json =
         serde_json::to_string(&research_params("2021-02-05", "2021-02-05T09:00:00Z")).unwrap();
 
@@ -468,18 +435,8 @@ fn cli_same_key_two_active_teams_conflicts_while_same_team_is_idempotent() {
         "*",
         &["run_research"],
         3,
-        true,
     );
-    register_and_start_team(
-        &db,
-        "team-beta",
-        "equity",
-        "IDX",
-        "*",
-        &["run_research"],
-        3,
-        true,
-    );
+    register_and_start_team(&db, "team-beta", "equity", "IDX", "*", &["run_research"], 3);
     let params_json =
         serde_json::to_string(&research_params("2021-02-05", "2021-02-05T09:00:00Z")).unwrap();
 
@@ -584,26 +541,8 @@ fn cli_same_key_two_active_teams_conflicts_while_same_team_is_idempotent() {
 fn cli_two_processes_concurrent_same_key_same_and_different_content() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("aiges.sqlite");
-    register_and_start_team(
-        &db,
-        "t-conc-a",
-        "equity",
-        "IDX",
-        "*",
-        &["run_research"],
-        4,
-        true,
-    );
-    register_and_start_team(
-        &db,
-        "t-conc-b",
-        "equity",
-        "IDX",
-        "*",
-        &["run_research"],
-        4,
-        true,
-    );
+    register_and_start_team(&db, "t-conc-a", "equity", "IDX", "*", &["run_research"], 4);
+    register_and_start_team(&db, "t-conc-b", "equity", "IDX", "*", &["run_research"], 4);
 
     // 1. Non-research same key, same content.
     let spawn_nonres = |key: &str, dir_arg: &str| {
@@ -889,7 +828,6 @@ fn cli_full_daemon_and_direct_research_commands_enforce_gate_and_match_numbers()
         "*",
         &["run_research", "evaluate_saksi"],
         4,
-        true,
     );
 
     // 1. Direct CLI `run-research-baseline` with unregistered team -> rejected with audit.

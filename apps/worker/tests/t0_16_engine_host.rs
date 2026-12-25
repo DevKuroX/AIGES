@@ -112,7 +112,7 @@ fn submit_test_research_job(
         )
         .unwrap()
     {
-        ResearchJobSubmitOutcome::Admitted(sub) => sub,
+        ResearchJobSubmitOutcome::Admitted(sub) => *sub,
         ResearchJobSubmitOutcome::Rejected {
             reason_code,
             detail,
