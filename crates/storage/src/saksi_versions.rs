@@ -114,10 +114,10 @@ fn chain_key(bar: &DailyBar) -> BarChainKey {
 /// - `available_at` is `None` or `<= as_of` at stored UTC microsecond precision;
 /// - a correction (`corrects.is_some()`) is visible only when `received_at <= as_of`;
 /// - among eligible versions, the largest `observation_id` wins.
-pub fn pick_version_known_at<'a>(
-    chain: &'a [DailyBarVersion],
+pub fn pick_version_known_at(
+    chain: &[DailyBarVersion],
     as_of: DateTime<Utc>,
-) -> Option<&'a DailyBarVersion> {
+) -> Option<&DailyBarVersion> {
     let as_of_us = as_of.timestamp_micros();
     chain
         .iter()

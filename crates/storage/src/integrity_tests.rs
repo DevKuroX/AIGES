@@ -2641,7 +2641,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             )],
             &v11_dec_ids,
             &pv,
-            &[snap.clone()],
+            std::slice::from_ref(&snap),
         )
         .unwrap();
     assert_eq!(outcome, SaksiPersistOutcome::DuplicateIdentical);
@@ -2718,15 +2718,27 @@ fn p0c09_conflicting_price_version_or_snapshot_on_same_run_is_rejected() {
     let pv = p0c09_dummy_pv(&rep.manifest.run_id, "dec-sha-A", "sim-sha-A");
     let snap = p0c09_dummy_snapshot("signal-1", obs_id, dec!(100));
     assert_eq!(
-        s.persist_saksi_run_with_price_versions(&rep, &res, &decision_ids(), &pv, &[snap.clone()])
-            .unwrap(),
+        s.persist_saksi_run_with_price_versions(
+            &rep,
+            &res,
+            &decision_ids(),
+            &pv,
+            std::slice::from_ref(&snap)
+        )
+        .unwrap(),
         SaksiPersistOutcome::Inserted
     );
 
     // Identical rerun -> DuplicateIdentical.
     assert_eq!(
-        s.persist_saksi_run_with_price_versions(&rep, &res, &decision_ids(), &pv, &[snap.clone()])
-            .unwrap(),
+        s.persist_saksi_run_with_price_versions(
+            &rep,
+            &res,
+            &decision_ids(),
+            &pv,
+            std::slice::from_ref(&snap)
+        )
+        .unwrap(),
         SaksiPersistOutcome::DuplicateIdentical
     );
 
@@ -2738,7 +2750,7 @@ fn p0c09_conflicting_price_version_or_snapshot_on_same_run_is_rejected() {
             &res,
             &decision_ids(),
             &pv_diff_dec,
-            &[snap.clone()]
+            std::slice::from_ref(&snap)
         )
         .is_err());
 
@@ -2750,7 +2762,7 @@ fn p0c09_conflicting_price_version_or_snapshot_on_same_run_is_rejected() {
             &res,
             &decision_ids(),
             &pv_diff_sim,
-            &[snap.clone()]
+            std::slice::from_ref(&snap)
         )
         .is_err());
 
@@ -2799,11 +2811,9 @@ fn p0c09_random_correction_chains_match_sql_as_of_at_every_1us_boundary() {
     let mut boundaries: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
     let mut run_seq = 0usize;
 
-    for sym_idx in 0..symbols.len() {
+    for &sym in &symbols {
         for day_offset in 0..4i64 {
-            for seg_idx in 0..segments.len() {
-                let sym = symbols[sym_idx];
-                let seg = segments[seg_idx];
+            for &seg in &segments {
                 let trade_date = NaiveDate::from_ymd_opt(2025, 6, 2).unwrap()
                     + chrono::Duration::days(day_offset);
                 let num_versions = 1 + (next_u64() % 4) as usize;
