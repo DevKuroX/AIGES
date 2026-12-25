@@ -19,14 +19,14 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
 | P0-A — Data Foundation | 5 | 5 | 0 | 2 | 0 | 1 | 0 |
-| P0-B — Research Baseline | 3 | 0 | 1 | 6 | 1 | 0 | 0 |
+| P0-B — Research Baseline | 4 | 0 | 0 | 6 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 7 | 1 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
 | P1 — Expansion | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | P2 — Execution | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | PoC wajib | 4 | 2 | 0 | 4 | 0 | 0 | 1 |
 
-Dari 3 task P0-B yang `Selesai`, ketiganya (B-04, B-09, B-10) masih **Modul saja**.
+Dari 4 task P0-B yang `Selesai`, tiga (B-04, B-09, B-10) masih **Modul saja**; `B-07` sudah tersambung ke jalur `submit-job`, CLI riset, dan daemon (`P0B-11`).
 
 ## Rencana batch (0 → live)
 
@@ -99,7 +99,7 @@ P0A-14 kapan saja saat owner bisa hadir ±2,5 jam. Gelombang 5 dan 6 masih `Draf
 | [P0B-08](batches/P0B-08-b03-market-discovery.md) | B-03 Market Discovery | B-03 | High | Draft | P0A-07; keputusan: OD-17 (rumus/alasan Discovery P0-B); bagian saham menunggu A-08 |
 | [P0B-09](batches/P0B-09-b05-event-gate-profile.md) | B-05 Event Gate per profile | B-05 | High | Draft | P0A-12, P0A-17; keputusan: OD-06 (bagian kalender ekonomi) |
 | [P0B-10](batches/P0B-10-b06-trade-proposal.md) | B-06 Trade Proposal hipotetis dan data Signal Card per akun | B-06 | High | Siap | — |
-| [P0B-11](batches/P0B-11-b07-admission-wiring.md) | B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar | B-07 | Critical | Berjalan | — |
+| [P0B-11](batches/P0B-11-b07-admission-wiring.md) | B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar | B-07 | Critical | Review | — |
 | [P0B-12](batches/P0B-12-db-first-open.md) | DB dibuka dua proses bersamaan tanpa gagal | T0-15 | Critical | Siap | — (tidak bersamaan dengan P0B-11, P0A-11, P0B-13) |
 | [P0B-13](batches/P0B-13-queue-robustness.md) | Antrean job tahan attempt basi dan baris rusak | T0-16 | Critical | Draft | P0B-11 |
 | [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Draft | P0A-16 |
@@ -298,7 +298,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical · Single · A | Selesai | P0B-03, P0B-14 | PR #58, PR #70; `docs/reports/P0B-03.md`; `docs/reports/P0B-03-audit.md`; `docs/reports/legacy/2026-12-21-b04a-risk-tier1.md`; `config/master_rules.tier1_exploratory_v0_2.toml`; `config/gap_profile.exness_fx_h1_v0_1.toml` | **Modul saja.** Belum dipanggil jalur produksi: batas rugi harian, risiko gabungan, cluster, dan stres baru berlaku sesudah P0C-02 (`AUD-P0-RISK-16`) |
 | B-05 | Event Gate per profile | High · Paralel · B | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu P0A-12 dan P0A-17; bagian kalender ekonomi menunggu OD-06 |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Belum mulai | P0B-10 | — | B-04 sudah Selesai; batch P0B-10 `Siap` |
-| B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Berjalan | P0B-02, P0B-11 | `docs/reports/P0B-02.md` | Sedang mengerjakan batch P0B-11: menyambung gerbang penerimaan tim ke antrean `submit-job`/daemon, migrasi `0010` (`jobs.team_id`), dan kontrak idempotency `job-contract-v2` (K-24) |
+| B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Selesai | P0B-02, P0B-11 | `docs/reports/P0B-02.md`, `docs/reports/P0B-11.md` | Gerbang penerimaan tim (`FR-BOT-04`) tersambung di `submit-job`, `run-research-baseline`, `run-saksi-shadow`, dan daemon (`jobs.team_id` migrasi `0010`, transaksi `IMMEDIATE` tunggal, audit penolakan & konflik key, kontrak idempotency `job-contract-v2` K-24, penurunan `scope.market`/`scope.instruments`). Kebijakan sumber daya Manager final (`OD-09`/`OD-19`) di P1 |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Belum bisa mulai: menunggu B-02 |
 | B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Selesai | P0B-01 | `docs/reports/P0B-01.md` | **Modul saja.** Penggabungan forecast belum dipanggil job mana pun; disambung di P0B-06 (`AUD-P0-RESEARCH-26`) |
 | B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | **Modul saja.** Pencatatan event exit belum dipanggil job mana pun; disambung di P0B-06, dan dieksekusi SAKSI di P0C-01 (`AUD-P0-RESEARCH-26`) |
