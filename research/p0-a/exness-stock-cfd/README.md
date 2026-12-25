@@ -113,3 +113,26 @@ Candle dijawab `404`/`4000` untuk H1 (22 Des) dan D1 (TSM, 24 Des), padahal simb
 | Langkah 2 aktif, API tetap mati | Batasan di API, bukan di akun | Jawaban support menentukan |
 | Langkah 2 juga mati | Batasan di server demo, platform, atau entitas | Bandingkan dengan langkah 1 dan jawaban support |
 | Support menyebut konfigurasi yang benar | Penyebab terbukti | Owner memutuskan soal akun; ulangi `stock-cfd-probe`, lalu P0A-05 dilengkapi |
+
+---
+
+## 7. Pembaruan 25 Des 2026: Trading API tidak mendukung saham, MT5 pernah memberi datanya
+
+**Trading API.** [Pusat bantuan Exness](https://get.exness.help/hc/en-us/articles/27866287512476-Exness-API) menyatakan Trading API saat ini belum mendukung saham. Halaman ini terlewat di investigasi 24 Des. Isinya cocok dengan hasil uji: 103 dari 103 saham mati dan candle dijawab `404`. Halaman itu memuat catatan sedang diperbarui, jadi dicek lagi sebelum adapter dibangun. Pertanyaan ke support di Bab 6 tidak lagi menahan langkah berikutnya.
+
+**MT5.** Proyek lama owner (ForexEngine) menyimpan data H1 dari akun demo MT5 Exness yang diambil 13 Des 2026. Auditor menghitung ulang dari file aslinya. Data mentah tidak ikut di-commit.
+
+| | AAPL | MSFT | NVDA |
+|---|---:|---:|---:|
+| Bar H1 | 10.993 | 10.990 | 10.994 |
+| Rentang (UTC) | 2022-08-01 10:00 s.d. 2026-12-11 21:00 | sama | sama |
+| Bar ganda, OHLC rusak, volume nol | 0 | 0 | 0 |
+| Hari berisi data, dari 1.140 hari kerja | 1.097 | 1.097 | 1.097 |
+| Spread tengah | 5,1 bps | 7,2 bps | 11,3 bps |
+
+- Jam sesi biasa bergeser antara 10:00–19:00 dan 11:00–20:00 UTC (jam buka bar), mengikuti DST Amerika. Itu cocok dengan server berjam UTC.
+- NVDA tidak melompat di split 10 banding 1 pada 10 Juni 2024, jadi harganya sudah disesuaikan. Split sebelum Agustus 2022 tidak bisa diuji karena datanya belum ada.
+- Harga ask dibentuk dari bid ditambah spread per bar, bukan ask asli seperti di Trading API.
+- Sebagian besar hari berisi 10 bar per hari dan mencakup jam sebelum bursa buka.
+
+**Yang belum terbukti:** akun MT5 itu masih aktif, data yang sama bisa ditarik ulang tanpa berubah, MT5 berjalan stabil di Ubuntu lewat Wine, dan order saham. Keempatnya di luar bukti ini. PoC berikutnya: [`research/poc/mt5-history/`](../../poc/mt5-history/README.md) (K-29).

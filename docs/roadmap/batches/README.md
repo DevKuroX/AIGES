@@ -40,7 +40,7 @@ Dua batch boleh berjalan bersamaan **hanya** bila keduanya saling menyebut di fi
 1. daftar `Touches` keduanya tidak bertumpuk (path sama, atau folder yang memuat path lain);
 2. tidak keduanya menambah migrasi (`Migrasi: ya`), karena nomor migrasi akan bentrok;
 3. tidak keduanya Critical;
-4. maksimal 2 batch build bersamaan di PC owner, masing-masing dengan worktree dan `CARGO_TARGET_DIR` sendiri di `%TEMP%`.
+4. maksimal 2 batch build bersamaan di tiap mesin (laptop dan VPS, K-31), masing-masing dengan worktree dan `CARGO_TARGET_DIR` sendiri di `%TEMP%`.
 
 `docs/roadmap/STATUS.md` dan `docs/roadmap/ROADMAP.md` boleh disentuh semua batch, tetapi **hanya baris task milik batch itu sendiri**.
 
@@ -67,7 +67,7 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 1. **Draft → Siap:** auditor menulis batch, owner menyetujui.
 2. **Siap → Berjalan:** agen mulai. Commit pertama di branch mengubah status batch menjadi `Berjalan` dan status task di STATUS menjadi `Berjalan` (dengan alasan).
 3. **Berjalan → Review:** PR dibuka, CI hijau, laporan ter-commit.
-4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan dalam batas AUDIT Bab 5.1 diperbaiki auditor; yang di luar batas itu mengembalikan batch ke `Berjalan`.
+4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), sesuai risikonya (K-30), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan dalam batas AUDIT Bab 5.1 diperbaiki auditor; yang di luar batas itu mengembalikan batch ke `Berjalan`.
 
 **Selesai tapi belum dipakai mesin.** Task yang modulnya sudah lengkap dan teruji tetapi belum dipanggil job, CLI, atau daemon ditulis `Selesai` dengan Alasan diawali **Modul saja**, lalu menyebut batch yang akan memanggilnya. Bila belum ada batch yang memanggilnya, atau acceptance task itu sendiri meminta perilaku di jalur nyata dan perilaku itu tidak ditugaskan ke task lain, statusnya `Sebagian` (contoh: B-07). Keputusan owner 25 Des 2026.
 

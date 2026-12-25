@@ -1,6 +1,6 @@
 # Protokol audit batch
 
-Keputusan owner 21 Des 2026. Setiap PR batch diaudit dengan protokol ini sebelum merge. Protokol ini bisa dijalankan siapa saja: auditor Claude atau agen lain. Audit bukan milestone: milestone adalah gerbang hasil produk, sedangkan audit adalah langkah tetap di setiap batch (lihat [`batches/README.md`](batches/README.md) Bab 4, langkah Review → Selesai).
+Keputusan owner 21 Des 2026, diperbarui 25 Des 2026 (K-30). Setiap PR batch diperiksa sesuai risikonya sebelum merge; audit independen penuh hanya wajib untuk Critical. Protokol ini bisa dijalankan siapa saja: auditor Claude atau agen lain. Audit bukan milestone: milestone adalah gerbang hasil produk, sedangkan audit adalah langkah tetap di setiap batch (lihat [`batches/README.md`](batches/README.md) Bab 4, langkah Review → Selesai).
 
 Cara menjalankan:
 
@@ -10,13 +10,16 @@ Cara menjalankan:
 
 | Risiko batch | Auditor |
 |---|---|
-| **Critical** | Auditor Claude, atau agen kelas A di **sesi berbeda** dari pembuat batch. Idealnya juga **model berbeda** (mis. batch dikerjakan Antigravity, diaudit Opus, atau sebaliknya) |
-| High | Agen kelas A/B di sesi terpisah dari pembuat |
+| **Critical** | Satu audit independen berbukti sebelum merge: auditor Claude, atau agen kelas A di **sesi berbeda** dari pembuat batch. Idealnya juga **model berbeda** (mis. batch dikerjakan Antigravity, diaudit Opus, atau sebaliknya) |
+| High | CI, review kontrak, dan uji integrasi yang relevan, oleh sesi yang bukan pembuat |
+| Medium | CI dan review ringan: baca diff dan test regresi |
 | Low | CI + checklist singkat (Bab 3 butir 1–4, **6**, 7, dan 9), boleh agen kelas B/C. Butir 6 (invarian, secret, data karangan) tidak pernah dilewati |
 
-**Aturan pokok: auditor tidak pernah sesi yang sama dengan pembuat batch.** Laporan pembuat dianggap klaim, bukan bukti.
+**Tidak saling menunggu (K-30).** Batch yang menunggu audit hanya menahan batch yang bergantung pada perubahannya. Batch lain tetap dikerjakan dan di-merge.
 
-**Fix auditor juga perlu verifikator.** Begitu auditor mengubah kode produksi, untuk perubahan itu ia adalah pembuat, dan fix-nya diverifikasi agen atau sesi lain sebelum merge: minimal membaca diff, menjalankan test, dan mengembalikan bug untuk memastikan test gagal. Berlaku untuk semua risiko dan semua PR, termasuk PR audit fase (risikonya = severity bug tertinggi di PR itu). Kode produksi mencakup `crates/`, `apps/`, `config/`, migrasi, `.github/`, dan `aiges-audit`; melonggarkan atau menghapus test juga dihitung. Bila verifikator tidak tersedia, PR ditandai `butuh review independen` dan tidak di-merge.
+**Aturan pokok: pemeriksa tidak pernah sesi yang sama dengan pembuat batch.** Laporan pembuat dianggap klaim, bukan bukti.
+
+**Fix auditor juga perlu verifikator** untuk batch Critical. Untuk risiko di bawahnya cukup test sebelum dan sesudah, CI, dan pencatatan di laporan. Di batch Critical, begitu auditor mengubah kode produksi, untuk perubahan itu ia adalah pembuat, dan fix-nya diverifikasi agen atau sesi lain sebelum merge: minimal membaca diff, menjalankan test, dan mengembalikan bug untuk memastikan test gagal. Berlaku juga untuk PR audit fase yang memuat bug Critical. Kode produksi mencakup `crates/`, `apps/`, `config/`, migrasi, `.github/`, dan `aiges-audit`; melonggarkan atau menghapus test juga dihitung. Bila verifikator tidak tersedia, PR ditandai `butuh review independen` dan tidak di-merge.
 
 **Verifikator** memakai konteks baru **dan** bukan pembuat perubahan itu, menerima SHA dan kontrak ini (bukan kesimpulan pembuat), dan verdict-nya ditempel utuh di PR.
 
@@ -95,10 +98,14 @@ Header batch memakai `Critical`, `High`, atau `Low`; baris Medium dipakai untuk 
 
 | Hasil | Tindakan |
 |---|---|
-| Semua cek lulus, CI 4 job hijau, SHA cocok (di bawah), dan fix auditor (bila ada) sudah diverifikasi | **Langsung merge** (squash), tanpa menunggu owner (keputusan owner 21 Des 2026) |
-| Temuan yang boleh diperbaiki auditor (Bab 5.1) | Auditor memvalidasi ulang bug-nya lalu memperbaiki di branch PR, tidak dilempar balik ke pelaksana. Tunggu CI hijau **dan verifikasi pihak lain (Bab 1)**, lalu merge. **Kalau temuannya bug**, entri lengkap wajib sudah ada di [`docs/reports/bug_finding.md`](../reports/bug_finding.md) (PR + SHA, bug + bukti, fix, hasil test) sebelum merge |
+| Semua cek lulus, CI 4 job hijau, SHA cocok (di bawah), dan fix auditor di batch Critical sudah diverifikasi | **Langsung merge** (squash), tanpa menunggu owner (keputusan owner 21 Des 2026) |
+| Temuan yang boleh diperbaiki auditor (Bab 5.1) | Auditor memvalidasi ulang bug-nya lalu memperbaiki di branch PR, tidak dilempar balik ke pelaksana. Tunggu CI hijau, ditambah **verifikasi pihak lain (Bab 1)** untuk Critical, lalu merge. **Kalau temuannya bug**, entri lengkap wajib sudah ada di [`docs/reports/bug_finding.md`](../reports/bug_finding.md) (PR + SHA, bug + bukti, fix, hasil test) sebelum merge |
 | Temuan yang wajib dikembalikan (Bab 5.1), risiko uang/order, atau data karangan | **Jangan merge.** Tulis temuan (bug juga dicatat di `bug_finding.md` dengan status `CONFIRMED`) dan kembalikan ke batch (status `Berjalan`) |
 | PR paralel bentrok di STATUS/ROADMAP | Rebase, isi angka Ringkasan dengan hasil hitung (`roadmap-status` menunjukkan angka yang benar), lalu jalankan ulang cek |
+
+### 5.0 Temuan yang menahan dan yang tidak
+
+Temuan **menahan** merge PR itu bila salah satu ini benar: kriteria terima tidak terpenuhi, data bisa rusak atau hilang, kegagalan dilaporkan sebagai sukses, bukti riset bisa salah, secret bocor, izin bisa dilewati, atau jalur order bisa melewati gerbang. Temuan lain masuk `bug_finding.md` beserta tujuan perbaikannya, dan PR boleh di-merge.
 
 ### 5.1 Batas perbaikan langsung oleh auditor
 
@@ -119,7 +126,7 @@ Setiap perbaikan langsung:
 - punya test yang gagal sebelum dan lulus sesudah perbaikan;
 - tercatat di laporan audit dan, bila berupa bug, di `bug_finding.md`;
 - tidak menghapus commit atau laporan pelaksana;
-- tidak otomatis dianggap lulus audit. Verifikasi pihak lain (Bab 1) tetap berlaku, dan wajib independen untuk Critical.
+- tidak otomatis dianggap lulus audit. Verifikasi pihak lain (Bab 1) wajib untuk Critical.
 
 Kriteria terima tidak pernah diturunkan untuk mengejar jumlah PR. Mengubah urutan kerja boleh; menghapus syarat milestone butuh keputusan owner dan analisis dampak ke PRD.
 
@@ -129,9 +136,9 @@ Setelah merge: hapus worktree dan target di `%TEMP%`. Status batch menjadi `Sele
 
 ## 6. Laporan audit
 
-**Aturan global owner (21 Des 2026):** setiap bug dari hasil kerja agen dicatat di [`docs/reports/bug_finding.md`](../reports/bug_finding.md). PR yang punya bug tidak di-merge sebelum fix selesai, terverifikasi test, dan tercatat di file itu.
+**Aturan global owner (21 Des 2026):** setiap bug dari hasil kerja agen dicatat di [`docs/reports/bug_finding.md`](../reports/bug_finding.md). PR yang punya bug yang menahan (Bab 5.0) tidak di-merge sebelum fix selesai, terverifikasi test, dan tercatat di file itu (K-12, diubah K-30).
 
-Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge:
+Tulis ke `docs/reports/<ID>-audit.md` dan commit ke branch PR **sebelum** merge. Untuk High cukup versi pendek: yang diperiksa, hasil, temuan, dan yang belum terbukti. Untuk Critical lengkap:
 
 - PR, commit yang diaudit, auditor (sesi/model)
 - Hasil Bab 3 per butir: perintah + potongan output, jumlah test
