@@ -2740,4 +2740,41 @@ mod tests {
             }
         }
     }
+
+    /// Quarantine closes only the open attempt: the outcome of an earlier attempt is history and
+    /// must survive, and the stored message must carry the reason, not only its prefix.
+    #[test]
+    fn quarantine_keeps_closed_attempts_and_stores_the_reason() {
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let id = store
+            .submit_job(&new_job("two-attempts", json!({"x": 1}), 3), ts(0))
+            .unwrap()
+            .job
+            .job_id;
+        store.claim_next_job(ts(1)).unwrap().unwrap();
+        store.recover_interrupted_running_jobs(ts(2)).unwrap();
+        store.claim_next_job(ts(3)).unwrap().unwrap();
+        let before = store.load_job_attempts(&id).unwrap();
+        store
+            .conn
+            .execute("UPDATE jobs SET job_type = 'future_type'", [])
+            .unwrap();
+
+        assert_eq!(
+            store
+                .quarantine_unreadable_active_jobs(ts(4))
+                .unwrap()
+                .len(),
+            1
+        );
+        let after = store.load_job_attempts(&id).unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0], before[0], "closed attempt 1 must not change");
+        assert_eq!(after[1].outcome, Some(AttemptOutcome::FailedPermanent));
+        let message: String = store
+            .conn
+            .query_row("SELECT error_message FROM jobs", [], |r| r.get(0))
+            .unwrap();
+        assert!(message.contains("future_type"), "{message}");
+    }
 }
