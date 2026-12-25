@@ -15,13 +15,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use aiges_data::providers::binance::{
-    archive_timestamp_unit_for_date, binance_spot_registration,
+    archive_timestamp_unit_for_date, binance_spot_listing_id, binance_spot_registration,
     normalize_and_validate_binance_page, parse_archive_kline_csv_line, parse_rest_kline_array,
+    BINANCE_LEGACY_PIPELINE_VERSIONS,
 };
 use aiges_data::providers::exness::{
-    exness_forex_registration, exness_registration_for_category, has_unexplained_missing_bars,
+    exness_listing_id, exness_registration_from_condition, has_unexplained_missing_bars,
     normalize_and_validate_exness_page, ExnessBarConditions, ExnessBlockingClient,
-    ExnessCandleSource, EXNESS_PIPELINE_VERSION,
+    ExnessCandleSource, EXNESS_LEGACY_PIPELINE_VERSIONS, EXNESS_PIPELINE_VERSION,
 };
 use aiges_data::recorder::{classify_instrument, InstrumentAssetClass};
 use aiges_data::{BeiMarketDataAdapter, HistoricalRequest, BEI_VENUE};
@@ -1359,10 +1360,7 @@ fn run_backfill_with_source_inner(
         )));
     }
     let count_per_page = params.count_per_page.clamp(1, 1000);
-    let registration = match provider_condition.get("category") {
-        Some(category) => exness_registration_for_category(&params.instrument, category.as_str())?,
-        None => exness_forex_registration(&params.instrument)?,
-    };
+    let registration = exness_registration_from_condition(&params.instrument, provider_condition)?;
     let conditions =
         ExnessBarConditions::from_provider_condition(&registration, provider_condition)?;
     let symbol = registration.listing.symbol.as_str().to_string();
@@ -1655,11 +1653,12 @@ fn run_backfill_with_source_inner(
         format!("weekday_gap_count={weekday_gap_total}"),
         format!("weekend_or_holiday_gap_count={weekend_gap_total}"),
         format!(
-            "spread_close_pips_median={:?} p90={:?} p99={:?} max={:?}",
-            summary.spread_close_pips.median,
-            summary.spread_close_pips.p90,
-            summary.spread_close_pips.p99,
-            summary.spread_close_pips.max
+            "spread_close_{}_median={:?} p90={:?} p99={:?} max={:?}",
+            summary.spread_close.unit,
+            summary.spread_close.median,
+            summary.spread_close.p90,
+            summary.spread_close.p99,
+            summary.spread_close.max
         ),
         format!(
             "requests_made={requests_made} rate_limit_429_count={rate_limit_429_count} body_read_retries={} http_5xx_retries={} auth_1001_retries={} transport_retries={}",
@@ -1887,12 +1886,37 @@ fn cli_idempotency_key(job_type: JobType, clock: &dyn Clock) -> String {
 /// Derives `scope.market` and `scope.instruments` from job type and payload without network
 /// calls (`AUD-P0-WORKER-21`, batch `P0B-11`).
 ///
+/// Frozen legacy `scope.market` forex classifier for `job-contract-v2` (K-24, P0A-17 A6).
+///
+/// Kept byte-for-byte compatible with the pre-P0A-17 `exness_forex_registration` check so
+/// `scope.market` and `payload_hash_sha256` never shift for any existing job symbol.
+/// Actual instrument registration still enforces strict ISO 4217 validation in `aiges-data`.
+const LEGACY_SCOPE_METAL_CODES: &[&str] = &["XAU", "XAG", "XPT", "XPD"];
+const LEGACY_SCOPE_NON_FIAT_CODES: &[&str] = &[
+    "BTC", "ETH", "XRP", "SOL", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK", "MATIC",
+    "SHIB", "TRX", "XLM", "ATOM", "UNI", "AAVE", "FIL", "NEAR", "APT", "ARB", "OP", "SUI", "PEPE",
+    "WIF", "BNB", "TON", "ETC", "XMR", "ALGO", "ICP", "INJ", "SEI", "TIA", "ORDI", "EOS", "NEO",
+    "DASH", "ZEC", "USDT", "USDC",
+];
+
+fn is_legacy_exness_forex_scope(symbol: &str) -> bool {
+    let norm = symbol.trim().to_ascii_uppercase();
+    if norm.len() != 6 || !norm.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    let base = &norm[0..3];
+    let quote = &norm[3..6];
+    ![base, quote]
+        .iter()
+        .any(|c| LEGACY_SCOPE_NON_FIAT_CODES.contains(c) || LEGACY_SCOPE_METAL_CODES.contains(c))
+}
+
 /// Rules:
 /// - BEI jobs (`IngestBei`, `VerifyReproducibility`): `market = "idx_equity"`, `instruments = []`.
 /// - Research jobs (`RunResearchBaseline`, `RunSaksiShadow`): `market = "idx_equity"`, `instruments = ["*"]`.
 /// - `BackfillProviderBars`: `instruments = [params.instrument]`, and `market`:
 ///   - provider `"binance"` -> `"crypto"`;
-///   - provider `"exness"`: `exness_forex_registration` succeeds -> `"forex"`,
+///   - provider `"exness"`: frozen legacy forex scope check succeeds -> `"forex"`,
 ///     else `classify_instrument(instrument, None) == CryptoCfd` -> `"crypto"`,
 ///     else `"unclassified"`;
 ///   - any other provider -> `"unclassified"`.
@@ -1914,7 +1938,7 @@ pub fn derive_job_scope_market_and_instruments(
             let market = if provider.eq_ignore_ascii_case("binance") {
                 "crypto"
             } else if provider.eq_ignore_ascii_case("exness") {
-                if exness_forex_registration(&params.instrument).is_ok() {
+                if is_legacy_exness_forex_scope(&params.instrument) {
                     "forex"
                 } else if classify_instrument(&params.instrument, None)
                     == InstrumentAssetClass::CryptoCfd
@@ -2137,6 +2161,7 @@ pub struct RebuildFromRawSummary {
     pub target_db: String,
     pub raw_dir: String,
     pub pages_replayed: usize,
+    pub pages_using_copied_currency: usize,
     pub observations_inserted: usize,
     pub observations_corrected: usize,
     pub observations_duplicate_ignored: usize,
@@ -2249,6 +2274,30 @@ pub fn rebuild_db_from_raw_payloads(
     let source_counts = source_store
         .intraday_db_bar_counts()
         .map_err(|e| e.to_string())?;
+
+    // Read existing listings/canonical_instruments from source_store BEFORE closing it so
+    // legacy pipeline pages without currency metadata in request_context_json can copy
+    // market_class, underlying, price_currency, and settlement_currency verbatim (P0A-17 A4).
+    let mut source_registrations: HashMap<(String, String), aiges_domain::InstrumentRegistration> =
+        HashMap::new();
+    for page in &pages {
+        let listing_lookup = match page.provider.as_str() {
+            "exness" => exness_listing_id(&page.instrument).ok(),
+            "binance" => binance_spot_listing_id(&page.instrument).ok(),
+            _ => None,
+        };
+        if let Some((norm_sym, listing_id)) = listing_lookup {
+            let key = (page.provider.clone(), norm_sym);
+            if !source_registrations.contains_key(&key) {
+                if let Some(reg) = source_store
+                    .load_stored_instrument_registration(&listing_id)
+                    .map_err(|e| e.to_string())?
+                {
+                    source_registrations.insert(key, reg);
+                }
+            }
+        }
+    }
     drop(source_store);
 
     // Claim the path: the cleanup below may only ever delete a file this run created.
@@ -2269,13 +2318,14 @@ pub fn rebuild_db_from_raw_payloads(
         .map_err(|e| e.to_string())?
         .to_path_buf();
 
-    let replay_res: Result<(usize, usize, usize, usize), String> = (|| {
+    let replay_res: Result<(usize, usize, usize, usize, usize), String> = (|| {
         type ReplayJobState = (HashSet<DateTime<Utc>>, Option<DateTime<Utc>>);
         let mut job_state: HashMap<String, ReplayJobState> = HashMap::new();
         let mut total_inserted = 0usize;
         let mut total_corrected = 0usize;
         let mut total_dup = 0usize;
         let mut total_quarantine = 0usize;
+        let mut pages_using_copied_currency = 0usize;
 
         for page in &pages {
             let page_label = format!(
@@ -2329,13 +2379,31 @@ pub fn rebuild_db_from_raw_payloads(
                     let provider_condition = ctx.get("provider_condition").ok_or_else(|| {
                         format!("missing provider_condition in context at {page_label}")
                     })?;
-                    let registration = match provider_condition.get("category") {
-                        Some(cat) => {
-                            exness_registration_for_category(&page.instrument, cat.as_str())
+                    let is_legacy =
+                        EXNESS_LEGACY_PIPELINE_VERSIONS.contains(&page.pipeline_version.as_str());
+                    let registration = match exness_registration_from_condition(
+                        &page.instrument,
+                        provider_condition,
+                    ) {
+                        Ok(reg) => reg,
+                        Err(err) if is_legacy => {
+                            let (norm_sym, _) = exness_listing_id(&page.instrument)
+                                .map_err(|e| format!("invalid symbol at {page_label}: {e}"))?;
+                            let copied = source_registrations
+                                .get(&("exness".to_string(), norm_sym))
+                                .cloned()
+                                .ok_or_else(|| {
+                                    format!(
+                                        "legacy Exness page at {page_label} lacks currency metadata ({err}) and no matching listing row exists in source DB"
+                                    )
+                                })?;
+                            pages_using_copied_currency += 1;
+                            copied
                         }
-                        None => exness_forex_registration(&page.instrument),
-                    }
-                    .map_err(|e| format!("registration failed at {page_label}: {e}"))?;
+                        Err(err) => {
+                            return Err(format!("registration failed at {page_label}: {err}"));
+                        }
+                    };
                     let conditions = ExnessBarConditions::from_provider_condition(
                         &registration,
                         provider_condition,
@@ -2403,8 +2471,32 @@ pub fn rebuild_db_from_raw_payloads(
                         .and_then(|v| v.as_u64())
                         .unwrap_or(1000)
                         .clamp(1, 1000) as usize;
-                    let registration = binance_spot_registration(&page.instrument)
-                        .map_err(|e| format!("binance registration failed at {page_label}: {e}"))?;
+                    let is_legacy =
+                        BINANCE_LEGACY_PIPELINE_VERSIONS.contains(&page.pipeline_version.as_str());
+                    let registration = match ctx.get("symbol_info") {
+                        Some(info) => binance_spot_registration(&page.instrument, info)
+                            .map_err(|e| format!("binance registration failed at {page_label}: {e}"))?,
+                        None if is_legacy => {
+                            let (norm_sym, _) = binance_spot_listing_id(&page.instrument)
+                                .map_err(|e| format!("invalid symbol at {page_label}: {e}"))?;
+                            let copied = source_registrations
+                                .get(&("binance".to_string(), norm_sym))
+                                .cloned()
+                                .ok_or_else(|| {
+                                    format!(
+                                        "legacy Binance page at {page_label} lacks symbol_info and no matching listing row exists in source DB"
+                                    )
+                                })?;
+                            pages_using_copied_currency += 1;
+                            copied
+                        }
+                        None => {
+                            return Err(format!(
+                                "missing symbol_info in context for pipeline '{}' at {page_label}",
+                                page.pipeline_version
+                            ));
+                        }
+                    };
 
                     let mut parsed_bars = match page.source_kind.as_str() {
                         "rest_klines" => {
@@ -2508,7 +2600,13 @@ pub fn rebuild_db_from_raw_payloads(
             total_dup += persist.observations_duplicate_ignored;
             total_quarantine += persist.quarantine_inserted;
         }
-        Ok((total_inserted, total_corrected, total_dup, total_quarantine))
+        Ok((
+            total_inserted,
+            total_corrected,
+            total_dup,
+            total_quarantine,
+            pages_using_copied_currency,
+        ))
     })();
 
     let (
@@ -2516,6 +2614,7 @@ pub fn rebuild_db_from_raw_payloads(
         observations_corrected,
         observations_duplicate_ignored,
         quarantine_total,
+        pages_using_copied_currency,
     ) = match replay_res {
         Ok(totals) => totals,
         Err(err) => {
@@ -2551,6 +2650,7 @@ pub fn rebuild_db_from_raw_payloads(
         target_db: target_db.display().to_string(),
         raw_dir: raw_dir.display().to_string(),
         pages_replayed: pages.len(),
+        pages_using_copied_currency,
         observations_inserted,
         observations_corrected,
         observations_duplicate_ignored,

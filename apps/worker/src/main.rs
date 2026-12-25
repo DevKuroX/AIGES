@@ -1100,31 +1100,21 @@ fn run_intraday_summary(
     instrument: Option<String>,
     timeframe: String,
     provider: String,
-    category: Option<String>,
+    _category: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteMarketStore::open(&db)?;
     let db_digest = store.intraday_db_canonical_digest()?;
     let instrument_summary = if let Some(sym) = instrument {
-        let reg = match provider.trim().to_ascii_lowercase().as_str() {
-            "binance" => aiges_data::providers::binance::binance_spot_registration(&sym)?,
-            "exness" => match category.as_deref() {
-                Some(cat) => aiges_data::providers::exness::exness_registration_for_category(
-                    &sym,
-                    Some(cat),
-                )?,
-                None => aiges_data::providers::exness::exness_forex_registration(&sym)?,
-            },
+        let (norm_symbol, listing_id) = match provider.trim().to_ascii_lowercase().as_str() {
+            "binance" => aiges_data::providers::binance::binance_spot_listing_id(&sym)?,
+            "exness" => aiges_data::providers::exness::exness_listing_id(&sym)?,
             other => {
                 return Err(
                     format!("unsupported provider '{other}' (expected exness|binance)").into(),
                 )
             }
         };
-        Some(store.intraday_bars_summary(
-            &reg.listing.listing_id,
-            reg.listing.symbol.as_str(),
-            &timeframe,
-        )?)
+        Some(store.intraday_bars_summary(&listing_id, &norm_symbol, &timeframe)?)
     } else {
         None
     };

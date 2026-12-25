@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aiges_data::providers::exness::{
-    exness_forex_registration, ExnessCandlePage, ExnessCandleSource, ExnessClientError,
+    exness_listing_id, ExnessCandlePage, ExnessCandleSource, ExnessClientError,
     ExnessMarketDataAdapter,
 };
 use aiges_data::{CapabilityRequirement, MarketDataAdapter};
@@ -161,10 +161,19 @@ fn exness_adapter_capability_satisfies_bid_ask_and_bar_open_requirements() {
     assert!(adapter.capability().check_requirement(&req_avail).is_err());
 }
 
+fn eur_condition() -> serde_json::Value {
+    json!({
+        "category": "Majors",
+        "base_currency": "EUR",
+        "quote_currency": "USD",
+        "point_digits": 5
+    })
+}
+
 #[test]
 fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs() {
     let params = make_backfill_params();
-    let reg = exness_forex_registration("EURUSD").unwrap();
+    let (_, eur_listing_id) = exness_listing_id("EURUSD").unwrap();
 
     // DB 1: run once, then re-run with a different key on the same DB -> 0 new rows.
     let dir1 = tempfile::tempdir().unwrap();
@@ -180,13 +189,13 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
         &src1,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_condition(),
     )
     .unwrap();
     finish_job_result(&mut store1, &job1, Ok(res1), &clock1).unwrap();
 
     let sum1 = store1
-        .intraday_bars_summary(&reg.listing.listing_id, "EURUSD", "H1")
+        .intraday_bars_summary(&eur_listing_id, "EURUSD", "H1")
         .unwrap();
     assert_eq!(sum1.paired_timestamps_total, 3);
     assert_eq!(sum1.observation_rows_total, 6);
@@ -204,7 +213,7 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
         &src1b,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_condition(),
     )
     .unwrap();
     let out1b: serde_json::Value = serde_json::from_str(&res1b.output_json).unwrap();
@@ -213,7 +222,7 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
     finish_job_result(&mut store1, &job1b, Ok(res1b), &clock1).unwrap();
 
     let sum1_after = store1
-        .intraday_bars_summary(&reg.listing.listing_id, "EURUSD", "H1")
+        .intraday_bars_summary(&eur_listing_id, "EURUSD", "H1")
         .unwrap();
     assert_eq!(sum1_after.observation_rows_total, 6);
     assert_eq!(
@@ -235,7 +244,7 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
         &src2,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_condition(),
     )
     .unwrap();
     finish_job_result(&mut store2, &job2, Ok(res2), &clock2).unwrap();
@@ -250,7 +259,7 @@ fn backfill_is_idempotent_and_reproduces_identical_canonical_digest_across_dbs()
 #[test]
 fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
     let params = make_backfill_params();
-    let reg = exness_forex_registration("EURUSD").unwrap();
+    let (_, eur_listing_id) = exness_listing_id("EURUSD").unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut store = SqliteMarketStore::open_in_memory_with_data_dir(dir.path()).unwrap();
     let clock = FixedClock::new(utc_from_text("2026-12-20T02:00:00Z").unwrap());
@@ -266,7 +275,7 @@ fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
         &src_crash,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_condition(),
     )
     .expect_err("simulated page 2 failure must abort attempt 1");
     assert!(format!("{err:?}").contains("simulated crash"));
@@ -281,7 +290,7 @@ fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
         utc_from_text("2026-12-14T02:00:00Z").unwrap()
     );
     let mid = store
-        .intraday_bars_summary(&reg.listing.listing_id, "EURUSD", "H1")
+        .intraday_bars_summary(&eur_listing_id, "EURUSD", "H1")
         .unwrap();
     assert_eq!(mid.paired_timestamps_total, 2);
 
@@ -296,7 +305,7 @@ fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
         &src_resume,
         DataOriginClass::SyntheticFixture,
         "***0001",
-        &json!({"point_digits": 5}),
+        &eur_condition(),
     )
     .unwrap();
     let out: serde_json::Value = serde_json::from_str(&res.output_json).unwrap();
@@ -304,7 +313,7 @@ fn backfill_crash_resume_continues_from_checkpoint_without_duplicates() {
     assert_eq!(out["observations_duplicate_ignored"], 0);
 
     let final_sum = store
-        .intraday_bars_summary(&reg.listing.listing_id, "EURUSD", "H1")
+        .intraday_bars_summary(&eur_listing_id, "EURUSD", "H1")
         .unwrap();
     assert_eq!(final_sum.paired_timestamps_total, 3);
     assert_eq!(final_sum.observation_rows_total, 6);
