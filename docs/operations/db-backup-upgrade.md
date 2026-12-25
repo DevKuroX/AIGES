@@ -53,7 +53,8 @@ Copy-Item "$env:LOCALAPPDATA\AIGES\p0a\recorder-live-fx\*" `
 ```
 
 Buat salinan kedua dari salinan pertama untuk diuji/di-upgrade (`copy/`, `upgrade/`, `rollback/`), sehingga
-salinan cadangan tetap utuh.
+salinan cadangan tetap utuh. Bila file sumber hanya-baca (mis. mode `444`), salinannya ikut hanya-baca, jadi
+jalankan `chmod u+w` pada salinan `upgrade/` (dan `rollback/` bila binary lama perlu menulis) sebelum dibuka.
 
 ## 3. Periksa salinan dengan `db_inspect`
 
