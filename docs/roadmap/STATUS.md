@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu. `Selesai` dengan Alasan diawali **Modul saja** berarti kodenya lengkap dan teruji, tetapi belum dipanggil job mana pun ([`batches/README.md`](batches/README.md) Bab 4).
 
-Terakhir disinkronkan: 25 Des 2026 (delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
+Terakhir disinkronkan: 25 Des 2026 (K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
 
 ## Ringkasan
 

@@ -16,6 +16,8 @@
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru.
 
+**Jangan tertukar:** batch P0A-12 mengerjakan task A-07 dan A-10. Task A-12 (audit secret, `Selesai`) adalah pekerjaan lain; statusnya bukan bukti batch ini.
+
 **Gabungan (25 Des 2026):** memuat P0A-12 lama (klien, A-07) dan P0A-15 (kalender venue, A-10). Dua bagian itu tidak berbagi file. Commit dipisah per bagian: A klien, B kalender venue, C test recorder.
 
 ## 1. MVP
