@@ -43,7 +43,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
   11. Pemeriksaan atau penulisan yang gagal di tengah (mis. insert audit atau insert job ditolak DB) → error, tidak ada job baru, job yang ada tidak berubah, dan tidak ada baris audit `admitted` yang tertinggal. Baris dengan `contract_version` yang tidak dikenal → error selain `IdempotencyConflict`, bukan dianggap sama.
   12. Jalur asli lewat binary: tim aktif bercakupan `*` → `submit-job` → job ber-`team_id` dan tepat satu baris audit `admitted` → daemon menyelesaikannya `SUCCEEDED` dengan angka hasil yang sama seperti sebelum perubahan. `run-research-baseline` dan `run-saksi-shadow` juga lewat gerbang: tim tak terdaftar ditolak, tim aktif berhasil dengan angka yang sama.
   13. Job riset lama yang antre dengan `team_id` `NULL` diakhiri daemon tanpa dieksekusi.
-  14. `scope.market` sesuai aturan Bab 4 butir 9 untuk EURUSD dan EURGBP (`forex`), BTCUSD Exness (`crypto`), simbol Binance (`crypto`), job BEI (`idx_equity`), dan XAUUSD (`unclassified`).
+  14. `scope.market` sesuai aturan Bab 4 butir 9 untuk EURUSD dan EURGBP (`forex`), BTCUSD Exness (`crypto`), simbol Binance (`crypto`), job BEI (`idx_equity`), serta XAUUSD dan SOLUSD Exness (`unclassified`). Job backfill EURUSD punya `scope.instruments` = `["EURUSD"]`.
 
 ## 2. Wajib dibaca
 
@@ -76,7 +76,7 @@ K-6 (migrasi DB = Critical, kelas A). K-24, **final** (25 Des 2026):
 6. CLI `submit-job`, `run-research-baseline`, dan `run-saksi-shadow` menerima `--team`, wajib untuk job riset (`InvocationMode::DirectUser`). Kelas pasar diambil dari config Market Profile. Venue memakai konstanta `BEI_VENUE`, karena kedua job hanya membaca data BEI (config profil belum punya venue). Kedua job menilai semua instrumen di DB, jadi instrumennya `["*"]`; hanya tim bercakupan `*` yang lolos. Penolakan keluar dengan exit code bukan 0 dan `reason_code`.
 7. Daemon: job riset dengan `team_id` `NULL` (antrean lama) diakhiri dengan attempt `FAILED_PERMANENT` (status job `FAILED`) dan alasan `job_not_admitted`, tidak dieksekusi.
 8. Test lama yang mengirim job riset lewat jalur tanpa tim boleh disesuaikan **hanya** pada penyiapannya: daftarkan dan aktifkan tim, tambahkan `--team`, atau ganti jenis job di fixture antrean umum. Asersinya tidak dilonggarkan. Yang diketahui kena: `t0_18_service.rs`, `saksi_shadow_job.rs`, `t0_16_engine_host.rs`, fixture di `jobs.rs` dan `integrity_tests.rs`, dan jumlah migrasi di `crates/storage/src/lib.rs`.
-9. `WORKER-21`: `scope.market` diturunkan dari isi job. Semua job BEI `idx_equity`; provider Binance `crypto`; provider Exness tanpa panggilan jaringan, berurutan: `exness_forex_registration` berhasil → `forex`, lalu `classify_instrument(simbol, None)` = `CryptoCfd` → `crypto`; selain itu `unclassified`. `scope.instruments` untuk `BackfillProviderBars` berisi satu nilai `instrument` dari parameternya; `IngestBei` dan `VerifyReproducibility` tetap `[]`. Untuk ketiga jenis non-riset, `--team` ditolak dengan pesan yang jelas, `scope.team` tetap `research`, dan `team_id` `NULL`.
+9. `WORKER-21`: `scope.market` diturunkan dari isi job. Semua job BEI `idx_equity`; provider Binance `crypto`; provider Exness tanpa panggilan jaringan, berurutan: `exness_forex_registration` berhasil → `forex`, lalu `classify_instrument(simbol, None)` = `CryptoCfd` → `crypto`; selain itu `unclassified`. Keterbatasan: simbol enam huruf yang tidak ada di daftar kode non-fiat/logam akan terbaca `forex`; tulis di laporan. Perubahan aturan ini sesudah batch ini wajib menaikkan versi kontrak job, karena `scope.market` ikut di hash. `scope.instruments` untuk `BackfillProviderBars` berisi satu nilai `instrument` dari parameternya; `IngestBei` dan `VerifyReproducibility` tetap `[]`. Untuk ketiga jenis non-riset, `--team` ditolak dengan pesan yang jelas, `scope.team` tetap `research`, dan `team_id` `NULL`.
 10. `STORAGE-19` (K-24): naikkan `JOB_CONTRACT_VERSION` ke `job-contract-v2`. Hash v2 memuat jenis job, parameter, `scope.market`, `scope.instruments` (diurutkan), `scope.team`, dan `input_refs` (diurutkan). `requester`, `role`, dan prioritas tidak ikut. Saat key sudah ada, bandingkan memakai rumus versi baris yang tersimpan: baris v1 dengan hash v1 ditambah `input_refs` yang tersimpan (diurutkan), baris v2 dengan hash v2. Pasar, instrumen, dan tim di baris v1 tidak dibandingkan (Bab 3, pengecualian baris lama); tulis keterbatasan ini di laporan. Untuk baris v1, kedua hash di pesan `IdempotencyConflict` dihitung dari hash v1 ditambah `input_refs` terurut supaya terlihat berbeda; hash itu tidak disimpan. Versi yang tidak dikenal → error. Baris lama tidak ditulis ulang, dan rumus `job_id` (`aiges-job-v1`) tidak berubah supaya baris lama tetap ditemukan. Hash memakai JSON kanonik yang sudah ada (`canonical_json_string`). Kedua jalur CLI sekarang menulis tetap `team: "research"` (`main.rs:807`, `runner.rs:1842`): untuk job riset `scope.team` = `team_id` dan `scope.instruments` = `["*"]`, dan fungsi penerimaan mengembalikan `ValidationError` bila berbeda, tanpa job dan tanpa baris audit. Hash v2 disimpan di kolom `payload_hash_sha256` yang sudah ada. Pindahkan p14 (`STORAGE.md`) ke fungsi penerimaan baru, karena `submit_job` menolak job riset (butir 5), lalu buat satu test per field: pasar, instrumen, tim, `input_refs`. Test field instrumen memakai job non-riset (`BackfillProviderBars`) lewat `submit_job`; p14 di fungsi penerimaan memakai `["*"]` dan hanya membedakan tim dan `input_refs`.
 
 ## 5. PoC, test, dan uji mutasi
@@ -86,7 +86,7 @@ K-6 (migrasi DB = Critical, kelas A). K-24, **final** (25 Des 2026):
 | # | Mutasi | Harus ditangkap oleh |
 |---|---|---|
 | M1 | Lewati `validate_job_admission` | test tim tak terdaftar |
-| M2 | Hitung job aktif di luar transaksi | test dua proses |
+| M2 | Hitung job aktif di luar transaksi | test `while_other_writer_commits` |
 | M3 | Hitung hanya `RUNNING` | test batas job |
 | M4 | Audit tidak ditulis saat ditolak | test audit |
 | M5 | `submit_job` menerima job riset | test jalan pintas |
@@ -94,7 +94,7 @@ K-6 (migrasi DB = Critical, kelas A). K-24, **final** (25 Des 2026):
 | M7 | Hapus satu field dari hash v2, diulang untuk pasar, instrumen, tim, dan `input_refs` | test per field |
 | M8 | Bandingkan baris v1 dengan hash v2 | test job lama |
 | M9 | `scope.team` kembali ditulis tetap `"research"` | test CLI dua tim |
-| M10 | Cek key di luar transaksi | test dua proses dengan key sama (kriteria 10) |
+| M10 | Cek key di luar transaksi | test `while_other_writer_commits` dengan key sama (kriteria 10) |
 | M11 | Tulis audit di luar transaksi job | test insert job gagal (kriteria 11) |
 | M12 | Baris v1 dibandingkan tanpa `input_refs` | test job lama, `input_refs` berbeda |
 | M13 | Hapus pengurutan instrumen atau `input_refs` | test urutan (kriteria 9) |
