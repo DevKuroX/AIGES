@@ -12,7 +12,7 @@ use aiges_domain::{
 };
 use aiges_domain::{utc_from_text, utc_to_text};
 use chrono::{DateTime, NaiveDate, Utc};
-use rusqlite::{params, Connection, OptionalExtension, ToSql, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, ToSql, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -322,6 +322,35 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         migrations::migrate(&mut conn, migrations::MIGRATIONS)
             .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
+        Ok(Self {
+            conn,
+            data_dir: Some(data_dir),
+        })
+    }
+
+    /// Opens an existing database for reading only: a missing path is an error (nothing is
+    /// created), and a database on another schema version is refused instead of migrated.
+    /// All reads share one snapshot, so a running engine cannot change the data in between.
+    pub fn open_existing_read_only(path: &Path) -> DomainResult<Self> {
+        let storage_error = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
+        if !path.is_file() {
+            return Err(DomainError::StorageError(format!(
+                "database '{}' does not exist",
+                path.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(storage_error)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5_000))
+            .map_err(storage_error)?;
+        conn.execute_batch("BEGIN").map_err(storage_error)?;
+        migrations::require_current(&conn, migrations::MIGRATIONS).map_err(|e| {
+            DomainError::StorageError(format!("cannot read database '{}': {e}", path.display()))
+        })?;
+        let data_dir = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
         Ok(Self {
             conn,
             data_dir: Some(data_dir),

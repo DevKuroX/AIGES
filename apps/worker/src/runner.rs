@@ -2182,6 +2182,7 @@ fn binance_archive_period_dates(
 ///   aborts and names the failing `job_id`, `page_seq`, and `relative_path`.
 /// - Uses each page's original `received_at` (never wall-clock time) so running-bar guards and
 ///   correction ordering reproduce the exact canonical digest of `source_db`.
+/// - Reads `source_db` without creating, migrating, or changing it.
 pub fn rebuild_db_from_raw_payloads(
     source_db: &Path,
     target_db: &Path,
@@ -2193,7 +2194,8 @@ pub fn rebuild_db_from_raw_payloads(
             target_db.display()
         ));
     }
-    let source_store = SqliteMarketStore::open(source_db).map_err(|e| e.to_string())?;
+    let source_store =
+        SqliteMarketStore::open_existing_read_only(source_db).map_err(|e| e.to_string())?;
     let raw_dir = match raw_dir_override {
         Some(dir) => dir.to_path_buf(),
         None => source_store

@@ -81,6 +81,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MigrationError {
+    /// Database schema is older than this binary and may not be migrated (read-only open).
+    OlderSchemaVersion {
+        db_version: u32,
+        binary_max: u32,
+    },
     /// Database schema is newer than this binary: refuse to start.
     NewerSchemaVersion {
         db_version: u32,
@@ -105,6 +110,13 @@ pub(crate) enum MigrationError {
 impl fmt::Display for MigrationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            MigrationError::OlderSchemaVersion {
+                db_version,
+                binary_max,
+            } => write!(
+                f,
+                "database schema version {db_version} is older than this binary needs ({binary_max}) and a read-only open does not migrate it; start the engine on it (or on a copy) first"
+            ),
             MigrationError::NewerSchemaVersion {
                 db_version,
                 binary_max,
@@ -173,25 +185,9 @@ pub(crate) fn has_user_objects(conn: &Connection) -> Result<bool, MigrationError
     Ok(n > 0)
 }
 
-/// Applies pending migrations. Returns the versions applied in this call.
-pub(crate) fn migrate(
-    conn: &mut Connection,
-    migrations: &[Migration],
-) -> Result<Vec<u32>, MigrationError> {
-    for (i, m) in migrations.iter().enumerate() {
-        if m.version != (i as u32) + 1 {
-            return Err(MigrationError::InvalidMigrationList);
-        }
-    }
+/// Checks the applied migrations against the embedded ones and returns the database version.
+fn verify_applied(conn: &Connection, migrations: &[Migration]) -> Result<i64, MigrationError> {
     let binary_max = migrations.len() as u32;
-
-    if !table_exists(conn, "schema_migrations")? {
-        if has_user_objects(conn)? {
-            return Err(MigrationError::VersionlessDatabase);
-        }
-        conn.execute_batch(VERSION_TABLE)?;
-    }
-
     let db_version: i64 = conn.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
         [],
@@ -223,6 +219,48 @@ pub(crate) fn migrate(
             binary_max,
         });
     }
+
+    Ok(db_version)
+}
+
+/// Accepts only a database on exactly this binary's schema version, without writing to it.
+pub(crate) fn require_current(
+    conn: &Connection,
+    migrations: &[Migration],
+) -> Result<(), MigrationError> {
+    if !table_exists(conn, "schema_migrations")? {
+        return Err(MigrationError::VersionlessDatabase);
+    }
+    let db_version = verify_applied(conn, migrations)? as u32;
+    let binary_max = migrations.len() as u32;
+    if db_version != binary_max {
+        return Err(MigrationError::OlderSchemaVersion {
+            db_version,
+            binary_max,
+        });
+    }
+    Ok(())
+}
+
+/// Applies pending migrations. Returns the versions applied in this call.
+pub(crate) fn migrate(
+    conn: &mut Connection,
+    migrations: &[Migration],
+) -> Result<Vec<u32>, MigrationError> {
+    for (i, m) in migrations.iter().enumerate() {
+        if m.version != (i as u32) + 1 {
+            return Err(MigrationError::InvalidMigrationList);
+        }
+    }
+
+    if !table_exists(conn, "schema_migrations")? {
+        if has_user_objects(conn)? {
+            return Err(MigrationError::VersionlessDatabase);
+        }
+        conn.execute_batch(VERSION_TABLE)?;
+    }
+
+    let db_version = verify_applied(conn, migrations)?;
 
     let mut applied = Vec::new();
     for m in migrations

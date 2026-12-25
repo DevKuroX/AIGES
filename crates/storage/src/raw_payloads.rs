@@ -860,6 +860,49 @@ mod tests {
         assert!(err.contains("ZIP CRC-32 mismatch"), "{err}");
     }
 
+    /// P0A-11-A2: a missing source is an error that creates nothing; an older schema is an
+    /// error that migrates nothing.
+    #[test]
+    fn read_only_open_never_creates_or_migrates() {
+        let dir = temp_dir("readonly");
+        let missing = dir.join("typo").join("aiges.sqlite");
+        let err = SqliteMarketStore::open_existing_read_only(&missing)
+            .err()
+            .expect("missing source must fail")
+            .to_string();
+        assert!(err.contains("does not exist"), "{err}");
+        assert!(!missing.parent().unwrap().exists());
+
+        let old = dir.join("v10.sqlite");
+        let store = SqliteMarketStore::open(&old).unwrap();
+        store
+            .conn
+            .execute_batch(
+                "DROP TABLE raw_payload_pages; DROP TABLE raw_payloads;
+                 DELETE FROM schema_migrations WHERE version = 11;",
+            )
+            .unwrap();
+        drop(store);
+        let before = fs::read(&old).unwrap();
+        let err = SqliteMarketStore::open_existing_read_only(&old)
+            .err()
+            .expect("schema without raw payload tables must fail")
+            .to_string();
+        assert!(err.contains("schema version 10"), "{err}");
+        assert_eq!(fs::read(&old).unwrap(), before);
+
+        let current = dir.join("current.sqlite");
+        drop(SqliteMarketStore::open(&current).unwrap());
+        let ro = SqliteMarketStore::open_existing_read_only(&current).unwrap();
+        assert!(ro.list_raw_payload_pages().unwrap().is_empty());
+        assert!(ro
+            .conn
+            .execute("DELETE FROM schema_migrations", [])
+            .is_err());
+        drop(ro);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn raw_payload_tables_reject_update_and_delete_by_trigger() {
         let store = SqliteMarketStore::open_in_memory().unwrap();

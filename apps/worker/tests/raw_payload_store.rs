@@ -1021,6 +1021,41 @@ fn rebuild(source: &Path, target: &Path) -> std::process::Output {
         .unwrap()
 }
 
+/// P0A-11-A2: a mistyped source path creates nothing, and a good source is not modified.
+#[test]
+fn rebuild_never_creates_or_changes_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let typo = dir.path().join("typo").join("aiges.sqlite");
+    let target = dir.path().join("out").join("rebuilt.sqlite");
+    let out = rebuild(&typo, &target);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("does not exist"),
+        "{err}"
+    );
+    assert!(!typo.parent().unwrap().exists() && !target.parent().unwrap().exists());
+
+    let src_db = dir.path().join("src.sqlite");
+    let mut store = SqliteMarketStore::open(&src_db).unwrap();
+    let t0 = "2026-12-14T00:00:00Z";
+    exness_backfill(
+        &mut store,
+        "k",
+        t0,
+        t0,
+        json!({"candles": [h1_candle(t0, "1.05050")]}),
+    );
+    drop(store);
+    let before = fs::read(&src_db).unwrap();
+    let out = rebuild(&src_db, &target);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(&src_db).unwrap(), before);
+}
+
 /// P0A-11-A3(d, e): bars the backfill left out of a page (after `to`, or past
 /// `count_per_page`) stay out of the rebuild.
 #[test]
