@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-11 |
-| Status | Review |
+| Status | Selesai |
 | Task | A-07 |
 | Risiko | Critical |
 | Mode | Single |
