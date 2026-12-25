@@ -1488,7 +1488,8 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
     let mar11 = utc_from_text("2027-03-11T12:00:00Z").unwrap();
     let mar12 = utc_from_text("2027-03-12T00:00:01Z").unwrap();
     assert!(
-        calendar_window_expiry_warning(&[fx_entry.clone()], mar11, Some(&cfg)).is_none(),
+        calendar_window_expiry_warning(std::slice::from_ref(&fx_entry), mar11, Some(&cfg))
+            .is_none(),
         "11 Mar 2027 (14d -> 25 Mar == valid_to) must not warn yet (M12)"
     );
     let warn = calendar_window_expiry_warning(&[fx_entry], mar12, Some(&cfg))

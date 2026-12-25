@@ -2432,12 +2432,14 @@ pub fn rebuild_db_from_raw_payloads(
         };
         if let Some((norm_sym, listing_id)) = listing_lookup {
             let key = (page.provider.clone(), norm_sym);
-            if !source_registrations.contains_key(&key) {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                source_registrations.entry(key)
+            {
                 if let Some(reg) = source_store
                     .load_stored_instrument_registration(&listing_id)
                     .map_err(|e| e.to_string())?
                 {
-                    source_registrations.insert(key, reg);
+                    entry.insert(reg);
                 }
             }
         }
