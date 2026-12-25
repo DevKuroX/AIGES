@@ -1234,7 +1234,8 @@ fn run_saksi_shadow(
                 &event_config,
             );
             let combined = combine_decisions(research, risk, event);
-            if combined.research.research_decision == aiges_domain::ResearchDecision::SignalCandidate
+            if combined.research.research_decision
+                == aiges_domain::ResearchDecision::SignalCandidate
             {
                 let sig_id = combined.research.signal_id.clone();
                 decision_bars_by_signal.insert(

@@ -35,7 +35,6 @@ pub use raw_payloads::{
     read_and_verify_raw_payload, read_single_zip_entry_utf8, sha256_hex_bytes,
     write_raw_payload_file, RawPayloadPageRecord, RawPayloadRecord, StoredRawPayloadPage,
 };
-use saksi_versions::{insert_saksi_price_versions_tx, load_decision_price_snapshots_conn};
 pub use saksi_versions::{
     hash_daily_bar_version, hash_daily_bar_versions, pick_version_known_at,
     select_daily_bar_versions_as_of, select_daily_bars_as_of, select_daily_bars_for_simulation,
@@ -43,6 +42,7 @@ pub use saksi_versions::{
     SaksiDecisionPriceSnapshot, SaksiRunEvidenceRecord, SaksiRunPriceVersionRecord,
     SimulationBarSelection, SAKSI_PRICE_VERSION_RULE_V1,
 };
+use saksi_versions::{insert_saksi_price_versions_tx, load_decision_price_snapshots_conn};
 pub use teams::{
     JobAdmissionAuditEntry, ResearchJobSubmitOutcome, TeamLifecycleEvent,
     ADMISSION_REJECT_IDEMPOTENCY_CONFLICT,
@@ -2405,10 +2405,8 @@ impl SqliteMarketStore {
                             report.manifest.run_id
                         )));
                     }
-                    let existing_snaps = load_decision_price_snapshots_conn(
-                        &tx,
-                        &report.manifest.run_id,
-                    )?;
+                    let existing_snaps =
+                        load_decision_price_snapshots_conn(&tx, &report.manifest.run_id)?;
                     let incoming_snaps: Vec<SaksiDecisionPriceSnapshot> =
                         snap_by_signal.into_values().collect();
                     if existing_snaps != incoming_snaps {
@@ -2538,7 +2536,10 @@ impl SqliteMarketStore {
     /// Refuses unknown runs, legacy runs without a `saksi_run_price_versions` row, runs with an
     /// unsupported `price_version_rule`, or runs missing a decision price snapshot for any
     /// simulated ledger signal.
-    pub fn load_saksi_run_for_evidence(&self, run_id: &str) -> DomainResult<SaksiRunEvidenceRecord> {
+    pub fn load_saksi_run_for_evidence(
+        &self,
+        run_id: &str,
+    ) -> DomainResult<SaksiRunEvidenceRecord> {
         let report_json: String = self
             .conn
             .query_row(

@@ -2500,3 +2500,388 @@ fn storage_29_daily_bar_correction_counts_from_received_at_without_available_at(
         assert_eq!(closes(&s, feb), vec![dec!(90)]);
     }
 }
+
+// --- P0C-09 (C-01, K-27): migration 0012, atomic price versions, evidence gate, pure as-of ---
+
+fn p0c09_dummy_snapshot(
+    signal_id: &str,
+    obs_id: i64,
+    close: Decimal,
+) -> SaksiDecisionPriceSnapshot {
+    SaksiDecisionPriceSnapshot {
+        signal_id: signal_id.to_string(),
+        listing_id: "bei:IDX:BBCA:MB".to_string(),
+        symbol: "BBCA".to_string(),
+        trade_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+        open: Some(close),
+        high: Some(close + dec!(10)),
+        low: Some(close - dec!(10)),
+        close,
+        bid: Some(close),
+        offer: Some(close + dec!(5)),
+        available_at: Some(t("2021-01-04T09:00:00Z")),
+        received_at: t("2021-01-04T10:00:00Z"),
+        source_product: "src".to_string(),
+        source_file: "f".to_string(),
+        observation_id: obs_id,
+    }
+}
+
+fn p0c09_dummy_pv(run_id: &str, dec_hash: &str, sim_hash: &str) -> SaksiRunPriceVersionRecord {
+    SaksiRunPriceVersionRecord {
+        run_id: run_id.to_string(),
+        price_version_rule: SAKSI_PRICE_VERSION_RULE_V1.to_string(),
+        decision_bars_sha256: dec_hash.to_string(),
+        simulation_bars_sha256: sim_hash.to_string(),
+    }
+}
+
+/// Kriteria 5 & 8 (M7): a v11 DB populated with a SAKSI run rolls back to v11 on a mid-migration
+/// failure, upgrades cleanly to v12 keeping every row, refuses the legacy run in the evidence
+/// reader, and attaches price versions on identical rerun returning `DuplicateIdentical`.
+#[test]
+fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legacy_runs() {
+    let dir = TempDir::new("p0c09-v11-upgrade");
+    let db = dir.db();
+
+    // 1. Build a genuine schema v11 database with real storage writes (daily bar, decision, run, ledger).
+    let (obs_id, expected_run_id, v11_dec_ids) = {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+        migrations::migrate(&mut conn, &migrations::MIGRATIONS[..11]).unwrap();
+        let mut v11 = SqliteMarketStore {
+            conn,
+            data_dir: None,
+        };
+        ingest(
+            &mut v11,
+            "v11-bar",
+            &[daily(
+                dec!(100),
+                "2021-01-04T10:00:00Z",
+                Some("2021-01-04T09:00:00Z"),
+            )],
+            &[],
+        )
+        .unwrap();
+        let obs_id: i64 = v11
+            .conn
+            .query_row("SELECT MAX(observation_id) FROM daily_bars", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let dec_ids = v11
+            .persist_research_evaluation(&[], &[decision("ALLOW", "rules-A")])
+            .unwrap();
+        let rep = report();
+        let res = vec![result(
+            SaksiCohort::PrimarySignalQuality,
+            "2026-12-20T00:00:00Z",
+        )];
+        v11.persist_saksi_run(&rep, &res, &dec_ids).unwrap();
+        (obs_id, rep.manifest.run_id, dec_ids)
+    };
+
+    // 2. Inject a failing migration 12 mid-way (after creating table 1) -> must roll back to v11.
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+        let mut bad_migrations = migrations::MIGRATIONS[..11].to_vec();
+        bad_migrations.push(migrations::Migration {
+            version: 12,
+            name: "saksi_price_versions",
+            sql: "CREATE TABLE saksi_run_price_versions (run_id TEXT PRIMARY KEY);
+                  SELECT * FROM intentionally_missing_table_to_force_rollback;",
+        });
+        assert!(migrations::migrate(&mut conn, &bad_migrations).is_err());
+        let max_v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, 11, "failed migration 12 must leave DB at version 11");
+        assert!(!migrations::table_exists(&conn, "saksi_run_price_versions").unwrap());
+        assert_eq!(count(&conn, "saksi_runs"), 1);
+        assert_eq!(count(&conn, "saksi_evidence_ledger"), 1);
+    }
+
+    // 3. Upgrade cleanly to v12 -> all legacy rows preserved; evidence reader refuses legacy run (M7).
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    let max_v: i64 = store
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(max_v, 12);
+    assert_eq!(count(&store.conn, "saksi_runs"), 1);
+    assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
+
+    let err = store
+        .load_saksi_run_for_evidence(&expected_run_id)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("missing price version record"),
+        "evidence reader must reject legacy run without price version record (M7): {err}"
+    );
+    assert!(store
+        .load_saksi_run_for_evidence("nonexistent-run")
+        .is_err());
+
+    // 4. Re-running the identical legacy run attaches price versions and stays DuplicateIdentical.
+    let pv = p0c09_dummy_pv(&expected_run_id, "dec-sha-v1", "sim-sha-v1");
+    let snap = p0c09_dummy_snapshot("signal-1", obs_id, dec!(100));
+    let outcome = store
+        .persist_saksi_run_with_price_versions(
+            &report(),
+            &[result(
+                SaksiCohort::PrimarySignalQuality,
+                "2026-12-20T00:00:00Z",
+            )],
+            &v11_dec_ids,
+            &pv,
+            &[snap.clone()],
+        )
+        .unwrap();
+    assert_eq!(outcome, SaksiPersistOutcome::DuplicateIdentical);
+
+    let evidence = store.load_saksi_run_for_evidence(&expected_run_id).unwrap();
+    assert_eq!(evidence.price_version, pv);
+    assert_eq!(evidence.decision_snapshots, vec![snap]);
+}
+
+/// M9: if inserting the price-version or snapshot rows fails, the enclosing transaction rolls back
+/// so neither `saksi_runs` nor `saksi_evidence_ledger` retains any partial row.
+#[test]
+fn p0c09_price_version_insert_failure_rolls_back_run_and_ledger_atomically() {
+    let mut s = store_with_signal();
+    let rep = report();
+    let res = vec![result(
+        SaksiCohort::PrimarySignalQuality,
+        "2026-12-20T00:00:00Z",
+    )];
+    let pv = p0c09_dummy_pv(&rep.manifest.run_id, "dec-sha", "sim-sha");
+    // observation_id 999_999_999 violates FOREIGN KEY (observation_id) REFERENCES daily_bars.
+    let bad_snap = p0c09_dummy_snapshot("signal-1", 999_999_999, dec!(100));
+
+    let err = s
+        .persist_saksi_run_with_price_versions(&rep, &res, &decision_ids(), &pv, &[bad_snap])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("FOREIGN KEY") || err.contains("constraint"),
+        "{err}"
+    );
+    assert_eq!(
+        count(&s.conn, "saksi_runs"),
+        0,
+        "failed snapshot insert must roll back saksi_runs (M9)"
+    );
+    assert_eq!(
+        count(&s.conn, "saksi_evidence_ledger"),
+        0,
+        "failed snapshot insert must roll back saksi_evidence_ledger (M9)"
+    );
+    assert_eq!(count(&s.conn, "saksi_run_price_versions"), 0);
+    assert_eq!(count(&s.conn, "saksi_decision_price_snapshots"), 0);
+}
+
+/// M10 & M7: conflicting price-version metadata or snapshots for the same run_id are rejected,
+/// and the evidence reader rejects runs with an unsupported `price_version_rule`.
+#[test]
+fn p0c09_conflicting_price_version_or_snapshot_on_same_run_is_rejected() {
+    let mut s = store_with_signal();
+    ingest(
+        &mut s,
+        "bar-1",
+        &[daily(
+            dec!(100),
+            "2021-01-04T10:00:00Z",
+            Some("2021-01-04T09:00:00Z"),
+        )],
+        &[],
+    )
+    .unwrap();
+    let obs_id: i64 = s
+        .conn
+        .query_row("SELECT MAX(observation_id) FROM daily_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+
+    let rep = report();
+    let res = vec![result(
+        SaksiCohort::PrimarySignalQuality,
+        "2026-12-20T00:00:00Z",
+    )];
+    let pv = p0c09_dummy_pv(&rep.manifest.run_id, "dec-sha-A", "sim-sha-A");
+    let snap = p0c09_dummy_snapshot("signal-1", obs_id, dec!(100));
+    assert_eq!(
+        s.persist_saksi_run_with_price_versions(&rep, &res, &decision_ids(), &pv, &[snap.clone()])
+            .unwrap(),
+        SaksiPersistOutcome::Inserted
+    );
+
+    // Identical rerun -> DuplicateIdentical.
+    assert_eq!(
+        s.persist_saksi_run_with_price_versions(&rep, &res, &decision_ids(), &pv, &[snap.clone()])
+            .unwrap(),
+        SaksiPersistOutcome::DuplicateIdentical
+    );
+
+    // Different decision_bars_sha256 -> error (M10).
+    let pv_diff_dec = p0c09_dummy_pv(&rep.manifest.run_id, "dec-sha-B", "sim-sha-A");
+    assert!(s
+        .persist_saksi_run_with_price_versions(
+            &rep,
+            &res,
+            &decision_ids(),
+            &pv_diff_dec,
+            &[snap.clone()]
+        )
+        .is_err());
+
+    // Different simulation_bars_sha256 -> error (M10).
+    let pv_diff_sim = p0c09_dummy_pv(&rep.manifest.run_id, "dec-sha-A", "sim-sha-B");
+    assert!(s
+        .persist_saksi_run_with_price_versions(
+            &rep,
+            &res,
+            &decision_ids(),
+            &pv_diff_sim,
+            &[snap.clone()]
+        )
+        .is_err());
+
+    // Different snapshot close -> error (M10).
+    let snap_diff = p0c09_dummy_snapshot("signal-1", obs_id, dec!(105));
+    assert!(s
+        .persist_saksi_run_with_price_versions(&rep, &res, &decision_ids(), &pv, &[snap_diff])
+        .is_err());
+
+    // Unsupported price_version_rule in DB -> rejected by evidence reader.
+    let mut rep2 = report();
+    rep2.manifest.run_id = "saksi-other-rule".to_string();
+    s.persist_saksi_run(&rep2, &res, &decision_ids()).unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO saksi_run_price_versions
+             (run_id, price_version_rule, decision_bars_sha256, simulation_bars_sha256, recorded_at)
+             VALUES ('saksi-other-rule', 'unknown_rule_v99', 'a', 'b', '2026-12-25T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let err = s
+        .load_saksi_run_for_evidence("saksi-other-rule")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unsupported price_version_rule"), "{err}");
+}
+
+/// Kriteria 7 (M3, M4, M11): pure version selector matches `load_daily_bars_as_of` on random
+/// correction chains at every boundary timestamp `t - 1us`, `t`, `t + 1us`, including order.
+#[test]
+fn p0c09_random_correction_chains_match_sql_as_of_at_every_1us_boundary() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let mut state: u64 = 0x5EED_0C09_2026_0001;
+    let mut next_u64 = || -> u64 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+
+    let base_epoch_us: i64 = t("2025-06-01T00:00:00Z").timestamp_micros();
+    let symbols = ["BBCA", "BBRI", "TLKM", "ASII", "BMRI"];
+    let segments = ["MB", "NG"];
+    let mut boundaries: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+    let mut run_seq = 0usize;
+
+    for sym_idx in 0..symbols.len() {
+        for day_offset in 0..4i64 {
+            for seg_idx in 0..segments.len() {
+                let sym = symbols[sym_idx];
+                let seg = segments[seg_idx];
+                let trade_date = NaiveDate::from_ymd_opt(2025, 6, 2).unwrap()
+                    + chrono::Duration::days(day_offset);
+                let num_versions = 1 + (next_u64() % 4) as usize;
+                let mut cur_recv_us = base_epoch_us + (next_u64() % 500_000) as i64;
+                for v_idx in 0..num_versions {
+                    run_seq += 1;
+                    // Mix available_at = Some(...) and None, including available_at after received_at
+                    let avail_us = if (next_u64() % 4) == 0 {
+                        None
+                    } else {
+                        let delta = ((next_u64() % 400_000) as i64) - 100_000;
+                        let a = base_epoch_us + delta + (day_offset * 100_000);
+                        boundaries.insert(a);
+                        Some(a)
+                    };
+                    if v_idx > 0 {
+                        // Occasionally move received_at backwards to test out-of-order corrections too
+                        let step = ((next_u64() % 200_000) as i64) - 40_000;
+                        cur_recv_us += step;
+                    }
+                    boundaries.insert(cur_recv_us);
+                    let recv_dt = DateTime::from_timestamp_micros(cur_recv_us).unwrap();
+                    let avail_dt = avail_us.map(|u| DateTime::from_timestamp_micros(u).unwrap());
+                    let mut bar = daily(
+                        Decimal::from(1000 + (run_seq as i64) * 5),
+                        &utc_to_text(&recv_dt),
+                        avail_dt.as_ref().map(utc_to_text).as_deref(),
+                    );
+                    bar.symbol = Symbol::new(sym).unwrap();
+                    bar.segment = VenueSegment::new(seg).unwrap();
+                    bar.listing_id = ListingId::new(&format!("bei:IDX:{sym}:{seg}")).unwrap();
+                    bar.trade_date = trade_date;
+                    ingest(&mut s, &format!("rnd-{run_seq}"), &[bar], &[]).unwrap();
+                }
+            }
+        }
+    }
+
+    let all_versions = s.load_daily_bar_versions_by_source("src").unwrap();
+    let table = DailyBarVersionTable::from_versions(all_versions.clone());
+    assert!(boundaries.len() >= 50, "must have many boundary timestamps");
+
+    let mut checked = 0usize;
+    for b_us in boundaries {
+        for delta in [-1i64, 0, 1] {
+            let at = DateTime::from_timestamp_micros(b_us + delta).unwrap();
+            let sql_bars = s.load_daily_bars_as_of("src", at).unwrap();
+            let pure_bars = select_daily_bars_as_of(&all_versions, at);
+            assert_eq!(
+                pure_bars, sql_bars,
+                "pure select_daily_bars_as_of diverged from SQL load_daily_bars_as_of at {at} (M3/M4)"
+            );
+            // Also verify DailyBarVersionTable::pick_index_known_at matches SQL on every bar.
+            let mut from_table: Vec<DailyBar> = Vec::new();
+            for listing in table.by_listing().values() {
+                for chain in &listing.chains {
+                    if let Some(idx) = DailyBarVersionTable::pick_index_known_at(chain, at) {
+                        from_table.push(chain.versions[idx].bar.clone());
+                    }
+                }
+            }
+            from_table.sort_by(|a, b| {
+                (
+                    a.symbol.as_str(),
+                    a.trade_date,
+                    a.segment.as_str(),
+                    a.listing_id.as_str(),
+                )
+                    .cmp(&(
+                        b.symbol.as_str(),
+                        b.trade_date,
+                        b.segment.as_str(),
+                        b.listing_id.as_str(),
+                    ))
+            });
+            assert_eq!(from_table, sql_bars, "table diverged at {at}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 150);
+}

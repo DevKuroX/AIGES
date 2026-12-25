@@ -167,7 +167,10 @@ pub fn select_daily_bar_versions_as_of(
 }
 
 /// Convenience wrapper returning only the selected `DailyBar` values in `load_daily_bars` order.
-pub fn select_daily_bars_as_of(versions: &[DailyBarVersion], as_of: DateTime<Utc>) -> Vec<DailyBar> {
+pub fn select_daily_bars_as_of(
+    versions: &[DailyBarVersion],
+    as_of: DateTime<Utc>,
+) -> Vec<DailyBar> {
     select_daily_bar_versions_as_of(versions, as_of)
         .into_iter()
         .map(|v| v.bar)
@@ -256,10 +259,7 @@ impl DailyBarVersionTable {
             let trade_date = chain_versions[0].bar.trade_date;
             let listing_id = chain_versions[0].bar.listing_id.as_str().to_string();
             let first_bar = chain_versions[0].bar.clone();
-            let version_hashes = chain_versions
-                .iter()
-                .map(hash_daily_bar_version)
-                .collect();
+            let version_hashes = chain_versions.iter().map(hash_daily_bar_version).collect();
             let entry = by_listing
                 .entry(listing_id)
                 .or_insert_with(|| ListingBarChains {
@@ -390,7 +390,9 @@ pub fn hash_daily_bar_version(v: &DailyBarVersion) -> [u8; 32] {
 }
 
 /// Canonical SHA-256 hex digest over a sequence of bar versions.
-pub fn hash_daily_bar_versions<'a>(versions: impl IntoIterator<Item = &'a DailyBarVersion>) -> String {
+pub fn hash_daily_bar_versions<'a>(
+    versions: impl IntoIterator<Item = &'a DailyBarVersion>,
+) -> String {
     let mut h = Sha256::new();
     for v in versions {
         h.update(hash_daily_bar_version(v));
