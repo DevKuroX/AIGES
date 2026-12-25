@@ -83,6 +83,8 @@ enum Act {
     RejectSubscribe,
     /// One tick, then drop the connection and refuse new ones for this long.
     Outage(Duration),
+    /// Advance the test clock before sending the first tick, simulating a slow WS handshake.
+    SlowConnect(chrono::Duration),
     /// One tick per instrument, then `BTCUSD` ticks until the client leaves.
     Stream,
 }
@@ -144,6 +146,10 @@ impl Server {
                             tokio::time::sleep(len).await;
                             *down_in.lock().unwrap() = Some((from, clock.now()));
                             listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+                        }
+                        Act::SlowConnect(delay) => {
+                            clock.advance(delay);
+                            tokio::spawn(serve(tcp, Act::Stream));
                         }
                         _ => {
                             tokio::spawn(serve(tcp, act));
@@ -477,7 +483,7 @@ fn silent_feed_while_open_is_a_gap_and_reconnects() {
 
     let (summary, events, _) = rec.stop();
     assert_eq!(events.len(), 1, "one silence is one gap: {events:?}");
-    assert_eq!(events[0].event_kind, "GAP");
+    assert_eq!(events[0].event_kind, "GAP", "{events:?}");
     assert!(events[0].reason.contains("feed silent"), "{events:?}");
     let (from, to) = span(&events[0]);
     assert!(to - from >= chrono::Duration::seconds(1), "{from} -> {to}");
@@ -646,7 +652,7 @@ fn rejected_subscription_is_a_gap_and_messages_are_counted() {
     let mut rec = start(&server, &clock, one_second_silence());
     rec.wait("gap row", |rec| !rec.events().is_empty());
     let (summary, events, _) = rec.stop();
-    assert_eq!(events[0].event_kind, "GAP");
+    assert_eq!(events[0].event_kind, "GAP", "{events:?}");
     assert_eq!(summary.non_tick_messages_total, 1);
     assert_eq!(summary.malformed_messages_total, 2);
 }
@@ -678,7 +684,7 @@ fn one_dead_instrument_is_a_gap_while_the_rest_of_the_feed_is_alive() {
     assert_eq!(server.connections(), 1, "one quiet pair must not reconnect");
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0].instrument, "ETHUSD");
-    assert_eq!(events[0].event_kind, "GAP");
+    assert_eq!(events[0].event_kind, "GAP", "{events:?}");
     let (from, to) = span(&events[0]);
     assert!(to - from >= chrono::Duration::seconds(1_500));
 }
@@ -1141,4 +1147,96 @@ fn a_stalled_recorder_records_the_time_it_was_not_reading() {
     assert_eq!(events.len(), 1, "{events:?}");
     let (from, to) = span(&events[0]);
     assert!(to - from >= chrono::Duration::seconds(60), "{from} -> {to}");
+}
+
+/// AUD-P0-WORKER-35 regression: slow startup (calendar fetch/persistence) or slow initial WS
+/// handshake exceeding `gap_threshold_seconds` / `silence_limit` must not emit a bogus startup
+/// `GAP` or `PROVIDER_UNAVAILABLE` ("recorder was not reading the feed") row on the first tick.
+#[test]
+fn slow_startup_and_connect_do_not_emit_false_gap_or_stall() {
+    let clock = ShiftedClock::new();
+    let server = Server::start(clock.clone(), |_| {
+        Act::SlowConnect(chrono::Duration::seconds(3))
+    });
+    let clock_fetch = clock.clone();
+    let fetch: ConditionFetcher = Arc::new(move |_| {
+        clock_fetch.advance(chrono::Duration::seconds(3));
+        Ok(condition("enabled"))
+    });
+    let mut rec = start(
+        &server,
+        &clock,
+        Setup {
+            fetch,
+            ..one_second_silence()
+        },
+    );
+    rec.wait("first tick after slow startup", |rec| {
+        rec.last_tick("BTCUSD").is_some()
+    });
+    let (summary, events, _) = rec.stop();
+    assert!(
+        events.is_empty(),
+        "slow startup/handshake must not record false startup gap/stall events: {events:?}"
+    );
+    assert_eq!(summary.gap_events_recorded, 0);
+}
+
+/// P0A-19-A1: a slow start only counts as "recording has not begun yet" when nothing was ever
+/// recorded. After a restart, the time until the feed is back is lost data and must be recorded.
+#[test]
+fn a_slow_restart_records_the_whole_time_without_ticks() {
+    let clock = ShiftedClock::new();
+    let dir = data_dir();
+    let store = || SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
+    let ticks_until = || {
+        store()
+            .latest_verified_tick_receive_ts_us("BTCUSD", &dir.path().join("ticks"))
+            .unwrap()
+    };
+    let run = |act: Act, startup: chrono::Duration| {
+        let before = ticks_until();
+        let server = Server::start(clock.clone(), move |_| act);
+        let clock_fetch = clock.clone();
+        let setup = Setup {
+            fetch: Arc::new(move |_| {
+                clock_fetch.advance(startup);
+                Ok(condition("enabled"))
+            }),
+            ..Default::default()
+        };
+        let (path, url, clock) = (dir.path().to_path_buf(), server.url.clone(), clock.clone());
+        let handle = std::thread::spawn(move || record(&path, url, clock, setup));
+        wait_until("a new tick on disk", || ticks_until() > before);
+        std::fs::write(dir.path().join(STOP_FILE_NAME), b"stop\n").unwrap();
+        handle.join().unwrap().unwrap();
+    };
+    run(Act::Stream, chrono::Duration::zero());
+    assert_eq!(store().load_tick_gap_events().unwrap().len(), 0);
+
+    let last_tick = DateTime::from_timestamp_micros(ticks_until().unwrap()).unwrap();
+    clock.advance(chrono::Duration::hours(1));
+    // Fetching the conditions and the handshake each take longer than the silence limit.
+    run(
+        Act::SlowConnect(chrono::Duration::minutes(20)),
+        chrono::Duration::minutes(20),
+    );
+    let mut spans: Vec<_> = store()
+        .load_tick_gap_events()
+        .unwrap()
+        .iter()
+        .map(span)
+        .collect();
+    spans.sort();
+    assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "{spans:?}");
+    let total = spans
+        .iter()
+        .fold(chrono::Duration::zero(), |sum, (from, to)| {
+            sum + (*to - *from)
+        });
+    let lost = chrono::Duration::minutes(100);
+    assert!(
+        (total - lost).abs() < chrono::Duration::seconds(60),
+        "last tick {last_tick}: recorded {total}, lost {lost}: {spans:?}"
+    );
 }

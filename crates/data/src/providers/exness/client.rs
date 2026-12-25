@@ -242,6 +242,30 @@ impl ExnessBlockingClient {
         })
     }
 
+    /// Test-only constructor behind the non-default `test-tls-extra-root` feature (`P0A-19`).
+    /// Trusts one additional root certificate while keeping full TLS verification enabled.
+    #[cfg(feature = "test-tls-extra-root")]
+    pub fn new_with_extra_root_cert_pem(
+        creds: ExnessCredentials,
+        root_cert_pem: &[u8],
+    ) -> Result<Self, ExnessClientError> {
+        let cert = reqwest::Certificate::from_pem(root_cert_pem)?;
+        let http = BlockingHttpClient::builder()
+            .timeout(Duration::from_secs(25))
+            .connect_timeout(Duration::from_secs(10))
+            .add_root_certificate(cert)
+            .build()?;
+        Ok(Self {
+            creds,
+            http,
+            limiter: BlockingRateLimiter::new(DEFAULT_HEADROOM),
+            access_point: None,
+            retries: AtomicRetryStats::default(),
+            #[cfg(test)]
+            fast_backoff_for_tests: false,
+        })
+    }
+
     pub fn credentials(&self) -> &ExnessCredentials {
         &self.creds
     }

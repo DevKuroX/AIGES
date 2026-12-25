@@ -3,6 +3,12 @@ name = "aiges-data"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+# Test-only constructor accepting one extra root CA certificate for local HTTPS mock servers
+# (P0A-19, AUD-P0-WORKER-30). Never enabled in normal dependencies of production binaries.
+test-tls-extra-root = []
+
 [dependencies]
 rust_decimal.workspace = true
 rust_decimal_macros.workspace = true

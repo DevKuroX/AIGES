@@ -8,14 +8,15 @@
 //! ticks in `tick_rejections`, maintains `PreSignalTickBuffer`, and flushes lossless `.atks` v2
 //! frames to disk + SQLite index.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aiges_data::providers::exness::{
-    rate_limiter::extract_ws_strike_threshold, ExnessBlockingClient, ExnessCredentials,
+    rate_limiter::extract_ws_strike_threshold, ExnessBlockingClient, ExnessClientError,
+    ExnessCredentials,
 };
 use aiges_data::recorder::{
     classify_feed_interruption, classify_instrument, exness_instrument_venue_id,
@@ -827,15 +828,29 @@ impl FeedMonitor {
 /// Read-only Exness demo session: credentials from the OS store (ADR-035), fail-closed demo
 /// guard, provider limits.
 fn connect_exness_demo() -> Result<RecorderProvider, String> {
-    let creds = load_exness_demo_credentials()?;
+    connect_exness_demo_with(load_exness_demo_credentials, ExnessBlockingClient::new)
+}
+
+/// Injectable inner implementation of [`connect_exness_demo`] so tests can supply fake
+/// credentials and a local HTTPS test client while exercising the exact production sequence:
+/// access point -> demo account check -> limits (`P0A-19`, `AUD-P0-WORKER-30`).
+pub fn connect_exness_demo_with<F, B>(
+    load_creds: F,
+    build_client: B,
+) -> Result<RecorderProvider, String>
+where
+    F: Fn() -> Result<ExnessCredentials, String>,
+    B: FnOnce(ExnessCredentials) -> Result<ExnessBlockingClient, ExnessClientError>,
+{
+    let creds = load_creds()?;
     let account_masked = creds.masked_account_id();
-    let mut client = ExnessBlockingClient::new(creds).map_err(|e| e.to_string())?;
+    let mut client = build_client(creds).map_err(|e| e.to_string())?;
     let access_point = client.discover_access_point().map_err(|e| e.to_string())?;
     client.verify_demo_account().map_err(|e| e.to_string())?;
     let limits_json = client.get_and_apply_limits().map_err(|e| e.to_string())?;
     Ok(RecorderProvider {
         access_point,
-        ws_creds: load_exness_demo_credentials()?,
+        ws_creds: load_creds()?,
         account_masked,
         ws_strike_threshold: extract_ws_strike_threshold(&limits_json),
         fetch_condition: Arc::new(move |sym| {
@@ -1006,6 +1021,19 @@ pub fn run_price_recorder_with(
         params.config.flush_interval_ms,
     )?;
 
+    // The restart gap ends at `now_utc`. For these instruments the time until the feed is back is
+    // lost data too, however long the start takes (P0A-19-A1).
+    let mut resumed_instruments: BTreeSet<String> = BTreeSet::new();
+    for entry in &registered_entries {
+        if store
+            .latest_verified_tick_receive_ts_us(&entry.instrument, &segments_dir)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            resumed_instruments.insert(entry.instrument.clone());
+        }
+    }
+
     // Evaluate startup availability strictly from versioned VenueCalendar (F-34).
     let mut gap_counters = GapEventCounters {
         gap: restart_gap_events_recorded,
@@ -1135,7 +1163,6 @@ pub fn run_price_recorder_with(
         );
         // Learned from the provider: without pongs, a dead connection only shows as silence.
         let mut peer_answers_pings = false;
-        let mut last_pass = clock.now();
         let mut feed = FeedMonitor::new(&registered_entries, now_utc);
         let mut next_feed_check = Instant::now();
         let mut refresh_pending: Vec<WatchlistEntry> = Vec::new();
@@ -1250,6 +1277,16 @@ pub fn run_price_recorder_with(
                 }
             };
             feed.connected_at = clock.now();
+            let mut last_pass = feed.connected_at;
+            // Without an outage this is the first connect of the run. An instrument that was never
+            // recorded starts here; a resumed one keeps the start of the run (P0A-19-A1).
+            if feed.outage.is_none() {
+                for (inst, at) in &mut feed.last_tick {
+                    if *at < feed.connected_at && !resumed_instruments.contains(inst) {
+                        *at = feed.connected_at;
+                    }
+                }
+            }
             let connected = Instant::now();
             let mut link_heard = connected;
             let mut ping_sent: Option<Instant> = None;
@@ -1277,11 +1314,18 @@ pub fn run_price_recorder_with(
                     break;
                 }
 
-                let received =
-                    tokio::time::timeout(Duration::from_millis(500), stream.next()).await;
+                let read_timeout = Duration::from_millis(500);
+                let before_read = clock.now();
+                let received = tokio::time::timeout(read_timeout, stream.next()).await;
                 // Before the message counts as a sign of life: the machine may have slept.
+                // Time spent actively awaiting `stream.next()` up to `read_timeout` is reading
+                // the feed, not a stall.
                 let pass = clock.now();
-                if pass - last_pass > feed_threshold {
+                let read_timeout_chrono =
+                    chrono::Duration::from_std(read_timeout).unwrap_or_default();
+                if before_read - last_pass > feed_threshold
+                    || pass - last_pass > feed_threshold + read_timeout_chrono
+                {
                     begin_outage!(true, "recorder was not reading the feed".to_string());
                 }
                 last_pass = pass;
@@ -1301,7 +1345,7 @@ pub fn run_price_recorder_with(
                             if outcome == WsTickParseOutcome::IgnoredNonTick {
                                 non_tick_messages_total += 1;
                             } else {
-                                if received_at - feed.alive_at > silence_limit {
+                                if feed.silent_for(received_at) > silence_limit {
                                     // The silence ended before the periodic check below
                                     // could see it.
                                     begin_outage!(false, silent_reason.clone());
