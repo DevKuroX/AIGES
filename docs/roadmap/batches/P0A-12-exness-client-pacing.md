@@ -22,7 +22,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor; me-merge PR sendiri sesuai README Bab 4.1.
 - **Tujuan:** Penyebab 401/1001 yang mematikan job terbukti dan diperbaiki sejauh aturan yang berlaku, dan permintaan beruntun tidak memicu HTTP 429. Hari libur forex menghasilkan `LOCKOUT`, bukan `WARNING`, untuk listing Exness.
 - **Masalah:** Satu job `ETHUSD` gagal permanen pada 401 kode 1001 dengan selisih jam −974 ms dan laporan `auth_1001_retries=0`. Terpisah dari itu, run tanpa jeda memicu 61 dan 62 kali 429, sedangkan run dengan jeda 0. Pembatas di kode belum punya jeda antar permintaan. Listing memakai venue `EXNESS_OTC` (`adapter.rs:38`), kalender memakai `EXNESS:<simbol>` (`recorder.rs:36`); kalender tidak ditemukan, jadi 25 Des hanya `WARNING`.
 - **Temuan yang ditutup:** `P0A-03-F2` (Medium), `P0A-04-F2` (Medium), `F-33` (Low), `AUD-P0-WORKER-36` (Medium, hanya test), `AUD-P0-DATA-14` (Medium)

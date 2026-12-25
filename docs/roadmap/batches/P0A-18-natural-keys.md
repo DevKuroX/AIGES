@@ -20,7 +20,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Ingest ulang batch yang sama tidak menggandakan baris.
 - **Masalah:** `corporate_action_events`, `trading_state_events`, dan `quarantine_records` disimpan tanpa kunci unik. Perlindungan `INSERT OR REPLACE` bergantung pada `PRAGMA recursive_triggers`, yang hanya berlaku per koneksi.
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-15` (Medium), `AUD-P0-STORAGE-30` (Low)

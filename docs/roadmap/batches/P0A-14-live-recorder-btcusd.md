@@ -18,7 +18,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Membuktikan sambung, putus, pulih, dan pencatatan gap terhadap server Exness asli, bukan server tiruan.
 - **Masalah:** Kode recorder berubah banyak di PR #81, tetapi belum pernah tersambung ke Exness. Semua bukti lama berasal dari kode lama dan putus simulasi.
 - **Temuan yang ditutup:** `AUD-P0-WORKER-33` (Low); bukti yang dibutuhkan `AUD-P0-WORKER-05` dan `-34`; `F-16` (Medium)

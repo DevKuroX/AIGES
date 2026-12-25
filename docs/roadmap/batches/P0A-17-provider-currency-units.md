@@ -22,7 +22,7 @@ Rujukan kode di bawah diperiksa pada `2e436d4`. Bila nomor baris bergeser, cari 
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor; me-merge PR sendiri sesuai README Bab 4.1.
 - **Tujuan:** Mata uang instrumen berasal dari provider, spread crypto dilaporkan dalam satuan bermakna, dan kalender venue forex serta crypto lengkap tanpa masa berlaku yang habis diam-diam.
 - **Masalah:**
   - `exness_registration_inner` memotong tiga huruf terakhir simbol sebagai mata uang, dan memakai `USD` bila tidak bisa. `split_symbol_assets` menebak aset Binance dari daftar akhiran.

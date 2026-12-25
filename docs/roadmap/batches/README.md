@@ -67,11 +67,28 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 1. **Draft → Siap:** auditor menulis batch, owner menyetujui.
 2. **Siap → Berjalan:** agen mulai. Commit pertama di branch mengubah status batch menjadi `Berjalan` dan status task di STATUS menjadi `Berjalan` (dengan alasan).
 3. **Berjalan → Review:** PR dibuka, CI hijau, laporan ter-commit.
-4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), sesuai risikonya (K-30), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan dalam batas AUDIT Bab 5.1 diperbaiki auditor; yang di luar batas itu mengembalikan batch ke `Berjalan`.
+4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), sesuai risikonya (K-30), untuk Critical oleh auditor di sesi berbeda dari pembuat batch. Yang me-merge: Bab 4.1. Temuan dalam batas AUDIT Bab 5.1 diperbaiki auditor; yang di luar batas itu mengembalikan batch ke `Berjalan`.
 
 **Selesai tapi belum dipakai mesin.** Task yang modulnya sudah lengkap dan teruji tetapi belum dipanggil job, CLI, atau daemon ditulis `Selesai` dengan Alasan diawali **Modul saja**, lalu menyebut batch yang akan memanggilnya. Bila belum ada batch yang memanggilnya, atau acceptance task itu sendiri meminta perilaku di jalur nyata dan perilaku itu tidak ditugaskan ke task lain, statusnya `Sebagian` (contoh: B-07). Keputusan owner 25 Des 2026.
 
-**Agen pembuat tidak pernah merge.** Merge dilakukan auditor yang bukan pembuat, sesuai [`../AUDIT.md`](../AUDIT.md) Bab 5.
+### 4.1 Siapa yang me-merge
+
+Penerapan K-30 dan K-32 (25 Des 2026). Aturan lama "agen pembuat tidak pernah merge" dicabut.
+
+| Risiko | Yang me-merge |
+|---|---|
+| Low, Medium, High | **Pelaksana sendiri**, langsung, tanpa menunggu auditor atau owner |
+| Critical | Auditor, sesudah satu audit independen. Bug dalam batas AUDIT Bab 5.1 diperbaiki auditor di PR itu juga, tidak dikembalikan |
+
+Pelaksana me-merge (`gh pr merge --squash --match-head-commit <SHA>`) bila semua ini benar:
+
+1. CI 4 dari 4 hijau di SHA kepala PR, dan branch sudah memuat `main` terbaru.
+2. Checklist Bab 5.1 terisi. Tidak ada kriteria terima yang `NOT PROVEN`, `FAIL`, atau tanpa bukti.
+3. File yang berubah hanya yang ada di `Touches`.
+4. Tidak ada temuan yang menahan (AUDIT Bab 5.0) yang masih terbuka.
+5. Perubahan tidak menyentuh autentikasi, idempotency, Event Gate, penegakan risiko, migrasi database, atau pemulihan sesudah crash, kecuali batch itu memang memintanya dan test-nya ada. Di luar itu, PR diperlakukan sebagai Critical.
+
+Ada yang tidak terpenuhi: PR dibiarkan terbuka, alasannya ditulis di PR, dan auditor yang menyelesaikannya. Gate yang `BLOCKED` hanya karena butuh alat atau kehadiran owner tidak menahan merge kode; status batch tetap `Review` sampai gate itu dijalankan. Sesudah merge, pelaksana memastikan CI `main` hijau.
 
 ## 5. Aturan kerja umum (berlaku untuk semua batch)
 

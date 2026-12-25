@@ -15,9 +15,9 @@ Cara menjalankan:
 | Medium | Pelaksana menjalankan test kriteria terima dan test regresi, dan CI hijau |
 | Low | Self-test dan CI. Bab 3 butir 6 (invarian, secret, data karangan) tidak pernah dilewati |
 
-**Risiko aktual mengalahkan label (K-32).** Perubahan yang menyentuh autentikasi, idempotency, Event Gate, penegakan risiko, migrasi database, atau pemulihan sesudah crash diperiksa sesuai risikonya, walau kecil dan walau batch-nya berlabel lebih rendah. Pelaksana menyebut perubahan seperti ini di laporan. Yang me-merge memeriksa daftar file PR dan menahan PR yang seharusnya diperlakukan sebagai Critical.
+**Risiko aktual mengalahkan label (K-32).** Perubahan yang menyentuh autentikasi, idempotency, Event Gate, penegakan risiko, migrasi database, atau pemulihan sesudah crash diperiksa sesuai risikonya, walau kecil dan walau batch-nya berlabel lebih rendah. Pelaksana menyebut perubahan seperti ini di laporan dan mengikuti Bab 4.1 butir 5.
 
-Yang me-merge PR High ke bawah memastikan: checklist [`batches/README.md`](batches/README.md) Bab 5.1 terisi, file sesuai `Touches`, dan CI hijau. Agen pembuat tetap tidak me-merge PR sendiri.
+PR High ke bawah di-merge pelaksananya sendiri dengan syarat [`batches/README.md`](batches/README.md) Bab 4.1. Auditor bukan gerbang untuk PR itu.
 
 **Tidak saling menunggu (K-30).** Batch yang menunggu audit hanya menahan batch yang bergantung pada perubahannya. Batch lain tetap dikerjakan dan di-merge.
 

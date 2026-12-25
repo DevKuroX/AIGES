@@ -18,7 +18,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas B sebagai pelaksana. Bukan auditor; me-merge PR sendiri sesuai README Bab 4.1.
 - **Tujuan:** Satu sinyal menghasilkan satu kartu per akun dengan semua field PRD 7.10 (FR-UX-01).
 - **Masalah:** Belum ada tipe Signal Card. Draft lama menaruhnya di `crates/domain` dengan kelas C, padahal isinya memakai keluaran Risk Engine: kelas C dilarang menyentuh Risk, dan crate domain tidak boleh bergantung ke `risk-event`.
 - **Temuan yang ditutup:** —

@@ -20,7 +20,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Batch ini hanya menambah yang
 
 ## 1. MVP
 
-- **Peran:** (pelaksana; bukan auditor, tidak me-merge PR sendiri)
+- **Peran:** (pelaksana; merge mengikuti README Bab 4.1)
 - **Masalah:**
 - **Tujuan terukur:**
 - **Deliverable:**

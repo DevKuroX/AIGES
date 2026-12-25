@@ -18,7 +18,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 1. MVP
 
-- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
+- **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor; PR di-merge auditor sesudah audit.
 - **Tujuan:** Membuka DB baru dari dua proses selalu berhasil, dan DB sehat tidak pernah disebut "legacy, hapus manual".
 - **Masalah:** Pemeriksaan versi di `migrations::migrate` dan `SqliteMarketStore::open` berjalan di luar transaksi tulis. Proses yang kalah mendapat "table already exists", "database is locked", atau anjuran menghapus DB.
 - **Temuan yang ditutup:** `AUD-P0-STORAGE-14` (Medium), `AUD-P0-STORAGE-23`, `-25`, `-29` (Low)
