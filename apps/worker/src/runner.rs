@@ -44,11 +44,13 @@ use aiges_research::{
 use aiges_risk_event::{
     combine_decisions, evaluate_event_gate, evaluate_market_clock, evaluate_risk, PortfolioState,
 };
-use aiges_saksi_stats::{run_saksi_simulation, DEFAULT_HORIZON_BARS};
+use aiges_saksi_stats::{run_saksi_simulation_with_decision_bars, DEFAULT_HORIZON_BARS};
 use aiges_storage::{
-    mask_locator_account_ids, read_and_verify_raw_payload, read_single_zip_entry_utf8,
-    write_raw_payload_file, BackfillCheckpoint, FinishOutcome, RawPayloadPageRecord,
-    ResearchJobSubmitOutcome, SqliteMarketStore,
+    hash_daily_bar_versions, mask_locator_account_ids, read_and_verify_raw_payload,
+    read_single_zip_entry_utf8, write_raw_payload_file, BackfillCheckpoint, DailyBarVersionTable,
+    DecisionBarsHasher, FinishOutcome, RawPayloadPageRecord, ResearchJobSubmitOutcome,
+    SaksiDecisionPriceSnapshot, SaksiRunPriceVersionRecord, SqliteMarketStore,
+    SAKSI_PRICE_VERSION_RULE_V1,
 };
 use chrono::{
     DateTime, Datelike, Days, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
@@ -1038,24 +1040,32 @@ fn run_saksi_shadow(
     } else {
         params.horizon_bars
     };
-    // Current view: which dates exist and what happened after each decision (simulation).
-    // The decisions themselves read the store as of their own decision time, below.
-    let bars = rt
+    // K-27 / AUD-P0-STORAGE-27: load all daily bar versions ONCE per run.
+    // Simulation uses each bar in the version known at its own `available_at` (or its first
+    // stored version when `available_at` is absent); decisions read each bar as known at
+    // `decision_time`. Neither path uses `load_daily_bars_by_source`.
+    let all_bar_versions = rt
         .store
-        .load_daily_bars_by_source("idx_equity_eod_professional")?;
+        .load_daily_bar_versions_by_source("idx_equity_eod_professional")?;
+    let version_table = DailyBarVersionTable::from_versions(all_bar_versions);
+    let sim_selection = version_table.select_for_simulation();
+    let simulation_bars_sha256 = hash_daily_bar_versions(sim_selection.bars.iter());
+    let bars_corrected_after_simulation = sim_selection.bars_corrected_after_simulation;
+    let bars_without_available_at = sim_selection.bars_without_available_at;
+
     let calendars = rt.store.load_venue_calendars()?;
     let listing_venues = rt.store.load_listing_venues()?;
 
     let mut by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
     let mut all_dates: std::collections::BTreeSet<NaiveDate> = std::collections::BTreeSet::new();
-    for b in &bars {
-        if b.trade_date >= start && b.trade_date <= end {
-            all_dates.insert(b.trade_date);
+    for v in sim_selection.bars {
+        if v.bar.trade_date >= start && v.bar.trade_date <= end {
+            all_dates.insert(v.bar.trade_date);
         }
         by_listing
-            .entry(b.listing_id.as_str().to_string())
+            .entry(v.bar.listing_id.as_str().to_string())
             .or_default()
-            .push(b.clone());
+            .push(v.bar);
     }
 
     let rules = aiges_domain::load_master_rules(PathBuf::from(&params.rules_config).as_path())?;
@@ -1071,6 +1081,10 @@ fn run_saksi_shadow(
     let mut all_derivations: Vec<MarketProfileDerivation> = Vec::new();
     let mut latest_profiles_map: BTreeMap<String, MarketProfile> = BTreeMap::new();
     let mut all_records: Vec<EvaluatedResearchRecord> = Vec::new();
+    let mut decision_bars_by_signal: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
+    let mut decision_snapshots_by_signal: BTreeMap<String, SaksiDecisionPriceSnapshot> =
+        BTreeMap::new();
+    let mut decision_bars_hasher = DecisionBarsHasher::new();
 
     let primary_venue = listing_venues.values().next();
     let mut last_decision_time = resolve_historical_decision_time(
@@ -1080,6 +1094,8 @@ fn run_saksi_shadow(
         primary_venue,
     )
     .map_err(ExecError::Failed)?;
+    let mut day_bars_buf: Vec<DailyBar> = Vec::new();
+    let mut t_bars_buf: Vec<DailyBar> = Vec::new();
     for decision_date in all_dates {
         rt.checkpoint()?;
         let decision_time = resolve_decision_time_in_range(
@@ -1091,25 +1107,82 @@ fn run_saksi_shadow(
         )
         .map_err(ExecError::Failed)?;
         last_decision_time = decision_time;
-        let known_bars = rt
-            .store
-            .load_daily_bars_as_of("idx_equity_eod_professional", decision_time)?;
+        decision_bars_hasher.record_date(decision_date);
+
         let ihsg_bars = rt
             .store
             .load_index_bars_as_of("Composite Index", decision_time)?;
         let corporate_actions = rt.store.load_corporate_actions_as_of(decision_time)?;
-        let context = build_market_context(decision_date, decision_time, &ihsg_bars, &known_bars);
-        let mut known_by_listing: BTreeMap<String, Vec<DailyBar>> = BTreeMap::new();
-        for b in known_bars {
-            known_by_listing
-                .entry(b.listing_id.as_str().to_string())
-                .or_default()
-                .push(b);
+
+        day_bars_buf.clear();
+        for listing in version_table.by_listing().values() {
+            let pos = listing
+                .chains
+                .partition_point(|c| c.trade_date < decision_date);
+            for chain in &listing.chains[pos..] {
+                if chain.trade_date != decision_date {
+                    break;
+                }
+                if let Some(idx) = DailyBarVersionTable::pick_index_known_at(chain, decision_time) {
+                    day_bars_buf.push(chain.versions[idx].bar.clone());
+                }
+            }
         }
-        for (t_key, t_bars) in &known_by_listing {
-            let Some(d_bar) = t_bars.iter().find(|b| b.trade_date == decision_date) else {
+        let context = build_market_context(decision_date, decision_time, &ihsg_bars, &day_bars_buf);
+
+        for (t_key, listing) in version_table.by_listing() {
+            let pos = listing
+                .chains
+                .partition_point(|c| c.trade_date < decision_date);
+            let mut d_bar_version = None;
+            for chain in &listing.chains[pos..] {
+                if chain.trade_date != decision_date {
+                    break;
+                }
+                if let Some(idx) = DailyBarVersionTable::pick_index_known_at(chain, decision_time) {
+                    d_bar_version = Some(&chain.versions[idx]);
+                    break;
+                }
+            }
+            let Some(d_bar_version) = d_bar_version else {
                 continue;
             };
+            let d_bar = &d_bar_version.bar;
+
+            decision_bars_hasher.record_listing(t_key);
+            let mut all_first_version = true;
+            for chain in &listing.chains {
+                match DailyBarVersionTable::pick_index_known_at(chain, decision_time) {
+                    Some(0) => {
+                        decision_bars_hasher
+                            .record_bar(chain.versions[0].observation_id, &chain.version_hashes[0]);
+                    }
+                    Some(idx) => {
+                        all_first_version = false;
+                        decision_bars_hasher.record_bar(
+                            chain.versions[idx].observation_id,
+                            &chain.version_hashes[idx],
+                        );
+                    }
+                    None => {
+                        all_first_version = false;
+                    }
+                }
+            }
+            let t_bars: &[DailyBar] = if all_first_version {
+                &listing.first_bars
+            } else {
+                t_bars_buf.clear();
+                for chain in &listing.chains {
+                    if let Some(idx) =
+                        DailyBarVersionTable::pick_index_known_at(chain, decision_time)
+                    {
+                        t_bars_buf.push(chain.versions[idx].bar.clone());
+                    }
+                }
+                &t_bars_buf
+            };
+
             let ticker = d_bar.symbol.clone();
             let isin = t_bars.iter().find_map(|b| b.isin.clone());
             let derivation = derive_market_profile(
@@ -1161,19 +1234,38 @@ fn run_saksi_shadow(
                 &event_config,
             );
             let combined = combine_decisions(research, risk, event);
+            if combined.research.research_decision
+                == aiges_domain::ResearchDecision::SignalCandidate
+            {
+                let sig_id = combined.research.signal_id.clone();
+                decision_bars_by_signal.insert(
+                    sig_id.clone(),
+                    t_bars
+                        .iter()
+                        .filter(|b| b.trade_date <= decision_date)
+                        .cloned()
+                        .collect(),
+                );
+                decision_snapshots_by_signal.insert(
+                    sig_id.clone(),
+                    SaksiDecisionPriceSnapshot::from_bar_version(sig_id, d_bar_version),
+                );
+            }
             latest_profiles_map.insert(t_key.clone(), profile.clone());
             all_derivations.push(derivation);
             all_records.push(combined);
         }
     }
+    let decision_bars_sha256 = decision_bars_hasher.finalize();
 
     rt.checkpoint()?;
     // `received_at` is the real run time (excluded from the SAKSI digest); only
     // `decision_time` must avoid the wall clock for historical runs (F-02, F-25).
     let received_at = rt.clock.now();
-    let sim = run_saksi_simulation(
+    let sim = run_saksi_simulation_with_decision_bars(
         &all_records,
         &by_listing,
+        Some(&decision_bars_by_signal),
         &latest_profiles_map,
         &rules,
         &cost_model,
@@ -1184,9 +1276,10 @@ fn run_saksi_shadow(
     )?;
     rt.checkpoint()?;
 
-    let replay = run_saksi_simulation(
+    let replay = run_saksi_simulation_with_decision_bars(
         &all_records,
         &by_listing,
+        Some(&decision_bars_by_signal),
         &latest_profiles_map,
         &rules,
         &cost_model,
@@ -1200,17 +1293,47 @@ fn run_saksi_shadow(
         &replay.report.golden_replay_digest_sha256,
     )?;
 
+    let mut simulated_signal_ids: std::collections::BTreeSet<&str> =
+        std::collections::BTreeSet::new();
+    for res in &sim.results {
+        simulated_signal_ids.insert(res.signal_id.as_str());
+    }
+    let mut decision_snapshots: Vec<SaksiDecisionPriceSnapshot> =
+        Vec::with_capacity(simulated_signal_ids.len());
+    for sig_id in simulated_signal_ids {
+        let snap = decision_snapshots_by_signal.get(sig_id).ok_or_else(|| {
+            ExecError::Failed(format!(
+                "missing decision price snapshot for simulated signal '{sig_id}'"
+            ))
+        })?;
+        decision_snapshots.push(snap.clone());
+    }
+    let price_version = SaksiRunPriceVersionRecord {
+        run_id: sim.report.manifest.run_id.clone(),
+        price_version_rule: SAKSI_PRICE_VERSION_RULE_V1.to_string(),
+        decision_bars_sha256: decision_bars_sha256.clone(),
+        simulation_bars_sha256: simulation_bars_sha256.clone(),
+    };
+
     // Nothing is written before the simulation succeeded and the replay matched.
     let decision_record_ids = rt
         .store
         .persist_research_evaluation(&all_derivations, &all_records)?;
-    let persist_outcome =
-        rt.store
-            .persist_saksi_run(&sim.report, &sim.results, &decision_record_ids)?;
+    let persist_outcome = rt.store.persist_saksi_run_with_price_versions(
+        &sim.report,
+        &sim.results,
+        &decision_record_ids,
+        &price_version,
+        &decision_snapshots,
+    )?;
     let (ledger_rows, orphan_rows) = rt
         .store
         .audit_saksi_ledger_integrity(&sim.report.manifest.run_id)?;
     require_complete_ledger(ledger_rows, orphan_rows, sim.results.len())?;
+    let evidence_eligible = rt
+        .store
+        .load_saksi_run_for_evidence(&sim.report.manifest.run_id)
+        .is_ok();
 
     let sample_results: Vec<_> = sim
         .results
@@ -1228,6 +1351,12 @@ fn run_saksi_shadow(
         "evidence_ledger_persist_outcome": persist_outcome,
         "evidence_ledger_rows_persisted": ledger_rows,
         "evidence_ledger_orphan_rows": orphan_rows,
+        "price_version_rule": price_version.price_version_rule,
+        "decision_bars_sha256": price_version.decision_bars_sha256,
+        "simulation_bars_sha256": price_version.simulation_bars_sha256,
+        "bars_corrected_after_simulation": bars_corrected_after_simulation,
+        "bars_without_available_at": bars_without_available_at,
+        "evidence_eligible": evidence_eligible,
         "sample_filled_trades": sample_results,
     }))?;
 
@@ -1241,6 +1370,10 @@ fn run_saksi_shadow(
         format!("evidence_ledger_rows_persisted={ledger_rows}"),
         format!("evidence_ledger_orphan_rows={orphan_rows}"),
         format!("saksi_results={}", sim.results.len()),
+        format!("price_version_rule={}", price_version.price_version_rule),
+        format!("bars_corrected_after_simulation={bars_corrected_after_simulation}"),
+        format!("bars_without_available_at={bars_without_available_at}"),
+        format!("evidence_eligible={evidence_eligible}"),
     ];
     let supporting_evidence = vec![
         format!(
@@ -1255,10 +1388,15 @@ fn run_saksi_shadow(
         "exploratory SAKSI shadow simulation on a 26-day BEI schema sample; not statistical evidence"
             .to_string(),
     ];
-    let limitations = vec![
+    let mut limitations = vec![
         "EXPLORATORY TECHNICAL PROOF ONLY on 26-day BEI schema sample; golden replay verifies determinism, not strategy edge."
             .to_string(),
     ];
+    if bars_corrected_after_simulation > 0 {
+        limitations.push(format!(
+            "{bars_corrected_after_simulation} daily bar(s) have newer provider correction(s) received after their simulated version; run kept versions known at use (K-27)."
+        ));
+    }
     let source_refs = vec![
         format!("config:{}", params.rules_config),
         format!("config:{}", params.cost_model_config),
