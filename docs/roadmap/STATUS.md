@@ -65,7 +65,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 17 `Selesai` + 1 `Review` + 2 `Siap` + 51 `Draft`**. Sisa P0: 25 (17 Critical, 8 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 17 `Selesai` + 2 `Review` + 1 `Siap` + 51 `Draft`**. Sisa P0: 25 (17 Critical, 8 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -97,7 +97,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-14](batches/P0A-14-live-recorder-btcusd.md) | Bukti live recorder dengan kode sekarang (BTCUSD, 24/7) | A-11 | Critical | Siap | **prasyarat owner:** persetujuan jam mulai dan `sudo` di VPS |
 | [P0A-16](batches/P0A-16-reingest-forex-crypto.md) | Ingest ulang forex dan crypto ke DB baru, baseline digest baru | A-07 | High | Draft | P0A-11, P0A-12, P0A-13 bagian A, P0A-17 (selesai), P0A-18; prasyarat owner: izin backfill |
 | [P0A-17](batches/P0A-17-provider-currency-units.md) | Mata uang, satuan spread, dan kalender venue lengkap | A-07, A-10 | High | Selesai | — |
-| [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Berjalan | — |
+| [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Review | audit independen dan merge auditor (`docs/reports/P0A-18.md`) |
 | [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Selesai | — |
 | [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Draft | P0A-11 |
 
@@ -279,7 +279,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | T0-12 | Trait MarketDataAdapter + capability declaration; parser BEI menjadi… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-13 | Trait Strategy + registry; pullback IDX di belakang trait; TP dari st… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-14 | Market Clock dari kalender di database | — | Selesai | — | ROADMAP Bab 4.1 | — |
-| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1; `docs/reports/P0B-12.md`; `docs/reports/P0B-12-audit.md`; `docs/reports/P0A-13.md` (bagian A: `db_inspect`, panduan, PoC upgrade/rollback DB forex dan DB BEI) | — |
+| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1; `docs/reports/P0B-12.md`; `docs/reports/P0B-12-audit.md`; `docs/reports/P0A-13.md` (bagian A: `db_inspect`, panduan, PoC upgrade/rollback DB forex dan DB BEI); `docs/reports/P0A-18.md` (migrasi `0013`, kunci alami + `occurrence`, 22 trigger `BEFORE INSERT`, PoC BEI `v3->v13` & DB1 `v4->v13`, 9/9 mutasi, `652` passed / `1` ignored) | — |
 | T0-16 | Engine host: job runner, kontrak job/report, mode daemon | — | Selesai | P0B-13 | ROADMAP Bab 4.1; `docs/reports/P0B-13.md`; `docs/reports/P0B-13-audit.md` | — |
 | T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | — | Sebagian | P0A-13 | PoC-02 README; `docs/reports/P0A-13.md` | Langkah PoC-02 a–e (install, crash, restart OS tanpa login) butuh admin dan restart oleh owner. Bagian A P0A-13 selesai di VPS; bagian B BLOCKED |
