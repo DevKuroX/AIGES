@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-13 |
-| Status | Review |
+| Status | Selesai |
 | Task | T0-16 |
 | Risiko | Critical |
 | Mode | Single |
