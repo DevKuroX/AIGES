@@ -67,7 +67,7 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 1. **Draft → Siap:** auditor menulis batch, owner menyetujui.
 2. **Siap → Berjalan:** agen mulai. Commit pertama di branch mengubah status batch menjadi `Berjalan` dan status task di STATUS menjadi `Berjalan` (dengan alasan).
 3. **Berjalan → Review:** PR dibuka, CI hijau, laporan ter-commit.
-4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan kecil diperbaiki auditor; temuan besar mengembalikan batch ke `Berjalan`.
+4. **Review → Selesai:** audit sesuai [`../AUDIT.md`](../AUDIT.md), oleh auditor Claude atau agen di sesi berbeda dari pembuat batch. Kalau bersih dan CI hijau, PR langsung di-merge (keputusan owner 21 Des 2026). Temuan dalam batas AUDIT Bab 5.1 diperbaiki auditor; yang di luar batas itu mengembalikan batch ke `Berjalan`.
 
 **Selesai tapi belum dipakai mesin.** Task yang modulnya sudah lengkap dan teruji tetapi belum dipanggil job, CLI, atau daemon ditulis `Selesai` dengan Alasan diawali **Modul saja**, lalu menyebut batch yang akan memanggilnya. Bila belum ada batch yang memanggilnya, atau acceptance task itu sendiri meminta perilaku di jalur nyata dan perilaku itu tidak ditugaskan ke task lain, statusnya `Sebagian` (contoh: B-07). Keputusan owner 25 Des 2026.
 
@@ -91,6 +91,21 @@ Batch berstatus `Selesai` wajib punya laporan yang sudah ter-commit.
 - Verdict hanya `PASS` / `FAIL` / `BLOCKED` / `INCONCLUSIVE` / `NOT RUN`. Kriteria yang tidak terpenuhi = FAIL. Jangan pernah mengubah BLOCKED, INCONCLUSIVE, atau NOT RUN menjadi PASS.
 - Dokumen baseline (PRD, ARCHITECTURE, RULES) tidak diubah. Di ROADMAP hanya kolom status/evidence task milik batch. Konflik spec dilaporkan sebagai temuan.
 - Sebelum push: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `cargo run --locked -p aiges-worker --bin aiges-audit -- roadmap-status`, dan `... -- secret-scan --ref HEAD`.
+
+### 5.1 Checklist sebelum PR
+
+Wajib diisi di laporan (keputusan owner 25 Des 2026). Tiap butir berisi bukti, atau `TIDAK RELEVAN` beserta alasannya, atau `NOT PROVEN` bila belum bisa dibuktikan. Butir kosong berarti PR belum siap diaudit.
+
+| Butir | Berlaku untuk |
+|---|---|
+| Setiap kriteria terima menunjuk test atau PoC yang membuktikannya | semua |
+| Input hilang, kosong, atau salah menghasilkan error yang jelas, bukan nilai pengganti | semua yang mengubah kode |
+| Kegagalan menghasilkan exit code bukan 0 dan tidak meninggalkan hasil setengah jadi | jalur gagal yang terlihat lewat CLI atau proses |
+| Proses dimatikan paksa di tengah lalu dijalankan lagi: tidak ada data ganda, hilang, atau tertahan | komponen dengan state tersimpan |
+| DB versi sebelumnya berisi data naik ke versi baru tanpa kehilangan | migrasi dan penyimpanan |
+| Perilaku API dicek ke dokumentasi resminya, dengan tautan | batch yang memakai API luar |
+| Setiap cek baru dihapus sementara dan test-nya terbukti gagal saat berjalan | semua yang mengubah kode |
+| Tidak ada klaim "diperbaiki" untuk bug yang belum direproduksi, dan baris task lain di STATUS dan ROADMAP tidak terpotong | semua |
 
 ## 6. Laporan
 
