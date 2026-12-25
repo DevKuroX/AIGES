@@ -471,6 +471,12 @@ fn timeout_bounds_total_run_time_of_each_attempt() {
         let clock = stepping(start);
         let source = EndlessPages::default();
         let params = binance_params();
+        let symbol_info = serde_json::json!({
+            "symbol": "BTCUSDT",
+            "status": "TRADING",
+            "baseAsset": "BTC",
+            "quoteAsset": "USDT"
+        });
         let result = aiges_worker::runner::binance_job::run_binance_backfill_with_source(
             job,
             store,
@@ -478,6 +484,7 @@ fn timeout_bounds_total_run_time_of_each_attempt() {
             &params,
             &source,
             aiges_domain::DataOriginClass::SyntheticFixture,
+            &symbol_info,
         );
         (result, source.0.load(std::sync::atomic::Ordering::SeqCst))
     };

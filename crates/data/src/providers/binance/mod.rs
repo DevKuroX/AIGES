@@ -10,9 +10,11 @@ pub mod parser;
 
 pub use adapter::{
     binance_capability_declaration, binance_interval_for_timeframe, binance_interval_to_timeframe,
-    binance_spot_registration, normalize_and_validate_binance_page, BinanceMarketDataAdapter,
-    BinancePageNormalization, BINANCE_ADAPTER_ID, BINANCE_LICENSE_LABEL, BINANCE_PIPELINE_VERSION,
-    BINANCE_PROVIDER_ID, BINANCE_SCHEMA_VERSION, BINANCE_SOURCE_PRODUCT, BINANCE_VENUE_ID,
+    binance_spot_listing_id, binance_spot_registration, extract_binance_symbol_info,
+    normalize_and_validate_binance_page, BinanceMarketDataAdapter, BinancePageNormalization,
+    BINANCE_ADAPTER_ID, BINANCE_LEGACY_PIPELINE_VERSIONS, BINANCE_LICENSE_LABEL,
+    BINANCE_PIPELINE_VERSION, BINANCE_PROVIDER_ID, BINANCE_SCHEMA_VERSION, BINANCE_SOURCE_PRODUCT,
+    BINANCE_VENUE_ID,
 };
 pub use client::{
     BinanceBlockingClient, BinanceClientError, BinanceKlinePage, BinanceKlineSource,

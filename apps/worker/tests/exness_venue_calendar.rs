@@ -73,9 +73,9 @@ fn build_calendar(
 fn fx_holiday_cfg() -> VenueHolidayConfig {
     let path = std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../config/venue_holidays.exness_fx_v0_2.toml"
+        "/../../config/venue_calendar.exness_v0_3.toml"
     ));
-    load_venue_holidays_config(path).expect("committed holiday config must load")
+    load_venue_holidays_config(path).expect("committed venue calendar config must load")
 }
 
 /// Minimal fresh decision bar whose intraday range is small enough not to trigger the

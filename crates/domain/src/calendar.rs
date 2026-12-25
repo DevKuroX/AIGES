@@ -75,16 +75,70 @@ impl VenueCalendar {
     }
 }
 
-/// One holiday entry loaded from a versioned owner holiday TOML config (`F-34`).
+/// Kind of scheduled venue closure (`K-25`, P0A-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VenueClosureKind {
+    FullDay,
+    EarlyClose,
+}
+
+/// One UTC weekly trading session in a `[[regular_week]]` entry (`K-25`, P0A-17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegularWeekSession {
+    pub weekday: String,
+    pub open_utc: String,
+    pub close_utc: String,
+}
+
+/// Per-instrument regular weekly schedule with provenance and extrapolation boundary (`K-25`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VenueRegularWeekEntry {
+    pub instruments: Vec<String>,
+    pub valid_from: NaiveDate,
+    pub valid_to: Option<NaiveDate>,
+    /// First date backed by direct provider observation; earlier dates are `extrapolated`.
+    pub evidence_from: NaiveDate,
+    pub source: String,
+    pub observed_utc: String,
+    pub sessions: Vec<RegularWeekSession>,
+}
+
+impl VenueRegularWeekEntry {
+    pub fn covers_instrument(&self, instrument: &str) -> bool {
+        let norm = instrument.trim().to_ascii_uppercase();
+        self.instruments.iter().any(|s| s == &norm)
+    }
+
+    pub fn covers_date(&self, date: NaiveDate) -> bool {
+        self.valid_from <= date && self.valid_to.is_none_or(|to| date <= to)
+    }
+
+    pub fn is_extrapolated(&self, date: NaiveDate) -> bool {
+        date < self.evidence_from
+    }
+}
+
+/// One per-instrument closure (`full_day` or `early_close`) loaded from a versioned venue
+/// calendar TOML config (`K-25`, `F-34`, P0A-17).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VenueHolidayEntry {
+    pub instruments: Vec<String>,
     pub date: NaiveDate,
+    pub kind: VenueClosureKind,
+    /// UTC close time (`HH:MM:SS`, inclusive of the final second) iff `kind == EarlyClose`.
+    pub close_utc: Option<String>,
     pub name: String,
-    pub hours_status: String,
+    pub source: String,
+    pub observed_utc: String,
+    pub status: String,
     pub reason: String,
 }
 
-/// Versioned, SHA-256-hashed holiday configuration for a venue without provider holiday feeds.
+/// Alias emphasizing that v0.3 entries represent full-day or early-close venue closures.
+pub type VenueClosureEntry = VenueHolidayEntry;
+
+/// Versioned, SHA-256-hashed per-instrument venue calendar configuration (`K-25`, `F-34`, P0A-17).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VenueHolidayConfig {
     pub version: String,
@@ -93,20 +147,50 @@ pub struct VenueHolidayConfig {
     pub source: String,
     pub source_url: String,
     pub accessed_utc: String,
-    /// First and last date (inclusive) for which `holidays` is stated to be complete.
+    /// First and last date (inclusive) for which `holidays` (closures) is stated to be complete.
     pub valid_from: NaiveDate,
     pub valid_to: NaiveDate,
+    pub regular_weeks: Vec<VenueRegularWeekEntry>,
     pub holidays: Vec<VenueHolidayEntry>,
 }
 
 impl VenueHolidayConfig {
-    pub fn holiday_on(&self, date: NaiveDate) -> Option<&VenueHolidayEntry> {
-        self.holidays.iter().find(|h| h.date == date)
+    /// Returns the closure (`full_day` or `early_close`) explicitly declared for
+    /// `(instrument, date)`. Never matches another instrument or another year (`K-25`).
+    pub fn holiday_on(&self, instrument: &str, date: NaiveDate) -> Option<&VenueHolidayEntry> {
+        let norm = instrument.trim().to_ascii_uppercase();
+        self.holidays
+            .iter()
+            .find(|h| h.date == date && h.instruments.iter().any(|s| s == &norm))
     }
 
-    /// True when "no holiday entry" really means "not a holiday" for `date`. Outside the
-    /// window the config states nothing, so callers must not treat the date as an ordinary
-    /// trading day.
+    /// Returns the `regular_week` entry covering `(instrument, date)`, if any.
+    pub fn regular_week_on(
+        &self,
+        instrument: &str,
+        date: NaiveDate,
+    ) -> Option<&VenueRegularWeekEntry> {
+        self.regular_weeks
+            .iter()
+            .find(|rw| rw.covers_instrument(instrument) && rw.covers_date(date))
+    }
+
+    /// True when `instrument` is explicitly listed in this calendar config (either in
+    /// `regular_weeks` or `holidays`).
+    pub fn has_instrument(&self, instrument: &str) -> bool {
+        let norm = instrument.trim().to_ascii_uppercase();
+        self.regular_weeks
+            .iter()
+            .any(|rw| rw.instruments.iter().any(|s| s == &norm))
+            || self
+                .holidays
+                .iter()
+                .any(|h| h.instruments.iter().any(|s| s == &norm))
+    }
+
+    /// True when "no closure entry" really means "no scheduled holiday/early close" for `date`.
+    /// Outside the window the config states nothing, so callers must not treat the date as an
+    /// ordinary trading day.
     pub fn covers_date(&self, date: NaiveDate) -> bool {
         self.valid_from <= date && date <= self.valid_to
     }

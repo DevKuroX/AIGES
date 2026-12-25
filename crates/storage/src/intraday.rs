@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 
 use aiges_domain::{
     decimal_from_canonical_text, decimal_to_canonical_text, utc_from_text, utc_to_text,
-    Availability, BarPriceBasis, DataOriginClass, DataQuality, Decimal, DomainError, DomainResult,
-    InstrumentRegistration, JobId, ListingId, Observation, ObservationKind, QuarantineRecord,
-    RawArtifact, VolumeKind,
+    Availability, BarPriceBasis, CanonicalInstrument, CanonicalInstrumentId, ContractType,
+    CurrencyCode, DataOriginClass, DataQuality, Decimal, DomainError, DomainResult, ExternalId,
+    InstrumentRegistration, JobId, Listing, ListingId, MarketClass, Observation, ObservationKind,
+    ProviderId, QuarantineRecord, RawArtifact, Symbol, VenueId, VenueSegment, VolumeKind,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
@@ -74,7 +75,7 @@ pub struct IntradayInstrumentSummary {
     pub first_bar_utc: Option<String>,
     pub last_bar_utc: Option<String>,
     pub quality_counts: BTreeMap<String, usize>,
-    pub spread_close_pips: IntradaySpreadSummary,
+    pub spread_close: IntradaySpreadSummary,
     pub canonical_digest_sha256: String,
 }
 
@@ -249,9 +250,12 @@ impl SqliteMarketStore {
         let ext_ids_json = serde_json::to_string(&registration.instrument.external_ids)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         tx.execute(
-            "INSERT OR IGNORE INTO canonical_instruments
+            "INSERT INTO canonical_instruments
              (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(canonical_instrument_id) DO UPDATE SET
+               market_class = excluded.market_class,
+               underlying = excluded.underlying",
             params![
                 registration.instrument.canonical_instrument_id.as_str(),
                 registration.instrument.market_class.as_str(),
@@ -266,12 +270,15 @@ impl SqliteMarketStore {
         )
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
         tx.execute(
-            "INSERT OR IGNORE INTO listings
+            "INSERT INTO listings
              (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
               price_currency, settlement_currency, contract_type, valid_from, valid_to, name,
               isin, issuer_id, ipo_price, listed_shares, tradeable_shares,
               delisting_or_maturity_date, source_product)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, NULL, NULL, NULL, NULL, ?14)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, NULL, NULL, NULL, NULL, ?14)
+             ON CONFLICT(listing_id) DO UPDATE SET
+               price_currency = excluded.price_currency,
+               settlement_currency = excluded.settlement_currency",
             params![
                 registration.listing.listing_id.as_str(),
                 registration.listing.canonical_instrument_id.as_str(),
@@ -833,26 +840,67 @@ impl SqliteMarketStore {
             hasher.update(line.as_bytes());
         }
 
+        let market_class_raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT c.market_class
+                 FROM listings l
+                 JOIN canonical_instruments c
+                   ON c.canonical_instrument_id = l.canonical_instrument_id
+                 WHERE l.listing_id = ?1",
+                params![listing_id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let market_class = market_class_raw
+            .as_deref()
+            .map(MarketClass::parse)
+            .transpose()?;
+
+        let mut paired_timestamps_total = 0usize;
+        let mut spreads: Vec<f64> = Vec::new();
+        let spread_unit: &str = match market_class {
+            None => "unknown",
+            Some(MarketClass::Forex) => "pips",
+            Some(_) => "bps",
+        };
         let pip = pip_size_for_symbol(symbol);
-        let mut spreads_pips: Vec<f64> = Vec::new();
+        let two = Decimal::from(2);
+        let ten_thousand = Decimal::from(10_000);
         for (ts, bid_c) in &bid_close_by_ts {
             if let Some(ask_c) = ask_close_by_ts.get(ts) {
-                let diff_pips = (*ask_c - *bid_c) / pip;
-                if let Some(v) = diff_pips.to_f64() {
-                    spreads_pips.push(v);
+                paired_timestamps_total += 1;
+                match market_class {
+                    None => {}
+                    Some(MarketClass::Forex) => {
+                        let diff_pips = (*ask_c - *bid_c) / pip;
+                        if let Some(v) = diff_pips.to_f64() {
+                            spreads.push(v);
+                        }
+                    }
+                    Some(_) => {
+                        let mid = (*ask_c + *bid_c) / two;
+                        if mid > Decimal::ZERO {
+                            let bps = ((*ask_c - *bid_c) / mid) * ten_thousand;
+                            if let Some(v) = bps.to_f64() {
+                                spreads.push(v);
+                            }
+                        }
+                    }
                 }
             }
         }
-        spreads_pips.sort_by(|a, b| a.total_cmp(b));
+        spreads.sort_by(|a, b| a.total_cmp(b));
 
-        let spread_close_pips = IntradaySpreadSummary {
-            unit: "pips".to_string(),
-            sample_count: spreads_pips.len(),
-            min: spreads_pips.first().copied(),
-            median: percentile_sorted(&spreads_pips, 0.50),
-            p90: percentile_sorted(&spreads_pips, 0.90),
-            p99: percentile_sorted(&spreads_pips, 0.99),
-            max: spreads_pips.last().copied(),
+        let spread_close = IntradaySpreadSummary {
+            unit: spread_unit.to_string(),
+            sample_count: spreads.len(),
+            min: spreads.first().copied(),
+            median: percentile_sorted(&spreads, 0.50),
+            p90: percentile_sorted(&spreads, 0.90),
+            p99: percentile_sorted(&spreads, 0.99),
+            max: spreads.last().copied(),
         };
 
         Ok(IntradayInstrumentSummary {
@@ -862,13 +910,132 @@ impl SqliteMarketStore {
             observation_rows_total: rows.len(),
             bid_bars_total,
             ask_bars_total,
-            paired_timestamps_total: spreads_pips.len(),
+            paired_timestamps_total,
             first_bar_utc,
             last_bar_utc,
             quality_counts,
-            spread_close_pips,
+            spread_close,
             canonical_digest_sha256: hex::encode(hasher.finalize()),
         })
+    }
+
+    /// Reads the stored `listings` + `canonical_instruments` metadata for `listing_id` so
+    /// `rebuild-from-raw` can copy currency, underlying, and market class for legacy raw pages
+    /// without guessing from symbols (`P0A-17` A4).
+    pub fn load_stored_instrument_registration(
+        &self,
+        listing_id: &ListingId,
+    ) -> DomainResult<Option<InstrumentRegistration>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT l.listing_id, l.canonical_instrument_id, l.venue_id, l.provider_id,
+                        l.symbol, l.venue_segment, l.price_currency, l.settlement_currency,
+                        l.contract_type, l.valid_from, l.valid_to, l.name, l.source_product,
+                        c.market_class, c.underlying, c.external_ids_json
+                 FROM listings l
+                 JOIN canonical_instruments c
+                   ON c.canonical_instrument_id = l.canonical_instrument_id
+                 WHERE l.listing_id = ?1",
+                params![listing_id.as_str()],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                        r.get::<_, String>(8)?,
+                        r.get::<_, Option<String>>(9)?,
+                        r.get::<_, Option<String>>(10)?,
+                        r.get::<_, Option<String>>(11)?,
+                        r.get::<_, String>(12)?,
+                        r.get::<_, String>(13)?,
+                        r.get::<_, Option<String>>(14)?,
+                        r.get::<_, String>(15)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        let Some((
+            lid,
+            cid,
+            vid,
+            pid,
+            sym,
+            seg,
+            price_ccy,
+            settle_ccy,
+            ctype,
+            vfrom,
+            vto,
+            name,
+            source_product,
+            mclass,
+            underlying,
+            ext_ids_json,
+        )) = row
+        else {
+            return Ok(None);
+        };
+
+        let parse_opt_date = |opt: Option<String>| -> DomainResult<Option<NaiveDate>> {
+            opt.as_deref()
+                .map(|s| {
+                    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|e| {
+                        DomainError::StorageError(format!("invalid date '{s}' in listings: {e}"))
+                    })
+                })
+                .transpose()
+        };
+        let contract_type = match ctype.as_str() {
+            "spot" => ContractType::Spot,
+            "cfd" => ContractType::Cfd,
+            "future" => ContractType::Future,
+            other => ContractType::Other(other.to_string()),
+        };
+        let external_ids: Vec<ExternalId> = serde_json::from_str(&ext_ids_json)
+            .map_err(|e| DomainError::StorageError(format!("invalid external_ids_json: {e}")))?;
+        let canonical_id = CanonicalInstrumentId::new(&cid)?;
+        let segment = if seg.trim().is_empty() {
+            None
+        } else {
+            Some(VenueSegment::new(&seg)?)
+        };
+
+        Ok(Some(InstrumentRegistration {
+            instrument: CanonicalInstrument {
+                canonical_instrument_id: canonical_id.clone(),
+                market_class: MarketClass::parse(&mclass)?,
+                underlying: underlying
+                    .as_deref()
+                    .map(CanonicalInstrumentId::new)
+                    .transpose()?,
+                external_ids,
+            },
+            listing: Listing {
+                listing_id: ListingId::new(&lid)?,
+                canonical_instrument_id: canonical_id,
+                venue_id: VenueId::new(&vid)?,
+                provider_id: ProviderId::new(&pid)?,
+                symbol: Symbol::new(&sym)?,
+                segment,
+                price_currency: CurrencyCode::new(&price_ccy)?,
+                settlement_currency: CurrencyCode::new(&settle_ccy)?,
+                contract_type,
+                valid_from: parse_opt_date(vfrom)?,
+                valid_to: parse_opt_date(vto)?,
+            },
+            name,
+            equity: None,
+            delisting_or_maturity_date: None,
+            source_product,
+        }))
     }
 
     /// Number of current bars (covered by [`Self::intraday_db_canonical_digest`]) and of all

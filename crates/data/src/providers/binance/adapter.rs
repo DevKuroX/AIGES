@@ -35,38 +35,126 @@ pub const BINANCE_PROVIDER_ID: &str = "binance";
 pub const BINANCE_VENUE_ID: &str = "BINANCE";
 pub const BINANCE_SOURCE_PRODUCT: &str = "binance_spot_klines";
 pub const BINANCE_SCHEMA_VERSION: &str = "binance-spot-klines-v1";
-pub const BINANCE_PIPELINE_VERSION: &str = "aiges-binance-p0a-v0.1.0";
+pub const BINANCE_PIPELINE_VERSION: &str = "aiges-binance-p0a-v0.2.0";
+/// Previous pipeline versions whose `raw_payload_pages` lack `symbol_info` in
+/// `request_context_json` and may copy currency/class from the source DB listing during rebuild.
+pub const BINANCE_LEGACY_PIPELINE_VERSIONS: &[&str] = &["aiges-binance-p0a-v0.1.0"];
 pub const BINANCE_LICENSE_LABEL: &str = "personal_research_no_redistribution";
 
-/// Longest quote-asset suffixes recognized for Spot symbols (checked longest first).
-const QUOTE_ASSETS: &[&str] = &[
-    "FDUSD", "USDT", "USDC", "BUSD", "TUSD", "USDP", "DAI", "EUR", "TRY", "BRL", "ARS", "ZAR",
-    "PLN", "RON", "MXN", "CZK", "UAH", "JPY", "GBP", "AUD", "BTC", "ETH", "BNB",
-];
-
-fn split_symbol_assets(norm: &str) -> Option<(&str, &str)> {
-    for quote in QUOTE_ASSETS {
-        if let Some(base) = norm.strip_suffix(quote) {
-            if !base.is_empty() {
-                return Some((base, quote));
-            }
-        }
-    }
-    None
-}
-
-/// Builds layered identity for a Binance Spot symbol (e.g. `BTCUSDT`).
-/// Rejects malformed symbols or symbols without a recognized quote asset.
-pub fn binance_spot_registration(symbol: &str) -> DomainResult<InstrumentRegistration> {
+/// Builds the canonical Binance Spot [`ListingId`] for a symbol without requiring asset metadata
+/// (used by read-only summary queries such as `intraday-summary`).
+pub fn binance_spot_listing_id(symbol: &str) -> DomainResult<(String, ListingId)> {
     let norm = symbol.trim().to_ascii_uppercase();
     if norm.is_empty() || norm.len() > 24 || !norm.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(DomainError::ValidationError(format!(
             "invalid Binance spot symbol '{symbol}': expected ASCII alphanumeric"
         )));
     }
-    let (base, quote) = split_symbol_assets(&norm).ok_or_else(|| {
+    let listing_id = ListingId::new(&format!(
+        "{}:{}:{}:{}",
+        BINANCE_PROVIDER_ID, BINANCE_VENUE_ID, norm, "SPOT"
+    ))?;
+    Ok((norm, listing_id))
+}
+
+fn required_binance_field<'a>(
+    symbol: &str,
+    info: &'a serde_json::Value,
+    field: &str,
+) -> DomainResult<&'a str> {
+    let Some(raw) = info.get(field) else {
+        return Err(DomainError::ValidationError(format!(
+            "Binance symbol_info for '{symbol}' is missing required field '{field}'"
+        )));
+    };
+    let Some(text) = raw.as_str() else {
+        return Err(DomainError::ValidationError(format!(
+            "Binance symbol_info for '{symbol}' field '{field}' must be a string, got {raw}"
+        )));
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::ValidationError(format!(
+            "Binance symbol_info for '{symbol}' field '{field}' must not be empty"
+        )));
+    }
+    Ok(trimmed)
+}
+
+/// Extracts the compact symbol entry (`symbol`, `status`, `baseAsset`, `quoteAsset`) for
+/// `symbol` from a Binance `GET /api/v3/exchangeInfo` JSON payload. Fails closed when the
+/// `symbols` array is missing or does not contain `symbol`.
+pub fn extract_binance_symbol_info(
+    exchange_info: &serde_json::Value,
+    symbol: &str,
+) -> DomainResult<serde_json::Value> {
+    let (norm, _) = binance_spot_listing_id(symbol)?;
+    let symbols = exchange_info
+        .get("symbols")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Binance exchangeInfo missing 'symbols' array while looking up '{norm}'"
+            ))
+        })?;
+    let entry = symbols
+        .iter()
+        .find(|item| {
+            item.get("symbol")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case(&norm))
+        })
+        .ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Binance symbol '{norm}' not found in exchangeInfo.symbols (fail-closed)"
+            ))
+        })?;
+    let base_asset = required_binance_field(&norm, entry, "baseAsset")?;
+    let quote_asset = required_binance_field(&norm, entry, "quoteAsset")?;
+    let status = entry.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    Ok(serde_json::json!({
+        "symbol": norm,
+        "status": status,
+        "baseAsset": base_asset,
+        "quoteAsset": quote_asset,
+    }))
+}
+
+/// Builds layered identity for a Binance Spot symbol (e.g. `BTCUSDT`) strictly from its
+/// `exchangeInfo` `symbols[]` entry (`baseAsset` and `quoteAsset`). Never guesses assets from
+/// symbol suffixes (`AUD-P0-DATA-10`, P0A-17).
+pub fn binance_spot_registration(
+    symbol: &str,
+    symbol_info: &serde_json::Value,
+) -> DomainResult<InstrumentRegistration> {
+    let (norm, listing_id) = binance_spot_listing_id(symbol)?;
+    if !symbol_info.is_object() {
+        return Err(DomainError::ValidationError(format!(
+            "Binance symbol_info for '{norm}' must be a JSON object"
+        )));
+    }
+    if let Some(raw_sym) = symbol_info.get("symbol") {
+        let info_sym = raw_sym.as_str().ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Binance symbol_info for '{norm}' field 'symbol' must be a string, got {raw_sym}"
+            ))
+        })?;
+        if !info_sym.trim().eq_ignore_ascii_case(&norm) {
+            return Err(DomainError::ValidationError(format!(
+                "Binance symbol_info symbol '{info_sym}' does not match requested symbol '{norm}'"
+            )));
+        }
+    }
+    let base = required_binance_field(&norm, symbol_info, "baseAsset")?.to_ascii_uppercase();
+    let quote = required_binance_field(&norm, symbol_info, "quoteAsset")?.to_ascii_uppercase();
+    if !base.bytes().all(|b| b.is_ascii_alphanumeric()) || base.len() > 16 {
+        return Err(DomainError::ValidationError(format!(
+            "Binance symbol_info for '{norm}' has invalid field 'baseAsset' value '{base}'"
+        )));
+    }
+    let quote_ccy = CurrencyCode::new(&quote).map_err(|_| {
         DomainError::ValidationError(format!(
-            "unsupported Binance spot symbol '{symbol}': quote asset not recognized"
+            "Binance symbol_info for '{norm}' has invalid field 'quoteAsset' value '{quote}'"
         ))
     })?;
     let canonical_id = CanonicalInstrumentId::new(&norm)?;
@@ -75,11 +163,6 @@ pub fn binance_spot_registration(symbol: &str) -> DomainResult<InstrumentRegistr
     let provider_id = aiges_domain::ProviderId::new(BINANCE_PROVIDER_ID)?;
     let listing_symbol = Symbol::new(&norm)?;
     let segment = VenueSegment::new("SPOT")?;
-    let listing_id = ListingId::new(&format!(
-        "{}:{}:{}:{}",
-        BINANCE_PROVIDER_ID, BINANCE_VENUE_ID, norm, "SPOT"
-    ))?;
-    let quote_ccy = CurrencyCode::new(quote)?;
     Ok(InstrumentRegistration {
         instrument: CanonicalInstrument {
             canonical_instrument_id: canonical_id.clone(),
@@ -546,7 +629,7 @@ impl MarketDataAdapter for BinanceMarketDataAdapter {
                 })?;
         let interval = val.get("interval").and_then(|v| v.as_str()).unwrap_or("1h");
         let (timeframe, _, _) = binance_interval_to_timeframe(interval)?;
-        let reg = binance_spot_registration(symbol)?;
+        let reg = binance_spot_registration(symbol, &val)?;
         let arr = val
             .get("klines")
             .and_then(|v| v.as_array())
@@ -649,9 +732,19 @@ mod tests {
         }
     }
 
+    fn sym_info(symbol: &str, base: &str, quote: &str) -> serde_json::Value {
+        json!({
+            "symbol": symbol,
+            "status": "TRADING",
+            "baseAsset": base,
+            "quoteAsset": quote
+        })
+    }
+
     #[test]
     fn registration_and_capability_separate_binance_provider_and_venue_from_exness() {
-        let reg = binance_spot_registration("BTCUSDT").unwrap();
+        let reg =
+            binance_spot_registration("BTCUSDT", &sym_info("BTCUSDT", "BTC", "USDT")).unwrap();
         assert_eq!(reg.instrument.market_class, MarketClass::Crypto);
         assert_eq!(reg.listing.contract_type, ContractType::Spot);
         assert_eq!(reg.listing.provider_id.as_str(), "binance");
@@ -663,8 +756,39 @@ mod tests {
             reg.listing.listing_id.as_str(),
             "binance:BINANCE:BTCUSDT:SPOT"
         );
-        assert!(binance_spot_registration("BTC").is_err());
-        assert!(binance_spot_registration("").is_err());
+        assert!(binance_spot_registration("BTCUSDT", &json!({})).is_err());
+        assert!(binance_spot_registration("", &sym_info("", "BTC", "USDT")).is_err());
+
+        let oneinch =
+            binance_spot_registration("1INCHEUR", &sym_info("1INCHEUR", "1INCH", "EUR")).unwrap();
+        assert_eq!(oneinch.listing.price_currency.as_str(), "EUR");
+        assert_eq!(
+            oneinch.instrument.underlying.as_ref().map(|u| u.as_str()),
+            Some("1INCH/EUR")
+        );
+
+        for field in ["baseAsset", "quoteAsset"] {
+            let mut missing = sym_info("BTCUSDT", "BTC", "USDT");
+            missing.as_object_mut().unwrap().remove(field);
+            let err = binance_spot_registration("BTCUSDT", &missing)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("BTCUSDT") && err.contains(field), "{err}");
+
+            let mut empty = sym_info("BTCUSDT", "BTC", "USDT");
+            empty[field] = json!("");
+            let err = binance_spot_registration("BTCUSDT", &empty)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("BTCUSDT") && err.contains(field), "{err}");
+
+            let mut num = sym_info("BTCUSDT", "BTC", "USDT");
+            num[field] = json!(42);
+            let err = binance_spot_registration("BTCUSDT", &num)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("BTCUSDT") && err.contains(field), "{err}");
+        }
 
         let cap = binance_capability_declaration();
         assert_eq!(cap.provider, "binance");
@@ -679,7 +803,8 @@ mod tests {
 
     #[test]
     fn normalization_skips_running_bar_and_quarantines_invalid_rows() {
-        let reg = binance_spot_registration("BTCUSDT").unwrap();
+        let reg =
+            binance_spot_registration("BTCUSDT", &sym_info("BTCUSDT", "BTC", "USDT")).unwrap();
         let now = utc_from_text("2026-12-22T00:30:00Z").unwrap();
         let t0 = utc_from_text("2026-12-21T22:00:00Z")
             .unwrap()
@@ -745,7 +870,7 @@ mod tests {
     fn page(bars: &[KlineBar], now: &str) -> BinancePageNormalization {
         let now = utc_from_text(now).unwrap();
         normalize_and_validate_binance_page(
-            &binance_spot_registration("SOLUSDT").unwrap(),
+            &binance_spot_registration("SOLUSDT", &sym_info("SOLUSDT", "SOL", "USDT")).unwrap(),
             "1h",
             "fixture",
             "offline_fixture",
@@ -813,13 +938,15 @@ mod tests {
     /// AUD-P0-DATA-10 (part): listing dates are unknown, not Binance's launch date.
     #[test]
     fn listing_date_is_not_fabricated() {
-        let reg = binance_spot_registration("SOLUSDT").unwrap();
+        let reg =
+            binance_spot_registration("SOLUSDT", &sym_info("SOLUSDT", "SOL", "USDT")).unwrap();
         assert_eq!(reg.listing.valid_from, None);
     }
 
     #[test]
     fn normalization_labels_gap_and_sets_last_basis_and_available_at_close() {
-        let reg = binance_spot_registration("ETHUSDT").unwrap();
+        let reg =
+            binance_spot_registration("ETHUSDT", &sym_info("ETHUSDT", "ETH", "USDT")).unwrap();
         let now = utc_from_text("2026-12-22T10:00:00Z").unwrap();
         let t0 = utc_from_text("2026-12-22T00:00:00Z")
             .unwrap()

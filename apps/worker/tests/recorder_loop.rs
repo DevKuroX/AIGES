@@ -339,7 +339,7 @@ fn record(
         holidays_config: setup.holidays.then(|| {
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../config/venue_holidays.exness_fx_v0_2.toml"
+                "/../../config/venue_calendar.exness_v0_3.toml"
             )
             .into()
         }),
@@ -920,32 +920,79 @@ fn forex_condition() -> Value {
     cond
 }
 
-/// The owner's holiday list covers crosses too, and survives the daily calendar refresh.
+/// The per-instrument calendar covers listed crosses too, and survives the daily calendar refresh.
 #[test]
 fn holidays_stay_closed_for_majors_and_crosses_after_the_daily_refresh() {
     let clock = ShiftedClock::new();
     clock.advance(utc_from_text("2026-12-23T23:59:57Z").unwrap() - clock.now());
     let server = Server::start(clock.clone(), |_| Act::Stream);
-    let mut rec = start(
-        &server,
-        &clock,
-        Setup {
-            instruments: vec!["EURUSD", "EURGBP"],
-            fetch: always(forex_condition()),
-            holidays: true,
+    let cfg_dir = tempfile::tempdir().unwrap();
+    let cfg_path = cfg_dir.path().join("venue_calendar_with_eurgbp.toml");
+    let base_toml = include_str!("../../../config/venue_calendar.exness_v0_3.toml");
+    let with_cross = base_toml.replace("\"NZDUSD\"]", "\"NZDUSD\", \"EURGBP\"]");
+    std::fs::write(&cfg_path, with_cross).unwrap();
+    let dir = data_dir();
+    let params = RecorderRunParams {
+        data_dir: dir.path().to_path_buf(),
+        db_file: "aiges.sqlite".into(),
+        active_instruments: vec!["EURUSD".into(), "EURGBP".into()],
+        discovery_instruments: vec![],
+        config: RecorderConfig {
+            gap_threshold_seconds: 10,
+            flush_interval_ms: 100,
             ..Default::default()
         },
-    );
-    rec.wait("refreshed calendars", |rec| {
-        let cals = rec.store().load_venue_calendars().unwrap_or_default();
+        duration_sec: 120,
+        simulate_disconnects: 0,
+        holidays_config: Some(cfg_path),
+        summary_out: None,
+    };
+    let creds = HashMap::from([
+        ("EXN_APIKEY".to_string(), "exnsk-test-local".to_string()),
+        ("EXN_PRIVATE_KEY".to_string(), "07".repeat(32)),
+        ("EXN_DEMO_ACCOUNT_ID".to_string(), "1".to_string()),
+        (
+            "EXN_DISCOVERY_BASE_URL".to_string(),
+            "test.invalid".to_string(),
+        ),
+    ]);
+    let url = server.url.clone();
+    let clock_for_thread = clock.clone();
+    let handle = std::thread::spawn(move || {
+        run_price_recorder_with(
+            params,
+            Setup::default().timing,
+            clock_for_thread.as_ref(),
+            || {
+                Ok(RecorderProvider {
+                    access_point: url,
+                    ws_creds: ExnessCredentials::from_map(&creds).map_err(|e| e.to_string())?,
+                    account_masked: "***0001".into(),
+                    ws_strike_threshold: 10,
+                    fetch_condition: always(forex_condition()),
+                })
+            },
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let calendars = loop {
+        let store = SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
+        let cals = store.load_venue_calendars().unwrap_or_default();
         let eurusd_venue = exness_instrument_venue_id("EURUSD");
         let eurgbp_venue = exness_instrument_venue_id("EURGBP");
         let eurusd_count = cals.iter().filter(|c| c.venue_id == eurusd_venue).count();
         let eurgbp_count = cals.iter().filter(|c| c.venue_id == eurgbp_venue).count();
-        eurusd_count >= 2 && eurgbp_count >= 2
-    });
-    let calendars = rec.store().load_venue_calendars().unwrap();
-    rec.stop();
+        if eurusd_count >= 2 && eurgbp_count >= 2 {
+            break cals;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for refreshed calendars"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    std::fs::write(dir.path().join("engine.stop"), b"stop\n").unwrap();
+    let _ = handle.join().unwrap().unwrap();
     let christmas = utc_from_text("2026-12-25T10:00:00Z").unwrap();
     for instrument in ["EURUSD", "EURGBP"] {
         let venue = exness_instrument_venue_id(instrument);
