@@ -165,24 +165,40 @@ pub fn account_summary_from_json(
     })
 }
 
-/// Returns true ONLY for Exness HTTP 401 `code=1001` (timestamp window / signature expiry, F-46).
+/// Parses the `getAvailableInstrumentList` response: `{"instruments":["EURUSD", ...]}`.
 ///
-/// Exness may return `code` as a JSON integer *or* as a JSON string depending on the API
-/// version or error path (`P0A-03-F2`). Both are accepted to avoid silent retry failures.
+/// Fail-closed: a response without a non-empty `instruments` array of non-empty strings
+/// is an error, never an empty symbol list.
+pub fn parse_available_instruments_json(
+    response: &serde_json::Value,
+) -> Result<Vec<String>, String> {
+    let arr = response
+        .get("instruments")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "response has no 'instruments' array".to_string())?;
+    if arr.is_empty() {
+        return Err("response 'instruments' array is empty".to_string());
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, v) in arr.iter().enumerate() {
+        let s = v
+            .as_str()
+            .ok_or_else(|| format!("instruments[{i}] is not a string"))?;
+        if s.trim().is_empty() {
+            return Err(format!("instruments[{i}] is empty"));
+        }
+        out.push(s.to_string());
+    }
+    Ok(out)
+}
+
+/// Returns true ONLY for Exness HTTP 401 `code=1001` (timestamp window / signature expiry, F-46).
+/// Exness documents `code` as a number, so only the numeric form is recognised.
 fn is_auth_1001_timestamp_error(raw_bytes: &[u8]) -> bool {
     let Ok(val) = serde_json::from_slice::<serde_json::Value>(raw_bytes) else {
         return false;
     };
-    let code = val.get("code");
-    // Integer form: {"code": 1001, ...}
-    if code.and_then(|c| c.as_i64()) == Some(1001) {
-        return true;
-    }
-    // String form: {"code": "1001", ...}  (observed variant, P0A-03-F2)
-    if code.and_then(|c| c.as_str()) == Some("1001") {
-        return true;
-    }
-    false
+    val.get("code").and_then(|c| c.as_i64()) == Some(1001)
 }
 
 /// Computes local-minus-server clock skew in milliseconds from HTTP `Date` header (RFC 2822),
@@ -374,9 +390,12 @@ impl ExnessBlockingClient {
                         let skew_note = format_clock_skew_from_headers(&resp_headers, Utc::now())
                             .map(|s| format!(" [{s}]"))
                             .unwrap_or_default();
-                        // Include retry count so the count is not lost when the job report is
-                        // written (M4 / P0A-03-F2: auth_1001_retries=0 was invisible in old code).
-                        let retry_note = format!(" [auth_1001_retries={auth_1001_retried}]");
+                        // Bab 4 butir 6: the failure message carries retry count and 429 count
+                        // so the counts are not lost when the job report is written.
+                        let (_, total_429) = self.limiter.stats();
+                        let retry_note = format!(
+                            " [auth_1001_retries={auth_1001_retried}, rate_limit_429_count={total_429}]"
+                        );
                         return Err(ExnessClientError::Api {
                             status,
                             endpoint: operation_id.to_string(),
@@ -895,79 +914,27 @@ mod tests {
         assert_eq!(client.retry_stats().http_5xx_retries, 1);
     }
 
-    /// P0A-03-F2 / P0A-04-F2 reproduction: Exness sometimes returns `code` as a JSON string
-    /// "1001" rather than integer 1001. The old `as_i64()` check missed this, causing
-    /// `auth_1001_retries=0` in the job report even though the error was retryable.
-    /// After fix: code="1001" is treated identically to code=1001 and triggers exactly one retry.
+    /// Bab 4 butir 6 / M4: failure message on the second 401 code=1001 must carry
+    /// retry count, clock skew, and the number of HTTP 429 responses, so the counts
+    /// are not lost when the job report is written.
+    ///
+    /// Script: one 429 (total_429 becomes 1), then two consecutive 401 code=1001
+    /// (first retries once, second fails). `Date` must be a valid RFC 2822 weekday
+    /// for 25 Dec 2026 (Friday) or chrono rejects the header and no skew is reported.
     #[test]
-    fn f46_p0a03_f2_string_code_1001_retries_once_like_integer_code() {
-        // body where "code" is a JSON string, not an integer
-        let err_body_str = r#"{"code":"1001","error_message":"AUTH_INVALID_SIGNATURE","description":"timestamp outside allowed window"}"#;
-        let r401_str = format!(
-            "HTTP/1.1 401 Unauthorized\r\nDate: Thu, 25 Dec 2026 10:00:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            err_body_str.len(),
-            err_body_str
-        )
-        .into_bytes();
-        let ok_body = r#"{"ok":true}"#;
-        let r200 = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            ok_body.len(),
-            ok_body
-        )
-        .into_bytes();
-
-        let (base, captured, handle) = spawn_scripted_server(vec![r401_str, r200]);
-        let client = test_client();
-        let (_, val) = client.signed_get_raw(&base, "/v1/test", "getTest").unwrap();
-        handle.join().unwrap();
-
-        assert_eq!(
-            val["ok"], true,
-            "string-code 1001 must trigger retry and succeed"
-        );
-        let reqs = captured.lock().unwrap();
-        assert_eq!(reqs.len(), 2, "must retry exactly once");
-        // Verify signatures differ (fresh timestamp on retry).
-        let sig1 = extract_header(&reqs[0], "EXN-SIGN").expect("sig1");
-        let sig2 = extract_header(&reqs[1], "EXN-SIGN").expect("sig2");
-        assert_ne!(sig1, sig2, "retry must use freshly regenerated signature");
-        assert_eq!(client.retry_stats().auth_1001_retries, 1);
-    }
-
-    /// M3: HTTP 401 with a code other than 1001 (string or integer) must fail immediately.
-    #[test]
-    fn f46_other_code_as_string_fails_without_retry() {
-        let err_body = r#"{"code":"1000","error_message":"AUTH_INVALID_API_KEY"}"#;
-        let r401 = format!(
-            "HTTP/1.1 401 Unauthorized\r\nDate: Thu, 25 Dec 2026 10:00:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            err_body.len(),
-            err_body
-        )
-        .into_bytes();
-        let (base, captured, _handle) = spawn_scripted_server(vec![r401]);
-        let client = test_client();
-        let err = client
-            .signed_get_raw(&base, "/v1/test", "getTest")
-            .unwrap_err();
-        assert!(matches!(err, ExnessClientError::Api { status: 401, .. }));
-        assert_eq!(captured.lock().unwrap().len(), 1);
-        assert_eq!(client.retry_stats().auth_1001_retries, 0);
-    }
-
-    /// M4: 401/1001 failure message must include retry count so the count is not lost
-    /// when the job fails permanently after two consecutive 1001 errors.
-    #[test]
-    fn f46_m4_failure_message_includes_retry_count() {
+    fn f46_m4_failure_message_includes_retry_count_clock_skew_and_429_count() {
         let err_body = r#"{"code":1001,"error_message":"AUTH_INVALID_SIGNATURE","description":"timestamp outside allowed window"}"#;
+        let r429 =
+            b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                .to_vec();
         let r401 = format!(
-            "HTTP/1.1 401 Unauthorized\r\nDate: Thu, 25 Dec 2026 10:40:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "HTTP/1.1 401 Unauthorized\r\nDate: Fri, 25 Dec 2026 10:40:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             err_body.len(),
             err_body
         )
         .into_bytes();
-        // Two consecutive 1001: first triggers retry, second exhausts MAX_AUTH_1001_RETRIES.
-        let (base, captured, _handle) = spawn_scripted_server(vec![r401.clone(), r401]);
+        // 429 -> 401(1001) retry -> 401(1001) fails.
+        let (base, captured, _handle) = spawn_scripted_server(vec![r429, r401.clone(), r401]);
         let client = test_client();
         let err = client
             .signed_get_raw(&base, "/v1/test", "getTest")
@@ -975,12 +942,44 @@ mod tests {
 
         let msg = err.to_string();
         assert!(matches!(err, ExnessClientError::Api { status: 401, .. }));
-        assert_eq!(captured.lock().unwrap().len(), 2);
+        assert_eq!(captured.lock().unwrap().len(), 3);
         assert_eq!(client.retry_stats().auth_1001_retries, 1);
-        // Message must carry retry count (M4 — count must not be lost when job fails).
+        assert_eq!(client.stats().1, 1, "one 429 was served before the 401s");
         assert!(
             msg.contains("auth_1001_retries=1"),
             "failure message must contain retry count: {msg}"
         );
+        assert!(
+            msg.contains("clock_skew_ms="),
+            "failure message must contain clock skew (valid Date header): {msg}"
+        );
+        assert!(
+            msg.contains("rate_limit_429_count=1"),
+            "failure message must contain the number of 429 responses: {msg}"
+        );
+    }
+
+    /// The documented `getAvailableInstrumentList` response is
+    /// `{"instruments":["EURUSD", ...]}`, not an array of objects with "symbol".
+    #[test]
+    fn parses_available_instruments_array_of_strings() {
+        let resp = json!({ "instruments": ["EURUSD", "GBPUSD", "BTCUSD"] });
+        let syms = parse_available_instruments_json(&resp).expect("documented shape must parse");
+        assert_eq!(syms, vec!["EURUSD", "GBPUSD", "BTCUSD"]);
+    }
+
+    /// Fail-closed: malformed or empty shapes are errors, never an empty success.
+    #[test]
+    fn rejects_malformed_available_instruments_response() {
+        assert!(parse_available_instruments_json(&json!({})).is_err());
+        assert!(parse_available_instruments_json(&json!({ "instruments": [] })).is_err());
+        assert!(parse_available_instruments_json(
+            &json!({ "instruments": [{ "symbol": "EURUSD" }] })
+        )
+        .is_err());
+        assert!(
+            parse_available_instruments_json(&json!({ "instruments": ["EURUSD", ""] })).is_err()
+        );
+        assert!(parse_available_instruments_json(&json!([{ "symbol": "EURUSD" }])).is_err());
     }
 }

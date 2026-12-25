@@ -438,63 +438,124 @@ mod tests {
         assert_eq!(extract_ws_strike_threshold(&wrapped), 10);
     }
 
-    /// M1: successive requests in the same per-operation bucket must wait at least min_gap.
-    /// min_gap = window / effective_limit = 1s / 1 = 1s for getCandleHistory (limit=2, headroom=0.75 -> eff=1).
+    /// M1 (per-operation pacing): getAccountDetails has limit 4/s at headroom 0.75 →
+    /// effective 3/s → min_gap = 1s/3 ≈ 333ms. The global bucket (15/s → effective 11/s)
+    /// has min_gap ≈ 91ms. A second request at t0+100ms must be rejected even though the
+    /// global min_gap has already passed.
     #[test]
     fn pacing_min_gap_between_requests_per_operation() {
         let limiter = BlockingRateLimiter::new(0.75);
         limiter
             .configure_from_limits_json(&exness_limits_fixture())
             .unwrap();
-        // effective_limit for getCandleHistory = floor(2*0.75) = 1 → min_gap = 1s/1 = 1s.
         let t0 = Instant::now();
-        assert!(limiter.try_acquire_at("getCandleHistory", t0).is_ok());
-        // Immediately after: pace wait must be ~ min_gap (1s).
+        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
+        // 100ms > global min_gap (~91ms), but < per-operation min_gap (~333ms).
+        let t1 = t0 + Duration::from_millis(100);
         let wait = limiter
-            .try_acquire_at("getCandleHistory", t0)
-            .expect_err("second request must be blocked by per-operation pacing (M1)");
+            .try_acquire_at("getAccountDetails", t1)
+            .expect_err("second request at t0+100ms must be rejected by per-operation min_gap");
         assert!(
-            wait >= Duration::from_millis(900),
-            "pace wait {wait:?} must be close to min_gap=1s"
+            wait >= Duration::from_millis(200),
+            "per-operation pace wait {wait:?} must be ~233ms (333ms - 100ms)"
         );
-        // After advancing past min_gap: OK.
-        let t1 = t0 + Duration::from_secs(1) + Duration::from_millis(5);
-        assert!(
-            limiter.try_acquire_at("getCandleHistory", t1).is_ok(),
-            "request after min_gap must be allowed"
-        );
+        // After the per-operation min_gap has elapsed the request is allowed.
+        let t2 = t0 + Duration::from_millis(334);
+        assert!(limiter.try_acquire_at("getAccountDetails", t2).is_ok());
     }
 
-    /// M2: successive requests across operations still respect global bucket pacing.
-    /// global effective_limit = floor(15*0.75) = 11 → min_gap = 1s/11 ≈ 90ms.
+    /// Runs `ops` in order, advancing the virtual clock by the wait the limiter returns,
+    /// and returns the granted timestamps.
+    fn simulate(limiter: &BlockingRateLimiter, ops: &[&str], start: Instant) -> Vec<Instant> {
+        let mut now = start;
+        let mut granted = Vec::new();
+        for op in ops {
+            let mut guard = 0;
+            loop {
+                match limiter.try_acquire_at(op, now) {
+                    Ok(()) => {
+                        granted.push(now);
+                        break;
+                    }
+                    Err(wait) => {
+                        now += wait;
+                        guard += 1;
+                        assert!(guard < 100, "no progress after 100 waits for {op}");
+                    }
+                }
+            }
+        }
+        granted
+    }
+
+    /// Asserts every consecutive gap is at least `min_gap` and that no 1-second window
+    /// contains more than `limit` granted requests.
+    fn assert_pacing(granted: &[Instant], min_gap: Duration, window: Duration, limit: usize) {
+        assert_eq!(granted.len(), 20);
+        for pair in granted.windows(2) {
+            let gap = pair[1].saturating_duration_since(pair[0]);
+            assert!(
+                gap >= min_gap,
+                "gap {gap:?} is shorter than min_gap {min_gap:?}"
+            );
+        }
+        for (i, t) in granted.iter().enumerate() {
+            let end = *t + window;
+            let count = granted[i..].iter().take_while(|&&g| g < end).count();
+            assert!(
+                count <= limit,
+                "window starting at {t:?} has {count} requests, limit is {limit}"
+            );
+        }
+    }
+
+    /// M1 simulation: 20 requests to one operation, time advanced by the returned wait.
     #[test]
-    fn pacing_min_gap_global_across_operations() {
+    fn pacing_simulation_per_operation_respects_min_gap_and_window() {
         let limiter = BlockingRateLimiter::new(0.75);
         limiter
             .configure_from_limits_json(&exness_limits_fixture())
             .unwrap();
-        // getAccountDetails limit=4 → eff=3, min_gap=1s/3≈333ms.
-        // global min_gap = 1s/11 ≈ 90ms.
-        let t0 = Instant::now();
-        assert!(limiter.try_acquire_at("getAccountDetails", t0).is_ok());
-        // The global bucket's min_gap (≈90ms) is shorter than per-operation (≈333ms).
-        // Both fire immediately on first request, so second request at t0+1ms is blocked
-        // either by per-operation or global pace.
-        let t1 = t0 + Duration::from_millis(1);
-        let wait = limiter
-            .try_acquire_at("getAccountDetails", t1)
-            .expect_err("second request at t0+1ms must be blocked by pacing (M2)");
-        assert!(
-            wait >= Duration::from_millis(50),
-            "pace wait {wait:?} must be non-trivial (global min_gap≈90ms, op min_gap≈333ms)"
+        let policy = BlockingRateLimiter::policy_for(4, Duration::from_secs(1), 0.75);
+        assert_eq!(policy.effective_limit, 3);
+        let ops = vec!["getAccountDetails"; 20];
+        let granted = simulate(&limiter, &ops, Instant::now());
+        assert_pacing(
+            &granted,
+            policy.min_gap,
+            Duration::from_secs(1),
+            policy.effective_limit as usize,
         );
-        // Different operation also blocked by global pace.
-        let wait2 = limiter
-            .try_acquire_at("getCandleHistory", t1)
-            .expect_err("different operation at t0+1ms also blocked by global pacing (M2)");
-        assert!(
-            wait2 >= Duration::from_millis(50),
-            "global pace wait {wait2:?} must apply across operations"
+    }
+
+    /// M2 simulation: 20 requests alternating two operations under a shared global limit
+    /// of 4/s (effective 3/s, min_gap = 1s/3). Per-operation limits are 100/s, so the
+    /// global bucket is the one that must hold.
+    #[test]
+    fn pacing_simulation_global_respects_min_gap_and_window() {
+        let limiter = BlockingRateLimiter::new(0.75);
+        limiter
+            .configure_from_limits_json(&json!({
+                "rest": {
+                    "global_account_rate": { "limit": 4, "window_seconds": 1 },
+                    "methods": [
+                        { "api_operation_id": "a", "rate_limit": { "limit": 100, "window_seconds": 1 } },
+                        { "api_operation_id": "b", "rate_limit": { "limit": 100, "window_seconds": 1 } }
+                    ]
+                }
+            }))
+            .unwrap();
+        let policy = BlockingRateLimiter::policy_for(4, Duration::from_secs(1), 0.75);
+        assert_eq!(policy.effective_limit, 3);
+        let ops: Vec<&str> = (0..20)
+            .map(|i| if i % 2 == 0 { "a" } else { "b" })
+            .collect();
+        let granted = simulate(&limiter, &ops, Instant::now());
+        assert_pacing(
+            &granted,
+            policy.min_gap,
+            Duration::from_secs(1),
+            policy.effective_limit as usize,
         );
     }
 }

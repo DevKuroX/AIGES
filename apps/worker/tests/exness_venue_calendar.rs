@@ -1,22 +1,27 @@
 //! Integration test: Bagian B P0A-12 — kalender venue untuk listing Exness.
 //!
-//! Membuktikan kriteria terima #6:
-//!   - 25 Des EURUSD → `CLOSED`/`HOLIDAY` via kalender listing (`EXNESS:EURUSD`), bukan
-//!     `deferred_no_provider`.
-//!   - Hari kerja biasa (Senin 23 Des 10:00 UTC, jam sesi buka) → `OPEN`.
-//!   - BTCUSD tidak terpengaruh libur forex (kalender EXNESS:BTCUSD terpisah, tidak ada
-//!     holiday, tetap `OPEN` pada 25 Des).
+//! Membuktikan kriteria terima #6 lewat `evaluate_event_gate`:
+//!   - 25 Des EURUSD → `LOCKOUT` via kalender listing (`EXNESS:EURUSD`).
+//!   - Kontrol dengan venue `EXNESS_OTC` (tanpa kalender) → bukan `LOCKOUT`; membuktikan
+//!     pemetaan venue listing yang berpengaruh.
+//!   - 25 Des BTCUSD (24/7 crypto) → bukan `LOCKOUT` (tidak ikut libur forex).
+//!   - EURUSD hari kerja (Rabu 23 Des 2026 10:00 UTC, dalam sesi) → bukan `LOCKOUT`.
 //!
-//! Fungsi yang diuji: `exness_venue_calendar_id_for_listing` di `aiges_data::recorder`.
-//! Market Clock dipanggil sebagai fungsi murni (`evaluate_market_clock_at`) tanpa jaringan.
+//! Semua fungsi murni: Market Clock (`evaluate_market_clock_at`) → `evaluate_event_gate`.
+//! Tanpa DB, tanpa jaringan.
 
 use aiges_data::recorder::{
     exness_venue_calendar_id_for_listing, parse_exness_trade_sessions_to_calendar,
 };
 use aiges_domain::{
-    evaluate_market_clock_at, load_venue_holidays_config, Availability, VenueCalendar,
-    VenueHolidayConfig,
+    evaluate_market_clock_at, load_event_gate_config_from_str, load_market_profile_spec_from_str,
+    load_venue_holidays_config, utc_from_text, DailyBar, DataQuality, Decimal, EventDecision,
+    ListingId, MarketProfile, PriceAdjustmentBasis, Symbol, TimestampSet, VenueCalendar,
+    VenueHolidayConfig, VenueId, VenueSegment,
 };
+use aiges_risk_event::evaluate_event_gate;
+use chrono::NaiveDate;
+use rust_decimal_macros::dec;
 use serde_json::json;
 
 /// Exness trade_sessions fixture for EURUSD / EURGBP: Sun 22:05–Fri 21:57 (UTC), 5 days.
@@ -48,8 +53,6 @@ fn crypto_sessions() -> serde_json::Value {
     serde_json::Value::Array(sessions)
 }
 
-/// Build a `VenueCalendar` from Exness trade_sessions + optional holiday config for `instrument`
-/// recorded as of `recorded_at` (use a date before the query date so it's always visible).
 fn build_calendar(
     instrument: &str,
     sessions: &serde_json::Value,
@@ -60,7 +63,7 @@ fn build_calendar(
         instrument,
         sessions,
         recorded_at,
-        30, // horizon_days: cover 30 days from recorded_at
+        30, // horizon_days
         holiday_cfg,
     )
     .expect("calendar must parse from valid fixture")
@@ -75,121 +78,178 @@ fn fx_holiday_cfg() -> VenueHolidayConfig {
     load_venue_holidays_config(path).expect("committed holiday config must load")
 }
 
+/// Minimal fresh decision bar whose intraday range is small enough not to trigger the
+/// shock thresholds from the event-gate config.
+fn decision_bar(listing: &str, symbol: &str, trade_date: NaiveDate) -> DailyBar {
+    DailyBar {
+        listing_id: ListingId::new(listing).unwrap(),
+        symbol: Symbol::new(symbol).unwrap(),
+        isin: None,
+        segment: VenueSegment::new("SPOT").unwrap(),
+        trade_date,
+        prev_close: Some(dec!(1.1000)),
+        open: None,
+        high: Some(dec!(1.1050)),
+        low: Some(dec!(1.0950)),
+        close: dec!(1.1000),
+        change: Some(Decimal::ZERO),
+        volume: Some(1_000),
+        value: Some(dec!(1_100)),
+        frequency: Some(10),
+        offer: Some(dec!(1.1001)),
+        offer_volume: Some(100),
+        bid: Some(dec!(1.0999)),
+        bid_volume: Some(100),
+        remarks: None,
+        adjustment_basis: PriceAdjustmentBasis::RawUnadjusted,
+        availability: None,
+        availability_note: None,
+        data_quality: DataQuality::Fresh,
+        source_product: "unit_test".to_string(),
+        source_file: "unit.txt".to_string(),
+        timestamps: TimestampSet::received(utc_from_text("2026-12-20T10:00:00Z").unwrap()),
+    }
+}
+
+fn profile_for(listing: &str, symbol: &str) -> MarketProfile {
+    let spec = load_market_profile_spec_from_str(include_str!(
+        "../../../config/market_profile.idx_equity_v0_1.toml"
+    ))
+    .expect("repo market profile config must load");
+    MarketProfile::from_spec(
+        &spec,
+        ListingId::new(listing).unwrap(),
+        Symbol::new(symbol).unwrap(),
+        None,
+        NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+        None,
+        utc_from_text("2026-12-20T00:00:00Z").unwrap(),
+        false,
+    )
+}
+
+fn event_gate_config() -> aiges_domain::EventGateConfig {
+    load_event_gate_config_from_str(include_str!(
+        "../../../config/event_gate.idx_exploratory_v0_1.toml"
+    ))
+    .expect("repo event gate config must load")
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Kriteria #6a: 25 Des EURUSD → CLOSED/HOLIDAY from kalender listing, NOT deferred_no_provider.
-/// Kriteria #6c: BTCUSD (24/7 crypto) tetap OPEN pada 25 Des.
+/// Kriteria #6a: 25 Des EURUSD → LOCKOUT via kalender listing.
+/// Kriteria #6a-kontrol: venue `EXNESS_OTC` (tanpa kalender) → bukan LOCKOUT, sehingga
+/// terbukti pemetaan venue listing yang membuat perbedaan.
 #[test]
-fn christmas_eurusd_closed_btcusd_open_via_listing_calendar() {
-    let recorded_at = aiges_domain::utc_from_text("2026-12-24T00:00:00Z").unwrap();
+fn christmas_eurusd_locks_out_and_exness_otc_venue_does_not() {
+    let recorded_at = utc_from_text("2026-12-24T00:00:00Z").unwrap();
     let holiday = fx_holiday_cfg();
-
-    // Build calendars for EURUSD and BTCUSD.
     let eurusd_cal = build_calendar("EURUSD", &forex_sessions(), recorded_at, Some(&holiday));
-    let btcusd_cal = build_calendar("BTCUSD", &crypto_sessions(), recorded_at, None);
+    let calendars = vec![eurusd_cal];
 
-    let calendars: Vec<VenueCalendar> = vec![eurusd_cal, btcusd_cal];
+    let christmas = utc_from_text("2026-12-25T10:00:00Z").unwrap();
+    let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+    let bar = decision_bar("exness:EXNESS_OTC:EURUSD:SPOT", "EURUSD", date);
+    let profile = profile_for("exness:EXNESS_OTC:EURUSD:SPOT", "EURUSD");
+    let cfg = event_gate_config();
 
-    // 25 Dec 2026 10:00 UTC (Christmas, in the EURUSD trading window on a normal day).
-    let christmas = aiges_domain::utc_from_text("2026-12-25T10:00:00Z").unwrap();
-
-    // ── EURUSD listing calendar lookup ──
+    // Mapped venue: EXNESS:EURUSD has a calendar and 25 Dec is a holiday → LOCKOUT.
     let eurusd_venue = exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:EURUSD:SPOT")
         .expect("EURUSD listing must resolve to a calendar venue");
+    assert_eq!(eurusd_venue.as_str(), "EXNESS:EURUSD");
+    let clock = evaluate_market_clock_at(&eurusd_venue, christmas, &calendars);
+    let event = evaluate_event_gate(date, christmas, Some(&bar), &profile, &[], &clock, &cfg);
     assert_eq!(
-        eurusd_venue.as_str(),
-        "EXNESS:EURUSD",
-        "EURUSD calendar venue must be EXNESS:EURUSD, not EXNESS_OTC"
+        event.event_decision,
+        EventDecision::Lockout,
+        "EURUSD 25 Dec must be LOCKOUT: {:?}",
+        event.reasons
     );
 
-    let eurusd_clock = evaluate_market_clock_at(&eurusd_venue, christmas, &calendars);
-    let avail = eurusd_clock
-        .availability
-        .expect("must have availability, not deferred_no_provider");
-    assert!(
-        matches!(avail, Availability::Closed | Availability::Holiday),
-        "EURUSD on 25 Dec must be CLOSED or HOLIDAY, got {:?} — calendar_status={}",
-        avail,
-        eurusd_clock.calendar_status
+    // Control: the raw trading-venue ID EXNESS_OTC has no calendar → deferred_no_provider →
+    // WARNING, not LOCKOUT. Proves the mapping (not the bar) drives the verdict.
+    let raw_venue = VenueId::new("EXNESS_OTC").unwrap();
+    let clock_control = evaluate_market_clock_at(&raw_venue, christmas, &calendars);
+    let event_control = evaluate_event_gate(
+        date,
+        christmas,
+        Some(&bar),
+        &profile,
+        &[],
+        &clock_control,
+        &cfg,
     );
     assert_ne!(
-        eurusd_clock.calendar_status, "deferred_no_provider",
-        "must NOT be deferred_no_provider: calendar should have been found"
+        event_control.event_decision,
+        EventDecision::Lockout,
+        "control venue EXNESS_OTC must NOT be LOCKOUT: {:?}",
+        event_control.reasons
     );
+    assert_eq!(
+        event_control.trading_calendar_status, "deferred_no_provider",
+        "control venue must report deferred_no_provider"
+    );
+}
 
-    // ── BTCUSD listing calendar lookup (M9: not affected by forex holidays) ──
+/// Kriteria #6b: BTCUSD 25 Des tidak ikut libur forex → bukan LOCKOUT.
+#[test]
+fn christmas_btcusd_not_locked_out_by_forex_holiday() {
+    let recorded_at = utc_from_text("2026-12-24T00:00:00Z").unwrap();
+    let holiday = fx_holiday_cfg();
+    let calendars = vec![
+        build_calendar("EURUSD", &forex_sessions(), recorded_at, Some(&holiday)),
+        build_calendar("BTCUSD", &crypto_sessions(), recorded_at, None),
+    ];
+
+    let christmas = utc_from_text("2026-12-25T10:00:00Z").unwrap();
+    let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+    let bar = decision_bar("exness:EXNESS_OTC:BTCUSD:SPOT", "BTCUSD", date);
+    let profile = profile_for("exness:EXNESS_OTC:BTCUSD:SPOT", "BTCUSD");
+    let cfg = event_gate_config();
+
     let btcusd_venue = exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:BTCUSD:SPOT")
         .expect("BTCUSD listing must resolve to a calendar venue");
     assert_eq!(btcusd_venue.as_str(), "EXNESS:BTCUSD");
 
-    let btcusd_clock = evaluate_market_clock_at(&btcusd_venue, christmas, &calendars);
-    let btc_avail = btcusd_clock
-        .availability
-        .expect("BTCUSD must have calendar, not deferred_no_provider");
-    assert_eq!(
-        btc_avail,
-        Availability::Open,
-        "BTCUSD (24/7 crypto, no forex holiday) must be OPEN on 25 Dec, got {:?}",
-        btc_avail
+    let clock = evaluate_market_clock_at(&btcusd_venue, christmas, &calendars);
+    let event = evaluate_event_gate(date, christmas, Some(&bar), &profile, &[], &clock, &cfg);
+    assert_ne!(
+        event.event_decision,
+        EventDecision::Lockout,
+        "BTCUSD 25 Dec must not be LOCKOUT: {:?}",
+        event.reasons
     );
 }
 
-/// Kriteria #6b: Hari kerja biasa (Mon 23 Dec 10:00 UTC, in-session) → OPEN.
+/// Kriteria #6c: EURUSD hari kerja (Rabu 23 Des 2026 10:00 UTC, dalam sesi) → bukan LOCKOUT.
 #[test]
-fn normal_weekday_eurusd_open() {
-    let recorded_at = aiges_domain::utc_from_text("2026-12-22T00:00:00Z").unwrap();
+fn weekday_eurusd_not_locked_out() {
+    let recorded_at = utc_from_text("2026-12-22T00:00:00Z").unwrap();
     let holiday = fx_holiday_cfg();
-    let eurusd_cal = build_calendar("EURUSD", &forex_sessions(), recorded_at, Some(&holiday));
-    let calendars = vec![eurusd_cal];
+    let calendars = vec![build_calendar(
+        "EURUSD",
+        &forex_sessions(),
+        recorded_at,
+        Some(&holiday),
+    )];
 
-    // Mon 23 Dec 2026 10:00 UTC (well within Mon trading hours).
-    let monday = aiges_domain::utc_from_text("2026-12-23T10:00:00Z").unwrap();
-    let eurusd_venue =
-        exness_venue_calendar_id_for_listing("EURUSD").expect("bare symbol must work");
+    // 23 Dec 2026 is a Wednesday; 10:00 UTC is inside the Wednesday session.
+    let wednesday = utc_from_text("2026-12-23T10:00:00Z").unwrap();
+    let date = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+    let bar = decision_bar("exness:EXNESS_OTC:EURUSD:SPOT", "EURUSD", date);
+    let profile = profile_for("exness:EXNESS_OTC:EURUSD:SPOT", "EURUSD");
+    let cfg = event_gate_config();
 
-    let clock = evaluate_market_clock_at(&eurusd_venue, monday, &calendars);
-    let avail = clock
-        .availability
-        .expect("must have availability on a normal weekday");
-    assert_eq!(
-        avail,
-        Availability::Open,
-        "EURUSD on Mon 23 Dec 10:00 UTC must be OPEN, got {:?}",
-        avail
-    );
-}
-
-/// Kriteria #6 — `evaluate_event_gate` smoke test: wires calendar lookup to gate verdict.
-/// Uses Market Clock as pure function; no DB, no network.
-#[test]
-fn event_gate_uses_exness_listing_calendar_on_holiday() {
-    // Build a minimal listing for EURUSD to call evaluate_market_clock.
-    // We simulate what P0B-09 would do: look up the venue calendar via
-    // exness_venue_calendar_id_for_listing and pass it to evaluate_market_clock_at.
-    let recorded_at = aiges_domain::utc_from_text("2026-12-24T00:00:00Z").unwrap();
-    let holiday = fx_holiday_cfg();
-    let eurusd_cal = build_calendar("EURUSD", &forex_sessions(), recorded_at, Some(&holiday));
-    let calendars = vec![eurusd_cal];
-
-    let venue = exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:EURUSD:SPOT").unwrap();
-    let christmas = aiges_domain::utc_from_text("2026-12-25T10:00:00Z").unwrap();
-    let clock = evaluate_market_clock_at(&venue, christmas, &calendars);
-
-    // The gate should block (non-open availability) — verdict: LOCKOUT / closed.
-    let avail = clock
-        .availability
-        .expect("must have availability, not deferred_no_provider");
-    assert!(
-        !matches!(avail, Availability::Open),
-        "event gate must block on Christmas (availability={avail:?})"
-    );
-
-    // Verify via calendar_status field (gate consumers use this for LOCKOUT vs WARNING).
-    assert!(
-        clock.calendar_status.contains("closed") || clock.calendar_status.contains("holiday"),
-        "calendar_status must indicate closed/holiday, got '{}'",
-        clock.calendar_status
+    let eurusd_venue = exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:EURUSD:SPOT")
+        .expect("EURUSD listing must resolve to a calendar venue");
+    let clock = evaluate_market_clock_at(&eurusd_venue, wednesday, &calendars);
+    let event = evaluate_event_gate(date, wednesday, Some(&bar), &profile, &[], &clock, &cfg);
+    assert_ne!(
+        event.event_decision,
+        EventDecision::Lockout,
+        "EURUSD Wed 23 Dec 10:00 UTC must not be LOCKOUT: {:?}",
+        event.reasons
     );
 }

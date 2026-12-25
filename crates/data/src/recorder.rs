@@ -25,6 +25,8 @@ use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::providers::exness::EXNESS_VENUE_ID;
+
 pub const FOREX_MAJORS: &[&str] = &[
     "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD",
 ];
@@ -40,49 +42,49 @@ pub fn exness_instrument_venue_id(instrument: &str) -> VenueId {
 
 /// Returns the `VenueId` of the venue calendar that belongs to an Exness listing.
 ///
-/// Exness listings use `EXNESS_OTC` as the trading-venue ID (for data identity and digests),
-/// but each instrument's trading calendar is stored under `EXNESS:<symbol>` — the venue ID
-/// returned by `exness_instrument_venue_id`. This function extracts the symbol from either:
+/// Accepts ONLY a complete 4-part Exness listing ID:
+/// `exness:EXNESS_OTC:<SYMBOL>:<contract_type>`.
 ///
-/// - A full listing ID of the form `exness:EXNESS_OTC:<SYMBOL>:<contract_type>`
-///   (case-insensitive prefix check; `<contract_type>` is ignored).
-/// - A bare instrument symbol (e.g. `"EURUSD"`, `"BTCUSD"`).
+/// - The provider segment must be `exness` (case-insensitive).
+/// - The venue segment must be `EXNESS_OTC` (case-insensitive).
+/// - The symbol must be non-empty, at most 64 chars, and ASCII alphanumeric only.
+/// - The contract-type segment must be non-empty.
 ///
-/// Returns an error when:
-/// - The input is empty or whitespace-only.
-/// - The listing ID belongs to a different provider (prefix is not `exness:`).
-///
-/// `listing_id` and `EXNESS_VENUE_ID` ("EXNESS_OTC") are **not** changed; only the
-/// calendar lookup key differs. This keeps data identity and all existing digests stable.
-pub fn exness_venue_calendar_id_for_listing(listing_id_or_symbol: &str) -> Result<VenueId, String> {
-    let raw = listing_id_or_symbol.trim();
-    if raw.is_empty() {
-        return Err("listing_id_or_symbol must not be empty".to_string());
-    }
-    // Full listing ID: exness:EXNESS_OTC:<symbol>:<contract_type>
-    let lower = raw.to_ascii_lowercase();
-    let symbol = if lower.starts_with("exness:") {
-        // Split on ':' and take the third segment (index 2).
-        let parts: Vec<&str> = raw.splitn(4, ':').collect();
-        if parts.len() < 3 {
-            return Err(format!(
-                "malformed Exness listing ID '{raw}': expected exness:<venue>:<symbol>[:<contract_type>]"
-            ));
-        }
-        parts[2].to_ascii_uppercase()
-    } else if raw.contains(':') {
-        // Contains ':' but not 'exness:' prefix → different provider.
+/// Bare symbols (e.g. `"EURUSD"`), listing IDs of other providers or venues, and
+/// malformed symbols return `Err` (never panic). The returned venue ID is
+/// `EXNESS:<SYMBOL>` (uppercased) — the venue ID under which the instrument's
+/// provider-reported trading calendar is stored. `listing_id` and `EXNESS_VENUE_ID`
+/// ("EXNESS_OTC") are **not** changed; only the calendar lookup key differs, so data
+/// identity and digests stay stable.
+pub fn exness_venue_calendar_id_for_listing(listing_id: &str) -> Result<VenueId, String> {
+    let raw = listing_id.trim();
+    let parts: Vec<&str> = raw.split(':').collect();
+    if parts.len() != 4 {
         return Err(format!(
-            "listing ID '{raw}' does not belong to the Exness provider (expected 'exness:' prefix)"
+            "listing ID '{raw}' must have exactly 4 ':'-separated parts (exness:EXNESS_OTC:<symbol>:<contract_type>)"
         ));
-    } else {
-        // Bare symbol.
-        raw.to_ascii_uppercase()
-    };
-    if symbol.is_empty() {
-        return Err(format!("symbol extracted from '{raw}' is empty"));
     }
-    Ok(exness_instrument_venue_id(&symbol))
+    if !parts[0].eq_ignore_ascii_case("exness") {
+        return Err(format!(
+            "listing ID '{raw}' does not belong to the Exness provider"
+        ));
+    }
+    if !parts[1].eq_ignore_ascii_case(EXNESS_VENUE_ID) {
+        return Err(format!(
+            "listing ID '{raw}' does not use venue {EXNESS_VENUE_ID}"
+        ));
+    }
+    let symbol = parts[2];
+    if symbol.is_empty() || symbol.len() > 64 || !symbol.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return Err(format!(
+            "listing ID '{raw}' has an invalid symbol '{symbol}' (must be 1..=64 ASCII alphanumeric chars)"
+        ));
+    }
+    if parts[3].trim().is_empty() {
+        return Err(format!("listing ID '{raw}' has an empty contract type"));
+    }
+    Ok(exness_instrument_venue_id(symbol))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1021,59 +1023,58 @@ mod tests {
         }
     }
 
-    /// M7 / M8 / M9 coverage: venue_calendar_id returns EXNESS:{sym}, not EXNESS_OTC;
-    /// rejects empty, non-Exness, and lowercase symbols are normalised.
+    /// A3 / M7 / M9: only a complete 4-part `exness:EXNESS_OTC:<SYMBOL>:<contract>` listing ID
+    /// is accepted; bare symbols, other providers/venues and malformed symbols return Err.
     #[test]
-    fn venue_calendar_id_maps_listing_to_exness_sym_not_exness_otc() {
-        // Full listing ID form.
+    fn venue_calendar_id_accepts_only_complete_exness_otc_listing_id() {
+        // Valid full listing ID → EXNESS:<symbol>, not EXNESS_OTC (M7).
+        let venue = exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:EURUSD:SPOT").unwrap();
+        assert_eq!(venue.as_str(), "EXNESS:EURUSD");
+        assert_ne!(venue.as_str(), "EXNESS_OTC");
+
+        // Lowercase symbol is normalised to uppercase.
         assert_eq!(
-            exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:EURUSD:SPOT")
+            exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:eurusd:SPOT")
+                .unwrap()
+                .as_str(),
+            "EXNESS:EURUSD",
+            "lowercase symbol must be normalised"
+        );
+
+        // M9: BTCUSD maps to its own calendar, not to forex.
+        assert_eq!(
+            exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:BTCUSD:SPOT")
+                .unwrap()
+                .as_str(),
+            "EXNESS:BTCUSD"
+        );
+        assert_ne!(
+            exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:BTCUSD:SPOT")
                 .unwrap()
                 .as_str(),
             "EXNESS:EURUSD"
         );
-        // M7: must NOT return EXNESS_OTC for the calendar venue.
-        let venue = exness_venue_calendar_id_for_listing("exness:EXNESS_OTC:EURUSD:SPOT").unwrap();
-        assert_ne!(
-            venue.as_str(),
-            "EXNESS_OTC",
-            "calendar venue must be EXNESS:{{sym}}, not EXNESS_OTC (M7)"
-        );
-        // M8: lowercase symbol is normalised to uppercase.
-        assert_eq!(
-            exness_venue_calendar_id_for_listing("eurusd")
-                .unwrap()
-                .as_str(),
-            "EXNESS:EURUSD",
-            "lowercase symbol must be normalised (M8)"
-        );
-        // M9: BTCUSD maps to its own calendar, not to forex.
-        assert_eq!(
-            exness_venue_calendar_id_for_listing("BTCUSD")
-                .unwrap()
-                .as_str(),
-            "EXNESS:BTCUSD",
-            "BTCUSD must map to its own calendar venue (M9)"
-        );
-        assert_ne!(
-            exness_venue_calendar_id_for_listing("BTCUSD")
-                .unwrap()
-                .as_str(),
-            "EXNESS:EURUSD",
-            "BTCUSD must not be mapped to forex calendar (M9)"
-        );
-        // Error cases.
-        assert!(
-            exness_venue_calendar_id_for_listing("").is_err(),
-            "empty must fail"
-        );
-        assert!(
-            exness_venue_calendar_id_for_listing("binance:BINANCE:BTCUSDT:SPOT").is_err(),
-            "non-Exness listing must fail"
-        );
-        assert!(
-            exness_venue_calendar_id_for_listing("other:provider:sym:spot").is_err(),
-            "other provider must fail"
-        );
+
+        // Rejected inputs (all Err, never panic).
+        for bad in [
+            "exness:EXNESS_OTC:EUR USD:SPOT",      // space in symbol
+            "exness:BINANCE:BTCUSDT:SPOT",         // wrong venue
+            "BTCUSDT",                             // bare symbol
+            "",                                    // empty
+            "exness:EXNESS_OTC:EURUSD",            // 3 parts only
+            "exness:EXNESS_OTC:EURUSD:SPOT:EXTRA", // 5 parts
+            "exness:EXNESS_OTC::SPOT",             // empty symbol
+            "exness:EXNESS_OTC:EURUSD:",           // empty contract type
+            "other:EXNESS_OTC:EURUSD:SPOT",        // wrong provider
+        ] {
+            assert!(
+                exness_venue_calendar_id_for_listing(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+        // Over-long symbol is rejected instead of panicking inside VenueId::new.
+        let long_symbol = "A".repeat(200);
+        let long_id = format!("exness:EXNESS_OTC:{long_symbol}:SPOT");
+        assert!(exness_venue_calendar_id_for_listing(&long_id).is_err());
     }
 }
