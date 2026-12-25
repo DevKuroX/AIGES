@@ -183,6 +183,8 @@ enum ObservationVersion {
 /// Classifies one incoming observation (ARCHITECTURE Bab 7.6). `versions` returns
 /// `(observation_id, received_at, same_values)` of the stored versions, newest first.
 /// Different values become a correction of the newest version and are never dropped.
+/// Revision order follows `observation_id` so a backwards PC clock step never fails a job
+/// (AUD-P0-STORAGE-25).
 fn observation_version(
     versions: &mut rusqlite::Statement<'_>,
     key_and_values: &[&dyn ToSql],
@@ -198,21 +200,29 @@ fn observation_version(
         })
         .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
         .map_err(|e| DomainError::StorageError(e.to_string()))?;
-    let Some((newest_id, newest_received_at, same_as_newest)) = stored.first() else {
+    let Some((newest_id, newest_received_at_raw, same_as_newest)) = stored.first() else {
         return Ok(ObservationVersion::First);
     };
-    let newest_received_at = parse_ts(newest_received_at)?;
-    let known_version = stored.iter().any(|(_, _, same)| *same);
-    // An older delivery that is ingested again adds nothing.
-    if *same_as_newest || (known_version && *received_at <= newest_received_at) {
+    // Re-ingesting the current latest version is always a duplicate regardless of clock.
+    if *same_as_newest {
         return Ok(ObservationVersion::Duplicate);
     }
-    if *received_at < newest_received_at {
-        return Err(DomainError::StorageError(format!(
-            "observation received at {} differs from every stored version, but version {newest_id} was received later ({}); refusing to record it as a correction",
-            utc_to_text(received_at),
-            utc_to_text(&newest_received_at)
-        )));
+    // Compare at stored microsecond precision so replaying an in-memory delivery with
+    // sub-microsecond nanoseconds does not create a false correction (N3).
+    let incoming_us = received_at.timestamp_micros();
+    let newest_us = parse_ts(newest_received_at_raw)?.timestamp_micros();
+    // Re-ingesting an older stored delivery with its exact stored timestamp (distinct from
+    // newest) is a replay duplicate. A -> B -> A within the exact same microsecond
+    // (`stored_us == newest_us`) is kept as a new revision (N4), and a changed value with an
+    // older clock timestamp is recorded as a new revision ordered by `observation_id` (N2).
+    for (_, stored_received_at_raw, same) in stored.iter().skip(1) {
+        if !*same {
+            continue;
+        }
+        let stored_us = parse_ts(stored_received_at_raw)?.timestamp_micros();
+        if stored_us == incoming_us && stored_us != newest_us {
+            return Ok(ObservationVersion::Duplicate);
+        }
     }
     Ok(ObservationVersion::Correction {
         corrects: *newest_id,
@@ -273,6 +283,83 @@ fn insert_decision_record(
     Ok(record_id)
 }
 
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5_000);
+const OPEN_CONTENTION_SLEEP: std::time::Duration = std::time::Duration::from_millis(2);
+
+fn is_busy_or_locked(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(e, _)
+            if matches!(
+                e.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) || e.extended_code == rusqlite::ffi::SQLITE_PROTOCOL
+    )
+}
+
+/// Checks for a versionless legacy database while holding an `IMMEDIATE` lock (without writing
+/// or changing journal mode), retrying transient lock contention up to `timeout`.
+fn refuse_versionless_legacy_under_lock(
+    conn: &mut Connection,
+    path: &Path,
+    timeout: std::time::Duration,
+) -> DomainResult<()> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+            Ok(tx) => {
+                let has_version_table = migrations::table_exists(&tx, "schema_migrations")
+                    .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                if !has_version_table
+                    && migrations::has_user_objects(&tx)
+                        .map_err(|e| DomainError::StorageError(e.to_string()))?
+                {
+                    // Dropping `tx` without writing leaves the legacy database file and its
+                    // journal mode completely untouched.
+                    return Err(DomainError::StorageError(format!(
+                        "database '{}' has no schema_migrations table (versionless legacy schema, including legacy REAL decimal schema): refusing to auto-adopt or modify it; back it up and delete it manually, or recreate it as a new database for T0-15 versioned migrations",
+                        path.display()
+                    )));
+                }
+                return Ok(());
+            }
+            Err(e) if is_busy_or_locked(&e) && std::time::Instant::now() < deadline => {
+                std::thread::sleep(OPEN_CONTENTION_SLEEP);
+            }
+            Err(e) => return Err(DomainError::StorageError(e.to_string())),
+        }
+    }
+}
+
+/// Switches a file-backed database to WAL mode, waiting up to `timeout` when concurrent
+/// first-openers contend on the initial DELETE -> WAL transition (AUD-P0-STORAGE-14).
+fn enable_wal_mode(
+    conn: &Connection,
+    path: &Path,
+    timeout: std::time::Duration,
+) -> DomainResult<()> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0)) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(mode) => {
+                if std::time::Instant::now() < deadline {
+                    std::thread::sleep(OPEN_CONTENTION_SLEEP);
+                    continue;
+                }
+                return Err(DomainError::StorageError(format!(
+                    "database '{}' journal_mode is '{mode}', expected WAL",
+                    path.display()
+                )));
+            }
+            Err(e) if is_busy_or_locked(&e) && std::time::Instant::now() < deadline => {
+                std::thread::sleep(OPEN_CONTENTION_SLEEP);
+            }
+            Err(e) => return Err(DomainError::StorageError(e.to_string())),
+        }
+    }
+}
+
 pub struct SqliteMarketStore {
     conn: Connection,
     data_dir: Option<PathBuf>,
@@ -293,31 +380,13 @@ impl SqliteMarketStore {
         // The engine daemon holds the single writer connection (ADR-037); short operator
         // CLI calls (e.g. `submit-job` enqueuing a job) may briefly contend with its poll
         // transactions. Wait up to 5s for the lock instead of failing immediately.
-        conn.busy_timeout(std::time::Duration::from_millis(5_000))
+        conn.busy_timeout(BUSY_TIMEOUT)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         // Versionless legacy databases are refused before any schema or journal-mode
-        // change. Never auto-adopt, overwrite, or delete them: they may hold immutable
-        // SAKSI evidence and deleting a locked file can fail silently on Windows.
-        let has_version_table = migrations::table_exists(&conn, "schema_migrations")
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        if !has_version_table
-            && migrations::has_user_objects(&conn)
-                .map_err(|e| DomainError::StorageError(e.to_string()))?
-        {
-            return Err(DomainError::StorageError(format!(
-                "database '{}' has no schema_migrations table (versionless legacy schema, including legacy REAL decimal schema): refusing to auto-adopt or modify it; back it up and delete it manually, or recreate it as a new database for T0-15 versioned migrations",
-                path.display()
-            )));
-        }
-        let mode: String = conn
-            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
-            .map_err(|e| DomainError::StorageError(e.to_string()))?;
-        if !mode.eq_ignore_ascii_case("wal") {
-            return Err(DomainError::StorageError(format!(
-                "database '{}' journal_mode is '{mode}', expected WAL",
-                path.display()
-            )));
-        }
+        // change, while holding an IMMEDIATE lock so concurrent first-openers never see
+        // a split snapshot between `table_exists` and `has_user_objects`.
+        refuse_versionless_legacy_under_lock(&mut conn, path, BUSY_TIMEOUT)?;
+        enable_wal_mode(&conn, path, BUSY_TIMEOUT)?;
         conn.execute_batch(CONNECTION_PRAGMAS)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         migrations::migrate(&mut conn, migrations::MIGRATIONS)
