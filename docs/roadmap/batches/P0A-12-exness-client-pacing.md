@@ -96,7 +96,7 @@ Keputusan owner 2.2: jam lokal tidak dikoreksi otomatis. Aturan `F-46`: 401 di-r
 |---|---|---|
 | A — Requirement | Tiap kriteria terima di Bab 1 dipetakan ke test atau bukti | PASS |
 | B — Design | Batas crate dan ADR terkait dipatuhi | PASS |
-| C — PoC | PoC di Bab 5 | BLOCKED |
+| C — PoC | PoC di Bab 5 | INCONCLUSIVE |
 | D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
 | E — System | Regresi: sintetis T0-17, suite Python SAKSI, A-06, recorder; BEI (`AIGES_BEI_SAMPLES_DIR`) di PC | PASS |
 | F — Evidence | Semua klaim berbukti; tanpa secret, nomor akun, atau data mentah; `roadmap-status` dan `secret-scan` lulus | PASS |
