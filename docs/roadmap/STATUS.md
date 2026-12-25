@@ -127,7 +127,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0C-04](batches/P0C-04-c04-oracle-mutation.md) | C-04 suite oracle, mutation test, sensitivity sweep; cocok 100% dengan suite sintetis (menutup C-07) | C-04 | Critical | Draft | C-01, C-02, C-07 |
 | [P0C-06](batches/P0C-06-c06-ops-evidence.md) | C-06 evidence operasional tiga kelas dan C-05 laporan Technical PASS | C-05, C-06 | High | Draft | C-03, C-04, C-08, A-07, A-08, A-09, B-02, B-03, B-05, B-08 |
 | [P0C-07](batches/P0C-07-c08-tick-quality-costs.md) | C-08 kualitas tick dan biaya, C-09 laporan counterfactual | C-08, C-09 | High | Draft | C-01, C-03, P0A-08 |
-| [P0C-09](batches/P0C-09-saksi-price-version.md) | SAKSI memakai versi harga yang diketahui saat itu | C-01 | Critical | Siap | — (sesudah P0A-17 merge) |
+| [P0C-09](batches/P0C-09-saksi-price-version.md) | SAKSI memakai versi harga yang diketahui saat itu | C-01 | Critical | Berjalan | — (sesudah P0A-17 merge) |
 
 **P0-D Statistical Evaluation**
 

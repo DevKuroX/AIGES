@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0C-09 |
-| Status | Siap |
+| Status | Berjalan |
 | Task | C-01 |
 | Risiko | Critical |
 | Mode | Single |
