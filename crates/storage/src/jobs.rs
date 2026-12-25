@@ -23,6 +23,7 @@ use aiges_domain::{
     ReportContract, JOB_CONTRACT_VERSION,
 };
 use chrono::{DateTime, Duration, Utc};
+use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::SqliteMarketStore;
@@ -218,32 +219,20 @@ fn quarantine_unreadable_active_jobs_in_tx(
     let mut stmt = tx.prepare(&sql).map_err(|e| storage_err(e.to_string()))?;
     let mut rows = stmt.query([]).map_err(|e| storage_err(e.to_string()))?;
 
-    let mut bad_rows: Vec<(i64, String, Option<rusqlite::types::Value>, String, String)> =
-        Vec::new();
+    let mut bad_rows: Vec<(i64, String, String, String)> = Vec::new();
     while let Some(row) = rows.next().map_err(|e| storage_err(e.to_string()))? {
         let rowid: i64 = row.get(0).map_err(|e| storage_err(e.to_string()))?;
-        let job_id_raw: rusqlite::types::Value = row
-            .get_ref(1)
-            .map_err(|e| storage_err(e.to_string()))?
-            .into();
-        let (job_id_display, job_id_param) = match &job_id_raw {
-            rusqlite::types::Value::Text(s) if !s.is_empty() => {
-                (s.clone(), Some(job_id_raw.clone()))
-            }
-            rusqlite::types::Value::Text(_) => {
-                (format!("rowid:{rowid}(empty)"), Some(job_id_raw.clone()))
-            }
-            rusqlite::types::Value::Null => (format!("rowid:{rowid}(NULL)"), None),
-            rusqlite::types::Value::Integer(n) => {
-                (format!("rowid:{rowid}(int:{n})"), Some(job_id_raw.clone()))
-            }
-            rusqlite::types::Value::Real(f) => {
-                (format!("rowid:{rowid}(real:{f})"), Some(job_id_raw.clone()))
-            }
-            rusqlite::types::Value::Blob(b) => (
-                format!("rowid:{rowid}(blob:{}B)", b.len()),
-                Some(job_id_raw.clone()),
-            ),
+        // `ValueRef` keeps the raw bytes: converting to an owned `Value` panics on invalid UTF-8.
+        let job_id_display = match row.get_ref(1).map_err(|e| storage_err(e.to_string()))? {
+            ValueRef::Text([]) => format!("rowid:{rowid}(empty)"),
+            ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+                Ok(id) => id.to_string(),
+                Err(_) => format!("rowid:{rowid}(invalid UTF-8)"),
+            },
+            ValueRef::Null => format!("rowid:{rowid}(NULL)"),
+            ValueRef::Integer(n) => format!("rowid:{rowid}(int:{n})"),
+            ValueRef::Real(f) => format!("rowid:{rowid}(real:{f})"),
+            ValueRef::Blob(b) => format!("rowid:{rowid}(blob:{}B)", b.len()),
         };
         let old_status = row
             .get::<_, String>(18)
@@ -294,7 +283,7 @@ fn quarantine_unreadable_active_jobs_in_tx(
         }
 
         if let Some(reason) = bad_reason {
-            bad_rows.push((rowid, job_id_display, job_id_param, old_status, reason));
+            bad_rows.push((rowid, job_id_display, old_status, reason));
         }
     }
     drop(rows);
@@ -302,7 +291,7 @@ fn quarantine_unreadable_active_jobs_in_tx(
 
     let now_text = utc_to_text(&now);
     let mut marked = Vec::with_capacity(bad_rows.len());
-    for (rowid, job_id_display, job_id_param, old_status, reason) in bad_rows {
+    for (rowid, job_id_display, old_status, reason) in bad_rows {
         let error_message = format!("unreadable_job_row: {reason}");
         tx.execute(
             "UPDATE jobs
@@ -315,18 +304,16 @@ fn quarantine_unreadable_active_jobs_in_tx(
             params![rowid, &error_message, &now_text],
         )
         .map_err(|e| storage_err(e.to_string()))?;
-        if let Some(job_id_val) = job_id_param {
-            tx.execute(
-                "UPDATE job_attempts
-                 SET finished_at = ?2,
-                     outcome = 'FAILED_PERMANENT',
-                     error_class = 'PERMANENT',
-                     error_message = ?3
-                 WHERE job_id = ?1 AND finished_at IS NULL",
-                params![job_id_val, &now_text, &error_message],
-            )
-            .map_err(|e| storage_err(e.to_string()))?;
-        }
+        tx.execute(
+            "UPDATE job_attempts
+             SET finished_at = ?2,
+                 outcome = 'FAILED_PERMANENT',
+                 error_class = 'PERMANENT',
+                 error_message = ?3
+             WHERE job_id = (SELECT job_id FROM jobs WHERE rowid = ?1) AND finished_at IS NULL",
+            params![rowid, &now_text, &error_message],
+        )
+        .map_err(|e| storage_err(e.to_string()))?;
         marked.push((job_id_display, old_status, reason));
     }
     Ok(marked)
@@ -2678,5 +2665,79 @@ mod tests {
         drop(blocker);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P0B-13-A1: `job_id` itself may hold bytes that are not UTF-8. The row must be marked
+    /// `FAILED` like any other unreadable row, not panic and stop the daemon on every start.
+    #[test]
+    fn job_id_with_invalid_utf8_is_quarantined_without_panic() {
+        type Entry = fn(&mut SqliteMarketStore) -> DomainResult<()>;
+        let entries: [(&str, Entry); 3] = [
+            ("claim", |s| s.claim_next_job(ts(5)).map(|_| ())),
+            ("reap", |s| s.reap_stale_jobs(ts(5)).map(|_| ())),
+            ("recover", |s| {
+                s.recover_interrupted_running_jobs(ts(5)).map(|_| ())
+            }),
+        ];
+        for status in ["QUEUED", "RUNNING"] {
+            for (entry, call) in entries {
+                let mut store = SqliteMarketStore::open_in_memory().unwrap();
+                let bad = store
+                    .submit_job(&new_job("bad-id", json!({"x": 1}), 2), ts(0))
+                    .unwrap()
+                    .job
+                    .job_id;
+                let good = store
+                    .submit_job(&new_job("good-id", json!({"x": 2}), 2), ts(1))
+                    .unwrap()
+                    .job
+                    .job_id;
+                if status == "RUNNING" {
+                    store.claim_job(&bad, ts(2)).unwrap().unwrap();
+                }
+                store
+                    .conn
+                    .execute_batch(
+                        "PRAGMA foreign_keys = OFF;
+                         UPDATE job_attempts SET job_id = CAST(x'6a6f62ff' AS TEXT);
+                         UPDATE jobs SET job_id = CAST(x'6a6f62ff' AS TEXT)
+                         WHERE idempotency_key = 'bad-id';
+                         PRAGMA foreign_keys = ON;",
+                    )
+                    .unwrap();
+
+                call(&mut store).unwrap_or_else(|e| panic!("{status}/{entry}: {e}"));
+
+                let (row_status, message, id_hex): (String, String, String) = store
+                    .conn
+                    .query_row(
+                        "SELECT status, error_message, hex(job_id) FROM jobs
+                         WHERE idempotency_key = 'bad-id'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap();
+                assert_eq!(row_status, "FAILED", "{status}/{entry}");
+                assert!(
+                    message.starts_with("unreadable_job_row: "),
+                    "{status}/{entry}: {message}"
+                );
+                assert_eq!(id_hex, "6A6F62FF", "job_id bytes must stay untouched");
+                let open_attempts: i64 = store
+                    .conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM job_attempts
+                         WHERE finished_at IS NULL AND job_id = CAST(x'6a6f62ff' AS TEXT)",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(open_attempts, 0, "{status}/{entry}");
+                if entry != "claim" {
+                    let next = store.claim_next_job(ts(6)).unwrap().unwrap();
+                    assert_eq!(next.job_id, good, "{status}/{entry}");
+                }
+            }
+        }
     }
 }
