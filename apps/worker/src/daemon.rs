@@ -70,6 +70,29 @@ pub fn run_daemon_with_log(
     log: DaemonLog<'_>,
     stop_flag: Arc<AtomicBool>,
 ) -> Result<(), String> {
+    run_daemon_with_executor(
+        data_dir,
+        db_file,
+        poll_ms,
+        log,
+        stop_flag,
+        Arc::new(|job, store, clock, stop| {
+            execute_job_until_stopped(job, store, clock, Some(stop))
+        }),
+        STOP_GRACE,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_daemon_with_executor(
+    data_dir: &Path,
+    db_file: &str,
+    poll_ms: u64,
+    log: DaemonLog<'_>,
+    stop_flag: Arc<AtomicBool>,
+    executor: JobExecutor,
+    stop_grace: Duration,
+) -> Result<(), String> {
     log(&format!(
         "engine daemon starting (data_dir='{}', db_file='{}', poll_ms={})",
         data_dir.display(),
@@ -111,13 +134,15 @@ pub fn run_daemon_with_log(
         .enable_all()
         .build()
         .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
-    let result = runtime.block_on(daemon_loop(
+    let result = runtime.block_on(daemon_loop_with_executor(
         store,
         clock,
         canon_data_dir,
         poll_ms,
         log,
+        executor,
         stop_flag,
+        stop_grace,
     ));
     // Never wait here for a job thread that missed its checkpoint.
     runtime.shutdown_background();
@@ -178,29 +203,6 @@ enum LoopEnd {
     Clean,
     /// Stopped while a job was still running between two checkpoints.
     JobAbandoned,
-}
-
-async fn daemon_loop(
-    store: SqliteMarketStore,
-    clock: Arc<dyn Clock>,
-    data_dir: PathBuf,
-    poll_ms: u64,
-    log: DaemonLog<'_>,
-    stop_flag: Arc<AtomicBool>,
-) -> Result<LoopEnd, String> {
-    daemon_loop_with_executor(
-        store,
-        clock,
-        data_dir,
-        poll_ms,
-        log,
-        Arc::new(|job, store, clock, stop| {
-            execute_job_until_stopped(job, store, clock, Some(stop))
-        }),
-        stop_flag,
-        STOP_GRACE,
-    )
-    .await
 }
 
 type JobExecutor = Arc<
@@ -932,6 +934,153 @@ conn.close()
         assert!(
             logs.iter().all(|l| !l.contains("PAYLOAD_NEVER_LOG_ME_991")),
             "payload must never be written to daemon logs: {logs:?}"
+        );
+    }
+
+    /// P0A-19 (Kriteria 4, M6): when the daemon exits via `JobAbandoned` because a running job
+    /// misses its stop checkpoint, both `engine.lock` files (data_dir and separate db_dir) MUST
+    /// stay held while `engine.ready` is released.
+    #[test]
+    fn daemon_holds_engine_locks_and_releases_ready_lock_when_job_abandoned() {
+        use crate::instance_lock::{is_held, is_ready_held};
+        use std::sync::mpsc;
+
+        let data_dir = tempfile::tempdir().unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("aiges.sqlite");
+        let now = utc_from_text("2026-12-25T10:00:00Z").unwrap();
+
+        let mut store = SqliteMarketStore::open(&db_path).unwrap();
+        store
+            .submit_job(
+                &NewJob {
+                    job_type: JobType::VerifyReproducibility,
+                    scope: JobScope {
+                        market: "test".to_string(),
+                        instruments: vec![],
+                        team: "test".to_string(),
+                        role: "lock-abandoned".to_string(),
+                        priority: 1,
+                        priority_reason: "test".to_string(),
+                        requester: "test".to_string(),
+                    },
+                    input_refs: vec![],
+                    idempotency_key: "p0a19-abandoned-job".to_string(),
+                    payload: serde_json::json!({ "dir": "stuck" }),
+                    scheduled_at: None,
+                    deadline: None,
+                    timeout_seconds: 60,
+                    max_attempts: 1,
+                },
+                now,
+            )
+            .unwrap();
+        drop(store);
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_for_watcher = stop_flag.clone();
+
+        let watcher = std::thread::spawn(move || {
+            started_rx.recv().unwrap();
+            stop_for_watcher.store(true, Ordering::SeqCst);
+        });
+
+        let executor: JobExecutor = Arc::new(move |_job, _store, _clock, _stop| {
+            let _ = started_tx.send(());
+            let _ = release_rx.lock().unwrap().recv();
+            Err(JobExecutionError::Failed {
+                class: ErrorClass::Permanent,
+                message: "released after test check".to_string(),
+            })
+        });
+
+        let db_file = db_path.to_string_lossy().to_string();
+        let res = run_daemon_with_executor(
+            data_dir.path(),
+            &db_file,
+            20,
+            &|_| {},
+            stop_flag,
+            executor,
+            Duration::from_millis(200),
+        );
+        assert_eq!(res, Ok(()));
+        watcher.join().unwrap();
+
+        // Both engine.lock files MUST remain held (M6), while engine.ready MUST be released.
+        assert!(
+            is_held(data_dir.path()),
+            "data_dir engine.lock must remain held after JobAbandoned (M6)"
+        );
+        assert!(
+            is_held(db_dir.path()),
+            "db_dir engine.lock must remain held after JobAbandoned (M6)"
+        );
+        assert!(
+            !is_ready_held(data_dir.path()),
+            "engine.ready must be released after JobAbandoned"
+        );
+
+        // Unblock the abandoned worker thread cleanly before tempdir cleanup.
+        let _ = release_tx.send(());
+    }
+
+    /// P0A-19 (Kriteria 4, M7): when the daemon stops cleanly, all three locks
+    /// (`data_dir/engine.lock`, `db_dir/engine.lock`, `data_dir/engine.ready`) are released.
+    #[test]
+    fn daemon_releases_all_three_locks_on_clean_stop() {
+        use crate::instance_lock::{is_held, is_ready_held};
+
+        let data_dir = tempfile::tempdir().unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("aiges.sqlite");
+        drop(SqliteMarketStore::open(&db_path).unwrap());
+
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_for_watcher = stop_flag.clone();
+        let data_dir_for_watcher = data_dir.path().to_path_buf();
+        let watcher = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !is_ready_held(&data_dir_for_watcher) {
+                assert!(Instant::now() < deadline, "daemon never became ready");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stop_for_watcher.store(true, Ordering::SeqCst);
+        });
+
+        let executor: JobExecutor = Arc::new(|_job, _store, _clock, _stop| {
+            Err(JobExecutionError::Failed {
+                class: ErrorClass::Permanent,
+                message: "unused".to_string(),
+            })
+        });
+        let db_file = db_path.to_string_lossy().to_string();
+        let res = run_daemon_with_executor(
+            data_dir.path(),
+            &db_file,
+            20,
+            &|_| {},
+            stop_flag,
+            executor,
+            Duration::from_millis(200),
+        );
+        assert_eq!(res, Ok(()));
+        watcher.join().unwrap();
+
+        assert!(
+            !is_held(data_dir.path()),
+            "data_dir engine.lock must be released on clean stop (M7)"
+        );
+        assert!(
+            !is_held(db_dir.path()),
+            "db_dir engine.lock must be released on clean stop (M7)"
+        );
+        assert!(
+            !is_ready_held(data_dir.path()),
+            "engine.ready must be released on clean stop (M7)"
         );
     }
 }

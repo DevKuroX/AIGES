@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aiges_data::providers::exness::{
-    rate_limiter::extract_ws_strike_threshold, ExnessBlockingClient, ExnessCredentials,
+    rate_limiter::extract_ws_strike_threshold, ExnessBlockingClient, ExnessClientError,
+    ExnessCredentials,
 };
 use aiges_data::recorder::{
     classify_feed_interruption, classify_instrument, exness_instrument_venue_id,
@@ -827,15 +828,29 @@ impl FeedMonitor {
 /// Read-only Exness demo session: credentials from the OS store (ADR-035), fail-closed demo
 /// guard, provider limits.
 fn connect_exness_demo() -> Result<RecorderProvider, String> {
-    let creds = load_exness_demo_credentials()?;
+    connect_exness_demo_with(load_exness_demo_credentials, ExnessBlockingClient::new)
+}
+
+/// Injectable inner implementation of [`connect_exness_demo`] so tests can supply fake
+/// credentials and a local HTTPS test client while exercising the exact production sequence:
+/// access point -> demo account check -> limits (`P0A-19`, `AUD-P0-WORKER-30`).
+pub fn connect_exness_demo_with<F, B>(
+    load_creds: F,
+    build_client: B,
+) -> Result<RecorderProvider, String>
+where
+    F: Fn() -> Result<ExnessCredentials, String>,
+    B: FnOnce(ExnessCredentials) -> Result<ExnessBlockingClient, ExnessClientError>,
+{
+    let creds = load_creds()?;
     let account_masked = creds.masked_account_id();
-    let mut client = ExnessBlockingClient::new(creds).map_err(|e| e.to_string())?;
+    let mut client = build_client(creds).map_err(|e| e.to_string())?;
     let access_point = client.discover_access_point().map_err(|e| e.to_string())?;
     client.verify_demo_account().map_err(|e| e.to_string())?;
     let limits_json = client.get_and_apply_limits().map_err(|e| e.to_string())?;
     Ok(RecorderProvider {
         access_point,
-        ws_creds: load_exness_demo_credentials()?,
+        ws_creds: load_creds()?,
         account_masked,
         ws_strike_threshold: extract_ws_strike_threshold(&limits_json),
         fetch_condition: Arc::new(move |sym| {
