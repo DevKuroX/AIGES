@@ -270,7 +270,7 @@ fn append(s: &mut SqliteMarketStore, dir: &Path, seg: &str, ts: &[i64]) -> Domai
 
 fn job(key: &str, max_attempts: u32) -> NewJob {
     NewJob {
-        job_type: JobType::RunResearchBaseline,
+        job_type: JobType::VerifyReproducibility,
         scope: JobScope {
             market: "m".into(),
             instruments: vec!["EURUSD".into()],
@@ -1232,4 +1232,358 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             assert!(err.contains("append-only"), "{sql}: {err}");
         }
     }
+}
+
+// --- P0B-11 (B-07): migration 0010, transactional admission/idempotency, rollback ----------
+
+fn active_research_team(id: &str, max_concurrent_jobs: u32) -> TeamRecord {
+    TeamRecord {
+        team_id: id.into(),
+        role: TeamRole::ResearchTeam,
+        market_class: MarketClass::Equity,
+        allowed_venues: vec!["IDX".into()],
+        allowed_instruments: vec!["*".into()],
+        permissions: vec![TeamPermission::RunResearch, TeamPermission::EvaluateSaksi],
+        lifecycle: TeamLifecycle::Active,
+        rules_version: "r".into(),
+        max_concurrent_jobs,
+        last_heartbeat_at: None,
+        registered_at: sec(0),
+        updated_at: sec(0),
+    }
+}
+
+fn research_job_for(key: &str, team: &str, payload: serde_json::Value) -> NewJob {
+    NewJob {
+        job_type: JobType::RunResearchBaseline,
+        scope: JobScope {
+            market: "idx_equity".into(),
+            instruments: vec!["*".into()],
+            team: team.into(),
+            role: "research-baseline".into(),
+            priority: 0,
+            priority_reason: "test".into(),
+            requester: "u".into(),
+        },
+        input_refs: vec!["data:v1".into()],
+        idempotency_key: key.into(),
+        payload,
+        scheduled_at: None,
+        deadline: None,
+        timeout_seconds: 60,
+        max_attempts: 1,
+    }
+}
+
+#[test]
+fn migration_0010_preserves_0009_jobs_with_null_team_id() {
+    let dir = TempDir::new("mig-0010");
+    {
+        let mut conn = Connection::open(dir.db()).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+            .unwrap();
+        migrations::migrate(&mut conn, &migrations::MIGRATIONS[..9]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO jobs (job_id, job_type, contract_version, scope_json, priority,
+                input_refs_json, idempotency_key, payload_hash_sha256, payload_json, created_at,
+                timeout_seconds, max_attempts, status)
+             VALUES
+                ('job-old-1','run_research_baseline','job-contract-v1',
+                 '{\"market\":\"idx_equity\",\"instruments\":[],\"team\":\"research\",\"role\":\"r\",\"priority\":0,\"priority_reason\":\"p\",\"requester\":\"u\"}',
+                 0,'[\"in:1\"]','old-k1','h1','{}','2026-12-20T00:00:00.000000Z',60,1,'QUEUED'),
+                ('job-old-2','ingest_bei','job-contract-v1',
+                 '{\"market\":\"idx_equity\",\"instruments\":[],\"team\":\"research\",\"role\":\"r\",\"priority\":0,\"priority_reason\":\"p\",\"requester\":\"u\"}',
+                 0,'[]','old-k2','h2','{}','2026-12-20T00:00:01.000000Z',60,1,'SUCCEEDED');",
+        )
+        .unwrap();
+    }
+    let store = SqliteMarketStore::open(&dir.db()).unwrap();
+    let jobs = store.list_jobs().unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert!(jobs.iter().all(|j| j.team_id.is_none()));
+    let fk_errors: i64 = store
+        .conn
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(fk_errors, 0);
+    let integrity_errors: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check <> 'ok'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(integrity_errors, 0);
+    let has_idx: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_jobs_team_status'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(has_idx, 1);
+}
+
+/// Catches M2: active job count must be read inside the IMMEDIATE transaction.
+#[test]
+fn admission_counts_active_jobs_inside_immediate_transaction() {
+    let dir = TempDir::new("m2-active-count");
+    let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+    store
+        .register_team(&active_research_team("t-cap", 1), "op", "init")
+        .unwrap();
+    let other_job = research_job_for("other-k", "t-cap", json!({"date": "2021-02-05"}));
+    let other_id = job_id_for_idempotency_key(&other_job.idempotency_key).unwrap();
+    let other_hash = other_job.payload_hash_v2().unwrap();
+    let other_scope = serde_json::to_string(&other_job.scope).unwrap();
+    let other_payload = other_job.payload().canonical_json().unwrap();
+    let insert_sql = format!(
+        "INSERT INTO jobs (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+            idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+            max_attempts, status, team_id)
+         VALUES ('{}','run_research_baseline','job-contract-v2','{}',0,'[\"data:v1\"]',
+            'other-k','{}','{}','2026-12-20T00:00:00.000000Z',60,1,'QUEUED','t-cap');",
+        other_id.as_str(),
+        other_scope.replace('\'', "''"),
+        other_hash,
+        other_payload.replace('\'', "''"),
+    );
+
+    let incoming = research_job_for("my-k", "t-cap", json!({"date": "2021-02-05"}));
+    let outcome = while_other_writer_commits(&dir.db(), &insert_sql, || {
+        store
+            .submit_research_job(
+                &incoming,
+                "t-cap",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                sec(1),
+            )
+            .unwrap()
+    });
+    assert!(
+        matches!(
+            outcome,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_CONCURRENCY_LIMIT
+        ),
+        "expected concurrency rejection when another writer committed a queued job, got {outcome:?}"
+    );
+    assert_eq!(store.list_jobs().unwrap().len(), 1);
+}
+
+/// Catches M10: idempotency key check must happen inside the IMMEDIATE transaction for both
+/// `submit_job` and `submit_research_job` (same content -> return existing; diff content -> conflict).
+#[test]
+fn idempotency_check_runs_inside_immediate_transaction_for_both_submit_paths() {
+    let dir = TempDir::new("m10-idempotency");
+    let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+    store
+        .register_team(&active_research_team("t-m10", 4), "op", "init")
+        .unwrap();
+
+    let make_insert = |j: &NewJob, team_id: Option<&str>| {
+        let id = job_id_for_idempotency_key(&j.idempotency_key).unwrap();
+        let hash = j.payload_hash_v2().unwrap();
+        let scope = serde_json::to_string(&j.scope).unwrap();
+        let refs = serde_json::to_string(&j.input_refs).unwrap();
+        let payload = j.payload().canonical_json().unwrap();
+        let tid = match team_id {
+            Some(t) => format!("'{t}'"),
+            None => "NULL".to_string(),
+        };
+        format!(
+            "INSERT INTO jobs (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+                idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+                max_attempts, status, team_id)
+             VALUES ('{}','{}','job-contract-v2','{}',0,'{}','{}','{}','{}',
+                '2026-12-20T00:00:00.000000Z',60,1,'QUEUED',{tid});",
+            id.as_str(),
+            j.job_type.as_str(),
+            scope.replace('\'', "''"),
+            refs.replace('\'', "''"),
+            j.idempotency_key,
+            hash,
+            payload.replace('\'', "''"),
+        )
+    };
+
+    // 1. submit_job: same key + same content committed concurrently -> returns existing (`created=false`).
+    let non_res_same = job("m10-nonres-same", 1);
+    let sql = make_insert(&non_res_same, None);
+    let res = while_other_writer_commits(&dir.db(), &sql, || {
+        store.submit_job(&non_res_same, sec(1)).unwrap()
+    });
+    assert!(!res.created);
+
+    // 2. submit_job: same key + different content committed concurrently -> IdempotencyConflict.
+    let non_res_a = job("m10-nonres-diff", 1);
+    let mut non_res_b = non_res_a.clone();
+    non_res_b.input_refs = vec!["data:v2".into()];
+    let sql = make_insert(&non_res_a, None);
+    let err = while_other_writer_commits(&dir.db(), &sql, || {
+        store.submit_job(&non_res_b, sec(2)).unwrap_err()
+    });
+    assert!(
+        matches!(err, DomainError::IdempotencyConflict { .. }),
+        "expected IdempotencyConflict, got {err:?}"
+    );
+
+    // 3. submit_research_job: same key + same content -> returns existing without extra audit row.
+    let res_same = research_job_for("m10-res-same", "t-m10", json!({"date": "2021-02-05"}));
+    let sql = make_insert(&res_same, Some("t-m10"));
+    let out = while_other_writer_commits(&dir.db(), &sql, || {
+        store
+            .submit_research_job(
+                &res_same,
+                "t-m10",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                sec(3),
+            )
+            .unwrap()
+    });
+    assert!(matches!(
+        out,
+        ResearchJobSubmitOutcome::Admitted(sub) if !sub.created
+    ));
+    assert_eq!(store.load_job_admission_audit("t-m10").unwrap().len(), 0);
+
+    // 4. submit_research_job: same key + different content -> IdempotencyConflict + 1 audit row.
+    let res_a = research_job_for("m10-res-diff", "t-m10", json!({"date": "2021-02-05"}));
+    let res_b = research_job_for("m10-res-diff", "t-m10", json!({"date": "2021-02-08"}));
+    let sql = make_insert(&res_a, Some("t-m10"));
+    let err = while_other_writer_commits(&dir.db(), &sql, || {
+        store
+            .submit_research_job(
+                &res_b,
+                "t-m10",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                sec(4),
+            )
+            .unwrap_err()
+    });
+    assert!(
+        matches!(err, DomainError::IdempotencyConflict { .. }),
+        "expected IdempotencyConflict, got {err:?}"
+    );
+    let audits = store.load_job_admission_audit("t-m10").unwrap();
+    assert_eq!(audits.len(), 1);
+    assert!(matches!(
+        &audits[0].decision,
+        JobAdmissionDecision::Rejected { reason_code, .. }
+            if reason_code == ADMISSION_REJECT_IDEMPOTENCY_CONFLICT
+    ));
+}
+
+/// Catches M11 & M14: mid-transaction audit/job insert failures leave no partial job or orphan
+/// `admitted` audit row; unknown `contract_version` fails with non-conflict error.
+#[test]
+fn mid_transaction_failures_roll_back_cleanly_and_unknown_version_is_rejected() {
+    let mut store = SqliteMarketStore::open_in_memory().unwrap();
+    store
+        .register_team(&active_research_team("t-atom", 3), "op", "init")
+        .unwrap();
+
+    // 1. Insert into job_admission_audit fails -> error, 0 jobs, 0 audit rows.
+    store
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER fail_audit BEFORE INSERT ON job_admission_audit
+             BEGIN SELECT RAISE(ABORT, 'audit write failed'); END;",
+        )
+        .unwrap();
+    let j1 = research_job_for("atom-audit-fail", "t-atom", json!({"date": "2021-02-05"}));
+    let err = store
+        .submit_research_job(
+            &j1,
+            "t-atom",
+            MarketClass::Equity,
+            "IDX",
+            InvocationMode::DirectUser,
+            sec(1),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("audit write failed"), "{err}");
+    assert_eq!(store.list_jobs().unwrap().len(), 0);
+    assert_eq!(store.load_job_admission_audit("t-atom").unwrap().len(), 0);
+    store.conn.execute_batch("DROP TRIGGER fail_audit").unwrap();
+
+    // 2. Insert into jobs fails after audit insert -> rollback leaves 0 jobs AND 0 `admitted` audit rows (catches M11).
+    store
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER fail_jobs BEFORE INSERT ON jobs
+             BEGIN SELECT RAISE(ABORT, 'jobs write failed'); END;",
+        )
+        .unwrap();
+    let j2 = research_job_for("atom-job-fail", "t-atom", json!({"date": "2021-02-05"}));
+    let err = store
+        .submit_research_job(
+            &j2,
+            "t-atom",
+            MarketClass::Equity,
+            "IDX",
+            InvocationMode::DirectUser,
+            sec(2),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("jobs write failed"), "{err}");
+    assert_eq!(store.list_jobs().unwrap().len(), 0);
+    assert_eq!(
+        store.load_job_admission_audit("t-atom").unwrap().len(),
+        0,
+        "admitted audit row must roll back when job insert fails"
+    );
+    store.conn.execute_batch("DROP TRIGGER fail_jobs").unwrap();
+
+    // 3. Unknown contract_version with matching v2 hash -> error OTHER than IdempotencyConflict,
+    // existing row unchanged, no extra audit row (catches M14).
+    let j3 = research_job_for("atom-unknown-ver", "t-atom", json!({"date": "2021-02-05"}));
+    let created = match store
+        .submit_research_job(
+            &j3,
+            "t-atom",
+            MarketClass::Equity,
+            "IDX",
+            InvocationMode::DirectUser,
+            sec(3),
+        )
+        .unwrap()
+    {
+        ResearchJobSubmitOutcome::Admitted(sub) => sub.job,
+        other => panic!("expected admitted, got {other:?}"),
+    };
+    store
+        .conn
+        .execute(
+            "UPDATE jobs SET contract_version = 'job-contract-v99' WHERE job_id = ?1",
+            params![created.job_id.as_str()],
+        )
+        .unwrap();
+    let err = store
+        .submit_research_job(
+            &j3,
+            "t-atom",
+            MarketClass::Equity,
+            "IDX",
+            InvocationMode::DirectUser,
+            sec(4),
+        )
+        .unwrap_err();
+    assert!(
+        !matches!(err, DomainError::IdempotencyConflict { .. }),
+        "unknown contract_version must not be IdempotencyConflict, got {err:?}"
+    );
+    assert!(err.to_string().contains("job-contract-v99"), "{err}");
+    assert_eq!(store.list_jobs().unwrap().len(), 1);
+    assert_eq!(store.load_job_admission_audit("t-atom").unwrap().len(), 1);
 }

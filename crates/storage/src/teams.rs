@@ -2,15 +2,31 @@
 //! job admission audit, and shared cross-team reports (`FR-BOT-01`, `02`, `04`, `05`, ROADMAP B-07).
 
 use aiges_domain::{
-    utc_from_text, utc_to_text, validate_job_admission, DomainError, DomainResult, InvocationMode,
-    JobAdmissionDecision, MarketClass, ResearchJobAdmissionRequest, SharedTeamReport,
-    TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
+    job_id_for_idempotency_key, utc_from_text, utc_to_text, validate_job_admission, DomainError,
+    DomainResult, InvocationMode, JobAdmissionDecision, MarketClass, NewJob,
+    ResearchJobAdmissionRequest, SharedTeamReport, TeamLifecycle, TeamPermission, TeamRecord,
+    TeamRole,
 };
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
+use crate::jobs::{
+    build_queued_contract, insert_job_row, load_job_from, verify_existing_job_idempotency,
+    SubmitJobResult,
+};
 use crate::SqliteMarketStore;
+
+/// Admission audit rejection reason recorded when a research job submission collides with an
+/// existing idempotency key carrying different content (`K-24`, `B-07`, batch `P0B-11`).
+pub const ADMISSION_REJECT_IDEMPOTENCY_CONFLICT: &str = "idempotency_conflict";
+
+/// Outcome of atomically admitting and enqueuing a research job (`FR-BOT-04`, `K-24`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResearchJobSubmitOutcome {
+    Admitted(Box<SubmitJobResult>),
+    Rejected { reason_code: String, detail: String },
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamLifecycleEvent {
@@ -96,6 +112,60 @@ fn parse_team_row(row: &rusqlite::Row<'_>) -> DomainResult<TeamRecord> {
         registered_at: utc_from_text(&reg_s)?,
         updated_at: utc_from_text(&upd_s)?,
     })
+}
+
+fn count_active_team_jobs(conn: &Connection, team_id: &str) -> DomainResult<u32> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM jobs WHERE team_id = ?1 AND status IN ('QUEUED', 'RUNNING')",
+            params![team_id],
+            |r| r.get(0),
+        )
+        .map_err(storage_err)?;
+    u32::try_from(count).map_err(|_| storage_err("active team job count overflow"))
+}
+
+fn insert_admission_audit_in_tx(
+    conn: &Connection,
+    req: &ResearchJobAdmissionRequest,
+    decision: &JobAdmissionDecision,
+    at: DateTime<Utc>,
+) -> DomainResult<()> {
+    let (dec_str, reason_code, detail) = match decision {
+        JobAdmissionDecision::Admitted => (
+            "admitted",
+            None,
+            "job admitted within team scope and limits".to_string(),
+        ),
+        JobAdmissionDecision::Rejected {
+            reason_code,
+            detail,
+        } => ("rejected", Some(reason_code.as_str()), detail.clone()),
+    };
+    let insts_json = serde_json::to_string(&req.instruments).map_err(storage_err)?;
+    let at_text = utc_to_text(&at);
+
+    conn.execute(
+        "INSERT INTO job_admission_audit
+         (team_id, market_class, venue_id, instruments_json, required_permission,
+          invocation_mode, requester, decision, reason_code, detail, evaluated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            req.team_id,
+            req.market_class.as_str(),
+            req.venue_id,
+            insts_json,
+            req.required_permission.as_str(),
+            req.invocation_mode.as_str(),
+            req.requester,
+            dec_str,
+            reason_code,
+            detail,
+            at_text,
+        ],
+    )
+    .map_err(storage_err)?;
+    Ok(())
 }
 
 impl SqliteMarketStore {
@@ -344,52 +414,157 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
-    /// Validates a research job admission request against the registered team and ALWAYS records
-    /// the outcome (admitted or rejected with reason) in append-only `job_admission_audit`.
+    /// Validates a research job admission request against the registered team (counting active
+    /// `QUEUED` + `RUNNING` jobs from the `jobs` table inside an `IMMEDIATE` transaction) and
+    /// ALWAYS records the outcome in append-only `job_admission_audit`.
     pub fn admit_research_job(
         &mut self,
         req: &ResearchJobAdmissionRequest,
-        active_job_count: u32,
         at: DateTime<Utc>,
     ) -> DomainResult<JobAdmissionDecision> {
-        let team = self.get_team(&req.team_id)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let team = load_team(&tx, &req.team_id)?;
+        let active_job_count = count_active_team_jobs(&tx, &req.team_id)?;
         let decision = validate_job_admission(team.as_ref(), active_job_count, req);
-        let (dec_str, reason_code, detail) = match &decision {
-            JobAdmissionDecision::Admitted => (
-                "admitted",
-                None,
-                "job admitted within team scope and limits".to_string(),
-            ),
+        insert_admission_audit_in_tx(&tx, req, &decision, at)?;
+        tx.commit().map_err(storage_err)?;
+        Ok(decision)
+    }
+
+    /// Atomically checks idempotency, counts active (`QUEUED` + `RUNNING`) jobs for `team_id`,
+    /// evaluates `validate_job_admission`, writes `job_admission_audit`, and inserts the job row
+    /// with `team_id` in ONE `IMMEDIATE` transaction (`FR-BOT-04`, `K-24`, batch `P0B-11`).
+    ///
+    /// Invariants:
+    /// - Only job types requiring team admission (`JobType::required_permission().is_some()`) are
+    ///   accepted; `new_job.scope.team` must equal `team_id` and `new_job.scope.instruments` must
+    ///   be `["*"]` (otherwise `ValidationError` with no job and no audit row).
+    /// - Same key + matching content returns the existing job (`created = false`) with no new job
+    ///   and no new audit row.
+    /// - Same key + conflicting content commits one `rejected` (`idempotency_conflict`) audit row
+    ///   and returns `Err(DomainError::IdempotencyConflict { .. })`.
+    /// - Admission rejection commits one `rejected` audit row without inserting a job.
+    /// - Any DB/storage/unknown-version error rolls back the entire transaction (leaving no
+    ///   orphaned `admitted` audit row or partial job).
+    pub fn submit_research_job(
+        &mut self,
+        new_job: &NewJob,
+        team_id: &str,
+        market_class: MarketClass,
+        venue_id: &str,
+        invocation_mode: InvocationMode,
+        now: DateTime<Utc>,
+    ) -> DomainResult<ResearchJobSubmitOutcome> {
+        let Some(required_permission) = new_job.job_type.required_permission() else {
+            return Err(DomainError::ValidationError(format!(
+                "job_type '{}' is not a research job; use submit_job instead",
+                new_job.job_type.as_str()
+            )));
+        };
+        new_job.validate()?;
+        if team_id.trim().is_empty() || team_id.trim() != team_id {
+            return Err(DomainError::ValidationError(
+                "team_id must be non-empty and trimmed".to_string(),
+            ));
+        }
+        if new_job.scope.team != team_id {
+            return Err(DomainError::ValidationError(format!(
+                "research job scope.team '{}' must match admitted team_id '{team_id}'",
+                new_job.scope.team
+            )));
+        }
+        if new_job.scope.instruments.len() != 1 || new_job.scope.instruments[0] != "*" {
+            return Err(DomainError::ValidationError(format!(
+                "research job scope.instruments must be [\"*\"], got {:?}",
+                new_job.scope.instruments
+            )));
+        }
+
+        let payload = new_job.payload();
+        let payload_json = payload.canonical_json()?;
+        let payload_hash = new_job.payload_hash_v2()?;
+        let job_id = job_id_for_idempotency_key(&new_job.idempotency_key)?;
+
+        let admission_req = ResearchJobAdmissionRequest {
+            team_id: team_id.to_string(),
+            market_class,
+            venue_id: venue_id.to_string(),
+            instruments: new_job.scope.instruments.clone(),
+            required_permission,
+            bypass_event_or_risk: false,
+            invocation_mode,
+            requester: new_job.scope.requester.clone(),
+        };
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+
+        if let Some(existing) = load_job_from(&tx, &job_id)? {
+            match verify_existing_job_idempotency(&existing, new_job, &payload_hash) {
+                Ok(()) => {
+                    tx.commit().map_err(storage_err)?;
+                    return Ok(ResearchJobSubmitOutcome::Admitted(Box::new(
+                        SubmitJobResult {
+                            job: existing,
+                            created: false,
+                        },
+                    )));
+                }
+                Err(err @ DomainError::IdempotencyConflict { .. }) => {
+                    let conflict_decision = JobAdmissionDecision::Rejected {
+                        reason_code: ADMISSION_REJECT_IDEMPOTENCY_CONFLICT.to_string(),
+                        detail: err.to_string(),
+                    };
+                    insert_admission_audit_in_tx(&tx, &admission_req, &conflict_decision, now)?;
+                    tx.commit().map_err(storage_err)?;
+                    return Err(err);
+                }
+                Err(other) => {
+                    return Err(other);
+                }
+            }
+        }
+
+        let team = load_team(&tx, team_id)?;
+        let active_job_count = count_active_team_jobs(&tx, team_id)?;
+        let decision = validate_job_admission(team.as_ref(), active_job_count, &admission_req);
+        insert_admission_audit_in_tx(&tx, &admission_req, &decision, now)?;
+
+        match decision {
             JobAdmissionDecision::Rejected {
                 reason_code,
                 detail,
-            } => ("rejected", Some(reason_code.as_str()), detail.clone()),
-        };
-        let insts_json = serde_json::to_string(&req.instruments).map_err(storage_err)?;
-        let at_text = utc_to_text(&at);
-
-        self.conn
-            .execute(
-                "INSERT INTO job_admission_audit
-                 (team_id, market_class, venue_id, instruments_json, required_permission,
-                  invocation_mode, requester, decision, reason_code, detail, evaluated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    req.team_id,
-                    req.market_class.as_str(),
-                    req.venue_id,
-                    insts_json,
-                    req.required_permission.as_str(),
-                    req.invocation_mode.as_str(),
-                    req.requester,
-                    dec_str,
+            } => {
+                tx.commit().map_err(storage_err)?;
+                Ok(ResearchJobSubmitOutcome::Rejected {
                     reason_code,
                     detail,
-                    at_text,
-                ],
-            )
-            .map_err(storage_err)?;
-        Ok(decision)
+                })
+            }
+            JobAdmissionDecision::Admitted => {
+                let contract = build_queued_contract(
+                    new_job,
+                    job_id,
+                    payload_hash,
+                    payload_json,
+                    Some(team_id.to_string()),
+                    now,
+                );
+                insert_job_row(&tx, &contract)?;
+                tx.commit().map_err(storage_err)?;
+                Ok(ResearchJobSubmitOutcome::Admitted(Box::new(
+                    SubmitJobResult {
+                        job: contract,
+                        created: true,
+                    },
+                )))
+            }
+        }
     }
 
     /// Loads append-only job admission audit entries for a team.
@@ -610,7 +785,7 @@ mod tests {
             requester: "user:dev".to_string(),
         };
         let dec = store
-            .admit_research_job(&req, 0, ts("2026-12-20T03:00:00Z"))
+            .admit_research_job(&req, ts("2026-12-20T03:00:00Z"))
             .unwrap();
         assert!(matches!(
             dec,
@@ -663,5 +838,585 @@ mod tests {
             .conn
             .execute("DELETE FROM shared_team_reports", [])
             .is_err());
+    }
+
+    fn active_idx_team(id: &str, max_concurrent_jobs: u32) -> TeamRecord {
+        TeamRecord {
+            team_id: id.to_string(),
+            role: TeamRole::ResearchTeam,
+            market_class: MarketClass::Equity,
+            allowed_venues: vec!["IDX".to_string()],
+            allowed_instruments: vec!["*".to_string()],
+            permissions: vec![TeamPermission::RunResearch, TeamPermission::EvaluateSaksi],
+            lifecycle: TeamLifecycle::Active,
+            rules_version: "rules-v0.1".to_string(),
+            max_concurrent_jobs,
+            last_heartbeat_at: None,
+            registered_at: ts("2026-12-20T00:00:00Z"),
+            updated_at: ts("2026-12-20T00:00:00Z"),
+        }
+    }
+
+    fn research_new_job(key: &str, team_id: &str, job_type: aiges_domain::JobType) -> NewJob {
+        NewJob {
+            job_type,
+            scope: aiges_domain::JobScope {
+                market: "idx_equity".to_string(),
+                instruments: vec!["*".to_string()],
+                team: team_id.to_string(),
+                role: "research-baseline".to_string(),
+                priority: 0,
+                priority_reason: "test".to_string(),
+                requester: "cli:owner".to_string(),
+            },
+            input_refs: vec!["data:v1".to_string()],
+            idempotency_key: key.to_string(),
+            payload: serde_json::json!({"date": "2021-02-05"}),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 1,
+        }
+    }
+
+    #[test]
+    fn submit_research_job_enforces_registration_scope_permissions_and_active_queue_cap() {
+        use aiges_domain::{
+            JobStatus, JobType, ADMISSION_REJECT_CONCURRENCY_LIMIT, ADMISSION_REJECT_INSTRUMENT,
+            ADMISSION_REJECT_MARKET_CLASS, ADMISSION_REJECT_PERMISSION,
+            ADMISSION_REJECT_TEAM_INACTIVE, ADMISSION_REJECT_VENUE,
+        };
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let now = ts("2026-12-20T05:00:00Z");
+
+        // Unregistered team -> Rejected + audit row, 0 jobs.
+        let unreg = store
+            .submit_research_job(
+                &research_new_job("k-unreg", "ghost", JobType::RunResearchBaseline),
+                "ghost",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            unreg,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_TEAM_UNREGISTERED
+        ));
+        assert_eq!(store.list_jobs().unwrap().len(), 0);
+        assert_eq!(store.load_job_admission_audit("ghost").unwrap().len(), 1);
+
+        // Paused team -> Rejected (`team_not_active`).
+        let mut paused = active_idx_team("t-paused", 2);
+        paused.lifecycle = TeamLifecycle::Paused;
+        store.register_team(&paused, "op", "init").unwrap();
+        let out = store
+            .submit_research_job(
+                &research_new_job("k-paused", "t-paused", JobType::RunResearchBaseline),
+                "t-paused",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            out,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_TEAM_INACTIVE
+        ));
+
+        // Wrong market class -> Rejected (`market_class_out_of_scope`).
+        let mut fx_team = active_idx_team("t-fx", 2);
+        fx_team.market_class = MarketClass::Forex;
+        store.register_team(&fx_team, "op", "init").unwrap();
+        let out = store
+            .submit_research_job(
+                &research_new_job("k-mc", "t-fx", JobType::RunResearchBaseline),
+                "t-fx",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            out,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_MARKET_CLASS
+        ));
+
+        // Wrong venue -> Rejected (`venue_out_of_scope`).
+        let mut exness_team = active_idx_team("t-venue", 2);
+        exness_team.allowed_venues = vec!["EXNESS".to_string()];
+        store.register_team(&exness_team, "op", "init").unwrap();
+        let out = store
+            .submit_research_job(
+                &research_new_job("k-venue", "t-venue", JobType::RunResearchBaseline),
+                "t-venue",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            out,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_VENUE
+        ));
+
+        // Instrument scope without `*` -> Rejected (`instrument_out_of_scope`).
+        let mut narrow_team = active_idx_team("t-narrow", 2);
+        narrow_team.allowed_instruments = vec!["BBCA".to_string()];
+        store.register_team(&narrow_team, "op", "init").unwrap();
+        let out = store
+            .submit_research_job(
+                &research_new_job("k-inst", "t-narrow", JobType::RunResearchBaseline),
+                "t-narrow",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            out,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_INSTRUMENT
+        ));
+
+        // Missing EvaluateSaksi permission -> Rejected (`permission_denied`).
+        let mut no_saksi = active_idx_team("t-no-saksi", 2);
+        no_saksi.permissions = vec![TeamPermission::RunResearch];
+        store.register_team(&no_saksi, "op", "init").unwrap();
+        let out = store
+            .submit_research_job(
+                &research_new_job("k-perm", "t-no-saksi", JobType::RunSaksiShadow),
+                "t-no-saksi",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            out,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_PERMISSION
+        ));
+        assert_eq!(store.list_jobs().unwrap().len(), 0);
+
+        // Active cap counts QUEUED + RUNNING (catches M3: counting only RUNNING would admit k-cap-2).
+        store
+            .register_team(&active_idx_team("t-cap1", 1), "op", "init")
+            .unwrap();
+        let j1 = store
+            .submit_research_job(
+                &research_new_job("k-cap-1", "t-cap1", JobType::RunResearchBaseline),
+                "t-cap1",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        let j1_id = match j1 {
+            ResearchJobSubmitOutcome::Admitted(sub) => {
+                assert!(sub.created);
+                assert_eq!(sub.job.status, JobStatus::Queued);
+                assert_eq!(sub.job.team_id.as_deref(), Some("t-cap1"));
+                sub.job.job_id
+            }
+            other => panic!("expected admitted, got {other:?}"),
+        };
+        // While j1 is QUEUED (not RUNNING yet!), second distinct key must hit max_concurrent_jobs.
+        let j2_queued = store
+            .submit_research_job(
+                &research_new_job("k-cap-2", "t-cap1", JobType::RunResearchBaseline),
+                "t-cap1",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            j2_queued,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_CONCURRENCY_LIMIT
+        ));
+        // Claiming j1 to RUNNING still blocks a new job.
+        store.claim_job(&j1_id, now).unwrap().unwrap();
+        let j2_running = store
+            .submit_research_job(
+                &research_new_job("k-cap-3", "t-cap1", JobType::RunResearchBaseline),
+                "t-cap1",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            j2_running,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_CONCURRENCY_LIMIT
+        ));
+        // Once j1 finishes, a new job is admitted.
+        store
+            .finish_attempt(
+                &j1_id,
+                aiges_domain::AttemptOutcome::Succeeded,
+                None,
+                None,
+                None,
+                None,
+                now,
+            )
+            .unwrap();
+        let j3 = store
+            .submit_research_job(
+                &research_new_job("k-cap-4", "t-cap1", JobType::RunResearchBaseline),
+                "t-cap1",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            j3,
+            ResearchJobSubmitOutcome::Admitted(sub) if sub.created
+        ));
+    }
+
+    #[test]
+    fn submit_research_job_idempotency_p14_conflicts_audit_and_scope_validation() {
+        use aiges_domain::JobType;
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let now = ts("2026-12-20T06:00:00Z");
+        store
+            .register_team(&active_idx_team("team-a", 3), "op", "init")
+            .unwrap();
+        store
+            .register_team(&active_idx_team("team-b", 3), "op", "init")
+            .unwrap();
+
+        // Scope validation: scope.team != team_id or scope.instruments != ["*"] -> ValidationError, 0 jobs, 0 audit (catches M17).
+        let mut bad_team_scope =
+            research_new_job("k-bad-scope", "team-a", JobType::RunResearchBaseline);
+        bad_team_scope.scope.team = "research".to_string();
+        let err = store
+            .submit_research_job(
+                &bad_team_scope,
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap_err();
+        assert!(matches!(err, DomainError::ValidationError(_)));
+        assert_eq!(store.list_jobs().unwrap().len(), 0);
+        assert_eq!(store.load_job_admission_audit("team-a").unwrap().len(), 0);
+
+        let mut bad_inst_scope =
+            research_new_job("k-bad-inst", "team-a", JobType::RunResearchBaseline);
+        bad_inst_scope.scope.instruments = vec!["BBCA".to_string()];
+        let err = store
+            .submit_research_job(
+                &bad_inst_scope,
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap_err();
+        assert!(matches!(err, DomainError::ValidationError(_)));
+        assert_eq!(store.list_jobs().unwrap().len(), 0);
+        assert_eq!(store.load_job_admission_audit("team-a").unwrap().len(), 0);
+
+        // Submit original job under team-a.
+        let mut orig = research_new_job("p14-key", "team-a", JobType::RunResearchBaseline);
+        orig.input_refs = vec!["ref:2".to_string(), "ref:1".to_string()];
+        let first = match store
+            .submit_research_job(
+                &orig,
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap()
+        {
+            ResearchJobSubmitOutcome::Admitted(sub) => sub,
+            other => panic!("expected admitted, got {other:?}"),
+        };
+        assert!(first.created);
+        assert_eq!(store.load_job_admission_audit("team-a").unwrap().len(), 1);
+
+        // Re-submit identical content (reordered input_refs, different requester) -> existing job, NO new audit row (catches M13 & M16).
+        let mut resend = orig.clone();
+        resend.input_refs = vec!["ref:1".to_string(), "ref:2".to_string()];
+        resend.scope.requester = "another-caller".to_string();
+        let again = match store
+            .submit_research_job(
+                &resend,
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap()
+        {
+            ResearchJobSubmitOutcome::Admitted(sub) => sub,
+            other => panic!("expected admitted existing, got {other:?}"),
+        };
+        assert!(!again.created);
+        assert_eq!(again.job.job_id, first.job.job_id);
+        assert_eq!(store.list_jobs().unwrap().len(), 1);
+        assert_eq!(
+            store.load_job_admission_audit("team-a").unwrap().len(),
+            1,
+            "idempotent return must not write a second audit row"
+        );
+
+        // p14 conflict #1: same key, different team (team-b) -> IdempotencyConflict + 1 rejected audit row for team-b (catches M7 team & M15).
+        let mut diff_team = orig.clone();
+        diff_team.scope.team = "team-b".to_string();
+        let err = store
+            .submit_research_job(
+                &diff_team,
+                "team-b",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap_err();
+        assert!(matches!(err, DomainError::IdempotencyConflict { .. }));
+        let audit_b = store.load_job_admission_audit("team-b").unwrap();
+        assert_eq!(audit_b.len(), 1);
+        assert!(matches!(
+            &audit_b[0].decision,
+            JobAdmissionDecision::Rejected { reason_code, .. }
+                if reason_code == ADMISSION_REJECT_IDEMPOTENCY_CONFLICT
+        ));
+
+        // p14 conflict #2: same key, same team-a, different input_refs -> IdempotencyConflict + 1 rejected audit row.
+        let mut diff_refs = orig.clone();
+        diff_refs.input_refs = vec!["ref:3".to_string()];
+        let err = store
+            .submit_research_job(
+                &diff_refs,
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap_err();
+        assert!(matches!(err, DomainError::IdempotencyConflict { .. }));
+        let audit_a = store.load_job_admission_audit("team-a").unwrap();
+        assert_eq!(audit_a.len(), 2);
+        assert!(matches!(
+            &audit_a[1].decision,
+            JobAdmissionDecision::Rejected { reason_code, .. }
+                if reason_code == ADMISSION_REJECT_IDEMPOTENCY_CONFLICT
+        ));
+
+        // Existing job untouched.
+        assert_eq!(store.list_jobs().unwrap().len(), 1);
+        assert_eq!(
+            store.get_job(&first.job.job_id).unwrap().unwrap(),
+            first.job
+        );
+    }
+
+    #[test]
+    fn submit_research_job_handles_legacy_v1_row_compatibly_and_conflicts_on_input_refs() {
+        use aiges_domain::job::JOB_CONTRACT_VERSION_V1;
+        use aiges_domain::{JobContract, JobStatus, JobType};
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let now = ts("2026-12-20T07:00:00Z");
+        store
+            .register_team(&active_idx_team("team-a", 2), "op", "init")
+            .unwrap();
+
+        // Insert a legacy job-contract-v1 row with old placeholders (team="research", instruments=[]).
+        let old_payload = serde_json::json!({"date": "2021-02-05"});
+        let mut old_job = research_new_job(
+            "legacy-research-v1",
+            "research",
+            JobType::RunResearchBaseline,
+        );
+        old_job.scope.instruments = vec![];
+        old_job.payload = old_payload;
+        old_job.input_refs = vec!["db:old".to_string(), "cfg:1".to_string()];
+        let job_id = job_id_for_idempotency_key(&old_job.idempotency_key).unwrap();
+        let v1_hash = old_job.payload().payload_hash_sha256().unwrap();
+        let v1_json = old_job.payload().canonical_json().unwrap();
+        let v1_contract = JobContract {
+            job_id: job_id.clone(),
+            job_type: old_job.job_type,
+            contract_version: JOB_CONTRACT_VERSION_V1.to_string(),
+            scope: old_job.scope.clone(),
+            team_id: None,
+            input_refs: old_job.input_refs.clone(),
+            idempotency_key: old_job.idempotency_key.clone(),
+            payload_hash_sha256: v1_hash.clone(),
+            payload_json: v1_json,
+            created_at: now,
+            scheduled_at: None,
+            started_at: None,
+            finished_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 1,
+            attempt_count: 0,
+            last_heartbeat_at: None,
+            status: JobStatus::Queued,
+            result_ref: None,
+            error_class: None,
+            error_message: None,
+        };
+        insert_job_row(&store.conn, &v1_contract).unwrap();
+
+        // Re-sending under team-a with ["*"] and reordered input_refs matches v1 row (catches M8).
+        let mut resend =
+            research_new_job("legacy-research-v1", "team-a", JobType::RunResearchBaseline);
+        resend.input_refs = vec!["cfg:1".to_string(), "db:old".to_string()];
+        let out = store
+            .submit_research_job(
+                &resend,
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        match out {
+            ResearchJobSubmitOutcome::Admitted(sub) => {
+                assert!(!sub.created);
+                assert_eq!(sub.job.job_id, job_id);
+                assert_eq!(sub.job.contract_version, JOB_CONTRACT_VERSION_V1);
+            }
+            other => panic!("expected admitted existing v1, got {other:?}"),
+        }
+        assert_eq!(store.load_job_admission_audit("team-a").unwrap().len(), 0);
+
+        // Different input_refs -> IdempotencyConflict with two distinct hashes + 1 rejected audit row (catches M12).
+        let mut diff_refs = resend;
+        diff_refs.input_refs = vec!["db:new".to_string()];
+        let err = store
+            .submit_research_job(
+                &diff_refs,
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap_err();
+        match err {
+            DomainError::IdempotencyConflict {
+                existing_payload_hash,
+                incoming_payload_hash,
+                ..
+            } => assert_ne!(existing_payload_hash, incoming_payload_hash),
+            other => panic!("expected IdempotencyConflict, got {other:?}"),
+        }
+        let audits = store.load_job_admission_audit("team-a").unwrap();
+        assert_eq!(audits.len(), 1);
+        assert!(matches!(
+            &audits[0].decision,
+            JobAdmissionDecision::Rejected { reason_code, .. }
+                if reason_code == ADMISSION_REJECT_IDEMPOTENCY_CONFLICT
+        ));
+    }
+
+    /// P0B-11-A3: active job counting must be scoped per `team_id`, so a full team A
+    /// (both QUEUED and RUNNING) never blocks admission for team B or team C.
+    #[test]
+    fn submit_research_job_active_count_is_scoped_per_team() {
+        use aiges_domain::{JobType, ADMISSION_REJECT_CONCURRENCY_LIMIT};
+        let mut store = SqliteMarketStore::open_in_memory().unwrap();
+        let now = ts("2026-12-20T08:00:00Z");
+        for tid in ["team-a", "team-b", "team-c"] {
+            store
+                .register_team(&active_idx_team(tid, 1), "op", "init")
+                .unwrap();
+        }
+
+        // Fill team-a's 1/1 slot with a QUEUED job.
+        let j_a1 = match store
+            .submit_research_job(
+                &research_new_job("k-iso-a1", "team-a", JobType::RunResearchBaseline),
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap()
+        {
+            ResearchJobSubmitOutcome::Admitted(sub) => sub.job.job_id,
+            other => panic!("expected team-a admitted, got {other:?}"),
+        };
+        let j_a2 = store
+            .submit_research_job(
+                &research_new_job("k-iso-a2", "team-a", JobType::RunResearchBaseline),
+                "team-a",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(matches!(
+            j_a2,
+            ResearchJobSubmitOutcome::Rejected { ref reason_code, .. }
+                if reason_code == ADMISSION_REJECT_CONCURRENCY_LIMIT
+        ));
+
+        // Team B must still be admitted even though Team A is at its QUEUED limit.
+        let j_b1 = store
+            .submit_research_job(
+                &research_new_job("k-iso-b1", "team-b", JobType::RunResearchBaseline),
+                "team-b",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(
+            matches!(j_b1, ResearchJobSubmitOutcome::Admitted(ref sub) if sub.created),
+            "team-b must be admitted while team-a is full (QUEUED), got {j_b1:?}"
+        );
+
+        // Claim team-a's job to RUNNING; team-c must still be admitted.
+        store.claim_job(&j_a1, now).unwrap().unwrap();
+        let j_c1 = store
+            .submit_research_job(
+                &research_new_job("k-iso-c1", "team-c", JobType::RunResearchBaseline),
+                "team-c",
+                MarketClass::Equity,
+                "IDX",
+                InvocationMode::DirectUser,
+                now,
+            )
+            .unwrap();
+        assert!(
+            matches!(j_c1, ResearchJobSubmitOutcome::Admitted(ref sub) if sub.created),
+            "team-c must be admitted while team-a is full (RUNNING), got {j_c1:?}"
+        );
     }
 }

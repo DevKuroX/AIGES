@@ -23,7 +23,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Peran:** Engineer Rust kelas A sebagai pelaksana. Bukan auditor, tidak me-merge PR sendiri.
 - **Tujuan:** Hasil attempt lama tidak bisa menutup attempt baru, dan satu baris rusak tidak menghentikan daemon.
 - **Masalah:** `finish_attempt` dan `heartbeat_job` hanya menerima `job_id`. `claim_next_job` dan `reap_stale_jobs` mem-parse semua baris dulu, sehingga satu baris tak terbaca mematikan daemon berulang kali.
-- **Temuan yang ditutup:** `AUD-P0-STORAGE-12` (Medium), `AUD-P0-STORAGE-20`, `AUD-P0-WORKER-29` (Low)
+- **Temuan yang ditutup:** `AUD-P0-STORAGE-12` (Medium), `AUD-P0-STORAGE-20`, `AUD-P0-WORKER-29` (Low), `P0B-11-A4` (Low)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0B-13.md`.
 - **Dependensi:** T0-16 (`Selesai`), P0B-11 (`Selesai` dulu: batas job tim dari `team_id` dipakai di pekerjaan 4).
 - **Prasyarat owner:** Tidak ada.
@@ -34,6 +34,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
   2. p15: job sehat tetap diambil, daemon tetap hidup, baris rusak `FAILED` beralasan.
   3. Tiga skenario `WORKER-29` punya test yang gagal sebelum fix.
   4. Test host engine lama tetap lulus.
+  5. `submit-job` dengan kunci berawalan `cli-` ditolak sebelum menyentuh DB.
 
 ## 2. Wajib dibaca
 
@@ -50,6 +51,7 @@ Tidak ada keputusan baru yang dibutuhkan.
 3. Pembacaan antrean memisahkan baris rusak: baris itu ditandai `FAILED` dengan alasan parse, isi mentahnya tidak diubah, dicatat di log, dan job lain tetap berjalan. Berlaku untuk claim, reap, dan pemulihan saat start.
 4. Baris rusak yang berstatus `RUNNING` juga ditutup, supaya tidak dihitung aktif selamanya oleh batas job tim.
 5. `WORKER-29`: stop yang datang saat engine mulai tidak hilang; `stop-daemon` hanya melapor berhasil bila pemegang lock adalah daemon; lock memakai path DB kanonis sehingga symlink tidak melewatinya.
+6. `P0B-11-A4`: `submit-job` menolak kunci berawalan `cli-`. Awalan itu dipakai pemulihan job CLI (`recover_interrupted_cli_research_jobs`).
 
 ## 5. PoC, test, dan uji mutasi
 
@@ -62,6 +64,7 @@ Tidak ada keputusan baru yang dibutuhkan.
 | M3 | Error parse diteruskan lagi | p15 |
 | M4 | Baris rusak dilewati tanpa ditandai | test status baris rusak |
 | M5 | Path lock tidak dikanonkan | test symlink |
+| M6 | Awalan `cli-` diterima lagi | test kriteria 5 |
 
 ## 6. Validation gates
 

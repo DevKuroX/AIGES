@@ -233,6 +233,33 @@ async fn daemon_loop_with_executor(
         };
         match claimed {
             Some(job) => {
+                if job.job_type.required_permission().is_some() && job.team_id.is_none() {
+                    let reason =
+                        "job_not_admitted: queued research job has no admitted team_id (FR-BOT-04)"
+                            .to_string();
+                    log(&format!(
+                        "job {} rejected before execution: {reason}",
+                        job.job_id
+                    ));
+                    let finish = finish_job_result(
+                        &mut store,
+                        &job,
+                        Err(JobExecutionError::Failed {
+                            class: ErrorClass::Permanent,
+                            message: reason,
+                        }),
+                        clock.as_ref(),
+                    );
+                    match &finish {
+                        Ok(outcome) => log(&format!("job {} finished: {outcome:?}", job.job_id)),
+                        Err(e) => log(&format!("job {} result recording failed: {e}", job.job_id)),
+                    }
+                    if let Err(e) = finish {
+                        return Err(format!("failed to record unadmitted job result: {e}"));
+                    }
+                    store_slot = Some(store);
+                    continue;
+                }
                 log(&format!(
                     "job {} claimed (type={}, attempt={}/{})",
                     job.job_id,
@@ -632,5 +659,88 @@ mod tests {
         let messages = messages.into_inner().unwrap();
         assert!(messages.iter().any(|m| m.contains("stale stop file")));
         assert!(!crate::instance_lock::is_held(dir.path()));
+    }
+
+    /// P0B-11 (Criterion 13, catches M6): legacy queued research jobs with `team_id IS NULL`
+    /// are failed permanently (`job_not_admitted`) without invoking the executor.
+    #[test]
+    fn daemon_fails_legacy_unadmitted_research_job_without_executing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("aiges.sqlite");
+        let now = chrono::Utc::now();
+        let legacy_new = NewJob {
+            job_type: JobType::RunResearchBaseline,
+            scope: JobScope {
+                market: "idx_equity".to_string(),
+                instruments: vec![],
+                team: "research".to_string(),
+                role: "legacy".to_string(),
+                priority: 10,
+                priority_reason: "legacy pre-0010 queued job".to_string(),
+                requester: "legacy-cli".to_string(),
+            },
+            input_refs: vec![],
+            idempotency_key: "legacy-null-team".to_string(),
+            payload: serde_json::json!({}),
+            scheduled_at: None,
+            deadline: None,
+            timeout_seconds: 60,
+            max_attempts: 3,
+        };
+        let legacy_id =
+            SqliteMarketStore::seed_pre_0010_database_with_legacy_job(&db, &legacy_new, now)
+                .unwrap();
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        assert!(
+            store
+                .get_job(&legacy_id)
+                .unwrap()
+                .unwrap()
+                .team_id
+                .is_none(),
+            "migrated pre-0010 job must keep team_id NULL"
+        );
+        let follow_up = store
+            .submit_job(&plain_job("after-legacy", 60, 1), now)
+            .unwrap()
+            .job;
+
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = executed.clone();
+        let executor: JobExecutor = Arc::new(move |job, _, _, stop| {
+            seen.lock().unwrap().push(job.job_id.clone());
+            stop.store(true, Ordering::SeqCst);
+            Err(JobExecutionError::Failed {
+                class: ErrorClass::Permanent,
+                message: "sentinel stop".to_string(),
+            })
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let end = run_loop(dir.path(), store, executor, stop, STOP_GRACE);
+        assert_eq!(end, Ok(LoopEnd::Clean));
+
+        // Legacy job must NOT have been passed to the executor.
+        assert_eq!(*executed.lock().unwrap(), vec![follow_up.job_id]);
+
+        let verify = SqliteMarketStore::open(&db).unwrap();
+        let stored = verify.get_job(&legacy_id).unwrap().unwrap();
+        assert_eq!(stored.status, JobStatus::Failed);
+        assert_eq!(stored.error_class, Some(ErrorClass::Permanent));
+        assert!(stored
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("job_not_admitted"));
+        let attempts = verify.load_job_attempts(&legacy_id).unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(
+            attempts[0].outcome,
+            Some(aiges_domain::AttemptOutcome::FailedPermanent)
+        );
+        assert!(attempts[0]
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("job_not_admitted"));
     }
 }
