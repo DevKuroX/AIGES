@@ -34,7 +34,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 ## 3. Keputusan owner yang berlaku
 
-- **K-43:** berita tidak memicu atau mengubah entry sebelum batch ini membuktikan kontribusinya. Uji historis hanya memakai berita yang waktu pertama diterimanya tidak sesudah `decision_time`. Lama rekaman yang dibutuhkan ditetapkan sebelum hasil dibuka.
+- **K-43:** berita tidak memicu atau mengubah entry sebelum batch ini membuktikan kontribusinya. Uji historis hanya memakai berita yang waktu pertama diterimanya tidak sesudah `decision_time`.
 
 _Sisanya diisi saat batch naik ke Siap._
 

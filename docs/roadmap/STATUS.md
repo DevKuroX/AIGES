@@ -80,7 +80,7 @@ P1 dan P2 baru dibuka sesudah P0 lulus. Pembagiannya masih kasar:
 | 8 | P15-02 | 8 | P25-03 |
 | 9 | P15-03 | — | — |
 
-P11-03 ditaruh di gelombang 1 supaya berita terekam sejak awal P1 (K-43). P11-03, P14-02, dan P12-01 sama-sama menambah migrasi, jadi masing-masing di gelombang berbeda. Akibatnya P1 menjadi 9 gelombang, satu lebih banyak dari perkiraan K-37.
+P11-03 ditaruh di gelombang 1 supaya berita terekam sejak awal P1 (K-43). P11-03, P14-02, dan P12-01 sama-sama menambah migrasi, jadi masing-masing di gelombang berbeda. Akibatnya P14-02 mundur satu gelombang dan P1 menjadi 9 gelombang, satu lebih banyak dari perkiraan K-37. Bila P11-03 ditaruh di gelombang 2, P1 bisa tetap 8 gelombang, tetapi perekaman berita mulai lebih lambat.
 
 Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi):
 

@@ -33,7 +33,7 @@ Requirement penyelarasan v0.15 yang jatuh di P1 (ROADMAP Bab 4.8) sudah dipetaka
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-02`, `OD-04`, `OD-06` (sumber berita), `OD-07`, `OD-09`, `OD-11`, `OD-12`, `OD-13`, `OD-16` (ditutup 20 Des 2026, K-1: Android hanya client), `OD-19`; `TO-04`, `TO-05` (padanan `TO-05` = `ADR-029` `PROPOSED`), `TO-06`. Angka kontrak promosi (`PR-02`, `PR-04`) sebelum demo.
+`OD-02`, `OD-04`, `OD-06` (sumber berita), `OD-07`, `OD-09`, `OD-11`, `OD-12`, `OD-13`, `OD-14` (ditutup 26 Des 2026, K-43), `OD-16` (ditutup 20 Des 2026, K-1: Android hanya client), `OD-19`; `TO-04`, `TO-05` (padanan `TO-05` = `ADR-029` `PROPOSED`), `TO-06`. Angka kontrak promosi (`PR-02`, `PR-04`) sebelum demo.
 
 ## 5. Entry criteria
 
