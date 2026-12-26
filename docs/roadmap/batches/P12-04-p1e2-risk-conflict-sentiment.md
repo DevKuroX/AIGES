@@ -21,7 +21,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 ## 1. MVP
 
 - **Masalah / tujuan:** P1.2 partial scaling, konflik lintas strategi, sentimen/intermarket sebagai hipotesis. Isi task dan acceptance ada di ROADMAP (P1-E2) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** P12-01
+- **Dependensi (harus `Selesai` di STATUS):** P12-01, P11-03 (K-43: data berita untuk `FR-RESEARCH-15`)
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md).
 
@@ -34,7 +34,9 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+- **K-43:** berita tidak memicu atau mengubah entry sebelum batch ini membuktikan kontribusinya. Uji historis hanya memakai berita yang waktu pertama diterimanya tidak sesudah `decision_time`. Lama rekaman yang dibutuhkan ditetapkan sebelum hasil dibuka.
+
+_Sisanya diisi saat batch naik ke Siap._
 
 ## 4. Pekerjaan
 
