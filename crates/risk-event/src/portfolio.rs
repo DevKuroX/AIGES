@@ -633,7 +633,8 @@ fn matching_calendars<'a>(
 ///   can cross a market closure before the horizon, otherwise intra-session);
 /// - among all valid profiles (`data_cutoff <= valid_from <= decision_time < valid_to`) that
 ///   have the instrument and the needed group, picks the LARGEST G, never the sum and never
-///   the smallest;
+///   the smallest; on equal G the profile recorded last wins (then the larger hash), so the
+///   result never depends on input order and a retrospective profile is always disclosed;
 /// - profiles with `recorded_at > decision_time` are marked retrospective from timestamps (K-41);
 /// - missing/expired profile or missing group returns `Ok(None)` (fail-closed);
 /// - `synthetic_test_only` on the production path returns `Err` (F-75).
@@ -674,7 +675,7 @@ pub fn select_effective_gap(
         let g = q.gap();
         let better = match &best {
             None => true,
-            Some((cur, _, _)) => g > *cur,
+            Some((cur, _, b)) => (g, p.recorded_at, &p.sha256) > (*cur, b.recorded_at, &b.sha256),
         };
         if better {
             best = Some((g, q.observations, p));

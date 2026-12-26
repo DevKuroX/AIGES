@@ -1958,3 +1958,24 @@ fn p0b14_retrospective_label_follows_recorded_at_on_every_risk_output() {
         Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
     );
 }
+
+/// P0B-14-A1 (K-41, OD-22c): two profiles with the same G, one recorded after the decision.
+/// The result and its retrospective label must not depend on the order of `gap_profiles`.
+#[test]
+fn a1_equal_gap_retrospective_label_does_not_depend_on_profile_order() {
+    let t = decision_time();
+    let contemp = default_profile();
+    let mut retro = default_profile();
+    retro.sha256 = "c".repeat(64);
+    retro.recorded_at = t + Duration::days(6);
+    let req = request_with(
+        proposal_with(eurusd_proposal(), eurusd_spec(), 0),
+        usd_account(dec!(10_000)),
+        dec20(),
+    );
+    let run = |profiles: &[GapProfileConfigV2]| eval(&req, &rules(), &cost_model(), profiles, &[]);
+    let a = run(&[contemp.clone(), retro.clone()]);
+    let b = run(&[retro, contemp]);
+    assert_eq!(a, b, "profile order changed the assessment");
+    assert!(a.retrospective_gap_profile_used);
+}
