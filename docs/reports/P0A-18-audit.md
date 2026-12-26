@@ -8,9 +8,10 @@
 | Fix auditor | `9140c45` (A1) dan `f8e4b21` (A3), keduanya kode produksi di migrasi 0013. `fc54cf0`, `4020573`, `a31aa09` hanya test |
 | Izin owner | Migrasi termasuk skema DB (AUDIT Bab 5.1), jadi owner ditanya dulu. Izin diberikan 26 Des 2026 untuk 11 trigger (A1), lalu 3 trigger event (A3), langsung di 0013 karena belum masuk `main` |
 | Auditor | Claude Opus 5.6, sesi terpisah dari pembuat batch (VPS Linux, 2 vCPU) |
-| Verifikator | Dua agen berkonteks baru: yang pertama memeriksa `9140c45` dan menolak, yang kedua memeriksa kode akhir dan setuju (Bab 6) |
+| Verifikator | Dua agen berkonteks baru: yang pertama memeriksa `9140c45` dan menolak, yang kedua memeriksa kode akhir dan setuju, terakhir secara eksplisit untuk `cb2d718` (Bab 6) |
 | Tanggal | 26 Des 2026 |
-| Keputusan | Semua cek lokal lulus. **Merge menunggu CI 4 job hijau di SHA kepala dan izin owner** |
+| CI | 4 job hijau di `cb2d718` (run [`51876449945`](https://github.com/DevKuroX/AIGES/actions/runs/51876449945)): Ubuntu 657 lulus, Windows 651 lulus, 0 gagal |
+| Keputusan | **Merge (squash)**, izin owner 26 Des 2026, sesudah CI hijau di SHA kepala. Sesudah `a31aa09` hanya dokumen yang berubah |
 
 ## 1. Checklist `AUDIT.md` Bab 3
 
@@ -20,7 +21,7 @@
 | Lint | `fmt` dan `clippy -D warnings` bersih |
 | Lingkup | Semua file di `Touches` ditambah file batch itu sendiri. Migrasi 0001 sampai 0012 tidak berubah. Tanpa dependency baru |
 | Skema | `sqlite_master` di `40b99c9` dan `a31aa09`: 188 objek, tepat 14 berbeda, semuanya trigger `trg_*_no_replace` yang diizinkan owner. Tabel, primary key, indeks, dan `tick_frames` identik |
-| Status | `roadmap-status` OK; batch tetap `Review` |
+| Status | `roadmap-status` OK; batch `Selesai` sesudah semua gate lulus dan owner mengizinkan merge |
 | Secret | `secret-scan --ref HEAD`: 0 temuan |
 
 ## 2. Kriteria terima
@@ -91,15 +92,15 @@ Kunci alami, hitungan `occurrence`, dan backfill bisa kehilangan satu kolom tanp
 
 ### `P0A-18-A4` (Low, terbuka) — `rowid` -1 memblokir insert biasa
 
-Di trigger `BEFORE INSERT`, SQLite memberi `NEW.rowid` nilai -1 bila `rowid` belum ditentukan. Kalau ada baris tersimpan dengan `rowid` -1, insert biasa ke tabel itu ditolak seterusnya. Data lama tetap utuh dan error-nya jelas. Baris itu hanya muncul bila seseorang menulis `rowid` negatif dari luar; tidak ada kode AIGES yang melakukannya. Perilaku yang sama sudah ada di `40b99c9` untuk 11 tabel `INTEGER PRIMARY KEY`. Tidak diperbaiki, sesuai keputusan owner: belum ada bukti melanggar kontrak atau terjadi di operasi normal.
+Di trigger `BEFORE INSERT`, SQLite memberi `NEW.rowid` nilai -1 bila `rowid` belum ditentukan. Kalau ada baris tersimpan dengan `rowid` -1, insert biasa ke tabel itu ditolak seterusnya. Data lama tetap utuh dan error-nya jelas. Baris itu hanya muncul bila seseorang menulis `rowid` negatif dari luar: -1 langsung, atau di 11 tabel tanpa `INTEGER PRIMARY KEY` juga bila semua `rowid` yang ada negatif (misalnya hanya -2), karena SQLite lalu memberi -1 pada insert berikutnya. Tidak ada kode AIGES yang melakukannya. Perilaku ini dibawa PR ini: skema versi 12 belum punya trigger `BEFORE INSERT`, `40b99c9` memilikinya di 11 tabel `INTEGER PRIMARY KEY`, dan fix A1 memperluasnya ke 22 tabel. Tidak diperbaiki, sesuai keputusan owner: belum ada bukti melanggar kontrak atau terjadi di operasi normal.
 
 ### `P0A-18-A5` (Low, terbuka, di luar scope) — `tick_frames` bisa diganti lewat `REPLACE`
 
-Ditemukan verifikator. Tanpa `recursive_triggers`, `INSERT OR REPLACE` mengganti baris `tick_frames`, juga untuk segmen yang dirujuk ledger dan `DELETE`-nya ditolak. Sudah ada sebelum PR ini. Tabel itu bukan bagian dari 22 tabel batch, dan owner meminta perilaku retensinya tidak diubah.
+Ditemukan verifikator. Tanpa `recursive_triggers`, `INSERT OR REPLACE` mengganti baris `tick_frames`, juga untuk segmen yang dirujuk ledger dan `DELETE`-nya ditolak. Sudah ada sebelum PR ini. Untuk segmen yang tidak dirujuk, `REPLACE` diterima juga dengan pragma menyala, karena penghapusannya memang diizinkan untuk retensi. Tabel itu bukan bagian dari 22 tabel batch, dan owner meminta perilaku retensinya tidak diubah. Menurut pemeriksaan verifikator, satu-satunya koneksi produksi yang menulis `tick_frames` menyalakan pragma itu dan memakai `INSERT` biasa. Sebaiknya dibereskan sebelum ledger mulai merujuk segmen tick di jalur produksi.
 
 ## 6. Verdict verifikator (disalin utuh)
 
-Ketiganya menerima SHA dan kontrak, bukan kesimpulan auditor. V-1 di verdict pertama adalah `P0A-18-A3`.
+Tiga verdict pertama dibuat dari SHA dan kontrak, tanpa kesimpulan auditor. Verdict keempat juga memeriksa laporan ini; catatannya di butir 2 sudah dimasukkan ke uraian A4 dan A5 di Bab 5. V-1 di verdict pertama adalah `P0A-18-A3`.
 
 ### Verdict pertama, `9140c45`: tidak setuju
 
@@ -295,6 +296,60 @@ Ketiganya menerima SHA dan kontrak, bukan kesimpulan auditor. V-1 di verdict per
 > - **Tidak diverifikasi di putaran ini:** test worker (terakhir lulus di `4020573`), test seluruh workspace, fmt, clippy, CI pada `a31aa09`, salinan DB nyata BEI dan Forex, dan Windows.
 >
 > Worktree bersih di `a31aa09`. Tidak ada commit, push, atau perbaikan dari gua. Log mutasi: `/tmp/claude-1000/s/059219669402/scratchpad/verif2/mut2.out`.
+
+### Verdict akhir, `cb2d718`: setuju
+
+> ## Verifikasi SHA kepala PR #110: `cb2d7184c20ef9464380e51bf42b602fba12f7817fe5611592430de5aa084e22`
+>
+> **Apakah desain final di `cb2d718` disetujui? YA, SETUJU.**
+>
+> Persetujuan ini untuk desain trigger dan migrasi 0013. CI, commit sesudah `cb2d718`, dan izin merge tidak termasuk.
+>
+> ### 1. Delta `a31aa09..cb2d718`: dokumen saja
+> - Satu commit, dua file: `docs/reports/P0A-18-audit.md` (baru) dan `docs/reports/bug_finding.md`.
+> - Hash tree `crates`, `apps`, `config`, dan `.github` identik di kedua SHA, dan `Cargo.*` tidak berubah. Jadi tidak ada kode, migrasi, atau test yang berbeda.
+> - `sqlite_master` hasil 0013 dari kedua SHA sama. `cargo` tidak dijalankan lagi, dan hasil uji sebelumnya tetap berlaku.
+>
+> ### 2. Laporan audit dan registry
+> Pernyataan soal desain trigger, sebab A1 dan A3, serta verdict gua sesuai. Tidak ada yang salah atau dibesar-besarkan sampai memengaruhi keputusan. Yang kurang lengkap, semuanya tidak menahan merge:
+>
+> - **A4, asal perilaku:** laporan menulis perilakunya sudah ada di `40b99c9` untuk 11 tabel. Itu benar, gua uji ulang: 11 tabel di `40b99c9`, 22 di `cb2d718`. Yang belum tertulis: skema v12 (sebelum PR) tidak punya trigger `BEFORE INSERT` sama sekali. Jadi A4 **dibawa oleh PR ini**, bukan bawaan lama.
+> - **A4, pemicu:** tidak harus menulis -1 langsung. Di 11 tabel ber-rowid implisit, bila semua rowid yang ada negatif (misalnya hanya -2), insert biasa berikutnya bisa mendapat -1. Ini hanya ada di salinan verdict gua, belum di uraian A4.
+> - **A5, cakupan:** "tanpa `recursive_triggers`" tepat untuk segmen yang **dirujuk ledger**. Untuk segmen yang tidak dirujuk, `REPLACE` diterima juga dengan pragma ON, karena penghapusannya memang diizinkan untuk retensi.
+> - **Tidak gua verifikasi:** angka milik auditor, yaitu 90/90 mutasi, 657 test workspace, uji salinan DB nyata, dan uji `kill -9`.
+>
+> ### 3. A4 dan A5: setuju tetap Low dan terbuka
+>
+> **A4 (rowid -1)**
+> - **Kriteria terima:** tidak melanggar. Kriteria 5 melarang data lama diganti, dan di sini data lama utuh.
+> - **Risiko tersembunyi:** tidak ditemukan. Insert ditolak dengan error, bukan dilewati diam-diam. `persist_ingestion` berjalan dalam satu transaksi, jadi tidak ada simpanan setengah jadi.
+> - **Pemicu:** tidak ada kode produksi yang menulis rowid ke 22 tabel itu.
+> - **Dampak bila terjadi:** tabel itu berhenti menerima insert biasa sampai ada perbaikan manual. Ini masalah ketersediaan, bukan kerusakan data.
+>
+> **A5 (`tick_frames`), diperiksa ulang di kode**
+> - **Kriteria terima:** tidak melanggar. Bab 4 butir 7 mendefinisikan 19 tabel ditambah 3 tabel event, dan `tick_frames` tidak termasuk. Objeknya identik sebelum dan sesudah PR.
+> - **Penulis produksi hanya dua, di `tick_segments.rs`:**
+>   - `append_tick_frame` memakai `INSERT` biasa dengan `seq_no` = MAX+1 di dalam transaksi `IMMEDIATE`. Bentrok akan error, bukan mengganti baris.
+>   - `delete_tick_segment` memakai `DELETE` dan menolak segmen yang dirujuk. Saat ini hanya dipanggil dari test.
+> - **Koneksi produksi:**
+>
+> | Koneksi | `recursive_triggers` | Bisa menulis `tick_frames`? |
+> |---|---|---|
+> | `SqliteMarketStore::open` dan `open_in_memory` | ON | Ya, lewat dua jalur di atas |
+> | `open_existing_read_only` dan `db_inspect` | tidak dinyalakan | Tidak, dibuka hanya-baca |
+> | `seed_pre_0010_database_with_legacy_job` (`jobs.rs:1304`) | tidak dinyalakan | Tidak. Hanya membuat DB baru versi 9 dan mengisi `jobs`, menolak path yang sudah ada, dan hanya dipanggil dari test |
+>
+>   Jadi ada koneksi tanpa pragma, tetapi tidak ada yang menulis `tick_frames`.
+> - **Risiko tersembunyi:** tidak ditemukan yang lebih berat dari Low. Isi tick ada di file `.atks`; `tick_frames` hanya indeksnya. Saat recorder mulai, `file_matches_index` mencocokkan offset, panjang, nomor urut, jumlah, waktu, dan SHA-256 tiap frame dengan file, lalu menandai segmen yang beda sebagai `TRUNCATED_RECOVERED`. Ini gua baca dari kode, tidak diuji ulang.
+> - **Batasnya:** segmen `ARCHIVED` tidak ikut dipindai, dan pihak luar yang mengubah indeks **dan** file sekaligus tidak akan ketahuan.
+> - **Kapan perlu dinaikkan:** `add_tick_ledger_ref` belum dipanggil kode produksi, jadi perlindungan segmen oleh ledger belum dipakai di jalur nyata. Sebaiknya A5 dibereskan sebelum ledger mulai merujuk segmen tick.
+>
+> ### 4. Kesimpulan
+> - **Desain final di `cb2d718`: YA, disetujui.** Kriteria 5 terpenuhi untuk 22 tabel, dan fix tidak bergantung pada `recursive_triggers`, `foreign_keys`, atau CHECK.
+> - Tidak ada temuan yang menahan merge menurut AUDIT.md Bab 5.0. Catatan di butir 2 cukup dirapikan di dokumen kapan saja.
+> - **Belum gua verifikasi:** CI di `cb2d718`, fmt, clippy, `roadmap-status`, `secret-scan`, Windows, dan salinan DB nyata.
+>
+> Worktree bersih di `cb2d718`. Tidak ada commit, push, perbaikan, atau komentar GitHub dari gua.
 
 ## 7. Yang tidak dibuktikan auditor
 
