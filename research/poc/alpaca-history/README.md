@@ -1,0 +1,66 @@
+# PoC — Riwayat saham US lewat Alpaca (hanya baca)
+
+| Lingkungan | Verdict |
+|---|---|
+| VPS Ubuntu 24.04 | **NOT RUN** |
+
+Jalur kedua untuk data saham (K-39). Jalur pertama tetap MT5 ([`mt5-history`](../mt5-history/README.md), K-29).
+
+**Pertanyaan:** apakah API key Alpaca milik owner memberi riwayat bar dan quote yang cukup panjang, konsisten, dan bisa ditarik ulang untuk riset saham harian?
+
+**Yang tidak berubah:** CFD saham US di Exness tetap scope dan tetap tempat eksekusi (K-7, K-17). PoC ini tidak memilih provider dan tidak menutup A-08. Itu keputusan owner sesudah hasilnya ada.
+
+## Keamanan
+
+- Hanya `GET` ke `https://data.alpaca.markets`. Host lain, termasuk host trading `api.alpaca.markets` dan `paper-api.alpaca.markets`, tidak dipanggil. Tidak ada order.
+- Key dibaca dari env di VPS dengan nama `APCA_API_KEY_ID` dan `APCA_API_SECRET_KEY`. Owner menyatakan key-nya sudah ada (26 Des 2026); nama variabelnya belum dicek. Cek keberadaannya tanpa mencetak nilainya. Bila namanya berbeda, petakan saat menjalankan; jangan menyalin nilainya ke file di repo.
+- Key tidak muncul di argumen perintah, log, laporan, atau pesan error.
+- Data mentah disimpan di luar repo (`~/.local/share/AIGES/alpaca-poc/`). Yang di-commit hanya hitungan dan hash.
+
+## Yang diuji
+
+Simbol: `AAPL` `MSFT` `NVDA` `TSLA` `AMZN`, sama dengan PoC MT5. Rentang tetap: 2016-01-01 sampai 2026-12-24.
+
+| # | Uji | Yang dicatat |
+|---|---|---|
+| 1 | Akses. Bar harian dengan `feed=sip`, lalu `feed=iex`, akhir rentang lebih tua dari 15 menit | Kode HTTP tiap feed, dan feed yang dipakai bila parameternya kosong. `feed` selalu ditulis eksplisit di uji lain |
+| 2 | Panjang data. `1Day` dan `1Hour`, `adjustment=raw`, semua halaman sampai `next_page_token` kosong | Jumlah bar, bar pertama dan terakhir, bar ganda, urutan mundur, OHLC tidak masuk akal |
+| 3 | Hari bursa. Tanggal bar harian dibanding hari kerja US | Hari tanpa bar, didaftar. Cocokkan dengan kalender libur resmi NYSE atau Nasdaq beserta sumbernya |
+| 4 | Split. Tarik `raw` dan `split`, bandingkan rasionya di sekitar tanggal split | AAPL 4:1 (31 Agu 2020), TSLA 5:1 (31 Agu 2020) dan 3:1 (25 Agu 2022), NVDA 4:1 (20 Jul 2021) dan 10:1 (10 Jun 2024), AMZN 20:1 (6 Jun 2022). MSFT sebagai pembanding tanpa split. Konfirmasi tanggal dari sumber resmi |
+| 5 | Tarik ulang seluruh data minimal 1 jam kemudian | Hash per simbol, timeframe, dan adjustment. Bar yang berubah didaftar menurut waktunya |
+| 6 | Quote historis. Quote terakhir sebelum tiap jam sesi biasa (10:00–16:00 New York), pada 4 tanggal: 2016, 2020, 2024, 2026 | Ada atau tidak, umur quote, spread median dalam bps, quote dengan bid ≥ ask |
+| 7 | Jam sesi bar `1Hour` | Jam pertama dan terakhir per hari di musim panas dan dingin, dan apakah jam di luar sesi biasa ikut |
+| 8 | Agregasi. Bar harian dihitung ulang dari `1Hour` sesi biasa untuk 20 hari | Selisih OHLC. Perbedaan dijelaskan, bukan disembunyikan |
+| 9 | Batas permintaan | Jumlah permintaan, 429, dan lama run. Tetap di bawah 200 per menit |
+
+Uji 4 penting karena harga yang disesuaikan memakai pengetahuan masa depan. Laporan harus menyebut cara riset nanti memakai `raw` beserta tanggal split-nya, tanpa bocor.
+
+## Verdict
+
+Angka ini garis ukur PoC, **bukan batas yang disetujui owner**.
+
+| Verdict | Syarat |
+|---|---|
+| FAIL | Key ditolak; ada bar ganda atau OHLC rusak; bar lama berubah di tarikan kedua tanpa penjelasan; atau rasio split salah |
+| INCONCLUSIVE | Hanya IEX yang bisa diambil; histori harian kurang dari 5 tahun; hari bursa hilang tanpa penjelasan; atau quote historis tidak tersedia |
+| PASS | Tidak ada satu pun di atas |
+
+Exit code bukan 0 untuk key yang hilang, HTTP selain 200, halaman terpotong, dan data kosong. Kegagalan tidak boleh tercatat sebagai sukses.
+
+## Fakta dari dokumentasi (dicek 26 Des 2026, belum diuji)
+
+- Paket gratis: histori sejak 2016, 200 panggilan per menit, 15 menit terakhir tidak bisa diambil ([sumber](https://docs.alpaca.markets/docs/about-market-data-api)).
+- Tanpa langganan, SIP bisa diambil bila `end` minimal 15 menit yang lalu. Bar harian dikelompokkan menurut hari New York, dan bar tanpa transaksi tidak dikirim ([FAQ](https://docs.alpaca.markets/us/docs/market-data-faq)).
+- Satu halaman paling banyak 10.000 data; `adjustment` bawaannya `raw` ([bar](https://docs.alpaca.markets/us/reference/stockbars)).
+- **Belum jelas:** halaman lama menyebut akun khusus paper hanya berhak atas data IEX ([sumber](https://alpaca.markets/deprecated/docs/trading-on-alpaca/account-plans)). Uji 1 yang menjawabnya.
+
+## Yang tidak dibuktikan walau PASS
+
+- Kesamaan harga, jam, spread, dan biaya dengan CFD Exness. Datanya dari bursa US, bukan dari tempat eksekusi. Perbandingannya butuh hasil PoC MT5.
+- Izin lisensi. Syarat pemakaian Alpaca belum dibaca. Laporan harus mengutip pasal soal pemakaian pribadi dan redistribusi, dan owner yang memutuskan sebelum datanya dipakai.
+- Bias survivorship: lima simbol ini dipilih karena masih ada sekarang.
+- Adanya edge.
+
+## Hasil
+
+Script, hasil ringkas, dan laporan disimpan di folder ini (`results/`). Pengerjaannya ringan: tanpa build Rust, jadi boleh bersamaan dengan batch lain di VPS.

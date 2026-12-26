@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-16 |
-| Status | Draft |
+| Status | Siap |
 | Task | A-07 |
 | Risiko | High |
 | Mode | Single |
@@ -14,7 +14,7 @@
 | Branch | docs/p0a-16-reingest-forex-crypto |
 | Laporan | docs/reports/P0A-16.md |
 
-> **Status Draft.** Spesifikasi sudah lengkap (26 Des 2026), tetapi **belum boleh dimulai**. Yang menahan: (1) izin backfill dari owner belum diberikan; (2) owner belum memutuskan cara menilai kriteria 2 untuk crypto, karena DB crypto lama tidak ditemukan (Bab 4.2). Sesudah keduanya ada, status dinaikkan ke `Siap`.
+> **Siap sejak 26 Des 2026 (K-38).** Owner mengizinkan backfill Exness dari VPS dan menetapkan cara menilai kriteria 2 untuk crypto (Bab 4.2). Izin ini hanya untuk instrumen dan rentang di Bab 4.1, dengan akun demo.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` terbaru.
 
@@ -26,7 +26,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 - **Temuan yang ditutup:** `P0A-03-F1` (High; kode sudah benar, baseline belum), `F-31`, `AUD-P0-STORAGE-21`, `AUD-P0-STORAGE-26` (Low), `P0B-03-F1` (Low). Bukti untuk `P0A-04-F2` (Medium, K-34)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-16.md`.
 - **Dependensi:** P0A-11, P0A-12, P0A-17, P0A-18 (`Selesai`), dan P0A-13 bagian A (sudah merge; bagian B soal Windows Service tidak dipakai di sini). P0A-17 termasuk kalender crypto yang disimpan saat backfill; tanpa itu ingest harus diulang.
-- **Prasyarat owner:** (1) Izin backfill eksplisit dari VPS (K-33); belum ada izin berarti tidak ada permintaan data ke Exness. (2) Keputusan kriteria 2 untuk crypto, lihat Bab 4.2. DB baru di VPS menjadi salinan utamanya. DB lama tidak dihapus. P0A-17 menghapus ketergantungan pada minggu saat backfill dijalankan (`AUD-P0-DATA-15`).
+- **Prasyarat owner:** Terpenuhi (K-38). DB baru di VPS menjadi salinan utamanya. DB lama tidak dihapus. P0A-17 menghapus ketergantungan pada minggu saat backfill dijalankan (`AUD-P0-DATA-15`).
 - **Di luar scope:** Mengubah kode, menghapus DB lama, saham, data Binance, memperpanjang rentang waktu.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, ambang, migrasi lama, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
@@ -41,7 +41,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 3. Keputusan owner yang berlaku
 
-K-33 (VPS, kredensial demo), K-25 (kalender per instrumen), K-34 (jumlah 429 dicatat di sini untuk `P0A-04-F2`).
+K-33 (VPS, kredensial demo), K-25 (kalender per instrumen), K-34 (jumlah 429 dicatat di sini untuk `P0A-04-F2`), K-38 (izin backfill dan cara menilai crypto).
 
 ## 4. Pekerjaan
 
@@ -64,13 +64,15 @@ Diperiksa 26 Des 2026.
 |---|---|---|
 | DB lama | **Ada di VPS:** `~/.local/share/AIGES/migration/aiges-p0a-db1.tar.gz`, SHA-256 `788b7b7a…`; isi `db1/aiges.sqlite` `ea152d28…`. Keduanya cocok dengan manifest (`docs/reports/P0A-13.md`) | **Tidak ditemukan.** Tidak ada di inventaris VPS. Laporan P0A-03 menyatakan DB-nya berada di `%TEMP%` dan dihapus. Di laptop tidak ada folder P0A-03 di `%TEMP%`, dan folder data AIGES hanya berisi DB forex dan recorder (dicek dari nama folder, bukan isinya) |
 | Yang tersedia | Setiap bar | Hanya angka ringkasan: 67.893 bar berpasangan per simbol, 135.786 baris, bar pertama dan terakhir, 0 karantina, 3 `GAP`, dan digest |
-| Yang bisa dibuktikan | Perbandingan per bar | Perbandingan jumlah saja |
+| Yang bisa dibuktikan | Perbandingan per bar | Perbandingan jumlah, dan sampel terhadap Exness |
 
 - `~/.local/share/AIGES/p0a/db1` di VPS **tidak dipakai**; isinya sudah berubah (`P0A-13-F1`).
 - **Digest dan jumlah bar bukan pengganti DB sumber.** Jumlah sama tidak membuktikan nilainya sama. Digest berbeda tidak menunjukkan bar mana yang berbeda. Digest crypto lama juga dibuat saat harga masih memuat noise (`P0A-03-F1`), jadi digest baru wajar berbeda.
-- **Keputusan yang dibutuhkan untuk kriteria 2 crypto.** Selama belum diputuskan, perbandingan per bar crypto ditulis `BLOCKED`, bukan `PASS`:
-  - (a) DB lama ditemukan → dibandingkan per bar seperti forex; atau
-  - (b) owner menerima perbandingan jumlah, dan ingest ini menjadi baseline crypto pertama yang DB-nya disimpan. Usulan pelengkap: cocokkan sampel bar BTCUSD dan ETHUSD di DB baru dengan candle yang ditarik terpisah dari Exness. Itu membuktikan ingest sesuai sumbernya, **bukan** sesuai DB lama.
+- **Kriteria 2 untuk crypto (K-38):** `PASS` bila keduanya terpenuhi:
+  1. Semua angka ringkasan di tabel cocok dengan DB baru, kecuali digest. Setiap selisih dijelaskan.
+  2. Sampel di Bab 4.6 cocok seluruhnya dengan candle yang ditarik terpisah dari Exness.
+- Ini membuktikan ingest sesuai sumbernya, **bukan** sesuai DB lama. Kalimat itu wajib ada di laporan. Ingest ini menjadi baseline crypto pertama yang DB-nya disimpan.
+- Bila DB lama ternyata ditemukan, bandingkan per bar seperti forex (Bab 4.3).
 - Data sumbernya masih ada: 26 Des 2026 Exness masih memberi H1 `BTCUSD` bid dan ask mulai 2019-03-25 09:00 UTC (dicek empat bar; `ETHUSD` belum dicek).
 
 ### 4.3 Transfer, bila DB crypto lama ditemukan
@@ -104,7 +106,12 @@ Aturan yang sudah ada di kode, dibuktikan dan tidak diubah:
 
 - **Forex, per bar.** Harga lama dibulatkan ke `point_digits` lebih dulu, karena DB lama memuat noise. Setiap bar masuk tepat satu golongan: sama; hanya berbeda noise; nilai berbeda; hanya ada di DB lama; hanya ada di DB baru. Tiga golongan terakhir dilaporkan jumlahnya dan dijelaskan per simbol. Yang tidak bisa dijelaskan ditulis sebagai temuan.
 - **`F-31`:** sebutkan jam bar USDCHF yang hilang di DB lama, dan apakah bar itu ada di DB baru.
-- **Crypto:** bandingkan semua angka ringkasan di Bab 4.2. Perbandingan per bar mengikuti keputusan di sana.
+- **Crypto, jumlah:** bandingkan semua angka ringkasan di Bab 4.2.
+- **Crypto, sampel:** 10 tanggal tetap per simbol, semua jam, bid dan ask: 2019-04-15, 2020-03-12, 2021-05-19, 2022-06-18, 2022-11-09, 2023-03-11, 2024-03-05, 2024-08-05, 2025-10-10, 2026-12-21. Ditambah jam di sekitar ketiga `GAP`.
+  - Candle ditarik dari Exness dengan klien terpisah (script sendiri atau `research/poc/exness-api`), bukan adapter di `crates/data` dan bukan dari DB. Akun demo yang sama.
+  - Cocokkan waktu, OHLC sesudah dibulatkan ke `point_digits`, dan volume. Jam yang tidak ada harus sama-sama tidak ada.
+  - Laporkan jumlah bar yang dibandingkan dan yang berbeda. Harga mentah tidak di-commit. Satu perbedaan yang tidak terjelaskan membuat kriteria 2 crypto bukan `PASS`.
+  - Tanggalnya jangan diganti sesudah melihat hasil.
 - **`origin_class`:** hitung ejaan per tabel di DB baru; harus satu.
 - **`P0B-03-F1` dan `AUD-P0-STORAGE-26`:** jelaskan dengan bukti apakah masih berlaku di DB baru.
 
@@ -117,12 +124,12 @@ Aturan yang sudah ada di kode, dibuktikan dan tidak diubah:
 | Digest `db1` = `db2`, per simbol dan seluruh DB | wajib | wajib |
 | `integrity_check`, `foreign_key_check` pada salinan | wajib | wajib |
 | `rebuild-from-raw` dari `db1` memberi digest yang sama | wajib | wajib |
-| Rekonsiliasi dengan DB lama | per bar | jumlah; per bar `BLOCKED` sampai ada keputusan |
+| Rekonsiliasi | per bar dengan DB lama | jumlah dengan laporan P0A-03, dan sampel dengan Exness |
 | Verdict | sendiri | sendiri |
 
 Verdict forex tidak menutupi crypto, dan sebaliknya. Batch `Selesai` hanya bila keduanya selesai. Ringkasan tanpa data mentah disimpan di `research/p0-a/exness-h1-backfill/`; `summary.json` lama tidak ditimpa.
 
-**Yang tidak dibuktikan:** kesamaan feed demo dengan real, dan kebenaran harga provider.
+**Yang tidak dibuktikan:** kesamaan nilai crypto dengan DB lama, kesamaan feed demo dengan real, dan kebenaran harga provider.
 
 Uji mutasi tidak berlaku: batch ini tidak mengubah kode.
 
