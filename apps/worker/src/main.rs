@@ -15,7 +15,7 @@ use aiges_worker::runner::{
     self, BackfillProviderBarsParams, IngestBeiParams, RunResearchBaselineParams,
     RunSaksiShadowParams, VerifyReproducibilityParams,
 };
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use rust_decimal_macros::dec;
 
 #[derive(Debug, Parser)]
@@ -51,94 +51,13 @@ enum Commands {
         dir: PathBuf,
     },
     /// Runs P0-B exploratory Research Baseline + 2-tier Risk Guard + IDX Event Gate on SQLite BEI data.
-    RunResearchBaseline {
-        /// Existing SQLite database populated by `ingest-bei`
-        #[arg(long)]
-        db: PathBuf,
-        /// Close decision date (YYYY-MM-DD, e.g. 2021-02-05)
-        #[arg(long)]
-        date: String,
-        /// Explicit historical decision timestamp in UTC RFC 3339 (derived from venue calendar session close if omitted; fail-closed if unavailable)
-        #[arg(long)]
-        decision_time: Option<String>,
-        /// Hypothetical portfolio equity in IDR (exploratory screening parameter)
-        #[arg(long, default_value_t = dec!(100_000_000))]
-        equity_idr: Decimal,
-        /// Versioned master rules TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
-        rules_config: PathBuf,
-        /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_2.toml")]
-        cost_model_config: PathBuf,
-        /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
-        market_profile_config: PathBuf,
-        /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
-        event_gate_config: PathBuf,
-        /// Registered active research team id (required, FR-BOT-04)
-        #[arg(long)]
-        team: Option<String>,
-    },
+    RunResearchBaseline(Box<RunResearchBaselineArgs>),
     /// Runs P0-C end-to-end Research -> Tier-1 Risk/Event -> SAKSI Shadow Simulation + Tier-2 Portfolio
     /// -> Append-Only Evidence Ledger + Golden Replay verification on SQLite BEI data.
-    RunSaksiShadow {
-        /// Existing SQLite database populated by `ingest-bei`
-        #[arg(long)]
-        db: PathBuf,
-        /// First signal evaluation date (YYYY-MM-DD, e.g. 2021-01-18)
-        #[arg(long)]
-        start_date: String,
-        /// Last signal evaluation date (YYYY-MM-DD, e.g. 2021-02-05)
-        #[arg(long)]
-        end_date: String,
-        /// Explicit decision timestamp of `end-date` in UTC RFC 3339; earlier dates keep the same day offset and time of day (derived per date from venue calendar session close if omitted; fail-closed if unavailable or before the bar is complete)
-        #[arg(long)]
-        decision_time: Option<String>,
-        /// Hypothetical portfolio equity in IDR
-        #[arg(long, default_value_t = dec!(100_000_000))]
-        equity_idr: Decimal,
-        /// Maximum active holding bars before timeout close
-        #[arg(long, default_value_t = DEFAULT_HORIZON_BARS)]
-        horizon_bars: u32,
-        /// Versioned master rules TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
-        rules_config: PathBuf,
-        /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_2.toml")]
-        cost_model_config: PathBuf,
-        /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
-        market_profile_config: PathBuf,
-        /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
-        #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
-        event_gate_config: PathBuf,
-        /// Registered active research team id (required, FR-BOT-04)
-        #[arg(long)]
-        team: Option<String>,
-    },
+    RunSaksiShadow(Box<RunSaksiShadowArgs>),
     /// Backfills Binance Spot klines (A-07, P0A-03) into SQLite using verified
     /// data.binance.vision archives and REST fallback. Resumable checkpoint, idempotent.
-    BackfillBinance {
-        /// Comma-separated Binance Spot symbols (e.g. BTCUSDT,ETHUSDT)
-        #[arg(long)]
-        symbols: String,
-        /// Kline interval: 1h | 4h | 1d
-        #[arg(long, default_value = "1h")]
-        interval: String,
-        /// Inclusive UTC start date (YYYY-MM-DD) or RFC 3339 timestamp
-        #[arg(long)]
-        from: String,
-        /// Inclusive UTC end date/timestamp (default: now UTC)
-        #[arg(long)]
-        to: Option<String>,
-        /// SQLite database file
-        #[arg(long)]
-        db: PathBuf,
-        /// Optional JSON output path for the combined per-symbol results
-        #[arg(long)]
-        report_out: Option<PathBuf>,
-    },
+    BackfillBinance(Box<BackfillBinanceArgs>),
     /// Runs the headless engine daemon: one instance per data directory (lock file),
     /// processes the priority-FIFO job queue until stopped cleanly (signal or stop file).
     Daemon {
@@ -160,44 +79,7 @@ enum Commands {
     },
     /// Enqueues a job into an engine database for the daemon/service to process
     /// (operator entry point until the Engine API exists).
-    SubmitJob {
-        /// SQLite database file used by the engine daemon/service
-        #[arg(long)]
-        db: PathBuf,
-        /// Job type: ingest_bei | verify_reproducibility | run_research_baseline | run_saksi_shadow | backfill_provider_bars
-        #[arg(long)]
-        job_type: String,
-        /// Job parameters as JSON matching the job type's params contract (mutually exclusive with --params-file)
-        #[arg(long, conflicts_with = "params_file")]
-        params_json: Option<String>,
-        /// Path to a UTF-8 JSON file containing job parameters (mutually exclusive with --params-json)
-        #[arg(long, conflicts_with = "params_json")]
-        params_file: Option<PathBuf>,
-        /// Input reference (repeatable)
-        #[arg(long = "input-ref")]
-        input_refs: Vec<String>,
-        /// Idempotency key: same key + same payload returns the existing job
-        #[arg(long)]
-        idempotency_key: String,
-        /// Queue priority (higher is claimed first)
-        #[arg(long, default_value_t = 0)]
-        priority: u32,
-        /// Reason for the priority (recorded on the job contract)
-        #[arg(long, default_value = "operator submitted job")]
-        priority_reason: String,
-        /// Requester identity (recorded on the job contract)
-        #[arg(long, default_value = "cli:operator")]
-        requester: String,
-        /// Job timeout in seconds
-        #[arg(long, default_value_t = runner::DEFAULT_JOB_TIMEOUT_SECONDS)]
-        timeout_seconds: u32,
-        /// Maximum attempts for transient failures (bounded 1..=5)
-        #[arg(long, default_value_t = 1)]
-        max_attempts: u32,
-        /// Registered active research team id (required for research job types; rejected for non-research jobs)
-        #[arg(long)]
-        team: Option<String>,
-    },
+    SubmitJob(Box<SubmitJobArgs>),
     /// Shows a job and its recorded reports from an engine database.
     JobStatus {
         /// SQLite database file used by the engine daemon/service
@@ -208,51 +90,10 @@ enum Commands {
         job_id: String,
     },
     /// Prints canonical intraday bar summary and DB digest for an engine database.
-    IntradaySummary {
-        /// SQLite database file used by the engine daemon/service
-        #[arg(long)]
-        db: PathBuf,
-        /// Optional forex instrument symbol (e.g. EURUSD) for per-instrument summary
-        #[arg(long)]
-        instrument: Option<String>,
-        /// Timeframe (default H1)
-        #[arg(long, default_value = "H1")]
-        timeframe: String,
-        /// Provider namespace: exness | binance (default exness)
-        #[arg(long, default_value = "exness")]
-        provider: String,
-        /// Exness provider category (e.g. Majors, Crypto, Stocks); optional
-        #[arg(long)]
-        category: Option<String>,
-    },
+    IntradaySummary(Box<IntradaySummaryArgs>),
     /// Derives daily bid/ask bars from stored H1 observations with explicit UTC day boundary and
     /// weekend rule (FR-DATA-03, K-26, P0A-21).
-    DeriveDailyBars {
-        /// Existing SQLite database file containing H1 intraday bars
-        #[arg(long)]
-        db: PathBuf,
-        /// Provider namespace: exness | binance
-        #[arg(long)]
-        provider: String,
-        /// Instrument symbol (e.g. EURUSD, BTCUSD)
-        #[arg(long)]
-        instrument: String,
-        /// Mandatory UTC day boundary in HH:MM format (no default, e.g. 00:00)
-        #[arg(long)]
-        day_boundary_utc: String,
-        /// Mandatory weekend rule: merge_sunday_into_monday | calendar_day (no default)
-        #[arg(long)]
-        weekend_rule: String,
-        /// Optional versioned venue calendar TOML config (required for forex; defaults to config/venue_calendar.exness_v0_3.toml if present)
-        #[arg(long)]
-        calendar_config: Option<PathBuf>,
-        /// Optional UTC evaluation instant (RFC 3339); defaults to current UTC time
-        #[arg(long)]
-        now_utc: Option<String>,
-        /// Optional algorithm version label (defaults to derived_daily_h1_v1)
-        #[arg(long, default_value = aiges_data::derived_bars::DERIVED_DAILY_ALGORITHM_VERSION)]
-        algorithm_version: String,
-    },
+    DeriveDailyBars(Box<DeriveDailyBarsArgs>),
     /// Rebuilds a brand-new SQLite database from stored gzip raw payloads without network calls (P0A-11).
     RebuildFromRaw {
         /// Source SQLite database holding the append-only raw_payload_pages index
@@ -276,41 +117,7 @@ enum Commands {
     },
     /// Runs the headless Price Recorder (A-11): subscribes to Exness WS ticks and persists
     /// lossless `.atks` compressed segments + SQLite index (FR-DATA-10/11, FR-PLAT-01).
-    RecordTicks {
-        /// Engine data directory (holds SQLite index, `ticks/*.atks`, and `engine.lock`)
-        #[arg(long)]
-        data_dir: PathBuf,
-        /// SQLite database file name inside the data directory
-        #[arg(long, default_value = "aiges.sqlite")]
-        db_file: String,
-        /// Active-tier instruments (repeatable, e.g. --active EURUSD --active GBPUSD)
-        #[arg(long = "active")]
-        active_instruments: Vec<String>,
-        /// Discovery/Calibration-tier instruments (repeatable, e.g. --discovery BTCUSD)
-        #[arg(long = "discovery")]
-        discovery_instruments: Vec<String>,
-        /// Maximum active-tier watchlist capacity
-        #[arg(long, default_value_t = 7)]
-        max_active: usize,
-        /// Maximum discovery/calibration-tier watchlist capacity
-        #[arg(long, default_value_t = 3)]
-        max_discovery: usize,
-        /// Pre-signal ring buffer duration in seconds (SAKSI-C13)
-        #[arg(long, default_value_t = 300)]
-        buffer_seconds: i64,
-        /// Recording duration in seconds (stops cleanly afterward or on Ctrl+C / engine.stop)
-        #[arg(long, default_value_t = 60)]
-        duration_sec: u64,
-        /// Optional number of simulated WS disconnects to test gap recording + reconnect
-        #[arg(long, default_value_t = 0)]
-        simulate_disconnects: u32,
-        /// Optional versioned venue calendar TOML config (K-25, F-34; defaults to config/venue_calendar.exness_v0_3.toml if present)
-        #[arg(long)]
-        holidays_config: Option<PathBuf>,
-        /// Optional output path to write UTF-8 summary JSON directly (avoids shell encoding issues)
-        #[arg(long)]
-        summary_out: Option<PathBuf>,
-    },
+    RecordTicks(Box<RecordTicksArgs>),
     /// Runs the engine under the Windows Service Control Manager (Windows only).
     ServiceRun {
         /// Engine data directory fixed at install time (default C:\\ProgramData\\AIGES\\engine)
@@ -333,72 +140,298 @@ enum Commands {
     /// Stops and removes the engine Windows Service (Windows only; requires Administrator).
     ServiceUninstall,
     /// Registers a research team/worker in the engine database (FR-BOT-01, B-07).
-    TeamRegister {
-        #[arg(long)]
-        db: PathBuf,
-        #[arg(long)]
-        team_id: String,
-        #[arg(long, default_value = "research_team")]
-        role: String,
-        #[arg(long)]
-        market_class: String,
-        #[arg(long = "venue", required = true)]
-        venues: Vec<String>,
-        #[arg(long = "instrument", required = true)]
-        instruments: Vec<String>,
-        #[arg(long = "permission", required = true)]
-        permissions: Vec<String>,
-        #[arg(long, default_value = "rules-v0.1")]
-        rules_version: String,
-        #[arg(long, default_value_t = 1)]
-        max_concurrent_jobs: u32,
-        #[arg(long, default_value = "cli:operator")]
-        actor: String,
-        #[arg(long, default_value = "operator team registration")]
-        reason: String,
-    },
+    TeamRegister(Box<TeamRegisterArgs>),
     /// Lists all registered research teams as UTF-8 JSON (B-07).
     TeamList {
         #[arg(long)]
         db: PathBuf,
     },
     /// Activates a registered or paused team (lifecycle -> active; B-07).
-    TeamStart {
-        #[arg(long)]
-        db: PathBuf,
-        #[arg(long)]
-        team_id: String,
-        #[arg(long, default_value = "cli:operator")]
-        actor: String,
-        #[arg(long, default_value = "operator started team")]
-        reason: String,
-    },
+    TeamStart(Box<TeamStartArgs>),
     /// Pauses or retires a team (lifecycle -> paused or retired; B-07).
-    TeamStop {
-        #[arg(long)]
-        db: PathBuf,
-        #[arg(long)]
-        team_id: String,
-        #[arg(long, default_value_t = false)]
-        retire: bool,
-        #[arg(long, default_value = "cli:operator")]
-        actor: String,
-        #[arg(long, default_value = "operator stopped team")]
-        reason: String,
-    },
+    TeamStop(Box<TeamStopArgs>),
     /// Updates a team's maximum concurrent jobs limit (B-07).
-    TeamLimit {
-        #[arg(long)]
-        db: PathBuf,
-        #[arg(long)]
-        team_id: String,
-        #[arg(long)]
-        max_concurrent_jobs: u32,
-        #[arg(long, default_value = "cli:operator")]
-        actor: String,
-        #[arg(long, default_value = "operator updated concurrency limit")]
-        reason: String,
-    },
+    TeamLimit(Box<TeamLimitArgs>),
+}
+
+#[derive(Debug, Args)]
+struct RunResearchBaselineArgs {
+    /// Existing SQLite database populated by `ingest-bei`
+    #[arg(long)]
+    db: PathBuf,
+    /// Close decision date (YYYY-MM-DD, e.g. 2021-02-05)
+    #[arg(long)]
+    date: String,
+    /// Explicit historical decision timestamp in UTC RFC 3339 (derived from venue calendar session close if omitted; fail-closed if unavailable)
+    #[arg(long)]
+    decision_time: Option<String>,
+    /// Hypothetical portfolio equity in IDR (exploratory screening parameter)
+    #[arg(long, default_value_t = dec!(100_000_000))]
+    equity_idr: Decimal,
+    /// Versioned master rules TOML config (fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
+    rules_config: PathBuf,
+    /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_2.toml")]
+    cost_model_config: PathBuf,
+    /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
+    market_profile_config: PathBuf,
+    /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
+    event_gate_config: PathBuf,
+    /// Registered active research team id (required, FR-BOT-04)
+    #[arg(long)]
+    team: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct RunSaksiShadowArgs {
+    /// Existing SQLite database populated by `ingest-bei`
+    #[arg(long)]
+    db: PathBuf,
+    /// First signal evaluation date (YYYY-MM-DD, e.g. 2021-01-18)
+    #[arg(long)]
+    start_date: String,
+    /// Last signal evaluation date (YYYY-MM-DD, e.g. 2021-02-05)
+    #[arg(long)]
+    end_date: String,
+    /// Explicit decision timestamp of `end-date` in UTC RFC 3339; earlier dates keep the same day offset and time of day (derived per date from venue calendar session close if omitted; fail-closed if unavailable or before the bar is complete)
+    #[arg(long)]
+    decision_time: Option<String>,
+    /// Hypothetical portfolio equity in IDR
+    #[arg(long, default_value_t = dec!(100_000_000))]
+    equity_idr: Decimal,
+    /// Maximum active holding bars before timeout close
+    #[arg(long, default_value_t = DEFAULT_HORIZON_BARS)]
+    horizon_bars: u32,
+    /// Versioned master rules TOML config (fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/master_rules.idx_exploratory_p0.toml")]
+    rules_config: PathBuf,
+    /// Versioned IDX cost model TOML config (fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/cost_model.idx_exploratory_v0_2.toml")]
+    cost_model_config: PathBuf,
+    /// Versioned Market Profile specification TOML config (fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/market_profile.idx_equity_v0_1.toml")]
+    market_profile_config: PathBuf,
+    /// Versioned Event Gate TOML config (shock thresholds; fail-closed on missing/invalid file)
+    #[arg(long, default_value = "config/event_gate.idx_exploratory_v0_1.toml")]
+    event_gate_config: PathBuf,
+    /// Registered active research team id (required, FR-BOT-04)
+    #[arg(long)]
+    team: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct BackfillBinanceArgs {
+    /// Comma-separated Binance Spot symbols (e.g. BTCUSDT,ETHUSDT)
+    #[arg(long)]
+    symbols: String,
+    /// Kline interval: 1h | 4h | 1d
+    #[arg(long, default_value = "1h")]
+    interval: String,
+    /// Inclusive UTC start date (YYYY-MM-DD) or RFC 3339 timestamp
+    #[arg(long)]
+    from: String,
+    /// Inclusive UTC end date/timestamp (default: now UTC)
+    #[arg(long)]
+    to: Option<String>,
+    /// SQLite database file
+    #[arg(long)]
+    db: PathBuf,
+    /// Optional JSON output path for the combined per-symbol results
+    #[arg(long)]
+    report_out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct SubmitJobArgs {
+    /// SQLite database file used by the engine daemon/service
+    #[arg(long)]
+    db: PathBuf,
+    /// Job type: ingest_bei | verify_reproducibility | run_research_baseline | run_saksi_shadow | backfill_provider_bars
+    #[arg(long)]
+    job_type: String,
+    /// Job parameters as JSON matching the job type's params contract (mutually exclusive with --params-file)
+    #[arg(long, conflicts_with = "params_file")]
+    params_json: Option<String>,
+    /// Path to a UTF-8 JSON file containing job parameters (mutually exclusive with --params-json)
+    #[arg(long, conflicts_with = "params_json")]
+    params_file: Option<PathBuf>,
+    /// Input reference (repeatable)
+    #[arg(long = "input-ref")]
+    input_refs: Vec<String>,
+    /// Idempotency key: same key + same payload returns the existing job
+    #[arg(long)]
+    idempotency_key: String,
+    /// Queue priority (higher is claimed first)
+    #[arg(long, default_value_t = 0)]
+    priority: u32,
+    /// Reason for the priority (recorded on the job contract)
+    #[arg(long, default_value = "operator submitted job")]
+    priority_reason: String,
+    /// Requester identity (recorded on the job contract)
+    #[arg(long, default_value = "cli:operator")]
+    requester: String,
+    /// Job timeout in seconds
+    #[arg(long, default_value_t = runner::DEFAULT_JOB_TIMEOUT_SECONDS)]
+    timeout_seconds: u32,
+    /// Maximum attempts for transient failures (bounded 1..=5)
+    #[arg(long, default_value_t = 1)]
+    max_attempts: u32,
+    /// Registered active research team id (required for research job types; rejected for non-research jobs)
+    #[arg(long)]
+    team: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct IntradaySummaryArgs {
+    /// SQLite database file used by the engine daemon/service
+    #[arg(long)]
+    db: PathBuf,
+    /// Optional forex instrument symbol (e.g. EURUSD) for per-instrument summary
+    #[arg(long)]
+    instrument: Option<String>,
+    /// Timeframe (default H1)
+    #[arg(long, default_value = "H1")]
+    timeframe: String,
+    /// Provider namespace: exness | binance (default exness)
+    #[arg(long, default_value = "exness")]
+    provider: String,
+    /// Exness provider category (e.g. Majors, Crypto, Stocks); optional
+    #[arg(long)]
+    category: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct DeriveDailyBarsArgs {
+    /// Existing SQLite database file containing H1 intraday bars
+    #[arg(long)]
+    db: PathBuf,
+    /// Provider namespace: exness | binance
+    #[arg(long)]
+    provider: String,
+    /// Instrument symbol (e.g. EURUSD, BTCUSD)
+    #[arg(long)]
+    instrument: String,
+    /// Mandatory UTC day boundary in HH:MM format (no default, e.g. 00:00)
+    #[arg(long)]
+    day_boundary_utc: String,
+    /// Mandatory weekend rule: merge_sunday_into_monday | calendar_day (no default)
+    #[arg(long)]
+    weekend_rule: String,
+    /// Optional versioned venue calendar TOML config (required for forex; defaults to config/venue_calendar.exness_v0_3.toml if present)
+    #[arg(long)]
+    calendar_config: Option<PathBuf>,
+    /// Optional UTC evaluation instant (RFC 3339); defaults to current UTC time
+    #[arg(long)]
+    now_utc: Option<String>,
+    /// Optional algorithm version label (defaults to derived_daily_h1_v1)
+    #[arg(long, default_value = aiges_data::derived_bars::DERIVED_DAILY_ALGORITHM_VERSION)]
+    algorithm_version: String,
+}
+
+#[derive(Debug, Args)]
+struct RecordTicksArgs {
+    /// Engine data directory (holds SQLite index, `ticks/*.atks`, and `engine.lock`)
+    #[arg(long)]
+    data_dir: PathBuf,
+    /// SQLite database file name inside the data directory
+    #[arg(long, default_value = "aiges.sqlite")]
+    db_file: String,
+    /// Active-tier instruments (repeatable, e.g. --active EURUSD --active GBPUSD)
+    #[arg(long = "active")]
+    active_instruments: Vec<String>,
+    /// Discovery/Calibration-tier instruments (repeatable, e.g. --discovery BTCUSD)
+    #[arg(long = "discovery")]
+    discovery_instruments: Vec<String>,
+    /// Maximum active-tier watchlist capacity
+    #[arg(long, default_value_t = 7)]
+    max_active: usize,
+    /// Maximum discovery/calibration-tier watchlist capacity
+    #[arg(long, default_value_t = 3)]
+    max_discovery: usize,
+    /// Pre-signal ring buffer duration in seconds (SAKSI-C13)
+    #[arg(long, default_value_t = 300)]
+    buffer_seconds: i64,
+    /// Recording duration in seconds (stops cleanly afterward or on Ctrl+C / engine.stop)
+    #[arg(long, default_value_t = 60)]
+    duration_sec: u64,
+    /// Optional number of simulated WS disconnects to test gap recording + reconnect
+    #[arg(long, default_value_t = 0)]
+    simulate_disconnects: u32,
+    /// Optional versioned venue calendar TOML config (K-25, F-34; defaults to config/venue_calendar.exness_v0_3.toml if present)
+    #[arg(long)]
+    holidays_config: Option<PathBuf>,
+    /// Optional output path to write UTF-8 summary JSON directly (avoids shell encoding issues)
+    #[arg(long)]
+    summary_out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct TeamRegisterArgs {
+    #[arg(long)]
+    db: PathBuf,
+    #[arg(long)]
+    team_id: String,
+    #[arg(long, default_value = "research_team")]
+    role: String,
+    #[arg(long)]
+    market_class: String,
+    #[arg(long = "venue", required = true)]
+    venues: Vec<String>,
+    #[arg(long = "instrument", required = true)]
+    instruments: Vec<String>,
+    #[arg(long = "permission", required = true)]
+    permissions: Vec<String>,
+    #[arg(long, default_value = "rules-v0.1")]
+    rules_version: String,
+    #[arg(long, default_value_t = 1)]
+    max_concurrent_jobs: u32,
+    #[arg(long, default_value = "cli:operator")]
+    actor: String,
+    #[arg(long, default_value = "operator team registration")]
+    reason: String,
+}
+
+#[derive(Debug, Args)]
+struct TeamStartArgs {
+    #[arg(long)]
+    db: PathBuf,
+    #[arg(long)]
+    team_id: String,
+    #[arg(long, default_value = "cli:operator")]
+    actor: String,
+    #[arg(long, default_value = "operator started team")]
+    reason: String,
+}
+
+#[derive(Debug, Args)]
+struct TeamStopArgs {
+    #[arg(long)]
+    db: PathBuf,
+    #[arg(long)]
+    team_id: String,
+    #[arg(long, default_value_t = false)]
+    retire: bool,
+    #[arg(long, default_value = "cli:operator")]
+    actor: String,
+    #[arg(long, default_value = "operator stopped team")]
+    reason: String,
+}
+
+#[derive(Debug, Args)]
+struct TeamLimitArgs {
+    #[arg(long)]
+    db: PathBuf,
+    #[arg(long)]
+    team_id: String,
+    #[arg(long)]
+    max_concurrent_jobs: u32,
+    #[arg(long, default_value = "cli:operator")]
+    actor: String,
+    #[arg(long, default_value = "operator updated concurrency limit")]
+    reason: String,
 }
 
 fn main() -> ExitCode {
@@ -527,17 +560,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 &clock,
             )
         }
-        Commands::RunResearchBaseline {
-            db,
-            date,
-            decision_time,
-            equity_idr,
-            rules_config,
-            cost_model_config,
-            market_profile_config,
-            event_gate_config,
-            team,
-        } => {
+        Commands::RunResearchBaseline(args) => {
+            let RunResearchBaselineArgs {
+                db,
+                date,
+                decision_time,
+                equity_idr,
+                rules_config,
+                cost_model_config,
+                market_profile_config,
+                event_gate_config,
+                team,
+            } = *args;
             let params = RunResearchBaselineParams {
                 date,
                 decision_time,
@@ -565,19 +599,20 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 &clock,
             )
         }
-        Commands::RunSaksiShadow {
-            db,
-            start_date,
-            end_date,
-            decision_time,
-            equity_idr,
-            horizon_bars,
-            rules_config,
-            cost_model_config,
-            market_profile_config,
-            event_gate_config,
-            team,
-        } => {
+        Commands::RunSaksiShadow(args) => {
+            let RunSaksiShadowArgs {
+                db,
+                start_date,
+                end_date,
+                decision_time,
+                equity_idr,
+                horizon_bars,
+                rules_config,
+                cost_model_config,
+                market_profile_config,
+                event_gate_config,
+                team,
+            } = *args;
             let params = RunSaksiShadowParams {
                 start_date,
                 end_date,
@@ -644,69 +679,81 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             );
             Ok(())
         }
-        Commands::SubmitJob {
-            db,
-            job_type,
-            params_json,
-            params_file,
-            input_refs,
-            idempotency_key,
-            priority,
-            priority_reason,
-            requester,
-            timeout_seconds,
-            max_attempts,
-            team,
-        } => run_submit_job(
-            db,
-            job_type,
-            params_json,
-            params_file,
-            input_refs,
-            idempotency_key,
-            priority,
-            priority_reason,
-            requester,
-            timeout_seconds,
-            max_attempts,
-            team,
-        ),
+        Commands::SubmitJob(args) => {
+            let SubmitJobArgs {
+                db,
+                job_type,
+                params_json,
+                params_file,
+                input_refs,
+                idempotency_key,
+                priority,
+                priority_reason,
+                requester,
+                timeout_seconds,
+                max_attempts,
+                team,
+            } = *args;
+            run_submit_job(
+                db,
+                job_type,
+                params_json,
+                params_file,
+                input_refs,
+                idempotency_key,
+                priority,
+                priority_reason,
+                requester,
+                timeout_seconds,
+                max_attempts,
+                team,
+            )
+        }
         Commands::JobStatus { db, job_id } => run_job_status(db, job_id),
-        Commands::BackfillBinance {
-            symbols,
-            interval,
-            from,
-            to,
-            db,
-            report_out,
-        } => run_backfill_binance(db, symbols, interval, from, to, report_out, &clock),
-        Commands::IntradaySummary {
-            db,
-            instrument,
-            timeframe,
-            provider,
-            category,
-        } => run_intraday_summary(db, instrument, timeframe, provider, category),
-        Commands::DeriveDailyBars {
-            db,
-            provider,
-            instrument,
-            day_boundary_utc,
-            weekend_rule,
-            calendar_config,
-            now_utc,
-            algorithm_version,
-        } => run_derive_daily_bars(
-            db,
-            provider,
-            instrument,
-            day_boundary_utc,
-            weekend_rule,
-            calendar_config,
-            now_utc,
-            algorithm_version,
-            &clock,
-        ),
+        Commands::BackfillBinance(args) => {
+            let BackfillBinanceArgs {
+                symbols,
+                interval,
+                from,
+                to,
+                db,
+                report_out,
+            } = *args;
+            run_backfill_binance(db, symbols, interval, from, to, report_out, &clock)
+        }
+        Commands::IntradaySummary(args) => {
+            let IntradaySummaryArgs {
+                db,
+                instrument,
+                timeframe,
+                provider,
+                category,
+            } = *args;
+            run_intraday_summary(db, instrument, timeframe, provider, category)
+        }
+        Commands::DeriveDailyBars(args) => {
+            let DeriveDailyBarsArgs {
+                db,
+                provider,
+                instrument,
+                day_boundary_utc,
+                weekend_rule,
+                calendar_config,
+                now_utc,
+                algorithm_version,
+            } = *args;
+            run_derive_daily_bars(
+                db,
+                provider,
+                instrument,
+                day_boundary_utc,
+                weekend_rule,
+                calendar_config,
+                now_utc,
+                algorithm_version,
+                &clock,
+            )
+        }
         Commands::RebuildFromRaw {
             source_db,
             target_db,
@@ -731,19 +778,20 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&entries)?);
             Ok(())
         }
-        Commands::RecordTicks {
-            data_dir,
-            db_file,
-            active_instruments,
-            discovery_instruments,
-            max_active,
-            max_discovery,
-            buffer_seconds,
-            duration_sec,
-            simulate_disconnects,
-            holidays_config,
-            summary_out,
-        } => {
+        Commands::RecordTicks(args) => {
+            let RecordTicksArgs {
+                data_dir,
+                db_file,
+                active_instruments,
+                discovery_instruments,
+                max_active,
+                max_discovery,
+                buffer_seconds,
+                duration_sec,
+                simulate_disconnects,
+                holidays_config,
+                summary_out,
+            } = *args;
             let cfg = aiges_data::recorder::RecorderConfig {
                 max_active_instruments: max_active,
                 max_discovery_instruments: max_discovery,
@@ -773,19 +821,20 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => run_service_run(data_dir, db_file, poll_ms),
         Commands::ServiceInstall { data_dir } => run_service_install(data_dir),
         Commands::ServiceUninstall => run_service_uninstall(),
-        Commands::TeamRegister {
-            db,
-            team_id,
-            role,
-            market_class,
-            venues,
-            instruments,
-            permissions,
-            rules_version,
-            max_concurrent_jobs,
-            actor,
-            reason,
-        } => {
+        Commands::TeamRegister(args) => {
+            let TeamRegisterArgs {
+                db,
+                team_id,
+                role,
+                market_class,
+                venues,
+                instruments,
+                permissions,
+                rules_version,
+                max_concurrent_jobs,
+                actor,
+                reason,
+            } = *args;
             let role = TeamRole::parse(&role)?;
             let market_class = MarketClass::parse(&market_class)?;
             let mut parsed_perms = Vec::with_capacity(permissions.len());
@@ -818,12 +867,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&teams)?);
             Ok(())
         }
-        Commands::TeamStart {
-            db,
-            team_id,
-            actor,
-            reason,
-        } => {
+        Commands::TeamStart(args) => {
+            let TeamStartArgs {
+                db,
+                team_id,
+                actor,
+                reason,
+            } = *args;
             let mut store = SqliteMarketStore::open(&db)?;
             let updated = store.transition_team_lifecycle(
                 &team_id,
@@ -835,13 +885,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&updated)?);
             Ok(())
         }
-        Commands::TeamStop {
-            db,
-            team_id,
-            retire,
-            actor,
-            reason,
-        } => {
+        Commands::TeamStop(args) => {
+            let TeamStopArgs {
+                db,
+                team_id,
+                retire,
+                actor,
+                reason,
+            } = *args;
             let target = if retire {
                 TeamLifecycle::Retired
             } else {
@@ -853,13 +904,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&updated)?);
             Ok(())
         }
-        Commands::TeamLimit {
-            db,
-            team_id,
-            max_concurrent_jobs,
-            actor,
-            reason,
-        } => {
+        Commands::TeamLimit(args) => {
+            let TeamLimitArgs {
+                db,
+                team_id,
+                max_concurrent_jobs,
+                actor,
+                reason,
+            } = *args;
             let mut store = SqliteMarketStore::open(&db)?;
             let updated = store.update_team_limit(
                 &team_id,
