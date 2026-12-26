@@ -107,6 +107,56 @@ pub type DerivedDailyBarCounts = (
     BTreeMap<String, BTreeMap<String, usize>>,
 );
 
+/// Identity of one stored version, in `derived_bar_id` order.
+struct StoredVersionKey {
+    derived_bar_id: i64,
+    input_hash_sha256: String,
+    received_at: DateTime<Utc>,
+}
+
+/// Versions of `chain` still missing from `stored`, each with the `received_at` to store.
+///
+/// When the stored history is a prefix of the chain, the rest is appended unchanged. Otherwise a
+/// first-version H1 bar arrived after the day was stored, and every version of the chain now
+/// contains it. None of them was known before that bar was received, so their `received_at` is
+/// raised to the first version's (the latest one among the first-version bars). Without this, a
+/// replayed older correction would expose the late bar to decisions made before it arrived
+/// (`K-27`). Versions raised to the same instant collapse into the last one.
+fn versions_to_append<'a>(
+    stored: &[StoredVersionKey],
+    chain: &'a [NewDerivedDailyBar],
+) -> Vec<(&'a NewDerivedDailyBar, DateTime<Utc>)> {
+    let is_prefix = stored.len() <= chain.len()
+        && stored
+            .iter()
+            .zip(chain)
+            .all(|(s, c)| s.input_hash_sha256 == c.input_hash_sha256);
+    if is_prefix {
+        return chain[stored.len()..]
+            .iter()
+            .map(|c| (c, c.received_at))
+            .collect();
+    }
+    let (Some(head), Some(first)) = (stored.last(), chain.first()) else {
+        return Vec::new();
+    };
+    let mut raised: Vec<(&NewDerivedDailyBar, DateTime<Utc>)> = Vec::new();
+    for cand in chain {
+        let received_at = cand.received_at.max(first.received_at);
+        if raised.last().is_some_and(|(_, at)| *at == received_at) {
+            raised.pop();
+        }
+        raised.push((cand, received_at));
+    }
+    let known = raised
+        .iter()
+        .rposition(|(c, at)| {
+            c.input_hash_sha256 == head.input_hash_sha256 && *at == head.received_at
+        })
+        .map_or(0, |i| i + 1);
+    raised.split_off(known)
+}
+
 impl SqliteMarketStore {
     /// Loads every stored version of `timeframe` bars for `listing_id`, ordered by
     /// `observation_id ASC` so pure derivation can replay corrections by `received_at`.
@@ -236,7 +286,7 @@ impl SqliteMarketStore {
         {
             let mut lookup_stmt = tx
                 .prepare(
-                    "SELECT derived_bar_id, input_hash_sha256
+                    "SELECT derived_bar_id, input_hash_sha256, received_at
                      FROM derived_daily_bars
                      WHERE listing_id = ?1
                        AND trade_date = ?2
@@ -273,7 +323,7 @@ impl SqliteMarketStore {
                     continue;
                 };
                 let td_txt = first.trade_date.to_string();
-                let stored: Vec<(i64, String)> = lookup_stmt
+                let stored_rows: Vec<(i64, String, String)> = lookup_stmt
                     .query_map(
                         params![
                             listing_id.as_str(),
@@ -283,32 +333,29 @@ impl SqliteMarketStore {
                             first.weekend_rule,
                             first.algorithm_version,
                         ],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
                     .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
                     .map_err(|e| DomainError::StorageError(e.to_string()))?;
+                let stored = stored_rows
+                    .into_iter()
+                    .map(|(derived_bar_id, input_hash_sha256, received_at)| {
+                        Ok(StoredVersionKey {
+                            derived_bar_id,
+                            input_hash_sha256,
+                            received_at: parse_ts(&received_at)?,
+                        })
+                    })
+                    .collect::<DomainResult<Vec<_>>>()?;
 
-                // Identical rerun (including after an earlier incremental late-bar correction):
-                // if the candidate chain's final hash already matches the stored head, insert nothing.
-                if let (Some((_, stored_head_hash)), Some(cand_head)) =
-                    (stored.last(), chain.last())
-                {
-                    if *stored_head_hash == cand_head.input_hash_sha256 {
-                        versions_unchanged += 1;
-                        continue;
-                    }
+                let pending = versions_to_append(&stored, chain);
+                if pending.is_empty() {
+                    versions_unchanged += 1;
+                    continue;
                 }
 
-                let mut matched = 0usize;
-                while matched < stored.len()
-                    && matched < chain.len()
-                    && stored[matched].1 == chain[matched].input_hash_sha256
-                {
-                    matched += 1;
-                }
-
-                let mut prev_id: Option<i64> = stored.last().map(|(id, _)| *id);
-                for cand in &chain[matched..] {
+                let mut prev_id: Option<i64> = stored.last().map(|v| v.derived_bar_id);
+                for (cand, received_at) in pending {
                     let null_reasons_json = serde_json::to_string(&cand.null_reasons)
                         .map_err(|e| DomainError::StorageError(e.to_string()))?;
                     let missing_strs: Vec<String> =
@@ -339,7 +386,7 @@ impl SqliteMarketStore {
                             missing_hours_json,
                             cand.gap_basis,
                             cand.input_hash_sha256,
-                            utc_to_text(&cand.received_at),
+                            utc_to_text(&received_at),
                             utc_to_text(&cand.available_at),
                             recorded_txt,
                         ])

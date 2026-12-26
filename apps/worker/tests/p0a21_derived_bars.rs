@@ -985,3 +985,161 @@ fn real_binary_kill_mid_derivation_leaves_db_clean_and_retry_matches_uninterrupt
         expected_rows
     );
 }
+
+/// Runs `derive-daily-bars` for EURUSD and returns `(inserted, corrected, unchanged)`.
+fn derive_eurusd(db: &Path, now_utc: &str) -> (u64, u64, u64) {
+    let cal = calendar_path();
+    let out = run_cli(&[
+        "derive-daily-bars",
+        "--db",
+        db.to_str().unwrap(),
+        "--provider",
+        "exness",
+        "--instrument",
+        "EURUSD",
+        "--day-boundary-utc",
+        "00:00",
+        "--weekend-rule",
+        "merge_sunday_into_monday",
+        "--calendar-config",
+        cal.to_str().unwrap(),
+        "--now-utc",
+        now_utc,
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let n = |k: &str| j[k].as_u64().unwrap();
+    (
+        n("versions_inserted"),
+        n("versions_corrected"),
+        n("versions_unchanged"),
+    )
+}
+
+/// `(high, input_bar_count)` of the single daily bar visible at `at`.
+fn high_and_inputs_as_of(db: &Path, lid: &ListingId, at: &str) -> (Decimal, usize) {
+    let bars = SqliteMarketStore::open(db)
+        .unwrap()
+        .load_derived_daily_bars_as_of(
+            lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            ts(at),
+        )
+        .unwrap();
+    assert_eq!(bars.len(), 1, "one daily bar visible at {at}");
+    (bars[0].high.unwrap(), bars[0].input_bar_count)
+}
+
+/// EURUSD 2024-06-04 bid bar for `hour` with an explicit `high`, received at `received`.
+fn h1_with_high(lid: &ListingId, hour: u32, high: Decimal, received: &str) -> Observation {
+    let start = ts("2024-06-04T00:00:00Z") + Duration::hours(i64::from(hour));
+    make_h1_obs(
+        lid,
+        start,
+        BarPriceBasis::Bid,
+        dec!(1.1),
+        high,
+        dec!(1.0),
+        dec!(1.1),
+        dec!(1),
+        VolumeKind::Tick,
+        ts(received),
+        start + Duration::hours(1),
+    )
+}
+
+/// P0A-21-A1: a late first-version H1 bar on a day that already has a correction must stay
+/// invisible to decisions made before it was received, and each change adds exactly one version.
+#[test]
+fn a1_late_h1_after_a_correction_never_changes_an_earlier_decision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("late.sqlite");
+    let (sym, lid) = exness_listing_id("EURUSD").unwrap();
+    let reg = make_reg("exness", "EXNESS", MarketClass::Forex, &sym, lid.clone());
+    let put = |run: &str, bars: &[Observation], received: &str| {
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        persist_bars(&mut store, run, &reg, bars, ts(received));
+    };
+
+    // Hour 15 is missing on the first run.
+    let first: Vec<Observation> = (0..24)
+        .filter(|h| *h != 15)
+        .map(|h| h1_with_high(&lid, h, dec!(1.2), "2024-06-05T12:00:00Z"))
+        .collect();
+    put("r1", &first, "2024-06-05T12:00:00Z");
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (1, 0, 0));
+
+    // Hour 10 is corrected on 6 June.
+    let fix_10 = h1_with_high(&lid, 10, dec!(1.5), "2024-06-06T12:00:00Z");
+    put("r2", &[fix_10], "2024-06-06T12:00:00Z");
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 1, 0));
+
+    // Hour 15 arrives on 8 June, long after decisions on 7 June.
+    let late_15 = h1_with_high(&lid, 15, dec!(1.9), "2024-06-08T12:00:00Z");
+    put("r3", &[late_15], "2024-06-08T12:00:00Z");
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 1, 0));
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 0, 1));
+
+    let check_history = || {
+        for (at, expected) in [
+            ("2024-06-06T11:59:59Z", (dec!(1.2), 23)),
+            ("2024-06-06T12:00:00Z", (dec!(1.5), 23)),
+            ("2024-06-08T11:59:59Z", (dec!(1.5), 23)),
+            ("2024-06-08T12:00:00Z", (dec!(1.9), 24)),
+        ] {
+            assert_eq!(high_and_inputs_as_of(&db, &lid, at), expected, "as_of {at}");
+        }
+    };
+    check_history();
+
+    // A later correction adds one version and leaves the history alone.
+    let fix_11 = h1_with_high(&lid, 11, dec!(2.0), "2024-06-10T12:00:00Z");
+    put("r4", &[fix_11], "2024-06-10T12:00:00Z");
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 1, 0));
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 0, 1));
+    check_history();
+    assert_eq!(
+        high_and_inputs_as_of(&db, &lid, "2024-06-10T12:00:00Z"),
+        (dec!(2.0), 24)
+    );
+}
+
+/// P0A-21-A2: a correction that was reverted before the next run was still in force in between,
+/// so both versions are stored even though the newest content equals the stored one.
+#[test]
+fn a2_correction_reverted_between_runs_keeps_the_intermediate_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("revert.sqlite");
+    let (sym, lid) = exness_listing_id("EURUSD").unwrap();
+    let reg = make_reg("exness", "EXNESS", MarketClass::Forex, &sym, lid.clone());
+    let put = |run: &str, bars: &[Observation], received: &str| {
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        persist_bars(&mut store, run, &reg, bars, ts(received));
+    };
+    let first: Vec<Observation> = (0..24)
+        .map(|h| h1_with_high(&lid, h, dec!(1.2), "2024-06-05T12:00:00Z"))
+        .collect();
+    put("r1", &first, "2024-06-05T12:00:00Z");
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (1, 0, 0));
+
+    let wrong = h1_with_high(&lid, 10, dec!(1.5), "2024-06-06T12:00:00Z");
+    put("r2", &[wrong], "2024-06-06T12:00:00Z");
+    let reverted = h1_with_high(&lid, 10, dec!(1.2), "2024-06-08T12:00:00Z");
+    put("r3", &[reverted], "2024-06-08T12:00:00Z");
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 2, 0));
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 0, 1));
+
+    for (at, high) in [
+        ("2024-06-06T11:59:59Z", dec!(1.2)),
+        ("2024-06-07T00:00:00Z", dec!(1.5)),
+        ("2024-06-08T12:00:00Z", dec!(1.2)),
+    ] {
+        assert_eq!(high_and_inputs_as_of(&db, &lid, at).0, high, "as_of {at}");
+    }
+}
