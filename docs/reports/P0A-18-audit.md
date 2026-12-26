@@ -10,8 +10,8 @@
 | Auditor | Claude Opus 5.6, sesi terpisah dari pembuat batch (VPS Linux, 2 vCPU) |
 | Verifikator | Dua agen berkonteks baru: yang pertama memeriksa `9140c45` dan menolak, yang kedua memeriksa kode akhir dan setuju, terakhir secara eksplisit untuk `cb2d718` (Bab 6) |
 | Tanggal | 26 Des 2026 |
-| CI | 4 job hijau di `cb2d718` (run [`51876449945`](https://github.com/DevKuroX/AIGES/actions/runs/51876449945)): Ubuntu 657 lulus, Windows 651 lulus, 0 gagal. Di commit dokumen `84fe09e` job Windows gagal karena `AUD-P0-WORKER-39` (Bab 5); kodenya sama dengan `cb2d718` |
-| Keputusan | **Merge (squash)**, izin owner 26 Des 2026, sesudah CI hijau di SHA kepala. Sesudah `a31aa09` hanya dokumen yang berubah |
+| CI | 4 job hijau di `cb2d718` (run [`51876449945`](https://github.com/DevKuroX/AIGES/actions/runs/51876449945)): Ubuntu 657 lulus, Windows 651 lulus, 0 gagal. Di `84fe09e` dan `774eca7`, yang hanya menambah dokumen, job Windows gagal karena `AUD-P0-WORKER-39` (Bab 5). CI SHA kepala dicatat di komentar PR saat merge |
+| Keputusan | **Merge (squash)**, izin owner 26 Des 2026, sesudah CI hijau di SHA kepala. Sesudah `a31aa09` kode produksi tidak berubah; yang berubah hanya dokumen dan satu file test (`c9051cb`, `57c6dde`) |
 
 ## 1. Checklist `AUDIT.md` Bab 3
 
@@ -21,7 +21,7 @@
 | Lint | `fmt` dan `clippy -D warnings` bersih |
 | Lingkup | Semua file di `Touches` ditambah file batch itu sendiri. Migrasi 0001 sampai 0012 tidak berubah. Tanpa dependency baru |
 | Skema | `sqlite_master` di `40b99c9` dan `a31aa09`: 188 objek, tepat 14 berbeda, semuanya trigger `trg_*_no_replace` yang diizinkan owner. Tabel, primary key, indeks, dan `tick_frames` identik |
-| Status | `roadmap-status` OK; batch `Selesai` sesudah semua gate lulus dan owner mengizinkan merge |
+| Status | `roadmap-status` OK; batch tetap `Review` sampai merge dan CI `main` hijau (syarat owner) |
 | Secret | `secret-scan --ref HEAD`: 0 temuan |
 
 ## 2. Kriteria terima
@@ -98,13 +98,65 @@ Di trigger `BEFORE INSERT`, SQLite memberi `NEW.rowid` nilai -1 bila `rowid` bel
 
 Ditemukan verifikator. Tanpa `recursive_triggers`, `INSERT OR REPLACE` mengganti baris `tick_frames`, juga untuk segmen yang dirujuk ledger dan `DELETE`-nya ditolak. Sudah ada sebelum PR ini. Untuk segmen yang tidak dirujuk, `REPLACE` diterima juga dengan pragma menyala, karena penghapusannya memang diizinkan untuk retensi. Tabel itu bukan bagian dari 22 tabel batch, dan owner meminta perilaku retensinya tidak diubah. Menurut pemeriksaan verifikator, satu-satunya koneksi produksi yang menulis `tick_frames` menyalakan pragma itu dan memakai `INSERT` biasa. Sebaiknya dibereskan sebelum ledger mulai merujuk segmen tick di jalur produksi.
 
-### `AUD-P0-WORKER-39` (Low, terbuka, di luar scope) — test kalender kadang gagal di mesin lambat
+### `AUD-P0-WORKER-39` (Low, di luar scope batch) — test kalender gagal di mesin lambat — diperbaiki
 
-- **Terlihat di** CI Windows run [`51879013046`](https://github.com/DevKuroX/AIGES/actions/runs/51879013046) pada `84fe09e`, yang hanya berisi dokumen.
-- **Akar masalah:** jam test mulai pukul 23:59:58 UTC. Bila recorder baru jalan lebih dari 2 detik kemudian, ia sudah mulai di hari berikutnya, jadi pergantian hari yang ditunggu test tidak terjadi dan test habis waktu sesudah 15 detik.
-- **Bukti:** dengan jeda 3 detik sebelum recorder mulai, test gagal dengan pesan yang sama di `main` `6f7c799` dan di `84fe09e`. File test dan `apps/worker/src` identik di keduanya. Migrasi 0013 menambah sekitar 8 ms saat membuat DB baru (Linux; di Windows tidak diukur).
+- **Terlihat di** CI Windows run [`51879013046`](https://github.com/DevKuroX/AIGES/actions/runs/51879013046) (`84fe09e`) dan [`51879678728`](https://github.com/DevKuroX/AIGES/actions/runs/51879678728) (`774eca7`), dua commit dokumen. Di 17 run CI lain yang diperiksa, test ini lulus.
+- **Akar masalah:** jam test mulai pukul 23:59:58 UTC. Bila recorder baru mulai lebih dari 2 detik kemudian, ia sudah mulai di hari berikutnya. Pergantian hari yang ditunggu tidak terjadi, dan test habis waktu sesudah 15 detik.
+- **Bukti:** dengan jeda 3 detik, test lama gagal dengan pesan yang sama di `main` `6f7c799` dan di `84fe09e`.
+- **Peran migrasi 0013:** ikut memakai sebagian kecil jeda itu, tetapi bukan penyebabnya (Bab 5.1).
 - **Dampak:** hanya CI. Recorder tetap memberi peringatan kalender saat mulai.
-- **Tindakan:** dicatat, tidak diperbaiki di PR ini, karena izin owner tidak mencakup perubahan kode atau test sesudah `cb2d718`.
+- **Fix `c9051cb` dan `57c6dde`, hanya `p0a17_provider_currency_units.rs`, izin owner 26 Des 2026:** jam mulai 23:30, test menunggu recorder berlangganan, baru jam dimajukan lewat tengah malam. Setiap penantian punya batas 30 detik dan langsung gagal bila recorder berhenti lebih dulu. `57c6dde` menutup T1 dari verifikator (Bab 6): sebelum dan sesudah tengah malam recorder menyelesaikan sekitar tiga putaran, dan jumlah kalender harus tepat 1 lalu 2.
+- **Kasus uji** pada `57c6dde`:
+
+| Kasus | Hasil |
+|---|---|
+| Tanpa perubahan | Lulus, 4,7 detik |
+| Recorder telat 3 detik, sebelum dipanggil | Lulus |
+| Recorder telat 3 detik, di tengah startup | Lulus |
+| Refresh harian tidak pernah terpicu | Gagal: habis waktu menunggu refresh |
+| Refresh hanya memberi peringatan | Gagal: habis waktu menunggu refresh |
+| Refresh tanpa peringatan kedaluwarsa | Gagal: peringatan tidak tercatat |
+| Kalender diambil tetapi tidak disimpan | Gagal: habis waktu menunggu refresh |
+| Peringatan refresh memakai jam start | Gagal: peringatan tidak tercatat |
+| Refresh di setiap putaran | Gagal: ada refresh sebelum tengah malam |
+| Satu refresh ekstra sesudah start | Gagal: ada refresh sebelum tengah malam |
+| Hari terakhir tidak diingat | Gagal: refresh lebih dari sekali sehari |
+| Recorder mati saat startup | Gagal dalam 0,2 detik: recorder berhenti lebih dulu |
+
+### 5.1 Dampak migrasi 0013 di Windows
+
+Run [`51885549987`](https://github.com/DevKuroX/AIGES/actions/runs/51885549987), branch sementara (sudah dihapus). `main` `6f7c799` (v12) dan `774eca7` (v13) dibangun dan dijalankan bergantian di mesin yang sama: tiga mesin build debug seperti CI, satu mesin build release, semuanya `windows-latest` dengan 4 CPU. "Sibuk" berarti enam thread lain terus membuat DB baru. Satuan ms.
+
+| Build, beban | n per versi | Ukuran | Tanpa 0013: median / p95 / maks | Dengan 0013: median / p95 / maks |
+|---|---|---|---|---|
+| debug, tenang | 96 | Buat DB baru, semua migrasi | 188 / 407 / 484 | 199 / 498 / 1.366 |
+| debug, tenang | 96 | Naik v12 ke v13 (0013 saja) | — | 40 / 194 / 309 |
+| debug, tenang | 96 | Buka ulang | 4 / 5 / 8 | 6 / 7 / 8 |
+| debug, tenang | 96 | Recorder dipanggil sampai berlangganan | 28 / 68 / 156 | 27 / 82 / 188 |
+| debug, sibuk | 96 | Buat DB baru, semua migrasi | 1.165 / 1.871 / 2.887 | 1.286 / 1.964 / 3.390 |
+| debug, sibuk | 96 | Naik v12 ke v13 (0013 saja) | — | 246 / 599 / 1.048 |
+| debug, sibuk | 96 | Buka ulang | 9 / 129 / 223 | 14 / 132 / 930 |
+| debug, sibuk | 96 | Recorder dipanggil sampai berlangganan | 178 / 342 / 604 | 189 / 338 / 2.021 |
+| release, tenang | 32 | Buat DB baru, semua migrasi | 172 / 4.592 / 5.084 | 177 / 227 / 231 |
+| release, tenang | 32 | Naik v12 ke v13 (0013 saja) | — | 44 / 73 / 88 |
+| release, tenang | 32 | Buka ulang | 2 / 2 / 3 | 3 / 3 / 3 |
+| release, tenang | 32 | Recorder dipanggil sampai berlangganan | 27 / 609 / 1.060 | 27 / 31 / 32 |
+| release, sibuk | 32 | Buat DB baru, semua migrasi | 1.184 / 1.711 / 1.777 | 1.266 / 1.578 / 10.788 |
+| release, sibuk | 32 | Naik v12 ke v13 (0013 saja) | — | 264 / 547 / 6.693 |
+| release, sibuk | 32 | Buka ulang | 14 / 110 / 182 | 4 / 122 / 123 |
+| release, sibuk | 32 | Recorder dipanggil sampai berlangganan | 186 / 340 / 341 | 200 / 257 / 1.620 |
+
+| Ukuran inti: buat DB baru sampai recorder berlangganan | Tenang, debug | Sibuk, debug | Sibuk, release |
+|---|---|---|---|
+| Median selisih berpasangan (CI 95%) | 13 ms (10 sampai 18) | 82 ms (28 sampai 168) | 84 ms (-1 sampai 156) |
+| Melewati 2 detik, tanpa 0013 | 0 dari 96 | 7 dari 96 | 0 dari 32 |
+| Melewati 2 detik, dengan 0013 | 0 dari 96 | 12 dari 96 | 1 dari 32 |
+
+- Jeda 2 detik sudah terlampaui tanpa 0013. 0013 menambah sekitar 6% saat sibuk; 7 lawan 12 dari 96 terlalu sedikit untuk membuktikan beda tingkat kegagalan.
+- Test lama dijalankan 36 kali per versi di tiga mesin itu: 0 gagal di keduanya. Jadi kegagalan CI tidak terulang di pengukuran ini; sebabnya dibuktikan lewat jeda buatan.
+- Produksi: 0013 berjalan sekali per DB. Buka ulang bertambah 1 sampai 2 ms, dan waktu recorder siap tidak berubah. Tidak ada masalah performa yang perlu ditangani.
+- Pencilan di atas 4 detik muncul di kedua versi (runner berhenti sejenak), jadi maksimum tidak dipakai untuk menyimpulkan.
+- Yang tidak diukur: laptop owner, dan DB besar di Windows.
 
 ## 6. Verdict verifikator (disalin utuh)
 
@@ -358,6 +410,91 @@ Tiga verdict pertama dibuat dari SHA dan kontrak, tanpa kesimpulan auditor. Verd
 > - **Belum gua verifikasi:** CI di `cb2d718`, fmt, clippy, `roadmap-status`, `secret-scan`, Windows, dan salinan DB nyata.
 >
 > Worktree bersih di `cb2d718`. Tidak ada commit, push, perbaikan, atau komentar GitHub dari gua.
+
+### Perbaikan test kalender, `c9051cb`: setuju
+
+T1 ditutup sesudahnya di `57c6dde`.
+
+> ## Verifikasi perbaikan test `c4_calendar…`: `774eca7` → `c9051cb85c4ef50ae724e67b54ffcbde705cc78b8f57d07e92c6cfb89aca0d8a`
+>
+> **Verdict: SETUJU** untuk perubahan test ini. Satu kelemahan Low (T1), tidak menahan merge. Verdict ini bukan untuk SHA final PR atau dampak migrasi 0013 di Windows.
+>
+> ### 1. Isi perubahan
+> - Hanya `apps/worker/tests/p0a17_provider_currency_units.rs` yang berubah (+43/−17). Kode produksi, migrasi, config, dan dokumen tidak tersentuh.
+> - **M11 dan M12 tetap terbukti.** Bagian batas 11 dan 12 Maret tidak diubah, dan kedua mutasinya tertangkap.
+> - **`gap_threshold_seconds` 10 → 3.600:** perlu, karena lompatan sekitar 30 menit akan dianggap feed macet. Deteksi feed macet memang bukan tugas test ini; itu diuji di `recorder_loop.rs`.
+> - **`duration_sec` 30 → 120:** wajar, lebih panjang dari total batas tunggu 3 × 30 detik.
+> - **Server menerima lebih dari satu koneksi:** aman. Refresh yang hanya jalan saat koneksi baru tetap tertangkap.
+>
+> ### 2. Sinkronisasi: cukup
+> - Recorder mengambil `now_utc`, menyimpan kalender awal, lalu menetapkan hari awal dari `now_utc` yang sama. Baru sesudah itu ia menyambung dan mengirim subscribe.
+> - Jadi begitu server menerima pesan pertama, hari awal pasti sudah diambil. Jam test saat itu mulai dari 23:30, jadi harinya 11 Maret kecuali start molor 30 menit; test sudah gagal jelas di 30 detik.
+> - Sambungan putus atau handshake lambat sesudah itu tidak mengubah hari awal. Tidak ada race tersisa yang gua temukan.
+>
+> ### 3. Bukti saat dijalankan
+> **Jeda 3 detik**
+>
+> | Skenario | Hasil |
+> |---|---|
+> | Test lama, jeda sebelum recorder | **Gagal**, pesannya sama dengan CI Windows |
+> | Test baru, jeda sebelum recorder | Lulus |
+> | Test baru, jeda di sesi provider | Lulus |
+> | Test baru, setiap fetch lambat | Lulus |
+> | Test baru, handshake pertama tertahan (melewati batas sambung 2 detik) | Lulus |
+> | Test baru, jeda sesudah hari awal diambil | Lulus |
+> | Test baru, setiap simpan kalender lambat | Lulus |
+> | Test baru, koneksi pertama diputus sesudah subscribe (tanpa jeda) | Lulus |
+>
+> **Mutasi kode produksi, dengan test baru: 10 dari 11 tertangkap saat berjalan**
+>
+> | Mutasi | Hasil |
+> |---|---|
+> | Refresh tidak pernah terpicu | tertangkap |
+> | Butuh selisih lebih dari satu hari | tertangkap |
+> | Arah perbandingan hari terbalik | tertangkap |
+> | Peringatan hanya saat start (M11) | tertangkap |
+> | Hanya peringatan, kalender tidak diambil | tertangkap |
+> | Kalender diambil tetapi tidak disimpan | tertangkap |
+> | Refresh hanya saat koneksi baru | tertangkap |
+> | Peringatan refresh memakai jam start | tertangkap |
+> | Kalender refresh memakai jam start | tertangkap |
+> | Batas peringatan bergeser satu hari (M12) | tertangkap |
+> | Refresh di setiap putaran | **lolos** di test ini (T1) |
+>
+> **Pengulangan:** 15/15 lulus saat mesin sepi (sekitar 1,7 detik), 12/12 lulus dengan 6 proses beban di 2 vCPU (paling lama 2,1 detik).
+>
+> **Tanpa mutasi:** `p0a17_provider_currency_units` 9/9 dan `recorder_loop` 24/24.
+>
+> ### 4. Jalur gagal: semua jelas dan terbatas
+>
+> | Kondisi | Waktu | Pesan |
+> |---|---|---|
+> | Recorder mengembalikan error di awal | 0,1 dtk | `recorder ended before: the recorder to subscribe` |
+> | Recorder panic di awal | 0,1 dtk | sama, ditambah pesan panic aslinya |
+> | Tidak pernah tersambung | 30 dtk | `timed out waiting for: the recorder to subscribe` |
+> | Server menerima tetapi tidak handshake | 30 dtk | sama |
+> | Recorder mati sesudah subscribe | 0,1 dtk | `recorder ended before: daily calendar refresh …` |
+> | Permintaan berhenti diabaikan | 31 dtk | `recorder did not stop` |
+>
+> Tidak ada yang hang.
+>
+> ### Kelemahan
+>
+> **T1, Low, tidak menahan: test ini tidak lagi menangkap refresh yang terlalu sering.**
+> - Test lama gagal bila kalender kedua muncul sebelum tengah malam. Test baru meloloskan tiga varian: refresh di setiap putaran, hari terakhir tidak diingat, dan satu refresh ekstra tepat sesudah start.
+> - Sebabnya, `assert_eq!(calendars(), 1)` diperiksa tepat saat subscribe, sebelum putaran pertama recorder sempat melakukan refresh. Jadi teks "none refreshed yet" lebih kuat daripada yang dibuktikan.
+> - **Suite tetap menangkap ketiganya** lewat 2 sampai 3 test di `recorder_loop.rs`, dan varian pertama juga lewat unit test di `recorder_runner.rs`. Gua jalankan, dan test itu lulus tanpa mutasi.
+> - Kalau mau ditutup di test ini juga, cukup periksa di akhir bahwa `summary.provider_calendars_persisted` tepat 2. Saran ini belum gua uji.
+>
+> **T2, Info:** bila recorder berhenti dengan `Err`, pesan test tidak memuat isi error-nya. Test lama juga tidak; ia malah menunggu 15 detik lalu melapor timeout.
+>
+> ### Tidak diverifikasi
+> - Windows: semua uji di Linux, 2 vCPU. Bukti Windows harus dari CI.
+> - Dampak waktu migrasi 0013 di Windows, yang pengukurannya masih berjalan.
+> - Test seluruh workspace, fmt, clippy, dan CI pada `c9051cb`.
+> - Baris `AUD-P0-WORKER-39` di `bug_finding.md` masih `CONFIRMED` dan perlu diperbarui di commit dokumen.
+>
+> Worktree bersih di `c9051cb`. Tidak ada commit, push, atau perbaikan dari gua. Skrip dan log: `/tmp/claude-1000/s/059219669402/scratchpad/verif3`.
 
 ## 7. Yang tidak dibuktikan auditor
 
