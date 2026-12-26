@@ -23,7 +23,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 - **Masalah / tujuan:** backfill dan normalisasi CFD saham US lewat adapter Exness yang sudah ada (A-06) ke kontrak universal, dengan label kelas aset saham, sesi saham, dan label bias survivorship.
 - **Dependensi (harus `Selesai` di STATUS):** A-06, dan data CFD saham bisa diambil (`P0A-04-F1` tertutup). A-03 (batch P0A-04) memberi daftar simbol
 - **Keputusan owner yang dibutuhkan:** daftar simbol saham awal (dari rekomendasi P0A-04)
-- **Prasyarat owner:** PoC histori H1 lewat MT5 di laptop ([`research/poc/mt5-history/README.md`](../../../research/poc/mt5-history/README.md), K-29), lalu keputusan owner soal adapter MT5 di P0. Isi batch ini masih ditulis untuk Trading API dan ditulis ulang sesudah keputusan itu
+- **Prasyarat owner:** PoC histori H1 lewat MT5 di laptop ([`research/poc/mt5-history/README.md`](../../../research/poc/mt5-history/README.md), K-29), lalu keputusan owner soal sumber data saham dan adapter di P0. PoC Alpaca ([`research/poc/alpaca-history/README.md`](../../../research/poc/alpaca-history/README.md), K-39) adalah jalur kedua untuk data riset; eksekusi tetap CFD Exness. Isi batch ini masih ditulis untuk Trading API dan ditulis ulang sesudah keputusan itu
 - **Temuan yang ditutup:** `P0A-04-F1` (High), `P0A-04-F3` (Low: jendela sesi hanya dari entri `enabled`, bukan dari panjang array)
 - **Di luar scope:** mengganti saham dengan indeks US (K-17)
 - **Kriteria terima:** acceptance FR-EVIDENCE-01 untuk kelas saham; digest stabil seperti A-06.
