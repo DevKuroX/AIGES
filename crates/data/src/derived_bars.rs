@@ -621,30 +621,31 @@ pub fn derive_daily_bars_from_h1_versions(
         }
     }
 
-    // Count days without any bar inside each basis's [min_date, max_date] span.
+    // Count days without any bar from each basis's first bar to the last ended day, so data that
+    // stopped arriving is reported too.
     let mut days_without_bar_explained = 0usize;
     let mut days_without_bar_unexplained = 0usize;
     let step = Duration::hours(1);
     for dates in emitted_dates_by_basis.values() {
-        let (Some(&min_d), Some(&max_d)) = (dates.first(), dates.last()) else {
+        let Some(&first_date) = dates.first() else {
             continue;
         };
-        let mut d = min_d;
-        while d <= max_d {
-            let is_weekend = matches!(d.weekday(), Weekday::Sat | Weekday::Sun);
-            if !(weekend_rule == WeekendRule::MergeSundayIntoMonday && is_weekend)
-                && !dates.contains(&d)
-            {
-                let (ws, we) = day_window(d, day_boundary_utc, weekend_rule);
-                if we <= now_utc {
-                    if explain_missing_bars_with_schedule(ws, we, step, gap_schedule).is_some() {
-                        days_without_bar_explained += 1;
-                    } else {
-                        days_without_bar_unexplained += 1;
-                    }
-                }
+        for d in first_date.iter_days() {
+            let (ws, we) = day_window(d, day_boundary_utc, weekend_rule);
+            if we > now_utc {
+                break;
             }
-            d += Duration::days(1);
+            let is_weekend = matches!(d.weekday(), Weekday::Sat | Weekday::Sun);
+            if dates.contains(&d)
+                || (weekend_rule == WeekendRule::MergeSundayIntoMonday && is_weekend)
+            {
+                continue;
+            }
+            if explain_missing_bars_with_schedule(ws, we, step, gap_schedule).is_some() {
+                days_without_bar_explained += 1;
+            } else {
+                days_without_bar_unexplained += 1;
+            }
         }
     }
 
@@ -1225,5 +1226,41 @@ mod tests {
                 "identity param {name} must affect input_hash_sha256"
             );
         }
+    }
+
+    /// P0A-21-A4: days after the last bar count too, split by whether the calendar explains them.
+    #[test]
+    fn a4_days_without_bar_run_to_the_last_ended_day_and_split_by_calendar() {
+        let count = |inputs: &[H1BarVersionInput], now: &str| {
+            let rep = derive_daily_bars_from_h1_versions(
+                &fx_listing(),
+                MarketClass::Forex,
+                DayBoundaryUtc::parse("00:00").unwrap(),
+                WeekendRule::MergeSundayIntoMonday,
+                DERIVED_DAILY_ALGORITHM_VERSION,
+                Some(&fx_schedule_2024()),
+                ts(now),
+                inputs,
+            )
+            .unwrap();
+            (
+                rep.days_without_bar_explained,
+                rep.days_without_bar_unexplained,
+            )
+        };
+        let day = |id: i64, date: &str| {
+            full_day_hours(id, date, 0..24, BarPriceBasis::Bid, "2026-12-30T00:00:00Z")
+        };
+        // Friday 18 December is the last bar. Monday 21 to Thursday 24 are open days without data,
+        // Friday 25 is a holiday in the calendar, Monday 28 has not ended.
+        let stalled = day(1, "2026-12-18");
+        assert_eq!(count(&stalled, "2026-12-19T00:00:00Z"), (0, 0));
+        assert_eq!(count(&stalled, "2026-12-21T23:59:59Z"), (0, 0));
+        assert_eq!(count(&stalled, "2026-12-22T00:00:00Z"), (0, 1));
+        assert_eq!(count(&stalled, "2026-12-28T12:00:00Z"), (1, 4));
+        // A hole between two bars is counted once.
+        let mut holed = stalled;
+        holed.extend(day(100, "2026-12-22"));
+        assert_eq!(count(&holed, "2026-12-23T00:00:00Z"), (0, 1));
     }
 }
