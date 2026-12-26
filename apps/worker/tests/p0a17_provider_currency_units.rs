@@ -1503,9 +1503,11 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
     // Real recorder loop crossing UTC midnight 2027-03-11 -> 2027-03-12 triggers daily refresh warning (M11).
     struct ShiftedClock {
         offset: Mutex<chrono::Duration>,
+        reads: AtomicUsize,
     }
     impl Clock for ShiftedClock {
         fn now(&self) -> DateTime<Utc> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
             Utc::now() + *self.offset.lock().unwrap()
         }
     }
@@ -1513,6 +1515,7 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
     // so a slow machine cannot start the recorder on the next day.
     let clock = Arc::new(ShiftedClock {
         offset: Mutex::new(utc_from_text("2027-03-11T23:30:00Z").unwrap() - Utc::now()),
+        reads: AtomicUsize::new(0),
     });
 
     // Local minimal WebSocket server accepting the recorder connection.
@@ -1562,7 +1565,7 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
             ..Default::default()
         },
         // Longer than every wait below, so only the stop file ends the recording.
-        duration_sec: 120,
+        duration_sec: 180,
         simulate_disconnects: 0,
         holidays_config: Some(cfg_path),
         summary_out: None,
@@ -1628,18 +1631,28 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
         }
     };
 
+    // The recorder reads the clock about four times in every pass of its loop, so this many more
+    // reads are about three whole passes: enough to fetch and store a wrong extra calendar.
+    let several_passes = |when: &str| {
+        let from = clock.reads.load(Ordering::SeqCst);
+        wait_for(when, &|| clock.reads.load(Ordering::SeqCst) >= from + 12);
+    };
+
     // The recorder runs on 11 March: it stored that day's calendar and subscribed to the feed.
     wait_for("the recorder to subscribe", &|| {
         subscribed_rx.try_recv().is_ok()
     });
-    assert_eq!(calendars(), 1, "one calendar at start, none refreshed yet");
+    several_passes("recorder passes before midnight");
+    assert_eq!(calendars(), 1, "no refresh before midnight");
 
-    // Cross midnight to 2027-03-12. Only the daily refresh stores a second calendar.
+    // Cross midnight to 2027-03-12. Only the daily refresh stores a second calendar, once.
     *clock.offset.lock().unwrap() = utc_from_text("2027-03-12T00:00:01Z").unwrap() - Utc::now();
     wait_for(
         "daily calendar refresh across 2027-03-11 -> 2027-03-12",
         &|| calendars() >= 2,
     );
+    several_passes("recorder passes after the refresh");
+    assert_eq!(calendars(), 2, "one refresh per day");
 
     std::fs::write(dir.path().join("engine.stop"), b"stop\n").unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
