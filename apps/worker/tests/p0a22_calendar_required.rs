@@ -216,6 +216,49 @@ fn report_has(report: &aiges_domain::ReportContract, needle: &str) -> bool {
     report.findings.iter().any(|f| f == needle)
 }
 
+/// Normalizes a path for comparison across platforms: resolves Windows 8.3 short names and
+/// `..` segments via the filesystem, strips the `\\?\` verbatim prefix, and unifies separators.
+/// Nonexistent leaf files are resolved through their existing parent directory.
+fn resolved_path_key(path: &Path) -> String {
+    let resolved = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(_) => match (
+            path.parent().and_then(|p| std::fs::canonicalize(p).ok()),
+            path.file_name(),
+        ) {
+            (Some(parent), Some(name)) => parent.join(name),
+            _ => path.to_path_buf(),
+        },
+    };
+    let mut text = resolved.display().to_string();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        text = rest.to_string();
+    }
+    let text = text.replace('\\', "/");
+    if cfg!(windows) {
+        text.to_ascii_lowercase()
+    } else {
+        text
+    }
+}
+
+/// Collects single-quoted path segments from the missing-calendar error message.
+fn quoted_error_segments(message: &str) -> Vec<String> {
+    message
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
+fn error_names_path(message: &str, expected: &Path) -> bool {
+    let expected_key = resolved_path_key(expected);
+    quoted_error_segments(message)
+        .iter()
+        .any(|segment| resolved_path_key(Path::new(segment)) == expected_key)
+}
+
 /// Criterion 1 + mutation M1/M2: forex backfill without a reachable calendar fails before any
 /// candle request and leaves no bars, raw pages, or checkpoint.
 #[test]
@@ -244,11 +287,16 @@ fn criterion1_forex_without_calendar_fails_before_candle_request_and_leaves_no_d
     .expect_err("forex backfill must fail without a venue calendar");
     let msg = format!("{err:?}");
     assert!(
-        msg.contains("config/venue_calendar.exness_v0_3.toml"),
+        error_names_path(
+            &msg,
+            &no_config_cwd
+                .path()
+                .join("config/venue_calendar.exness_v0_3.toml")
+        ),
         "error must name the searched calendar path: {msg}"
     );
     assert!(
-        msg.contains(&no_config_cwd.path().display().to_string()),
+        error_names_path(&msg, no_config_cwd.path()),
         "error must name the working directory: {msg}"
     );
     assert_eq!(
@@ -315,8 +363,26 @@ fn criterion1_missing_calendar_error_lists_all_tried_paths_and_working_directory
     )
     .expect_err("forex backfill must fail without a venue calendar");
     let msg = format!("{err:?}");
-    assert!(msg.contains(&cwd.path().display().to_string()), "{msg}");
-    assert!(msg.contains(&manifest_dir.display().to_string()), "{msg}");
+    assert!(
+        error_names_path(&msg, cwd.path()),
+        "error must name the working directory: {msg}"
+    );
+    assert!(
+        error_names_path(
+            &msg,
+            &cwd.path().join("config/venue_calendar.exness_v0_3.toml")
+        ),
+        "error must list the cwd calendar candidate: {msg}"
+    );
+    assert!(
+        error_names_path(
+            &msg,
+            &manifest_dir
+                .join("../..")
+                .join("config/venue_calendar.exness_v0_3.toml")
+        ),
+        "error must list the CARGO_MANIFEST_DIR calendar candidate: {msg}"
+    );
     assert!(
         msg.contains("config/venue_calendar.exness_v0_3.toml"),
         "{msg}"
