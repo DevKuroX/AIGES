@@ -1,10 +1,10 @@
 {
-  "captured_at_utc": "2026-12-26T22:21:04Z",
+  "captured_at_utc": "2026-12-26T23:54:22Z",
   "criteria": {
     "1": "PASS",
     "2": "PASS",
     "3": "PASS",
-    "4": "FAIL",
+    "4": "PASS",
     "5": "PASS",
     "6": "PASS",
     "7": "PASS",
@@ -12,151 +12,252 @@
     "9": "PASS"
   },
   "digest_comparison": {
-    "note": "Canonical digest includes availability and data_quality (crates/storage/src/intraday.rs). Correcting weekend labels changes the official digest for 7 forex pairs vs db1; digest excluding data_quality/availability matches db1 for 7 forex pairs and ETHUSD. BTCUSD differs from db1 only in volume (2 rows at 2026-12-12T07:00:00Z, K-40) and equals db2.",
+    "db_level": {
+      "db1": {
+        "full_digest_sha256": "c770b3a0acc1ee9555816b95870e605d9012094b3576ea314c2476f0684d48f6",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "c165a9d245500087afe26b70e781f919bd60ef109e10649c9430c2c4ffa802c3",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "db2": {
+        "full_digest_sha256": "888c8b49fd2e60e31f568b9e724aa5fe0ba970a90bb08f15bef9def7ab35415a",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "new": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "new_before_rerun": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "rebuild_after_rerun": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "rebuild_before_rerun": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      }
+    },
+    "independent_checker": {
+      "method": "Separate Python implementation reading SQLite rows only, no Rust calls; verifies official intraday-summary JSON.",
+      "results": {
+        "db1": {
+          "all_symbol_full_match": true,
+          "all_symbol_market_match": true,
+          "db_full_match": true,
+          "db_market_match": true,
+          "symbols_checked": 9
+        },
+        "db2": {
+          "all_symbol_full_match": true,
+          "all_symbol_market_match": true,
+          "db_full_match": true,
+          "db_market_match": true,
+          "symbols_checked": 9
+        },
+        "new": {
+          "all_symbol_full_match": true,
+          "all_symbol_market_match": true,
+          "db_full_match": true,
+          "db_market_match": true,
+          "symbols_checked": 9
+        }
+      },
+      "script": "evidence/market_data_digest_check.py"
+    },
+    "note": "K-44 dual digest. Full Database Digest versions: DB aiges-intraday-db-canonical-v1, instrument aiges-intraday-canonical-v1; 13 fields including availability and data_quality. Market Data Digest versions: DB aiges-intraday-db-market-data-v1, instrument aiges-intraday-market-data-v1; 11 fields excluding availability and data_quality. Both use version+NUL prefix, pipe-delimited lines with newline, canonical decimal text, availability_note excluded. Definitions in docs/ARCHITECTURE.md Bab 8.5/ADR-040.",
     "per_symbol": {
       "AUDUSD": {
-        "db1_digest": "34b61fccd7bb9ff5e592a55810803d636f8a2b3ede386f223d22418376dc6df0",
-        "db1_digest_no_quality_availability": "009e3af21c64f84e1b36a2c920fd861a1a77b1b340d1bb4096b29c460d429a11",
-        "db2_digest": "34b61fccd7bb9ff5e592a55810803d636f8a2b3ede386f223d22418376dc6df0",
-        "equal_db1": false,
-        "equal_db2": false,
-        "equal_no_quality_availability": true,
-        "new_digest": "a5db0500a3bb46a9bdd6f9b7e2ac6a464f59d8bd1e565f72f5c1145e6573b0e4",
-        "new_digest_no_quality_availability": "009e3af21c64f84e1b36a2c920fd861a1a77b1b340d1bb4096b29c460d429a11",
+        "db1_full_digest_sha256": "34b61fccd7bb9ff5e592a55810803d636f8a2b3ede386f223d22418376dc6df0",
+        "db1_market_data_digest_sha256": "dc10c7b47bb7de6066d489083f7ee5b7995e8a2dbe348689ae3aeb4e9fa3d4bc",
+        "db2_full_digest_sha256": "34b61fccd7bb9ff5e592a55810803d636f8a2b3ede386f223d22418376dc6df0",
+        "db2_market_data_digest_sha256": "dc10c7b47bb7de6066d489083f7ee5b7995e8a2dbe348689ae3aeb4e9fa3d4bc",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "a5db0500a3bb46a9bdd6f9b7e2ac6a464f59d8bd1e565f72f5c1145e6573b0e4",
+        "new_market_data_digest_sha256": "dc10c7b47bb7de6066d489083f7ee5b7995e8a2dbe348689ae3aeb4e9fa3d4bc",
         "paired_h1_bars": 48202,
         "quality_counts": {
           "FRESH": 96360,
           "GAP": 44
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "BTCUSD": {
-        "db1_digest": "3c6509f4892995134265f73ad83b05b4ab571fa713edcab95487016e35f89121",
-        "db1_digest_no_quality_availability": "6e71af98b3685564a391e075f09387002f9537ae1e4daf2e2e6482484a0d56ba",
-        "db2_digest": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
-        "equal_db1": false,
-        "equal_db2": true,
-        "equal_no_quality_availability": false,
-        "new_digest": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
-        "new_digest_no_quality_availability": "fbb7071137f4f3a67d292a78b31600e71b4df81b93052462b1fba17a8bb53e76",
+        "db1_full_digest_sha256": "3c6509f4892995134265f73ad83b05b4ab571fa713edcab95487016e35f89121",
+        "db1_market_data_digest_sha256": "1794806940d25912bc8e17751cf13b9a89ae6ac6d865edc71da6aba0186215ad",
+        "db2_full_digest_sha256": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
+        "db2_market_data_digest_sha256": "e3fd3add29758f780920e13a8f598b9cd304cbbfdb3a1373825505d50da33701",
+        "full_equal_db1": false,
+        "full_equal_db2": true,
+        "k40_volume_only_exception_vs_db1": true,
+        "market_equal_db1": false,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
+        "new_market_data_digest_sha256": "e3fd3add29758f780920e13a8f598b9cd304cbbfdb3a1373825505d50da33701",
         "paired_h1_bars": 67893,
         "quality_counts": {
           "FRESH": 135778,
           "GAP": 8
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "ETHUSD": {
-        "db1_digest": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
-        "db1_digest_no_quality_availability": "5d3da678f513fb4c3a71e6c10cff95c377570452bacdb55205842c438966c581",
-        "db2_digest": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
-        "equal_db1": true,
-        "equal_db2": true,
-        "equal_no_quality_availability": true,
-        "new_digest": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
-        "new_digest_no_quality_availability": "5d3da678f513fb4c3a71e6c10cff95c377570452bacdb55205842c438966c581",
+        "db1_full_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "db1_market_data_digest_sha256": "8d1299dd240b4ca2675279abaf3252b79b6c7402904eae2d6600dbb124973e61",
+        "db2_full_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "db2_market_data_digest_sha256": "8d1299dd240b4ca2675279abaf3252b79b6c7402904eae2d6600dbb124973e61",
+        "full_equal_db1": true,
+        "full_equal_db2": true,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "new_market_data_digest_sha256": "8d1299dd240b4ca2675279abaf3252b79b6c7402904eae2d6600dbb124973e61",
         "paired_h1_bars": 67893,
         "quality_counts": {
           "FRESH": 135778,
           "GAP": 8
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "EURUSD": {
-        "db1_digest": "a0eda7bbec3ad499cb88cf30d63e9a244f95e230ab8a68e6fe5a762e964c5aec",
-        "db1_digest_no_quality_availability": "458410a79fe1e67d4f7a6db6ec61998f62b9a27e15280af9e719f84ddaab4dd5",
-        "db2_digest": "a0eda7bbec3ad499cb88cf30d63e9a244f95e230ab8a68e6fe5a762e964c5aec",
-        "equal_db1": false,
-        "equal_db2": false,
-        "equal_no_quality_availability": true,
-        "new_digest": "7b80cf90a1c88cb1b0b972ef235b2d6051484075971ab59f0b1468408581d988",
-        "new_digest_no_quality_availability": "458410a79fe1e67d4f7a6db6ec61998f62b9a27e15280af9e719f84ddaab4dd5",
+        "db1_full_digest_sha256": "a0eda7bbec3ad499cb88cf30d63e9a244f95e230ab8a68e6fe5a762e964c5aec",
+        "db1_market_data_digest_sha256": "194c13e702920959f7580ad49cdd31b432145c61bfcc00fd49451de3beb52f73",
+        "db2_full_digest_sha256": "a0eda7bbec3ad499cb88cf30d63e9a244f95e230ab8a68e6fe5a762e964c5aec",
+        "db2_market_data_digest_sha256": "194c13e702920959f7580ad49cdd31b432145c61bfcc00fd49451de3beb52f73",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "7b80cf90a1c88cb1b0b972ef235b2d6051484075971ab59f0b1468408581d988",
+        "new_market_data_digest_sha256": "194c13e702920959f7580ad49cdd31b432145c61bfcc00fd49451de3beb52f73",
         "paired_h1_bars": 48202,
         "quality_counts": {
           "FRESH": 96360,
           "GAP": 44
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "GBPUSD": {
-        "db1_digest": "ea016ffc5b5e67f72eed50fed50280f2072f80f7715328843cd8231b90122d0e",
-        "db1_digest_no_quality_availability": "a9a843d67c81733518b5a6e2fc7a67d75d451efac730bae2967d0294abdca61e",
-        "db2_digest": "ea016ffc5b5e67f72eed50fed50280f2072f80f7715328843cd8231b90122d0e",
-        "equal_db1": false,
-        "equal_db2": false,
-        "equal_no_quality_availability": true,
-        "new_digest": "5fffa5eeb338d5d538fc952227395237168ddc8d89151cfb18cf5a0238690666",
-        "new_digest_no_quality_availability": "a9a843d67c81733518b5a6e2fc7a67d75d451efac730bae2967d0294abdca61e",
+        "db1_full_digest_sha256": "ea016ffc5b5e67f72eed50fed50280f2072f80f7715328843cd8231b90122d0e",
+        "db1_market_data_digest_sha256": "353c3bc0ad4cd563d8e2f275ff7d8f97877d46e45323eafa3bbf99fec1e97028",
+        "db2_full_digest_sha256": "ea016ffc5b5e67f72eed50fed50280f2072f80f7715328843cd8231b90122d0e",
+        "db2_market_data_digest_sha256": "353c3bc0ad4cd563d8e2f275ff7d8f97877d46e45323eafa3bbf99fec1e97028",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "5fffa5eeb338d5d538fc952227395237168ddc8d89151cfb18cf5a0238690666",
+        "new_market_data_digest_sha256": "353c3bc0ad4cd563d8e2f275ff7d8f97877d46e45323eafa3bbf99fec1e97028",
         "paired_h1_bars": 48202,
         "quality_counts": {
           "FRESH": 96360,
           "GAP": 44
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "NZDUSD": {
-        "db1_digest": "0138ff0f9a5a84bd09a78381b6d2624b890043c35d2c7227c08ea5377314b463",
-        "db1_digest_no_quality_availability": "3e81b58e87b2d8c5385f869c04dcbe3ea21988a9f76135c5a1741a64691aa56a",
-        "db2_digest": "0138ff0f9a5a84bd09a78381b6d2624b890043c35d2c7227c08ea5377314b463",
-        "equal_db1": false,
-        "equal_db2": false,
-        "equal_no_quality_availability": true,
-        "new_digest": "1a7ba9162c1deff415dc86c6b0372836a9ac9087a7e2cc955242829baf97543f",
-        "new_digest_no_quality_availability": "3e81b58e87b2d8c5385f869c04dcbe3ea21988a9f76135c5a1741a64691aa56a",
+        "db1_full_digest_sha256": "0138ff0f9a5a84bd09a78381b6d2624b890043c35d2c7227c08ea5377314b463",
+        "db1_market_data_digest_sha256": "5d38307f1dc77a51e552f9500fb289901a535cee5e6f924c446553fe30e24cbe",
+        "db2_full_digest_sha256": "0138ff0f9a5a84bd09a78381b6d2624b890043c35d2c7227c08ea5377314b463",
+        "db2_market_data_digest_sha256": "5d38307f1dc77a51e552f9500fb289901a535cee5e6f924c446553fe30e24cbe",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "1a7ba9162c1deff415dc86c6b0372836a9ac9087a7e2cc955242829baf97543f",
+        "new_market_data_digest_sha256": "5d38307f1dc77a51e552f9500fb289901a535cee5e6f924c446553fe30e24cbe",
         "paired_h1_bars": 48202,
         "quality_counts": {
           "FRESH": 96360,
           "GAP": 44
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "USDCAD": {
-        "db1_digest": "5fda1434fd4dd151de9d54c03fee8b5994401b18fbefe6653b7c331a3e6e845a",
-        "db1_digest_no_quality_availability": "ea1b3443e684a29803d68d07213b55ae09f41da975606e8a7cca83465d6a0def",
-        "db2_digest": "5fda1434fd4dd151de9d54c03fee8b5994401b18fbefe6653b7c331a3e6e845a",
-        "equal_db1": false,
-        "equal_db2": false,
-        "equal_no_quality_availability": true,
-        "new_digest": "3801aa03a991398216bafdb080975a82ea6ae01ec0018a013dbf240d3fff5447",
-        "new_digest_no_quality_availability": "ea1b3443e684a29803d68d07213b55ae09f41da975606e8a7cca83465d6a0def",
+        "db1_full_digest_sha256": "5fda1434fd4dd151de9d54c03fee8b5994401b18fbefe6653b7c331a3e6e845a",
+        "db1_market_data_digest_sha256": "5d0c7e4065dc6c19926d57274d558810a594d7605c617a1b33898f45dfea639d",
+        "db2_full_digest_sha256": "5fda1434fd4dd151de9d54c03fee8b5994401b18fbefe6653b7c331a3e6e845a",
+        "db2_market_data_digest_sha256": "5d0c7e4065dc6c19926d57274d558810a594d7605c617a1b33898f45dfea639d",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "3801aa03a991398216bafdb080975a82ea6ae01ec0018a013dbf240d3fff5447",
+        "new_market_data_digest_sha256": "5d0c7e4065dc6c19926d57274d558810a594d7605c617a1b33898f45dfea639d",
         "paired_h1_bars": 48202,
         "quality_counts": {
           "FRESH": 96360,
           "GAP": 44
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "USDCHF": {
-        "db1_digest": "f647d3424f8ca95115da41529f1027fa50ea32e80ef143c9149e2167ab2f5462",
-        "db1_digest_no_quality_availability": "512e5c6227c4c2a5eaf1a78690fad663ed783a2d1566b3b8222236795954f4a8",
-        "db2_digest": "f647d3424f8ca95115da41529f1027fa50ea32e80ef143c9149e2167ab2f5462",
-        "equal_db1": false,
-        "equal_db2": false,
-        "equal_no_quality_availability": true,
-        "new_digest": "ca590f61286ee8d189df5c22f88e49f76fb0036a1a45c665c2d209858ec944fa",
-        "new_digest_no_quality_availability": "512e5c6227c4c2a5eaf1a78690fad663ed783a2d1566b3b8222236795954f4a8",
+        "db1_full_digest_sha256": "f647d3424f8ca95115da41529f1027fa50ea32e80ef143c9149e2167ab2f5462",
+        "db1_market_data_digest_sha256": "3f9bc8669bbda69af2c2c2005b76d1831c56182b949765224a8a50e8a720d05a",
+        "db2_full_digest_sha256": "f647d3424f8ca95115da41529f1027fa50ea32e80ef143c9149e2167ab2f5462",
+        "db2_market_data_digest_sha256": "3f9bc8669bbda69af2c2c2005b76d1831c56182b949765224a8a50e8a720d05a",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "ca590f61286ee8d189df5c22f88e49f76fb0036a1a45c665c2d209858ec944fa",
+        "new_market_data_digest_sha256": "3f9bc8669bbda69af2c2c2005b76d1831c56182b949765224a8a50e8a720d05a",
         "paired_h1_bars": 48201,
         "quality_counts": {
           "FRESH": 96356,
           "GAP": 46
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       },
       "USDJPY": {
-        "db1_digest": "7d5e2c14c760d6345bc62ce68b87dd1dd730f315944f3daa2689fdfc235304ee",
-        "db1_digest_no_quality_availability": "55f60498df785ec887a311ea323f9cf6c225240f85afa2d9e3bf66b27fe73d58",
-        "db2_digest": "7d5e2c14c760d6345bc62ce68b87dd1dd730f315944f3daa2689fdfc235304ee",
-        "equal_db1": false,
-        "equal_db2": false,
-        "equal_no_quality_availability": true,
-        "new_digest": "7593dac5150682973a1b6bff7bc536c939adc3d9a603f53faa540a9b0d04d08c",
-        "new_digest_no_quality_availability": "55f60498df785ec887a311ea323f9cf6c225240f85afa2d9e3bf66b27fe73d58",
+        "db1_full_digest_sha256": "7d5e2c14c760d6345bc62ce68b87dd1dd730f315944f3daa2689fdfc235304ee",
+        "db1_market_data_digest_sha256": "4492d2633692685744756b044f6ce4386cfcfea7dae49de092d9b0b138b6b4cf",
+        "db2_full_digest_sha256": "7d5e2c14c760d6345bc62ce68b87dd1dd730f315944f3daa2689fdfc235304ee",
+        "db2_market_data_digest_sha256": "4492d2633692685744756b044f6ce4386cfcfea7dae49de092d9b0b138b6b4cf",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "7593dac5150682973a1b6bff7bc536c939adc3d9a603f53faa540a9b0d04d08c",
+        "new_market_data_digest_sha256": "4492d2633692685744756b044f6ce4386cfcfea7dae49de092d9b0b138b6b4cf",
         "paired_h1_bars": 48202,
         "quality_counts": {
           "FRESH": 96360,
           "GAP": 44
         },
-        "rerun_digest_equal": true
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
       }
     }
   },
@@ -164,7 +265,7 @@
     "account_class": "demo_verified_is_demo_true",
     "base_main_sha": "1de0aa3c25f65d4b8d9589dc6d569cacfb43a10e76760db60fbe458c9c2c8ee4",
     "binary": "/home/ubuntu/aiges/target/p0a-22/release/aiges-worker",
-    "binary_sha256": "88449be77bd716316545d737a6e357d41262e316f2baec130f82e033cbb03a39",
+    "binary_sha256": "a814a9b5e600822847609ba09cab95faac2cef16d3323d1c7993a8bf8b9944fb",
     "calendar_path": "config/venue_calendar.exness_v0_3.toml",
     "calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
     "calendar_version": "exness_calendar_v0.3",
@@ -172,18 +273,31 @@
     "crypto_requested_to_utc": "2026-12-22T14:00:00Z",
     "daemon_cwd": "/home/ubuntu/aiges/wt/p0a-22",
     "db_inspect_sha256": "12bba1fa103cb48638877bc1de71321964cd2205f71f0d46b3c007e2615dd415",
+    "digest_documentation": "docs/ARCHITECTURE.md Bab 8.5 / ADR-040; docs/PRD.md K-44",
     "forex_requested_from_utc": "2019-03-25T00:00:00Z",
     "forex_requested_to_utc": "2026-12-18T22:00:00Z",
+    "ingest_binary_sha256": "88449be77bd716316545d737a6e357d41262e316f2baec130f82e033cbb03a39",
+    "ingest_code_head_sha": "99230619c89754b8a40235992627c8ecf7c0b40ef265bb1268bd563c067fa033",
     "os": "Ubuntu VPS (Linux)",
+    "owner_decision": "K-44 (26 Dec 2026)",
     "provider": "exness",
     "schema_version_new_db": 14,
-    "tested_code_head_sha": "99230619c89754b8a40235992627c8ecf7c0b40ef265bb1268bd563c067fa033",
+    "tested_code_head_sha": "f295fdcd3b6642d1a9c225a7ac312f7a8e2b3072488e15cceea1b70ef957b223",
     "timeframe": "H1"
   },
   "findings": {
-    "P0A-22-F1": {
+    "P0A-16-F2": {
       "severity": "High",
-      "summary": "Criterion 4 P0A-22 conflicts with current digest implementation and criteria 5/6: canonical digest includes data_quality and availability, so corrected labels necessarily change forex digests vs P0A-16 db1. Batch Bab 1 statement \"Digest tidak memuat data_quality\" is false for intraday_db_canonical_digest/intraday_bars_summary."
+      "status": "proposed FIXED pending independent auditor verification",
+      "summary": "Forex backfill without calendar no longer succeeds; fail-closed before candle request/persistence; PoC reproduced, tests and M1-M5 caught; new DB labels correct; first-ingest history retained."
+    },
+    "P0A-22-F1": {
+      "owner_decision": "K-44",
+      "pending": "Independent auditor verification of cause and impact before changing status to FIXED; bug_finding.md not modified by executor.",
+      "resolution": "Owner K-44 approved Market Data Digest as market-data comparator without removing Full Database Digest; implemented and documented in ADR-040/Bab 8.5; independent Python checker reproduces both digest classes.",
+      "severity": "High",
+      "status": "OPEN",
+      "summary": "Criterion 4 P0A-22 conflicted with current digest implementation and criteria 5/6: canonical digest includes data_quality and availability, so corrected labels necessarily change forex digests vs P0A-16 db1. Batch Bab 1 statement \"Digest tidak memuat data_quality\" was false for intraday_db_canonical_digest/intraday_bars_summary."
     }
   },
   "forex_reconciliation_vs_db1": {
@@ -643,12 +757,21 @@
   },
   "limitations": [
     "Proven labels conform to locked exness_calendar_v0.3, not that the calendar matches historical Exness opening hours.",
-    "Criterion 4 FAIL as written; owner decision needed on digest interpretation or criterion amendment.",
+    "Owner K-44 approved Full Database Digest plus Market Data Digest; criterion 4 PASS uses Market Data Digest. P0A-22-F1 remains OPEN High and P0A-16-F2 is proposed FIXED pending independent auditor verification.",
+    "New DB is a PROPOSED candidate correct-label baseline under K-40/K-44, not canonical until auditor verifies P0A-16-F2, P0A-22-F1 and all integrity/reconciliation evidence; db1, db2 and raw payloads are retained immutable.",
     "DB schema version 14 vs P0A-16 db1 schema 13 (main has newer migrations; no migration added by this batch)."
   ],
   "new_db": {
+    "baseline_status": "PROPOSED candidate correct-label baseline under K-40/K-44; not canonical until auditor verifies P0A-16-F2, P0A-22-F1 and all integrity/reconciliation evidence; owner decides adoption after audit",
     "corrections_total": 0,
     "db_canonical_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "db_canonical_digest_sha256_after_rerun": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "db_canonical_digest_sha256_before_rerun": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "db_canonical_digest_version": "aiges-intraday-db-canonical-v1",
+    "db_market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "db_market_data_digest_sha256_after_rerun": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "db_market_data_digest_sha256_before_rerun": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "db_market_data_digest_version": "aiges-intraday-db-market-data-v1",
     "foreign_key_check": [],
     "ingestion_runs_total": 18,
     "integrity_check": [
@@ -689,7 +812,7 @@
     "sha256_before_rerun": "0d631fe53fba91ccab61ce2ed024a3224661e3a0c3880c95501379838d4036e5",
     "venue_calendars_total": 5
   },
-  "overall_verdict": "FAIL",
+  "overall_verdict": "PASS",
   "p0a16_dbs": {
     "db1_path": "/home/ubuntu/.local/share/AIGES/p0a-16/db1/aiges.sqlite",
     "db1_sha256_after": "40a9e582446f1c1fda047f50f8f2cb2ddbc26f578881255fb58b71954b2b63b5",
@@ -700,8 +823,10 @@
     "unchanged": true
   },
   "proposed_status": {
-    "P0A-16-F2": "FIXED pending auditor verification (PoC reproduced; code + tests + M1-M5; DB labels correct; history retained)",
-    "new_db_baseline": "PROPOSED, owner decision needed (K-40)"
+    "P0A-16-F2": "FIXED pending independent auditor verification (PoC reproduced; code + tests + M1-M5; DB labels correct; history retained)",
+    "P0A-22-F1": "OPEN High pending independent auditor verification of cause and impact (K-44 dual digest implemented; Market Data Digest matches db1/db2 for 7 forex pairs + ETHUSD; BTCUSD matches db2 and differs db1 only volume K-40)",
+    "new_db_baseline": "PROPOSED candidate correct-label baseline under K-40/K-44; not canonical until auditor verifies P0A-16-F2, P0A-22-F1 and all integrity/reconciliation evidence; owner decides adoption after audit",
+    "pr_120": "OPEN, not merged; batch Review; Selesai only after auditor verification and all criteria PASS"
   },
   "raw_calendar_check": {
     "crypto_pages_null_calendar": {
@@ -756,7 +881,11 @@
   "rebuild_from_raw": {
     "after_rerun": {
       "digest_exact_match": true,
+      "full_digest_equal": true,
+      "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
       "label_note_diff": 0,
+      "market_data_digest_equal": true,
+      "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
       "observations_duplicate_ignored": 946398,
       "observations_inserted": 946398,
       "pages_replayed": 958,
@@ -765,7 +894,11 @@
     },
     "before_rerun": {
       "digest_exact_match": true,
+      "full_digest_equal": true,
+      "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
       "label_note_diff": 0,
+      "market_data_digest_equal": true,
+      "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
       "observations_inserted": 946398,
       "pages_replayed": 479,
       "target_db": "/home/ubuntu/.local/share/AIGES/p0a-22/rebuild-from-raw/aiges.sqlite",
@@ -1007,6 +1140,8 @@
       }
     ],
     "labels_equal": true,
+    "market_data_digest_after": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "market_data_digest_before": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
     "row_diff_before_vs_after": 0,
     "total_auth_1001_retries": 0,
     "total_rate_limit_429": 0,
@@ -1038,6 +1173,9 @@
     "weekend_or_holiday_gap_count": 1
   },
   "tests_and_mutations": {
+    "independent_digest_checker": "OK for new/db1/db2 DB full+market and 9/9 symbols full+market",
+    "k44_release_binary_digest_check": "Release binary from f295fdc matches official DB-level full/market digests for new/db1/db2",
+    "k44_storage_test": "market_data_digest_excludes_quality_and_availability_while_full_digest_includes_them: passed",
     "mutations": {
       "M1": "KILLED by criterion1 tests",
       "M2": "KILLED by criterion1 DB-empty assertions (and crypto test)",
@@ -1045,14 +1183,14 @@
       "M4": "KILLED by criterion3 custom-calendar report test",
       "M5": "KILLED by old_pages_with_null_historical_calendar_remain_rebuildable"
     },
-    "new_tests": 7,
+    "new_tests": 8,
     "rust_workspace_tests_after": {
       "failed": 0,
       "ignored": 1,
       "ignored_test": "tick_segments::tests::p0a10_local_rejection_diagnostic",
-      "passed": 683
+      "passed": 701
     },
     "saksi_python": "OK (reference self-check: OK)"
   },
-  "verdict_reason": "Criterion 4 as written fails: canonical digest includes data_quality and availability, so correcting 389/388 weekend bar labels per forex pair changes the official digest vs P0A-16 db1; underlying OHLCV/timestamps match and digest excluding data_quality/availability matches db1 for 7 forex pairs and ETHUSD; BTCUSD differs from db1 only in volume (2 rows, K-40)."
+  "verdict_reason": "K-44: 9/9 acceptance criteria PASS. Criterion 4 uses Market Data Digest (aiges-intraday-db-market-data-v1 / aiges-intraday-market-data-v1, 11 fields, excludes availability and data_quality): matches db1/db2 for 7 forex pairs and ETHUSD; BTCUSD matches db2 and differs from db1 only in volume (2 rows, K-40). Full Database Digest (aiges-intraday-db-canonical-v1 / aiges-intraday-canonical-v1, 13 fields) is still computed and reported; its change on 7 forex pairs is caused only by GAP->FRESH label corrections and is allowed by K-44. P0A-16-F2 is proposed FIXED and P0A-22-F1 remains OPEN High pending independent auditor verification; PR #120 remains open, batch Review."
 }
