@@ -798,7 +798,14 @@ mod tests {
             b.low = b.low.map(|v| v + dec!(0.1000));
             b.close = b.close.map(|v| v + dec!(0.1000));
         }
-        // Reverse input slice to catch M4 (row order vs period_start order).
+        // Reverse both slice order and observation_ids to catch M4 (row order vs period_start order).
+        for (i, b) in inputs
+            .iter_mut()
+            .filter(|b| b.price_basis == BarPriceBasis::Bid)
+            .enumerate()
+        {
+            b.observation_id = 50 - i as i64;
+        }
         inputs.reverse();
 
         let rep = derive_daily_bars_from_h1_versions(
