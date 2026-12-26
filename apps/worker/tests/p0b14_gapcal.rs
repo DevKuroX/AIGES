@@ -1094,6 +1094,8 @@ fn a4_future_recorded_at_and_overflowing_valid_days_are_rejected() {
         (["--recorded-at", "2099-01-01T00:00:00Z"], "--recorded-at"),
         (["--valid-days", "999999999999999"], "--valid-days"),
         (["--valid-days", "99999999"], "--valid-days"),
+        // Representable by chrono, but past year 9999, which RFC 3339 cannot write.
+        (["--valid-days", "10000000"], "--valid-days"),
     ] {
         let res = run_eurusd(dir.path(), &out, data_end, &extra);
         let err = String::from_utf8_lossy(&res.stderr).into_owned();

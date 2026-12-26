@@ -1978,4 +1978,14 @@ fn a1_equal_gap_retrospective_label_does_not_depend_on_profile_order() {
     let b = run(&[retro, contemp]);
     assert_eq!(a, b, "profile order changed the assessment");
     assert!(a.retrospective_gap_profile_used);
+
+    // Same G and same recorded_at: only the content hash differs, order still must not matter.
+    let first = default_profile();
+    let mut second = default_profile();
+    second.sha256 = "c".repeat(64);
+    assert_eq!(
+        run(&[first.clone(), second.clone()]),
+        run(&[second, first]),
+        "profile order changed the recorded provenance"
+    );
 }
