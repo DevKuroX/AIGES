@@ -134,7 +134,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-17](batches/P0A-17-provider-currency-units.md) | Mata uang, satuan spread, dan kalender venue lengkap | A-07, A-10 | High | Selesai | — |
 | [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Selesai | — |
 | [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Selesai | — |
-| [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Siap | — |
+| [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Berjalan | — |
 
 **P0-B Research Baseline**
 
