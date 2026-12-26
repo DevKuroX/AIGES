@@ -16,6 +16,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, ToSql, Transact
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod derived_bars;
 mod exit_events;
 mod intraday;
 mod jobs;
@@ -24,6 +25,9 @@ mod raw_payloads;
 mod saksi_versions;
 mod teams;
 mod tick_segments;
+pub use derived_bars::{
+    DerivedDailyPersistOutcome, NewDerivedDailyBar, StoredDerivedDailyBar, StoredIntradayBarVersion,
+};
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
     BackfillCheckpoint, IntradayInstrumentSummary, IntradayPagePersistOutcome,
@@ -3549,7 +3553,8 @@ mod tests {
                 (10, "job_team_admission".to_string()),
                 (11, "raw_payload_store".to_string()),
                 (12, "saksi_price_versions".to_string()),
-                (13, "event_natural_keys".to_string())
+                (13, "event_natural_keys".to_string()),
+                (14, "derived_daily_bars".to_string())
             ]
         );
 
@@ -3562,7 +3567,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 13);
+        assert_eq!(count, 14);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3596,7 +3601,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 14, "rejected database must keep its version rows");
+        assert_eq!(rows, 15, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

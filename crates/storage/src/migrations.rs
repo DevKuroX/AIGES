@@ -87,6 +87,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "event_natural_keys",
         sql: include_str!("../migrations/0013_event_natural_keys.sql"),
     },
+    Migration {
+        version: 14,
+        name: "derived_daily_bars",
+        sql: include_str!("../migrations/0014_derived_daily_bars.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]
