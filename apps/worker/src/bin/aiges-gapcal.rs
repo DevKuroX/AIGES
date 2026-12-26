@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
+use aiges_data::providers::exness::exness_listing_id;
 use aiges_domain::config::{
     config_sha256, load_gap_profile_v2, load_gap_profile_v2_from_str, GapProfileConfigV2,
     GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION, GAP_PROFILE_STATUS_CALIBRATED_OD22,
@@ -24,7 +25,7 @@ use aiges_risk_event::gapcal::{
     CalibrationInput, CalibrationOutcome, GAP_CALIBRATION_MIN_OBSERVATIONS,
 };
 use aiges_storage::SqliteMarketStore;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Datelike, Duration, Utc};
 
 const DEFAULT_SYMBOLS: &[&str] = &[
     "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD",
@@ -221,6 +222,13 @@ fn run(args: &Args) -> Result<(), String> {
         ));
     }
     let recorded_at = args.recorded_at.unwrap_or(now);
+    if recorded_at > now {
+        return Err(format!(
+            "--recorded-at ({}) must not be in the future (now UTC: {})",
+            utc_to_text(&recorded_at),
+            utc_to_text(&now)
+        ));
+    }
     if args.data_end > recorded_at {
         return Err(format!(
             "--data-end ({}) must be <= --recorded-at ({})",
@@ -236,7 +244,10 @@ fn run(args: &Args) -> Result<(), String> {
             utc_to_text(&args.data_end)
         ));
     }
-    let valid_to = valid_from + Duration::days(args.valid_days);
+    let valid_to = Duration::try_days(args.valid_days)
+        .and_then(|d| valid_from.checked_add_signed(d))
+        .filter(|t| t.year() <= 9999)
+        .ok_or_else(|| format!("--valid-days {} is out of range", args.valid_days))?;
 
     let source_db = args.data_dir.join("aiges.sqlite");
     let (src_size_before, src_mtime_before) = file_stamp(&source_db)?;
@@ -270,16 +281,13 @@ fn run(args: &Args) -> Result<(), String> {
         let mut outcomes = Vec::new();
         let mut total_unpaired = 0u64;
         for symbol in &args.symbols {
-            let listing = listings
-                .keys()
-                .find(|lid| {
-                    lid.as_str()
-                        .split(':')
-                        .any(|part| part.eq_ignore_ascii_case(symbol))
-                })
-                .ok_or_else(|| format!("symbol {symbol} not found in database listings"))?;
+            // The profile declares Exness as its source: never match another provider's listing.
+            let (_, listing) = exness_listing_id(symbol).map_err(|e| e.to_string())?;
+            if !listings.contains_key(&listing) {
+                return Err(format!("Exness listing {listing} not found in database"));
+            }
             let rows = store
-                .load_intraday_bars_as_of(listing, &args.timeframe, args.data_end)
+                .load_intraday_bars_as_of(&listing, &args.timeframe, args.data_end)
                 .map_err(|e| format!("cannot load intraday bars for {symbol}: {e}"))?;
             let (bars, unpaired, observed_max_digits) = pair_bars(&rows);
             total_unpaired += unpaired;
@@ -319,6 +327,12 @@ fn run(args: &Args) -> Result<(), String> {
     })();
     let _ = std::fs::remove_dir_all(&temp_dir);
     let (outcomes, total_unpaired) = result?;
+
+    // Checked before anything is written, so a changed source never leaves a profile behind.
+    let (src_size_after, src_mtime_after) = file_stamp(&source_db)?;
+    if src_size_before != src_size_after || src_mtime_before != src_mtime_after {
+        return Err("source database metadata changed during calibration".to_string());
+    }
 
     let total_bars: u64 = outcomes.iter().map(|o| o.instrument.bars_used).sum();
     let data_start = outcomes
@@ -390,17 +404,12 @@ fn run(args: &Args) -> Result<(), String> {
         ));
     }
 
-    let (src_size_after, src_mtime_after) = file_stamp(&source_db)?;
-    let source_unchanged = src_size_before == src_size_after && src_mtime_before == src_mtime_after;
-
     println!("AIGES_GAPCAL batch=P0B-14 task=B-04 od=OD-22e k=K-41");
     println!(
-        "source_db={} size_before={} size_after={} mtime_unchanged={} source_unchanged={} temp_copy_removed=true",
+        "source_db={} size_before={} size_after={} mtime_unchanged=true source_unchanged=true temp_copy_removed=true",
         source_db.display(),
         src_size_before,
-        src_size_after,
-        src_mtime_before == src_mtime_after,
-        source_unchanged
+        src_size_after
     );
     println!(
         "out={} profile_sha256={} version={} status={} quantile={} min_observations={}",
@@ -454,9 +463,6 @@ fn run(args: &Args) -> Result<(), String> {
             fmt_group(&i.intra_session, &outcome.intra_session_note),
             fmt_group(&i.cross_close, &outcome.cross_close_note)
         );
-    }
-    if !source_unchanged {
-        return Err("source database metadata changed during calibration".to_string());
     }
     Ok(())
 }

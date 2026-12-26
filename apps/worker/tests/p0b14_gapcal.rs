@@ -970,3 +970,135 @@ fn failure_paths_exit_nonzero_and_leave_no_output_file() {
     ]);
     assert!(!r5.status.success() && !early_out.exists());
 }
+
+fn seeded_eurusd_dir() -> (tempfile::TempDir, DateTime<Utc>) {
+    let dir = tempfile::tempdir().unwrap();
+    let (reg, lid) = make_reg("EURUSD", MarketClass::Forex);
+    let mut obs = Vec::new();
+    let data_end = push_block_bars(&mut obs, &lid, ts("2020-01-06T00:00:00Z"), 101);
+    let mut store = SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
+    persist_page(&mut store, "p0b14-seed", &reg, &obs, data_end);
+    drop(store);
+    (dir, data_end)
+}
+
+fn run_eurusd(dir: &Path, out: &Path, data_end: DateTime<Utc>, extra: &[&str]) -> Output {
+    let end_s = utc_to_text(&data_end);
+    let mut args = vec![
+        "--data-dir",
+        dir.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--symbols",
+        "EURUSD",
+        "--data-end",
+        &end_s,
+    ];
+    args.extend_from_slice(extra);
+    run_gapcal(&args)
+}
+
+/// P0B-14-A2: a source database that changes during calibration fails the run and leaves no
+/// profile behind; an earlier profile at the same path is kept.
+#[test]
+fn a2_source_changed_during_run_leaves_no_new_profile() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (dir, data_end) = seeded_eurusd_dir();
+    let db = dir.path().join("aiges.sqlite");
+    let out = dir.path().join("a2.toml");
+    let kept = dir.path().join("a2_kept.toml");
+    std::fs::write(&kept, "earlier profile").unwrap();
+
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut n = 0u64;
+            while !stop.load(Ordering::Relaxed) {
+                n += 1;
+                if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&db) {
+                    let t =
+                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000 + n);
+                    let _ = f.set_modified(t);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let fresh = run_eurusd(dir.path(), &out, data_end, &[]);
+        let over = run_eurusd(dir.path(), &kept, data_end, &[]);
+        stop.store(true, Ordering::Relaxed);
+        assert!(!fresh.status.success() && !over.status.success());
+    });
+    assert!(!out.exists(), "failed run left a profile behind");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "earlier profile");
+}
+
+/// P0B-14-A3: the profile declares Exness as its source, so bars of the same symbol from
+/// another provider must never be used, whatever the listing order.
+#[test]
+fn a3_same_symbol_from_another_provider_is_not_used() {
+    let (dir, data_end) = seeded_eurusd_dir();
+    let rec = utc_to_text(&(data_end + Duration::days(1)));
+    let clean = dir.path().join("clean.toml");
+    let ok = run_eurusd(dir.path(), &clean, data_end, &["--recorded-at", &rec]);
+    assert!(ok.status.success());
+
+    // Same symbol, listing that sorts before `exness:`, much larger jumps.
+    let (mut reg, _) = make_reg("EURUSD", MarketClass::Forex);
+    let other = ListingId::new("binance:OTHER:EURUSD:SPOT").unwrap();
+    reg.listing.listing_id = other.clone();
+    reg.listing.provider_id = ProviderId::new("binance").unwrap();
+    reg.listing.venue_id = VenueId::new("OTHER").unwrap();
+    let foreign_only = tempfile::tempdir().unwrap();
+    for target in [dir.path(), foreign_only.path()] {
+        let mut obs = Vec::new();
+        for k in 0..210i64 {
+            let open = if k % 2 == 0 {
+                dec!(1.20000)
+            } else {
+                dec!(1.40000)
+            };
+            let start = ts("2020-01-06T00:00:00Z") + Duration::hours(k);
+            push_pair(
+                &mut obs,
+                &other,
+                start,
+                open,
+                dec!(1.30001),
+                DataQuality::Fresh,
+                start + Duration::hours(1),
+            );
+        }
+        let mut store = SqliteMarketStore::open(&target.join("aiges.sqlite")).unwrap();
+        persist_page(&mut store, "p0b14-other", &reg, &obs, data_end);
+    }
+
+    let mixed = dir.path().join("mixed.toml");
+    let res = run_eurusd(dir.path(), &mixed, data_end, &["--recorded-at", &rec]);
+    assert!(res.status.success());
+    assert_eq!(
+        std::fs::read(&mixed).unwrap(),
+        std::fs::read(&clean).unwrap()
+    );
+
+    let none = foreign_only.path().join("none.toml");
+    let res = run_eurusd(foreign_only.path(), &none, data_end, &[]);
+    assert!(!res.status.success() && !none.exists());
+}
+
+/// P0B-14-A4: `--recorded-at` in the future and an impossible `--valid-days` are clean errors.
+#[test]
+fn a4_future_recorded_at_and_overflowing_valid_days_are_rejected() {
+    let (dir, data_end) = seeded_eurusd_dir();
+    let out = dir.path().join("a4.toml");
+    for (extra, expected) in [
+        (["--recorded-at", "2099-01-01T00:00:00Z"], "--recorded-at"),
+        (["--valid-days", "999999999999999"], "--valid-days"),
+        (["--valid-days", "99999999"], "--valid-days"),
+    ] {
+        let res = run_eurusd(dir.path(), &out, data_end, &extra);
+        let err = String::from_utf8_lossy(&res.stderr).into_owned();
+        assert_eq!(res.status.code(), Some(1), "{extra:?}: {err}");
+        assert!(err.contains(expected), "{extra:?}: {err}");
+        assert!(!out.exists());
+    }
+}
