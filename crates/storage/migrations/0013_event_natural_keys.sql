@@ -226,6 +226,8 @@ END;
 --    requiring PRAGMA recursive_triggers) on all 22 append-only tables
 --    Tables without an INTEGER PRIMARY KEY also check the implicit rowid, which is a
 --    unique key too: REPLACE may name it and would delete that row (P0A-18-A1).
+--    `occurrence` is NOT NULL DEFAULT 1: OR REPLACE turns a NULL into 1 only after this
+--    trigger ran, so the three event triggers compare a NULL as 1 (P0A-18-A3).
 -- ---------------------------------------------------------------------------
 
 -- 1. raw_artifacts: PK (run_id, artifact_id)
@@ -538,7 +540,7 @@ WHEN (NEW.id IS NOT NULL AND EXISTS (
            AND COALESCE(valid_from, x'00') = COALESCE(NEW.valid_from, x'00')
            AND COALESCE(valid_to, x'00') = COALESCE(NEW.valid_to, x'00')
            AND COALESCE(source_time_raw, x'00') = COALESCE(NEW.source_time_raw, x'00')
-           AND occurrence = NEW.occurrence
+           AND occurrence = COALESCE(NEW.occurrence, 1)
      )
 BEGIN
     SELECT RAISE(ABORT, 'corporate_action_events is append-only');
@@ -563,7 +565,7 @@ WHEN (NEW.id IS NOT NULL AND EXISTS (
            AND reason = NEW.reason
            AND source_product = NEW.source_product
            AND source_file = NEW.source_file
-           AND occurrence = NEW.occurrence
+           AND occurrence = COALESCE(NEW.occurrence, 1)
      )
 BEGIN
     SELECT RAISE(ABORT, 'trading_state_events is append-only');
@@ -586,7 +588,7 @@ WHEN (NEW.id IS NOT NULL AND EXISTS (
            AND reason = NEW.reason
            AND detail = NEW.detail
            AND raw_excerpt = NEW.raw_excerpt
-           AND occurrence = NEW.occurrence
+           AND occurrence = COALESCE(NEW.occurrence, 1)
      )
 BEGIN
     SELECT RAISE(ABORT, 'quarantine_records is append-only');

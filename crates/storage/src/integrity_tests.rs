@@ -3788,6 +3788,17 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
                 .into(),
         ),
         (
+            // The primary key alone: `event_id` is new.
+            "exit_events_primary_key",
+            "INSERT OR REPLACE INTO exit_events
+             (signal_id, event_seq, event_id, contract_version, issued_at, valid_until,
+              reason, event_json, payload_hash_sha256, received_at)
+             SELECT signal_id, event_seq, 'ev-new', contract_version, issued_at, valid_until,
+                    reason, event_json, payload_hash_sha256, received_at
+             FROM exit_events LIMIT 1"
+                .into(),
+        ),
+        (
             "research_decision_records_record_id",
             format!(
                 "INSERT OR REPLACE INTO research_decision_records
@@ -4245,14 +4256,22 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                     "INSERT INTO {table} (rowid, {names}) VALUES (7000, {})",
                     new_row(9003)
                 ),
-                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9004)),
+                format!(
+                    "INSERT INTO {table} (rowid, {names}) VALUES (0, {})",
+                    new_row(9004)
+                ),
+                format!(
+                    "INSERT INTO {table} (rowid, {names}) VALUES (-5, {})",
+                    new_row(9005)
+                ),
+                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9006)),
             ] {
                 conn.execute(&sql, [])
                     .unwrap_or_else(|e| panic!("{table}: ordinary insert refused: {e}"));
             }
             let stored = rows();
-            assert_eq!(stored.len(), before.len() + 4, "{table}");
-            assert_eq!(stored[..before.len()], before[..], "{table}");
+            assert_eq!(stored.len(), before.len() + 6, "{table}");
+            assert!(before.iter().all(|row| stored.contains(row)), "{table}");
 
             for recursive in ["OFF", "ON"] {
                 conn.execute_batch(&format!("PRAGMA recursive_triggers = {recursive};"))
@@ -4272,10 +4291,16 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                     // The rowid is their only unique key, so an equal row is a new event.
                     attempts.clear();
                 }
-                for alias in ["rowid", "_rowid_", "oid"] {
+                for (alias, rowid) in [
+                    ("rowid", 7000),
+                    ("_rowid_", 7000),
+                    ("oid", 7000),
+                    ("rowid", 0),
+                    ("rowid", -5),
+                ] {
                     attempts.push(format!(
-                        "INSERT OR REPLACE INTO {table} ({alias}, {names}) VALUES (7000, {})",
-                        new_row(9005)
+                        "INSERT OR REPLACE INTO {table} ({alias}, {names}) VALUES ({rowid}, {})",
+                        new_row(9007)
                     ));
                 }
                 for sql in attempts {
@@ -4289,6 +4314,149 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                     assert_eq!(rows(), stored, "{table} changed: {sql}");
                 }
             }
+        }
+    }
+}
+
+/// P0A-18-A3: `OR REPLACE` turns a NULL in a `NOT NULL DEFAULT` column into the default only after
+/// the `BEFORE INSERT` trigger ran. `occurrence` is the only such key column, so a NULL there must
+/// be compared as 1. Valid rows, also with a NULL or missing `occurrence`, are still stored.
+#[test]
+fn p0a18_null_occurrence_cannot_replace_a_stored_event() {
+    let dir = TempDir::new("null-occurrence");
+    let upgraded = dir.db();
+    drop(migrated_store(&dir));
+    let fresh = dir.0.join("fresh.sqlite");
+    drop(SqliteMarketStore::open(&fresh).unwrap());
+
+    for db in [&fresh, &upgraded] {
+        let mut s = SqliteMarketStore::open(db).unwrap();
+        let ca = p0a18_ca("2026-12-15T10:00:00Z");
+        let (ts, q) = (p0a18_ts(None), p0a18_q(None));
+        s.persist_ingestion(
+            &provenance("run-null-occ"),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[ca.clone(), ca],
+            &[ts.clone(), ts],
+            &[q.clone(), q],
+        )
+        .unwrap();
+        drop(s);
+
+        let ext = Connection::open(db).unwrap();
+        let defaults: Vec<(String, String, i64, String)> = ext
+            .prepare(
+                "SELECT DISTINCT t.tbl_name, c.name, c.\"notnull\", c.dflt_value
+                 FROM sqlite_master t, pragma_index_list(t.tbl_name) i,
+                      pragma_index_info(i.name) k, pragma_table_info(t.tbl_name) c
+                 WHERE t.type = 'trigger' AND t.name LIKE '%_no_delete' AND i.\"unique\" = 1
+                   AND c.name = k.name AND c.dflt_value IS NOT NULL
+                 ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let expected = |table: &str| (table.to_string(), "occurrence".into(), 1, "1".to_string());
+        assert_eq!(
+            defaults,
+            [
+                expected("corporate_action_events"),
+                expected("quarantine_records"),
+                expected("trading_state_events"),
+            ],
+            "another key column has a default its trigger must know"
+        );
+
+        // One content column per table that gets a new value for the valid inserts.
+        for (table, column) in [
+            ("corporate_action_events", "subject"),
+            ("trading_state_events", "isin"),
+            ("quarantine_records", "detail"),
+        ] {
+            let names: Vec<String> = ext
+                .prepare(
+                    "SELECT name FROM pragma_table_info(?1) WHERE name NOT IN ('id', 'occurrence')",
+                )
+                .unwrap()
+                .query_map(params![table], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let list = names.join(", ");
+            let id: i64 = ext
+                .query_row(
+                    &format!("SELECT MAX(id) FROM {table} WHERE occurrence = 1"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let rows = || -> Vec<String> {
+                let all = names
+                    .iter()
+                    .map(|n| format!("quote({n})"))
+                    .collect::<Vec<_>>()
+                    .join("||'|'||");
+                ext.prepare(&format!(
+                    "SELECT id||'|'||occurrence||'|'||{all} FROM {table} ORDER BY id"
+                ))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+            };
+            let stored = rows();
+            for recursive in ["OFF", "ON"] {
+                ext.execute_batch(&format!("PRAGMA recursive_triggers = {recursive};"))
+                    .unwrap();
+                for sql in [
+                    format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {list}, NULL FROM {table} WHERE id = {id}"),
+                    format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {list}, 1 FROM {table} WHERE id = {id}"),
+                    format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {list}, 2 FROM {table} WHERE id = {id}"),
+                    format!("INSERT OR REPLACE INTO {table} ({list}) SELECT {list} FROM {table} WHERE id = {id}"),
+                    // The primary key alone: the content is new.
+                    format!("INSERT OR REPLACE INTO {table} (id, {list}, occurrence) SELECT id, {list}, 77 FROM {table} WHERE id = {id}"),
+                ] {
+                    let err = match ext.execute(&sql, []) {
+                        Ok(_) => panic!("accepted with recursive_triggers {recursive}: {sql}"),
+                        Err(e) => e.to_string(),
+                    };
+                    assert_eq!(err, format!("{table} is append-only"), "{sql}");
+                    assert_eq!(rows(), stored, "{table} changed: {sql}");
+                }
+            }
+            // Valid rows: a third occurrence, and new content with NULL or no `occurrence`.
+            let with = |value: &str| {
+                names
+                    .iter()
+                    .map(|n| if n == column { value } else { n.as_str() })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            for sql in [
+                format!("INSERT INTO {table} ({list}, occurrence) SELECT {list}, 3 FROM {table} WHERE id = {id}"),
+                format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {}, NULL FROM {table} WHERE id = {id}", with("'new-1'")),
+                format!("INSERT INTO {table} ({list}) SELECT {} FROM {table} WHERE id = {id}", with("'new-2'")),
+            ] {
+                assert_eq!(ext.execute(&sql, []).unwrap(), 1, "{sql}");
+            }
+            let after = rows();
+            assert_eq!(after[..stored.len()], stored[..], "{table}");
+            let occurrences: Vec<i64> = ext
+                .prepare(&format!(
+                    "SELECT occurrence FROM {table} ORDER BY id DESC LIMIT 3"
+                ))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(occurrences, [1, 1, 3], "{table}");
         }
     }
 }
