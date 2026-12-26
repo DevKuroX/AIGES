@@ -2958,14 +2958,22 @@ max_price = "0.00600"
     /// point_digits grid validation on every price, and non-empty metadata fields.
     #[test]
     fn gap_profile_v2_enforces_cutoff_grid_and_required_metadata() {
-        // Kriteria 4 (M7): data_cutoff > valid_from, data_cutoff > recorded_at,
-        // and data_period_end > data_cutoff must all be rejected.
-        let cutoff_after_valid_from = GAP_V2_SYNTHETIC_TOML.replace(
-            "data_cutoff = \"2026-12-01T00:00:00Z\"",
-            "data_cutoff = \"2026-12-01T00:00:01Z\"",
-        );
+        // Kriteria 4 (M7): data_cutoff > valid_from (with recorded_at well after),
+        // data_cutoff > recorded_at, and data_period_end > data_cutoff must all be rejected.
+        let cutoff_after_valid_from = GAP_V2_SYNTHETIC_TOML
+            .replace(
+                "data_cutoff = \"2026-12-01T00:00:00Z\"",
+                "data_cutoff = \"2026-12-01T00:00:01Z\"",
+            )
+            .replace(
+                "recorded_at = \"2026-12-01T00:00:00Z\"",
+                "recorded_at = \"2026-12-02T00:00:00Z\"",
+            );
         let err = load_gap_profile_v2_from_str(&cutoff_after_valid_from).unwrap_err();
-        assert!(err.to_string().contains("data_cutoff"), "{err}");
+        assert!(
+            err.to_string().contains("data_cutoff") && err.to_string().contains("valid_from"),
+            "{err}"
+        );
 
         let cutoff_after_recorded = GAP_V2_SYNTHETIC_TOML
             .replace(
@@ -2977,7 +2985,10 @@ max_price = "0.00600"
                 "valid_from = \"2026-12-01T00:00:01Z\"",
             );
         let err = load_gap_profile_v2_from_str(&cutoff_after_recorded).unwrap_err();
-        assert!(err.to_string().contains("data_cutoff"), "{err}");
+        assert!(
+            err.to_string().contains("data_cutoff") && err.to_string().contains("recorded_at"),
+            "{err}"
+        );
 
         let data_past_cutoff = GAP_V2_SYNTHETIC_TOML
             .replace(
@@ -2989,7 +3000,10 @@ max_price = "0.00600"
                 "data_cutoff = \"2026-11-30T21:00:00Z\"",
             );
         let err = load_gap_profile_v2_from_str(&data_past_cutoff).unwrap_err();
-        assert!(err.to_string().contains("data_cutoff"), "{err}");
+        assert!(
+            err.to_string().contains("data_period_end") && err.to_string().contains("data_cutoff"),
+            "{err}"
+        );
 
         // Kriteria 5 (M8): every quantile price in both groups must lie on the point_digits grid.
         for (from, to) in [
