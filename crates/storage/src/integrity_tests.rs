@@ -3962,6 +3962,9 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
     }
 }
 
+/// One edit of a row, for the test below.
+type Edit<T> = Box<dyn Fn(&mut T)>;
+
 /// P0A-18-A2: a row that differs from a stored one in any single content column is a new row,
 /// never a skipped one, and rows of one batch are counted per full content.
 #[test]
@@ -3971,7 +3974,7 @@ fn p0a18_every_content_column_separates_rows() {
     let text = || Some("x".to_string());
     let isin = || Some(Isin::new("ID1000109507").unwrap());
 
-    let ca_edits: Vec<Box<dyn Fn(&mut CorporateActionEvent)>> = vec![
+    let ca_edits: Vec<Edit<CorporateActionEvent>> = vec![
         Box::new(|_| {}),
         Box::new(|c| c.form_code = "E0X4".into()),
         Box::new(|c| c.form_name = "E".into()),
@@ -4009,7 +4012,7 @@ fn p0a18_every_content_column_separates_rows() {
         Box::new(move |c| c.timestamps.valid_to = at),
         Box::new(move |c| c.timestamps.source_time_raw = text()),
     ];
-    let ts_edits: Vec<Box<dyn Fn(&mut TradingStateEvent)>> = vec![
+    let ts_edits: Vec<Edit<TradingStateEvent>> = vec![
         Box::new(|_| {}),
         Box::new(|e| e.venue_id = VenueId::new("XIDX").unwrap()),
         Box::new(move |e| e.session_date = day.unwrap()),
@@ -4023,7 +4026,7 @@ fn p0a18_every_content_column_separates_rows() {
         Box::new(|e| e.source_product = "y".into()),
         Box::new(|e| e.source_file = "y".into()),
     ];
-    let q_edits: Vec<Box<dyn Fn(&mut QuarantineRecord)>> = vec![
+    let q_edits: Vec<Edit<QuarantineRecord>> = vec![
         Box::new(|_| {}),
         Box::new(|q| q.source_product = "y".into()),
         Box::new(|q| q.source_file = "y".into()),
@@ -4035,7 +4038,7 @@ fn p0a18_every_content_column_separates_rows() {
         Box::new(|q| q.detail = "y".into()),
         Box::new(|q| q.raw_excerpt = "y".into()),
     ];
-    fn variants<T: Clone>(base: &T, edits: &[Box<dyn Fn(&mut T)>]) -> Vec<T> {
+    fn variants<T: Clone>(base: &T, edits: &[Edit<T>]) -> Vec<T> {
         edits
             .iter()
             .map(|edit| {
