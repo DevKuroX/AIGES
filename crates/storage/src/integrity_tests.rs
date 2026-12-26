@@ -4463,3 +4463,74 @@ fn p0a18_null_occurrence_cannot_replace_a_stored_event() {
         }
     }
 }
+
+/// P0A-18-A3: with only `occurrence` 1 stored, a NULL can conflict with nothing but that row, so
+/// it must be compared as exactly 1. NULL and '' stay different contents for every key column.
+#[test]
+fn p0a18_event_triggers_compare_nulls_exactly() {
+    let dir = TempDir::new("null-exact");
+    drop(SqliteMarketStore::open(&dir.db()).unwrap());
+    let ext = Connection::open(dir.db()).unwrap();
+    ext.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA recursive_triggers = OFF;")
+        .unwrap();
+    for table in [
+        "corporate_action_events",
+        "trading_state_events",
+        "quarantine_records",
+    ] {
+        let columns: Vec<(String, String, bool)> = ext
+            .prepare(
+                "SELECT name, type, \"notnull\" FROM pragma_table_info(?1)
+                 WHERE name NOT IN ('id', 'occurrence')",
+            )
+            .unwrap()
+            .query_map(params![table], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let names = columns
+            .iter()
+            .map(|(n, _, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        // Every nullable column is NULL, except `empty`, which is ''.
+        let insert = |verb: &str, empty: &str, occurrence: &str| {
+            let values = columns
+                .iter()
+                .map(|(name, kind, required)| match (*required, kind.as_str()) {
+                    _ if name == empty => "''",
+                    (true, "INTEGER") => "1",
+                    (true, _) => "'a'",
+                    (false, _) => "NULL",
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            ext.execute(
+                &format!(
+                    "{verb} INTO {table} ({names}, occurrence) VALUES ({values}, {occurrence})"
+                ),
+                [],
+            )
+            .map_err(|e| e.to_string())
+        };
+        let ids = || -> Vec<i64> {
+            ext.prepare(&format!("SELECT id FROM {table} ORDER BY id"))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let nullable = columns.iter().filter(|(_, _, required)| !required);
+        for empty in std::iter::once("").chain(nullable.map(|(n, _, _)| n.as_str())) {
+            assert_eq!(insert("INSERT", empty, "1"), Ok(1), "{table} '{empty}'");
+            let stored = ids();
+            assert_eq!(
+                insert("INSERT OR REPLACE", empty, "NULL"),
+                Err(format!("{table} is append-only")),
+                "{table} '{empty}'"
+            );
+            assert_eq!(ids(), stored, "{table} '{empty}'");
+        }
+    }
+}
