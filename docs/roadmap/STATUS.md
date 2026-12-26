@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu. `Selesai` dengan Alasan diawali **Modul saja** berarti kodenya lengkap dan teruji, tetapi belum dipanggil job mana pun ([`batches/README.md`](batches/README.md) Bab 4).
 
-Terakhir disinkronkan: 26 Des 2026 (P0B-14 dicocokkan ke `a14ec12`, P0A-22 ditambahkan untuk `P0A-16-F2`, keduanya menunggu owner; P0A-16 `Selesai` — kriteria 1 crypto diterima sebagai pengecualian terbatas volume dari raw payload Exness, K-40; K-38; PoC Alpaca, K-39; baseline 29 gelombang, K-37; P0A-21 `Selesai`; P0A-12 `Selesai` dengan catatan, K-34; `F-08` diterima, K-35; VPS sampai 3 sesi, K-36; P0A-18 `Selesai`; P0B-09 dipindah ke sesudah P0A-21). Sebelumnya 25 Des 2026 (K-33: kredensial demo di VPS, laptop hanya untuk bukti Windows; jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
+Terakhir disinkronkan: 26 Des 2026 (P0B-14 `Siap`, K-41; P0A-22 ditambahkan untuk `P0A-16-F2` dan `Siap`, K-42; P0A-16 `Selesai` — kriteria 1 crypto diterima sebagai pengecualian terbatas volume dari raw payload Exness, K-40; K-38; PoC Alpaca, K-39; baseline 29 gelombang, K-37; P0A-21 `Selesai`; P0A-12 `Selesai` dengan catatan, K-34; `F-08` diterima, K-35; VPS sampai 3 sesi, K-36; P0A-18 `Selesai`; P0B-09 dipindah ke sesudah P0A-21). Sebelumnya 25 Des 2026 (K-33: kredensial demo di VPS, laptop hanya untuk bukti Windows; jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
 
 ## Ringkasan
 
@@ -45,7 +45,7 @@ Semua gelombang P0 berjalan di VPS. **C** = Critical, **H** = High.
 | 1 dan 2 (selesai) | P0A-17, P0A-13 bagian A, P0C-09, P0A-19 | — |
 | 3 (selesai) | P0A-18 **C** | — |
 | 4 | P0A-21 **C** (selesai) · P0A-16 **H** (selesai) · P0B-04 **C** | P0B-04: OD-17, OD-21 |
-| 5 | P0B-14 **C** · P0A-22 **H** · P0B-05 **C** · P0C-01 **C** (paling banyak 3 bersamaan) | P0B-14: konfirmasi profil historis; P0A-22: persetujuan owner; P0B-05: P0B-04; P0C-01: sisa OD-15, O-13 |
+| 5 | P0B-14 **C** · P0A-22 **H** · P0B-05 **C** · P0C-01 **C** (paling banyak 3 bersamaan) | P0B-14 dan P0A-22: bisa mulai; P0B-05: P0B-04; P0C-01: sisa OD-15, O-13 |
 | 6 | P0A-07 **C** · P0C-02 **C** | P0B-14, P0C-01; P0C-02: definisi forward exposure |
 | 7 | P0B-06 **C** · P0C-04 **C** | P0B-05, P0A-16, P0A-21; P0C-02 |
 | 8 | P0A-08 **C** · P0B-07 **C** · P0C-03 **C** | P0A-14; P0B-06; P0C-01 |
@@ -103,7 +103,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71, ditambah P0A-22 = 72 = 20 `Selesai` + 1 `Review` + 1 `Siap` + 0 `Berjalan` + 50 `Draft`**. Sisa P0: 24 (15 Critical, 9 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71, ditambah P0A-22 = 72 = 20 `Selesai` + 1 `Review` + 3 `Siap` + 0 `Berjalan` + 48 `Draft`**. Sisa P0: 24 (15 Critical, 9 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -138,7 +138,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Selesai | — |
 | [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Selesai | — |
 | [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Selesai | — |
-| [P0A-22](batches/P0A-22-backfill-calendar-required.md) | Backfill forex wajib memakai kalender, dan DB baseline berlabel benar (`P0A-16-F2`) | A-07 | High | Draft | persetujuan owner atas batch ini dan izin backfill ulang |
+| [P0A-22](batches/P0A-22-backfill-calendar-required.md) | Backfill forex wajib memakai kalender, dan DB baseline berlabel benar (`P0A-16-F2`) | A-07 | High | Siap | — |
 
 **P0-B Research Baseline**
 
@@ -157,7 +157,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-11](batches/P0B-11-b07-admission-wiring.md) | B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar | B-07 | Critical | Selesai | — |
 | [P0B-12](batches/P0B-12-db-first-open.md) | DB dibuka dua proses bersamaan tanpa gagal | T0-15 | Critical | Selesai | — (tidak bersamaan dengan P0A-18) |
 | [P0B-13](batches/P0B-13-queue-robustness.md) | Antrean job tahan attempt basi dan baris rusak | T0-16 | Critical | Selesai | — |
-| [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Draft | konfirmasi owner: aturan profil historis (Bab 4 butir 4) |
+| [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Siap | — |
 
 **P0-C SAKSI**
 
@@ -268,8 +268,6 @@ Tindakan owner yang ditunggu batch. Keputusan produk (`OD-*`) ada di tabel berik
 | P0A-13 bagian B | Hadir, hak Administrator, dan izin restart OS | Wajib sebelum mulai bagian B; tidak menahan bagian A |
 | P0A-19 | Laptop menyala untuk mengulang satu test di Windows, bila tidak memakai runner CI | Hanya untuk satu kriteria; coding tidak menunggu |
 | P0A-08 | Izin rekaman Exness dari VPS | Wajib sebelum mulai |
-| P0A-22 | Izin backfill ulang ke DB baru dari VPS dengan akun demo. Instrumen dan rentang sama dengan P0A-16 | Wajib sebelum bagian DB baru |
-| P0B-14 | Konfirmasi: simulasi masa lalu boleh memakai profil gap yang filenya dibuat belakangan, asal datanya berhenti sebelum masa berlakunya | Wajib sebelum mulai |
 | P0A-05 | PoC histori H1 saham lewat MT5 di laptop, tanpa order (K-29): [`research/poc/mt5-history/README.md`](../../research/poc/mt5-history/README.md). Sesudahnya owner memutuskan sumber data dan adapter saham di P0. Jalur kedua: [PoC Alpaca](../../research/poc/alpaca-history/README.md) (K-39) | Wajib sebelum mulai |
 | P0B-09 | Ambang shock untuk forex dan crypto. Angka sekarang (15% dan 18%) dibuat untuk saham IDX | Wajib sebelum mulai |
 | P0C-01 | O-13: dua cacat evaluator referensi (`AUD-P0-SAKSI-14`) | Wajib sebelum mulai |
