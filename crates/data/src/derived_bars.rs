@@ -1263,4 +1263,30 @@ mod tests {
         holed.extend(day(100, "2026-12-22"));
         assert_eq!(count(&holed, "2026-12-23T00:00:00Z"), (0, 1));
     }
+
+    /// A day that ends exactly now is complete: its last H1 bar has just closed and is used.
+    #[test]
+    fn day_ending_exactly_now_uses_its_last_h1() {
+        let rep = derive_daily_bars_from_h1_versions(
+            &crypto_listing(),
+            MarketClass::Crypto,
+            DayBoundaryUtc::parse("00:00").unwrap(),
+            WeekendRule::CalendarDay,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            None,
+            ts("2024-06-05T00:00:00Z"),
+            &full_day_hours(
+                1,
+                "2024-06-04",
+                0..24,
+                BarPriceBasis::Last,
+                "2024-06-05T00:00:00Z",
+            ),
+        )
+        .unwrap();
+        assert_eq!(rep.rejected_unclosed_h1_inputs, 0);
+        assert_eq!(rep.series.len(), 1);
+        assert_eq!(rep.series[0].versions[0].input_bar_count, 24);
+        assert_eq!(rep.series[0].versions[0].data_quality, DataQuality::Fresh);
+    }
 }
