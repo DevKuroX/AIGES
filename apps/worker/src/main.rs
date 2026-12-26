@@ -225,6 +225,34 @@ enum Commands {
         #[arg(long)]
         category: Option<String>,
     },
+    /// Derives daily bid/ask bars from stored H1 observations with explicit UTC day boundary and
+    /// weekend rule (FR-DATA-03, K-26, P0A-21).
+    DeriveDailyBars {
+        /// Existing SQLite database file containing H1 intraday bars
+        #[arg(long)]
+        db: PathBuf,
+        /// Provider namespace: exness | binance
+        #[arg(long)]
+        provider: String,
+        /// Instrument symbol (e.g. EURUSD, BTCUSD)
+        #[arg(long)]
+        instrument: String,
+        /// Mandatory UTC day boundary in HH:MM format (no default, e.g. 00:00)
+        #[arg(long)]
+        day_boundary_utc: String,
+        /// Mandatory weekend rule: merge_sunday_into_monday | calendar_day (no default)
+        #[arg(long)]
+        weekend_rule: String,
+        /// Optional versioned venue calendar TOML config (required for forex; defaults to config/venue_calendar.exness_v0_3.toml if present)
+        #[arg(long)]
+        calendar_config: Option<PathBuf>,
+        /// Optional UTC evaluation instant (RFC 3339); defaults to current UTC time
+        #[arg(long)]
+        now_utc: Option<String>,
+        /// Optional algorithm version label (defaults to derived_daily_h1_v1)
+        #[arg(long, default_value = aiges_data::derived_bars::DERIVED_DAILY_ALGORITHM_VERSION)]
+        algorithm_version: String,
+    },
     /// Rebuilds a brand-new SQLite database from stored gzip raw payloads without network calls (P0A-11).
     RebuildFromRaw {
         /// Source SQLite database holding the append-only raw_payload_pages index
@@ -659,6 +687,26 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             provider,
             category,
         } => run_intraday_summary(db, instrument, timeframe, provider, category),
+        Commands::DeriveDailyBars {
+            db,
+            provider,
+            instrument,
+            day_boundary_utc,
+            weekend_rule,
+            calendar_config,
+            now_utc,
+            algorithm_version,
+        } => run_derive_daily_bars(
+            db,
+            provider,
+            instrument,
+            day_boundary_utc,
+            weekend_rule,
+            calendar_config,
+            now_utc,
+            algorithm_version,
+            &clock,
+        ),
         Commands::RebuildFromRaw {
             source_db,
             target_db,
@@ -1123,6 +1171,233 @@ fn run_intraday_summary(
         serde_json::to_string_pretty(&serde_json::json!({
             "db_canonical_digest_sha256": db_digest,
             "instrument_summary": instrument_summary,
+        }))?
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_derive_daily_bars(
+    db: PathBuf,
+    provider: String,
+    instrument: String,
+    day_boundary_utc: String,
+    weekend_rule: String,
+    calendar_config: Option<PathBuf>,
+    now_utc: Option<String>,
+    algorithm_version: String,
+    clock: &dyn Clock,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use aiges_data::derived_bars::{
+        derive_daily_bars_from_h1_versions, DayBoundaryUtc, H1BarVersionInput, WeekendRule,
+    };
+    use aiges_data::providers::exness::{ExnessGapSchedule, HistoricalGapCalendar};
+    use aiges_domain::config::VENUE_CALENDAR_EXNESS_DEFAULT_PATH;
+    use aiges_domain::load_venue_holidays_config;
+    use aiges_storage::NewDerivedDailyBar;
+    use std::collections::BTreeMap;
+
+    let boundary = DayBoundaryUtc::parse(&day_boundary_utc)?;
+    let rule = WeekendRule::parse(&weekend_rule)?;
+    let alg = algorithm_version.trim();
+    if alg.is_empty() {
+        return Err("algorithm_version must not be empty".into());
+    }
+    let eval_now = match now_utc {
+        Some(raw) => aiges_domain::utc_from_text(&raw)?,
+        None => clock.now(),
+    };
+    if !db.exists() {
+        return Err(format!("database file '{}' does not exist", db.display()).into());
+    }
+    let (norm_symbol, listing_id) = match provider.trim().to_ascii_lowercase().as_str() {
+        "binance" => aiges_data::providers::binance::binance_spot_listing_id(&instrument)?,
+        "exness" => aiges_data::providers::exness::exness_listing_id(&instrument)?,
+        other => {
+            return Err(format!("unsupported provider '{other}' (expected exness|binance)").into())
+        }
+    };
+
+    let (_lock, canon_db) = lock_for_db(&db)?;
+    let mut store = SqliteMarketStore::open(&canon_db)?;
+    let registration = store
+        .load_stored_instrument_registration(&listing_id)?
+        .ok_or_else(|| {
+            format!(
+                "instrument '{}' (listing_id '{}') is not registered in '{}'",
+                norm_symbol,
+                listing_id.as_str(),
+                canon_db.display()
+            )
+        })?;
+    let market_class = registration.instrument.market_class;
+    rule.validate_for_market_class(market_class)?;
+
+    let stored_h1 = store.load_intraday_bar_versions(&listing_id, "H1")?;
+    if stored_h1.is_empty() {
+        return Err(format!(
+            "no H1 intraday_bars found for instrument '{}' (listing_id '{}')",
+            norm_symbol,
+            listing_id.as_str()
+        )
+        .into());
+    }
+
+    let (calendar_version, gap_schedule) = match market_class {
+        MarketClass::Crypto => (None, None),
+        MarketClass::Forex => {
+            let cal_path = if let Some(p) = calendar_config {
+                p
+            } else {
+                let default_path = PathBuf::from(VENUE_CALENDAR_EXNESS_DEFAULT_PATH);
+                if default_path.exists() {
+                    default_path
+                } else if let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
+                    let ws_path = PathBuf::from(manifest_dir)
+                        .join("../..")
+                        .join(VENUE_CALENDAR_EXNESS_DEFAULT_PATH);
+                    if ws_path.exists() {
+                        ws_path
+                    } else {
+                        return Err(format!(
+                            "missing required venue calendar config for forex (pass --calendar-config; default '{VENUE_CALENDAR_EXNESS_DEFAULT_PATH}' not found)"
+                        )
+                        .into());
+                    }
+                } else {
+                    return Err(format!(
+                        "missing required venue calendar config for forex (pass --calendar-config; default '{VENUE_CALENDAR_EXNESS_DEFAULT_PATH}' not found)"
+                    )
+                    .into());
+                }
+            };
+            let cfg = load_venue_holidays_config(&cal_path)?;
+            let cal = HistoricalGapCalendar::from_venue_calendar_config(&norm_symbol, &cfg);
+            (Some(cfg.version), Some(ExnessGapSchedule::Historical(cal)))
+        }
+        other => {
+            return Err(format!(
+                "unsupported market_class '{}' for derive-daily-bars",
+                other.as_str()
+            )
+            .into());
+        }
+    };
+
+    let inputs: Vec<H1BarVersionInput> = stored_h1
+        .into_iter()
+        .map(|r| H1BarVersionInput {
+            observation_id: r.observation_id,
+            corrects: r.corrects,
+            period_start: r.period_start,
+            period_end: r.period_end,
+            price_basis: r.price_basis,
+            open: r.open,
+            high: r.high,
+            low: r.low,
+            close: r.close,
+            volume: r.volume,
+            volume_kind: r.volume_kind,
+            data_quality: r.data_quality,
+            received_at: r.received_at,
+            available_at: r.available_at,
+        })
+        .collect();
+
+    let report = derive_daily_bars_from_h1_versions(
+        &listing_id,
+        market_class,
+        boundary,
+        rule,
+        alg,
+        gap_schedule.as_ref(),
+        eval_now,
+        &inputs,
+    )?;
+
+    let boundary_txt = boundary.as_str();
+    let rule_txt = rule.as_str().to_string();
+    let mut missing_hours_total = 0usize;
+    let mut missing_hours_by_basis: BTreeMap<String, usize> = BTreeMap::new();
+    let chains: Vec<Vec<NewDerivedDailyBar>> = report
+        .series
+        .iter()
+        .map(|chain| {
+            if let Some(latest) = chain.versions.last() {
+                missing_hours_total += latest.missing_hours_utc.len();
+                *missing_hours_by_basis
+                    .entry(chain.price_basis.as_str().to_string())
+                    .or_insert(0) += latest.missing_hours_utc.len();
+            }
+            chain
+                .versions
+                .iter()
+                .map(|v| NewDerivedDailyBar {
+                    trade_date: v.trade_date,
+                    period_start: v.period_start,
+                    period_end: v.period_end,
+                    price_basis: v.price_basis,
+                    day_boundary_utc: boundary_txt.clone(),
+                    weekend_rule: rule_txt.clone(),
+                    algorithm_version: v.algorithm_version.clone(),
+                    open: v.open,
+                    high: v.high,
+                    low: v.low,
+                    close: v.close,
+                    volume: v.volume,
+                    volume_kind: v.volume_kind,
+                    null_reasons: v.null_reasons.clone(),
+                    data_quality: v.data_quality,
+                    input_bar_count: v.input_bar_count,
+                    expected_slot_count: v.expected_slot_count,
+                    missing_hours_utc: v.missing_hours_utc.clone(),
+                    gap_basis: v.gap_basis.clone(),
+                    input_hash_sha256: v.input_hash_sha256.clone(),
+                    input_observation_ids: v.input_observation_ids.clone(),
+                    received_at: v.received_at,
+                    available_at: v.available_at,
+                })
+                .collect()
+        })
+        .collect();
+
+    let persist = store.persist_derived_daily_bars(&listing_id, &chains, eval_now)?;
+    let (bars_by_quality, bars_by_basis_and_quality) = store
+        .derived_daily_bar_counts_by_basis_and_quality(
+            &listing_id,
+            &boundary_txt,
+            &rule_txt,
+            alg,
+        )?;
+    let digest =
+        store.derived_daily_bars_canonical_digest(&listing_id, &boundary_txt, &rule_txt, alg)?;
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "listing_id": listing_id.as_str(),
+            "symbol": norm_symbol,
+            "provider": provider.trim().to_ascii_lowercase(),
+            "market_class": market_class.as_str(),
+            "day_boundary_utc": boundary_txt,
+            "weekend_rule": rule_txt,
+            "algorithm_version": alg,
+            "calendar_version": calendar_version,
+            "bars_by_quality": bars_by_quality,
+            "bars_by_basis_and_quality": bars_by_basis_and_quality,
+            "h1_inputs_used_per_basis": report.h1_inputs_used_per_basis,
+            "missing_hours_total": missing_hours_total,
+            "missing_hours_by_basis": missing_hours_by_basis,
+            "days_without_bar_explained": report.days_without_bar_explained,
+            "days_without_bar_unexplained": report.days_without_bar_unexplained,
+            "saturday_anomalies_count": report.saturday_anomalies.len(),
+            "saturday_anomalies": report.saturday_anomalies,
+            "open_days_skipped": report.open_days_skipped,
+            "rejected_unclosed_h1_inputs": report.rejected_unclosed_h1_inputs,
+            "versions_inserted": persist.versions_inserted,
+            "versions_corrected": persist.versions_corrected,
+            "versions_unchanged": persist.versions_unchanged,
+            "canonical_digest_sha256": digest,
         }))?
     );
     Ok(())

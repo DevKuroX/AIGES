@@ -1245,6 +1245,45 @@ fn append_only_tables_refuse_update_delete_and_replace() {
              VALUES ('run', 'src', 'f', 'loc:1', 'BBCA', 'warning', 'invalid_timestamp', 'd', 'r');",
         )
         .unwrap();
+    // Seed 1 row in each of the 2 derived daily bar tables added by migration 0014.
+    let first_in_id: i64 = s
+        .conn
+        .query_row("SELECT MIN(observation_id) FROM intraday_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO derived_daily_bars
+             (listing_id, trade_date, period_start, period_end, price_basis,
+              day_boundary_utc, weekend_rule, algorithm_version,
+              open, high, low, close, volume, volume_kind, null_reasons_json,
+              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+             VALUES ('exness:EXNESS:EURUSD', '2026-12-14',
+                     '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
+                     '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     '1.05', '1.1', '1.01', '1.08', '10', 'tick', '[]',
+                     'FRESH', 1, 24, '[]', NULL, ?1,
+                     '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z')",
+            params![sha],
+        )
+        .unwrap();
+    let first_derived_id: i64 = s
+        .conn
+        .query_row(
+            "SELECT MIN(derived_bar_id) FROM derived_daily_bars",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO derived_daily_bar_inputs (derived_bar_id, input_observation_id)
+             VALUES (?1, ?2)",
+            params![first_derived_id, first_in_id],
+        )
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
@@ -1269,6 +1308,8 @@ fn append_only_tables_refuse_update_delete_and_replace() {
         vec![
             "corporate_action_events",
             "daily_bars",
+            "derived_daily_bar_inputs",
+            "derived_daily_bars",
             "evaluated_research_records",
             "exit_event_journal",
             "exit_events",
@@ -2635,7 +2676,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 13);
+    assert_eq!(max_v, 14);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -3662,7 +3703,45 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
              INSERT INTO quarantine_records
              (run_id, source_product, source_file, record_locator, symbol, severity, reason,
               detail, raw_excerpt)
-             VALUES ('run', 'src', 'f', 'loc:nrt', NULL, 'warning', 'invalid_timestamp', 'd', 'r');"
+             VALUES ('run', 'src', 'f', 'loc:nrt', NULL, 'warning', 'invalid_timestamp', 'd', 'r');
+             INSERT INTO derived_daily_bars
+             (listing_id, trade_date, period_start, period_end, price_basis,
+              day_boundary_utc, weekend_rule, algorithm_version,
+              open, high, low, close, volume, volume_kind, null_reasons_json,
+              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+             VALUES ('exness:EXNESS:EURUSD', '2026-12-14',
+                     '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
+                     '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     '1.05', '1.1', '1.01', '1.08', '10', 'tick', '[]',
+                     'FRESH', 1, 24, '[]', NULL, '{sha}',
+                     '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z');"
+        ))
+        .unwrap();
+    let first_derived_id: i64 = s
+        .conn
+        .query_row(
+            "SELECT MIN(derived_bar_id) FROM derived_daily_bars",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    s.conn
+        .execute_batch(&format!(
+            "INSERT INTO derived_daily_bars
+             (corrects, listing_id, trade_date, period_start, period_end, price_basis,
+              day_boundary_utc, weekend_rule, algorithm_version,
+              open, high, low, close, volume, volume_kind, null_reasons_json,
+              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+             VALUES ({first_derived_id}, 'exness:EXNESS:EURUSD', '2026-12-14',
+                     '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
+                     '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     '1.05', '1.1', '1.02', '1.09', '10', 'tick', '[]',
+                     'FRESH', 1, 24, '[]', NULL, '{sha}-v2',
+                     '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
+             INSERT INTO derived_daily_bar_inputs (derived_bar_id, input_observation_id)
+             VALUES ({first_derived_id}, {first_in_id});"
         ))
         .unwrap();
     drop(s);
@@ -3677,10 +3756,12 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
         "external connection must have recursive_triggers = OFF"
     );
 
-    // 1. Primary-key INSERT OR REPLACE across all 22 tables (M7).
+    // 1. Primary-key INSERT OR REPLACE across all 24 tables (M7/M14).
     let tables = [
         "corporate_action_events",
         "daily_bars",
+        "derived_daily_bar_inputs",
+        "derived_daily_bars",
         "evaluated_research_records",
         "exit_event_journal",
         "exit_events",
@@ -3843,6 +3924,40 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
              VALUES ('run', 'src', 'f', 'loc:nrt', NULL, 'warning', 'invalid_timestamp', 'd', 'r', 1)"
                 .into(),
         ),
+        (
+            "derived_daily_bars_partial_first",
+            format!(
+                "INSERT OR REPLACE INTO derived_daily_bars
+                 (listing_id, trade_date, period_start, period_end, price_basis,
+                  day_boundary_utc, weekend_rule, algorithm_version,
+                  open, high, low, close, volume, volume_kind, null_reasons_json,
+                  data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+                  gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+                 VALUES ('exness:EXNESS:EURUSD', '2026-12-14',
+                         '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
+                         '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                         '9', '9', '9', '9', '9', 'tick', '[]',
+                         'FRESH', 1, 24, '[]', NULL, '{sha}-dup',
+                         '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
+            ),
+        ),
+        (
+            "derived_daily_bars_corrects",
+            format!(
+                "INSERT OR REPLACE INTO derived_daily_bars
+                 (corrects, listing_id, trade_date, period_start, period_end, price_basis,
+                  day_boundary_utc, weekend_rule, algorithm_version,
+                  open, high, low, close, volume, volume_kind, null_reasons_json,
+                  data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+                  gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+                 VALUES ({first_derived_id}, 'exness:EXNESS:EURUSD', '2026-12-14',
+                         '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
+                         '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                         '9', '9', '9', '9', '9', 'tick', '[]',
+                         'FRESH', 1, 24, '[]', NULL, '{sha}-dup2',
+                         '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
+            ),
+        ),
     ];
     for (label, sql) in secondary_cases {
         let err = match ext.execute(&sql, []) {
@@ -3929,7 +4044,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 13);
+    assert_eq!(max_v, 14);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4205,7 +4320,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 22);
+        assert_eq!(tables.len(), 24);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -4533,4 +4648,487 @@ fn p0a18_event_triggers_compare_nulls_exactly() {
             assert_eq!(ids(), stored, "{table} '{empty}'");
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn p0a21_new_bar(
+    td: &str,
+    basis: BarPriceBasis,
+    boundary: &str,
+    rule: &str,
+    alg: &str,
+    close: Decimal,
+    hash: &str,
+    obs_ids: Vec<i64>,
+    received_at: &str,
+    available_at: &str,
+) -> crate::NewDerivedDailyBar {
+    let d = NaiveDate::parse_from_str(td, "%Y-%m-%d").unwrap();
+    crate::NewDerivedDailyBar {
+        trade_date: d,
+        period_start: d.and_hms_opt(0, 0, 0).unwrap().and_utc(),
+        period_end: (d + chrono::Duration::days(1))
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc(),
+        price_basis: basis,
+        day_boundary_utc: boundary.to_string(),
+        weekend_rule: rule.to_string(),
+        algorithm_version: alg.to_string(),
+        open: Some(close),
+        high: Some(close),
+        low: Some(close),
+        close: Some(close),
+        volume: Some(dec!(10)),
+        volume_kind: Some(VolumeKind::Tick),
+        null_reasons: vec![],
+        data_quality: DataQuality::Fresh,
+        input_bar_count: obs_ids.len(),
+        expected_slot_count: 24,
+        missing_hours_utc: vec![],
+        gap_basis: None,
+        input_hash_sha256: hash.to_string(),
+        input_observation_ids: obs_ids,
+        received_at: t(received_at),
+        available_at: t(available_at),
+    }
+}
+
+fn p0a21_seed_h1(
+    store: &mut SqliteMarketStore,
+    listing: &ListingId,
+    hour: u32,
+    close: Decimal,
+    rec: &str,
+) -> i64 {
+    let d = NaiveDate::from_ymd_opt(2024, 6, 4).unwrap();
+    let ps = d.and_hms_opt(hour, 0, 0).unwrap().and_utc();
+    let pe = ps + chrono::Duration::hours(1);
+    let mut b = intraday(close, DataQuality::Fresh, rec);
+    b.listing_id = listing.clone();
+    b.timestamps.valid_from = Some(ps);
+    b.timestamps.valid_to = Some(pe);
+    b.timestamps.available_at = Some(pe);
+    let run_id = format!("r-{hour}-{close}-{rec}");
+    page(store, &run_id, b).unwrap();
+    store
+        .conn
+        .query_row("SELECT MAX(observation_id) FROM intraday_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+/// P0A-21 criteria 2, 4, 6, 7 & M11: rerun without new inputs inserts 0 rows; late H1 or
+/// correction appends a new version without overwriting v1; `as_of` hides the bar before close
+/// and hides corrections before their `received_at`.
+#[test]
+fn p0a21_rerun_idempotent_late_h1_correction_and_as_of() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let lid = eurusd();
+    let o1 = p0a21_seed_h1(&mut s, &lid, 0, dec!(1.10), "2024-06-05T00:00:00Z");
+    let o2 = p0a21_seed_h1(&mut s, &lid, 1, dec!(1.11), "2024-06-05T00:00:00Z");
+
+    let v1 = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v1",
+        dec!(1.11),
+        "hash-v1",
+        vec![o1, o2],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    let out1 = s
+        .persist_derived_daily_bars(&lid, &[vec![v1.clone()]], t("2024-06-05T01:00:00Z"))
+        .unwrap();
+    assert_eq!(out1.versions_inserted, 1);
+    assert_eq!(out1.versions_corrected, 0);
+    let d1 = s
+        .derived_daily_bars_canonical_digest(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+        )
+        .unwrap();
+
+    // Rerun identical input -> 0 new rows, digest unchanged (M11).
+    let out_dup = s
+        .persist_derived_daily_bars(&lid, &[vec![v1.clone()]], t("2024-06-06T00:00:00Z"))
+        .unwrap();
+    assert_eq!(out_dup.versions_inserted, 0);
+    assert_eq!(out_dup.versions_corrected, 0);
+    assert_eq!(out_dup.versions_unchanged, 1);
+    assert_eq!(count(&s.conn, "derived_daily_bars"), 1);
+    assert_eq!(
+        s.derived_daily_bars_canonical_digest(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+        )
+        .unwrap(),
+        d1
+    );
+
+    // Late H1 correction -> appended as v2 with corrects = v1.
+    let o3 = p0a21_seed_h1(&mut s, &lid, 1, dec!(1.25), "2024-06-06T12:00:00Z");
+    let v2 = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v1",
+        dec!(1.25),
+        "hash-v2",
+        vec![o1, o3],
+        "2024-06-06T12:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    let out2 = s
+        .persist_derived_daily_bars(&lid, &[vec![v2.clone()]], t("2024-06-06T13:00:00Z"))
+        .unwrap();
+    assert_eq!(out2.versions_inserted, 0);
+    assert_eq!(out2.versions_corrected, 1);
+    assert_eq!(count(&s.conn, "derived_daily_bars"), 2);
+
+    // Re-run with same late head -> 0 new rows.
+    let out3 = s
+        .persist_derived_daily_bars(&lid, &[vec![v2]], t("2024-06-07T00:00:00Z"))
+        .unwrap();
+    assert_eq!(out3.versions_inserted, 0);
+    assert_eq!(out3.versions_corrected, 0);
+    assert_eq!(out3.versions_unchanged, 1);
+
+    // as_of before close -> empty; at close -> v1; before correction -> v1; at correction -> v2.
+    let before = s
+        .load_derived_daily_bars_as_of(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+            t("2024-06-04T23:59:59Z"),
+        )
+        .unwrap();
+    assert!(before.is_empty());
+    let at_close = s
+        .load_derived_daily_bars_as_of(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+            t("2024-06-05T00:00:00Z"),
+        )
+        .unwrap();
+    assert_eq!(at_close.len(), 1);
+    assert_eq!(at_close[0].close, Some(dec!(1.11)));
+    assert_eq!(at_close[0].input_observation_ids, vec![o1, o2]);
+
+    let after_corr = s
+        .load_derived_daily_bars_as_of(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+            t("2024-06-06T12:00:00Z"),
+        )
+        .unwrap();
+    assert_eq!(after_corr.len(), 1);
+    assert_eq!(after_corr[0].close, Some(dec!(1.25)));
+    assert_eq!(after_corr[0].input_observation_ids, vec![o1, o3]);
+}
+
+/// P0A-21 M10: two independent DBs with different `observation_id`s produce identical canonical digests.
+#[test]
+fn p0a21_two_independent_dbs_with_different_observation_ids_match_digest() {
+    let mut s1 = SqliteMarketStore::open_in_memory().unwrap();
+    let mut s2 = SqliteMarketStore::open_in_memory().unwrap();
+    let lid = eurusd();
+    // Advance observation_id in s2 by inserting a dummy unrelated bar first.
+    let _dummy = p0a21_seed_h1(&mut s2, &lid, 5, dec!(9.99), "2024-06-05T00:00:00Z");
+    let o1 = p0a21_seed_h1(&mut s1, &lid, 0, dec!(1.10), "2024-06-05T00:00:00Z");
+    let o2 = p0a21_seed_h1(&mut s2, &lid, 0, dec!(1.10), "2024-06-05T00:00:00Z");
+    assert_ne!(o1, o2);
+
+    let b1 = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v1",
+        dec!(1.10),
+        "same-content-hash",
+        vec![o1],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    let b2 = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v1",
+        dec!(1.10),
+        "same-content-hash",
+        vec![o2],
+        "2024-06-06T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    s1.persist_derived_daily_bars(&lid, &[vec![b1]], t("2024-06-05T01:00:00Z"))
+        .unwrap();
+    s2.persist_derived_daily_bars(&lid, &[vec![b2]], t("2024-06-07T01:00:00Z"))
+        .unwrap();
+    assert_eq!(
+        s1.derived_daily_bars_canonical_digest(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+        )
+        .unwrap(),
+        s2.derived_daily_bars_canonical_digest(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+        )
+        .unwrap()
+    );
+}
+
+/// P0A-21 M15: each of the 6 columns of `idx_derived_daily_bars_first` must keep rows distinct,
+/// and attempting to insert a duplicate first version matching all 6 columns must fail.
+#[test]
+fn p0a21_every_first_key_column_separates_rows() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let lid1 = eurusd();
+    let o1 = p0a21_seed_h1(&mut s, &lid1, 0, dec!(1.10), "2024-06-05T00:00:00Z");
+    let lid2 = ListingId::new("exness:EXNESS:GBPUSD").unwrap();
+    let mut reg2 = registration();
+    reg2.instrument.canonical_instrument_id = CanonicalInstrumentId::new("FX:GBPUSD").unwrap();
+    reg2.listing.listing_id = lid2.clone();
+    reg2.listing.canonical_instrument_id = reg2.instrument.canonical_instrument_id.clone();
+    reg2.listing.symbol = Symbol::new("GBPUSD").unwrap();
+    let d = NaiveDate::from_ymd_opt(2024, 6, 4).unwrap();
+    let ps = d.and_hms_opt(0, 0, 0).unwrap().and_utc();
+    let pe = ps + chrono::Duration::hours(1);
+    let mut b2 = intraday(dec!(1.20), DataQuality::Fresh, "2024-06-05T00:00:00Z");
+    b2.listing_id = lid2.clone();
+    b2.timestamps.valid_from = Some(ps);
+    b2.timestamps.valid_to = Some(pe);
+    b2.timestamps.available_at = Some(pe);
+    s.persist_intraday_page(
+        "r-gbpusd",
+        "pv",
+        DataOriginClass::ReconstructedHistorical,
+        t("2026-12-20T00:00:00Z"),
+        &artifact("r-gbpusd"),
+        &reg2,
+        "H1",
+        &[b2],
+        &[],
+        None,
+    )
+    .unwrap();
+    let o2: i64 = s
+        .conn
+        .query_row("SELECT MAX(observation_id) FROM intraday_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+
+    let base = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v1",
+        dec!(1.10),
+        "h-base",
+        vec![o1],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    s.persist_derived_daily_bars(&lid1, &[vec![base.clone()]], t("2024-06-05T01:00:00Z"))
+        .unwrap();
+
+    // Differ each of the 6 key columns one at a time -> each must insert a distinct v1 row.
+    let variants = [
+        (lid2, base.clone(), o2),
+        (
+            lid1.clone(),
+            p0a21_new_bar(
+                "2024-06-05",
+                BarPriceBasis::Bid,
+                "00:00",
+                "merge_sunday_into_monday",
+                "derived_daily_h1_v1",
+                dec!(1.10),
+                "h-td",
+                vec![o1],
+                "2024-06-06T00:00:00Z",
+                "2024-06-06T00:00:00Z",
+            ),
+            o1,
+        ),
+        (
+            lid1.clone(),
+            p0a21_new_bar(
+                "2024-06-04",
+                BarPriceBasis::Ask,
+                "00:00",
+                "merge_sunday_into_monday",
+                "derived_daily_h1_v1",
+                dec!(1.10),
+                "h-basis",
+                vec![o1],
+                "2024-06-05T00:00:00Z",
+                "2024-06-05T00:00:00Z",
+            ),
+            o1,
+        ),
+        (
+            lid1.clone(),
+            p0a21_new_bar(
+                "2024-06-04",
+                BarPriceBasis::Bid,
+                "01:00",
+                "merge_sunday_into_monday",
+                "derived_daily_h1_v1",
+                dec!(1.10),
+                "h-boundary",
+                vec![o1],
+                "2024-06-05T01:00:00Z",
+                "2024-06-05T01:00:00Z",
+            ),
+            o1,
+        ),
+        (
+            lid1.clone(),
+            p0a21_new_bar(
+                "2024-06-04",
+                BarPriceBasis::Bid,
+                "00:00",
+                "calendar_day",
+                "derived_daily_h1_v1",
+                dec!(1.10),
+                "h-rule",
+                vec![o1],
+                "2024-06-05T00:00:00Z",
+                "2024-06-05T00:00:00Z",
+            ),
+            o1,
+        ),
+        (
+            lid1.clone(),
+            p0a21_new_bar(
+                "2024-06-04",
+                BarPriceBasis::Bid,
+                "00:00",
+                "merge_sunday_into_monday",
+                "derived_daily_h1_v2",
+                dec!(1.10),
+                "h-alg",
+                vec![o1],
+                "2024-06-05T00:00:00Z",
+                "2024-06-05T00:00:00Z",
+            ),
+            o1,
+        ),
+    ];
+    for (lid, bar, _) in variants {
+        let out = s
+            .persist_derived_daily_bars(&lid, &[vec![bar]], t("2024-06-06T01:00:00Z"))
+            .unwrap();
+        assert_eq!(out.versions_inserted, 1);
+    }
+    assert_eq!(count(&s.conn, "derived_daily_bars"), 7);
+
+    // Direct SQL duplicate of `base` v1 (exact same 6 key columns, corrects = NULL) must fail.
+    let err = s
+        .conn
+        .execute(
+            "INSERT INTO derived_daily_bars
+             (listing_id, trade_date, period_start, period_end, price_basis,
+              day_boundary_utc, weekend_rule, algorithm_version,
+              open, high, low, close, volume, volume_kind, null_reasons_json,
+              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+             VALUES (?1, '2024-06-04', '2024-06-04T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z',
+                     'bid', '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     '1', '1', '1', '1', '1', 'tick', '[]', 'FRESH', 1, 24, '[]', NULL, 'h-dup',
+                     '2024-06-05T00:00:00Z', '2024-06-05T00:00:00Z', '2024-06-05T00:00:00Z')",
+            params![lid1.as_str()],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("append-only"),
+        "expected append-only rejection: {err}"
+    );
+}
+
+/// P0A-21 Section 9C: upgrading a populated v13 DB preserves every row; failing migration 14
+/// mid-way rolls back cleanly to v13.
+#[test]
+fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
+    let dir = TempDir::new("mig-0014");
+    let db = dir.db();
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+            .unwrap();
+        migrations::migrate(&mut conn, &migrations::MIGRATIONS[..13]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO ingestion_runs VALUES ('r13','v','ReconstructedHistorical','2026-12-20T00:00:00Z',0,'','[]');
+             INSERT INTO providers (provider_id) VALUES ('exness');
+             INSERT INTO venues (venue_id) VALUES ('EXNESS');
+             INSERT INTO canonical_instruments (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
+             VALUES ('FX:EURUSD', 'forex', NULL, NULL, '[]');
+             INSERT INTO listings (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment, price_currency, settlement_currency, contract_type, source_product)
+             VALUES ('exness:EXNESS:EURUSD', 'FX:EURUSD', 'EXNESS', 'exness', 'EURUSD', '', 'USD', 'USD', 'cfd', 'bars_h1');
+             INSERT INTO raw_artifacts VALUES ('art13', 'r13', 'exness', 'bars_h1', 'f', 1, '00', 'ReconstructedHistorical', '1', '2026-12-20T00:00:00Z', '[]');
+             INSERT INTO intraday_bars
+             (listing_id, canonical_instrument_id, provider_id, venue_id, symbol, timeframe,
+              period_start, period_end, price_basis, open, high, low, close, data_quality,
+              raw_run_id, raw_artifact_id, received_at, source_product)
+             VALUES ('exness:EXNESS:EURUSD', 'FX:EURUSD', 'exness', 'EXNESS', 'EURUSD', 'H1',
+                     '2024-06-04T00:00:00.000000Z', '2024-06-04T01:00:00.000000Z', 'bid',
+                     '1.1', '1.2', '1.0', '1.15', 'FRESH', 'r13', 'art13',
+                     '2024-06-04T01:00:00.000000Z', 'bars_h1');",
+        )
+        .unwrap();
+
+        let mut bad = migrations::MIGRATIONS[..13].to_vec();
+        bad.push(migrations::Migration {
+            version: 14,
+            name: "derived_daily_bars",
+            sql: "CREATE TABLE derived_daily_bars (id INTEGER PRIMARY KEY);
+                  SELECT * FROM intentionally_missing_table_to_force_rollback;",
+        });
+        assert!(migrations::migrate(&mut conn, &bad).is_err());
+        let max_v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, 13, "failed migration 14 must leave DB at v13");
+        assert!(!migrations::table_exists(&conn, "derived_daily_bars").unwrap());
+        assert_eq!(count(&conn, "intraday_bars"), 1);
+    }
+
+    let store = SqliteMarketStore::open(&db).unwrap();
+    let max_v: i64 = store
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(max_v, 14);
+    assert_eq!(count(&store.conn, "intraday_bars"), 1);
+    assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
+    assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
 }
