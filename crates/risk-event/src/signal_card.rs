@@ -1061,7 +1061,7 @@ mod tests {
         include_str!("../../../config/master_rules.tier1_exploratory_v0_2.toml");
     const FX_COST_TOML: &str = include_str!("../../../config/cost_model.fx_exploratory_v0_1.toml");
     const GAP_V1_TOML: &str = include_str!("../../../config/gap_profile.synthetic_test_v0_1.toml");
-    const GAP_V2_TOML: &str = include_str!("../../../config/gap_profile.exness_fx_h1_v0_1.toml");
+    const GAP_V2_TOML: &str = include_str!("../../../config/gap_profile.exness_fx_h1_v0_2.toml");
 
     fn dt(s: &str) -> DateTime<Utc> {
         aiges_domain::utc_from_text(s).expect("valid UTC timestamp")
