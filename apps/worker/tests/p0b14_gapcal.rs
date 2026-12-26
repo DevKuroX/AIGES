@@ -1104,3 +1104,42 @@ fn a4_future_recorded_at_and_overflowing_valid_days_are_rejected() {
         assert!(!out.exists());
     }
 }
+
+/// P0B-14-A5 (verifier V1): `--out` must never point at the source database or its sidecar
+/// files, directly, by another spelling of the path, or through a symlink.
+#[test]
+fn a5_output_path_on_the_source_database_is_refused() {
+    let (dir, data_end) = seeded_eurusd_dir();
+    let db = dir.path().join("aiges.sqlite");
+    let before = db_sha256(&db);
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let mut targets = vec![
+        db.clone(),
+        dir.path().join("sub").join("..").join("aiges.sqlite"),
+        dir.path().join("aiges.sqlite-wal"),
+        dir.path().join("aiges.sqlite-shm"),
+    ];
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("sub").join("profile.toml");
+        std::os::unix::fs::symlink(&db, &link).unwrap();
+        targets.push(link);
+    }
+    targets.push(dir.path().join("AIGES.SQLITE-journal"));
+    for out in targets {
+        let existed = out.exists();
+        let res = run_eurusd(dir.path(), &out, data_end, &[]);
+        let err = String::from_utf8_lossy(&res.stderr).into_owned();
+        assert_eq!(
+            db_sha256(&db),
+            before,
+            "{} overwrote the source",
+            out.display()
+        );
+        assert_eq!(res.status.code(), Some(1), "{}: {err}", out.display());
+        assert!(err.contains("--out"), "{}: {err}", out.display());
+        assert_eq!(out.exists(), existed);
+    }
+    let ok = dir.path().join("profile.toml");
+    assert!(run_eurusd(dir.path(), &ok, data_end, &[]).status.success());
+}

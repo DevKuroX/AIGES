@@ -123,6 +123,52 @@ fn file_stamp(path: &Path) -> Result<(u64, Option<SystemTime>), String> {
     Ok((meta.len(), meta.modified().ok()))
 }
 
+/// Refuses an `--out` that resolves to the source database or one of its sidecar files
+/// (`-wal`, `-shm`, `-journal`), including through `..` or a symlink.
+fn refuse_out_on_source(out: &Path, data_dir: &Path, source_db: &Path) -> Result<(), String> {
+    let resolve = |p: &Path| {
+        std::fs::canonicalize(p).map_err(|e| format!("cannot resolve {}: {e}", p.display()))
+    };
+    let target = match std::fs::canonicalize(out) {
+        Ok(existing) => existing,
+        Err(_) => {
+            let parent = match out.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p,
+                _ => Path::new("."),
+            };
+            let name = out.file_name().ok_or("--out must name a file")?;
+            match std::fs::canonicalize(parent) {
+                Ok(dir) => dir.join(name),
+                // A parent that does not exist yet cannot be the source directory.
+                Err(_) => return Ok(()),
+            }
+        }
+    };
+    let source = resolve(source_db)?;
+    let data_dir = resolve(data_dir)?;
+    let on_source = |dir: &Path, db_name: &str| {
+        target.parent() == Some(dir)
+            && target.file_name().is_some_and(|n| {
+                n.to_string_lossy()
+                    .to_ascii_lowercase()
+                    .starts_with(&db_name.to_ascii_lowercase())
+            })
+    };
+    let source_name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if on_source(&data_dir, "aiges.sqlite")
+        || source.parent().is_some_and(|d| on_source(d, &source_name))
+    {
+        return Err(format!(
+            "--out {} points at the source database; choose another path",
+            out.display()
+        ));
+    }
+    Ok(())
+}
+
 fn point_digits_for(symbol: &str) -> u32 {
     if symbol.to_ascii_uppercase().ends_with("JPY") {
         3
@@ -251,6 +297,7 @@ fn run(args: &Args) -> Result<(), String> {
 
     let source_db = args.data_dir.join("aiges.sqlite");
     let (src_size_before, src_mtime_before) = file_stamp(&source_db)?;
+    refuse_out_on_source(&args.out, &args.data_dir, &source_db)?;
 
     // Copy the source database into a temporary directory; the source is never opened.
     let temp_dir = std::env::temp_dir().join(format!(
@@ -328,7 +375,9 @@ fn run(args: &Args) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&temp_dir);
     let (outcomes, total_unpaired) = result?;
 
-    // Checked before anything is written, so a changed source never leaves a profile behind.
+    // Checked before anything is written, so a source file that changed during calibration never
+    // leaves a profile behind. Commits that only reach the `-wal` file are not detected
+    // (P0B-14-A8).
     let (src_size_after, src_mtime_after) = file_stamp(&source_db)?;
     if src_size_before != src_size_after || src_mtime_before != src_mtime_after {
         return Err("source database metadata changed during calibration".to_string());
