@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-16 |
-| Status | Review |
+| Status | Selesai |
 | Task | A-07 |
 | Risiko | High |
 | Mode | Single |
