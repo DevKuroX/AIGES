@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu. `Selesai` dengan Alasan diawali **Modul saja** berarti kodenya lengkap dan teruji, tetapi belum dipanggil job mana pun ([`batches/README.md`](batches/README.md) Bab 4).
 
-Terakhir disinkronkan: 26 Des 2026 (P0B-14 `Siap`, K-41; P0A-22 ditambahkan untuk `P0A-16-F2` dan `Siap`, K-42; P0A-16 `Selesai` — kriteria 1 crypto diterima sebagai pengecualian terbatas volume dari raw payload Exness, K-40; K-38; PoC Alpaca, K-39; baseline 29 gelombang, K-37; P0A-21 `Selesai`; P0A-12 `Selesai` dengan catatan, K-34; `F-08` diterima, K-35; VPS sampai 3 sesi, K-36; P0A-18 `Selesai`; P0B-09 dipindah ke sesudah P0A-21). Sebelumnya 25 Des 2026 (K-33: kredensial demo di VPS, laptop hanya untuk bukti Windows; jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
+Terakhir disinkronkan: 26 Des 2026 (berita pindah ke P1 sebagai P11-03, `OD-14` ditutup, `OD-06` ditutup untuk kalender ekonomi, K-43; P0B-14 `Siap`, K-41; P0A-22 ditambahkan untuk `P0A-16-F2` dan `Siap`, K-42; P0A-16 `Selesai` — kriteria 1 crypto diterima sebagai pengecualian terbatas volume dari raw payload Exness, K-40; K-38; PoC Alpaca, K-39; baseline 29 gelombang, K-37; P0A-21 `Selesai`; P0A-12 `Selesai` dengan catatan, K-34; `F-08` diterima, K-35; VPS sampai 3 sesi, K-36; P0A-18 `Selesai`; P0B-09 dipindah ke sesudah P0A-21). Sebelumnya 25 Des 2026 (K-33: kredensial demo di VPS, laptop hanya untuk bukti Windows; jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
 
 ## Ringkasan
 
@@ -18,11 +18,11 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | Fase | Selesai | Sebagian | Berjalan | Belum mulai | Menunggu keputusan | Terhalang | Tidak diperlukan |
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
-| P0-A — Data Foundation | 6 | 4 | 0 | 2 | 0 | 1 | 0 |
+| P0-A — Data Foundation | 6 | 4 | 0 | 1 | 0 | 1 | 0 |
 | P0-B — Research Baseline | 4 | 1 | 0 | 5 | 1 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 7 | 1 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
-| P1 — Expansion | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
+| P1 — Expansion | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
 | P2 — Execution | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | PoC wajib | 4 | 2 | 0 | 4 | 0 | 0 | 1 |
 
@@ -34,7 +34,7 @@ Detail dan aturan di [`batches/README.md`](batches/README.md). **Siap** = boleh 
 
 Maksimal 3 sesi bersamaan di VPS dan 2 di laptop (K-31, K-36). Tiga sesi hanya bila ketiganya tidak bentrok. Dua batch Critical boleh bersamaan bila saling dideklarasikan dan filenya tidak bertumpuk (K-32); masing-masing tetap diaudit sebelum merge. Permintaan REST Exness dari dua batch jangan bersamaan, karena batasnya per akun.
 
-**Jadwal gelombang: baseline rencana (K-37, 26 Des 2026).** Ini **estimasi urutan, bukan komitmen tanggal**. Saat ditetapkan, sebelum P0A-18 merge: 71 batch = 17 selesai + 54 tersisa, dalam 29 gelombang (P0 13, P1 8, P2 8). Angka terkini ada di "Jumlah batch" di bawah. Syarat perkiraannya: keputusan owner tersedia tepat waktu, PoC data saham MT5 cukup, dan strategi lulus uji statistik. Bila strategi `FAIL`, P1 tetap tertutup.
+**Jadwal gelombang: baseline rencana (K-37, 26 Des 2026).** Ini **estimasi urutan, bukan komitmen tanggal**. Saat ditetapkan, sebelum P0A-18 merge: 71 batch = 17 selesai + 54 tersisa, dalam 29 gelombang (P0 13, P1 8, P2 8). Sesudah K-43, perkiraan P1 menjadi 9 gelombang. Angka terkini ada di "Jumlah batch" di bawah. Syarat perkiraannya: keputusan owner tersedia tepat waktu, PoC data saham MT5 cukup, dan strategi lulus uji statistik. Bila strategi `FAIL`, P1 tetap tertutup.
 
 Dihitung dari dependensi, `Touches`, dan migrasi di tiap file batch, dengan paling banyak 3 sesi. Diperiksa ulang setiap kali sebuah batch naik ke `Siap`. Batch yang sudah `Siap` tidak menunggu batch lain yang tidak berhubungan. Status tiap batch hanya dibaca dari tabel batch di bawah: `Siap` (boleh mulai), `Berjalan` (sedang dikerjakan), `Review` (PR terbuka), `Selesai` (sudah merge; untuk Critical termasuk verdict auditor).
 
@@ -49,7 +49,7 @@ Semua gelombang P0 berjalan di VPS. **C** = Critical, **H** = High.
 | 6 | P0A-07 **C** · P0C-02 **C** | P0B-14, P0C-01; P0C-02: definisi forward exposure |
 | 7 | P0B-06 **C** · P0C-04 **C** | P0B-05, P0A-16, P0A-21; P0C-02 |
 | 8 | P0A-08 **C** · P0B-07 **C** · P0C-03 **C** | P0A-14; P0B-06; P0C-01 |
-| 9 | P0A-05 **H** · P0A-06 **H** · P0D-01 **C** | PoC MT5; P0A-07, P0A-08, OD-06, OD-14; P0B-05, OD-08 |
+| 9 | P0A-05 **H** · P0A-06 **H** · P0D-01 **C** | PoC MT5; P0A-08, durasi blackout dan perilaku saat kalender gagal; P0B-05, OD-08 |
 | 10 | P0B-08 **H** | P0A-07, OD-17 |
 | 11 | P0B-09 **C** | P0A-21, ambang shock |
 | 12 | P0C-07 **H** | P0C-01, P0C-03, P0A-08 |
@@ -70,14 +70,17 @@ P1 dan P2 baru dibuka sesudah P0 lulus. Pembagiannya masih kasar:
 
 | Gelombang P1 | Batch | Gelombang P2 | Batch |
 |---|---|---|---|
-| 1 | P11-01 · P14-01 · P14-02 | 1 | P21-01 · P24-01 |
-| 2 | P11-02 · P12-01 · P14-03 | 2 | P21-02 |
-| 3 | P12-02 · P12-03 · P14-05 | 3 | P21-03 |
-| 4 | P12-04 · P13-01 · P14-06 | 4 | P21-04 |
-| 5 | P13-02 · P13-03 · P14-04 | 5 | P22-01 · P23-01 |
-| 6 | P15-01 | 6 | P22-02 · P25-01 |
-| 7 | P15-02 | 7 | P25-02 |
-| 8 | P15-03 | 8 | P25-03 |
+| 1 | P11-03 · P11-01 · P14-01 | 1 | P21-01 · P24-01 |
+| 2 | P14-02 · P11-02 | 2 | P21-02 |
+| 3 | P12-01 · P14-03 | 3 | P21-03 |
+| 4 | P12-02 · P12-03 · P14-05 | 4 | P21-04 |
+| 5 | P12-04 · P13-01 · P14-06 | 5 | P22-01 · P23-01 |
+| 6 | P13-02 · P13-03 · P14-04 | 6 | P22-02 · P25-01 |
+| 7 | P15-01 | 7 | P25-02 |
+| 8 | P15-02 | 8 | P25-03 |
+| 9 | P15-03 | — | — |
+
+P11-03 ditaruh di gelombang 1 supaya berita terekam sejak awal P1 (K-43). P11-03, P14-02, dan P12-01 sama-sama menambah migrasi, jadi masing-masing di gelombang berbeda. Akibatnya P14-02 mundur satu gelombang dan P1 menjadi 9 gelombang, satu lebih banyak dari perkiraan K-37. Bila P11-03 ditaruh di gelombang 2, P1 bisa tetap 8 gelombang, tetapi perekaman berita mulai lebih lambat.
 
 Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi):
 
@@ -103,13 +106,13 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71, ditambah P0A-22 = 72 = 20 `Selesai` + 1 `Review` + 3 `Siap` + 0 `Berjalan` + 48 `Draft`**. Sisa P0: 24 (15 Critical, 9 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22 dan P11-03 = **73 = 20 `Selesai` + 1 `Review` + 3 `Siap` + 0 `Berjalan` + 49 `Draft`**. Per fase: P0 43, P1 19, P2 11. Sisa P0: 23 (15 Critical, 8 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
 | P0A-15 | P0A-12 | Sama-sama Exness, sama-sama `Siap`, tanpa file yang bentrok |
 | P0A-20 | P0A-17 | Mengubah jalur backfill yang sama, dan wajib sebelum P0A-16 |
-| P0A-09 | P0A-06 | Sama-sama menunggu sumber data dari owner |
+| P0A-09 | P0A-06 | Sama-sama menunggu sumber data dari owner. Isinya (A-13) keluar lagi ke P11-03 (K-43) |
 | T0X-01 | P0A-13 | Sama-sama butuh PC owner; owner duduk satu kali |
 | P0B-15 | P0B-11 | Task sama (B-07), fungsi sama; tetap satu task Critical |
 | P0C-05 | P0C-06 | Laporan Technical PASS memakai bukti C-06 langsung |
@@ -125,7 +128,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-03](batches/P0A-03-a07-crypto-adapter.md) | A-07 adapter crypto: Binance (riset) + CFD crypto Exness (venue) | A-07 | High | Selesai | — |
 | [P0A-04](batches/P0A-04-a03-exness-stock-cfd-validation.md) | A-03 validasi CFD saham US Exness | A-03 | High | Selesai | — |
 | [P0A-05](batches/P0A-05-a08-exness-stock-cfd-adapter.md) | A-08 adapter CFD saham US Exness | A-08 | High | Draft | A-06; data saham bisa diambil (`P0A-04-F1`); **prasyarat owner:** PoC histori MT5 di laptop (K-29) |
-| [P0A-06](batches/P0A-06-a10-calendar-closure.md) | Kalender ekonomi, `WARM_UP`, dan metadata berita | A-10, A-13 | High | Draft | P0A-17, P0A-08 (ukuran `WARM_UP`), P0A-07 bagian forex dan crypto (berita); keputusan: OD-06, OD-14 |
+| [P0A-06](batches/P0A-06-a10-calendar-closure.md) | Kalender ekonomi dan `WARM_UP` | A-10 | High | Draft | P0A-17, P0A-08 (ukuran `WARM_UP`); keputusan: durasi blackout, tingkat dampak per instrumen, perilaku saat kalender gagal |
 | [P0A-07](batches/P0A-07-a09-registry-market-profile.md) | A-09 Registry dan Market Profile berversi tiga kelas | A-09 | Critical | Draft | A-06, P0A-17; bagian saham menunggu A-08 |
 | [P0A-08](batches/P0A-08-a11-recorder-crypto-idx.md) | A-11 lanjutan: recorder untuk crypto dan saham + F-48 | A-11 | Critical | Draft | P0A-01, P0A-14, P0B-13, P0A-19; bagian saham menunggu A-08 |
 | [P0A-10](batches/P0A-10-a11-price-parse-frame-batching.md) | A-11 perbaikan: harga ditolak, ukuran frame, ukur ulang sesi London | A-11 | Critical | Selesai | — |
@@ -152,7 +155,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-06](batches/P0B-06-b02-strategy-impl.md) | B-02 implementasi strategi awal di registry | B-02 | Critical | Draft | B-01, B-06, B-11, T0-13, P0A-12, P0A-16, P0A-21 |
 | [P0B-07](batches/P0B-07-b08-signal-validator.md) | B-08 validator anti-lookahead, dedup, umur sinyal | B-08 | Critical | Draft | B-02 |
 | [P0B-08](batches/P0B-08-b03-market-discovery.md) | B-03 Market Discovery | B-03 | High | Draft | P0A-07; keputusan: OD-17 (rumus/alasan Discovery P0-B); bagian saham menunggu A-08 |
-| [P0B-09](batches/P0B-09-b05-event-gate-profile.md) | B-05 Event Gate per profile | B-05 | Critical | Draft | P0A-12, P0A-17 (selesai), P0A-21; keputusan: ambang shock per kelas pasar, OD-06 (bagian kalender ekonomi) |
+| [P0B-09](batches/P0B-09-b05-event-gate-profile.md) | B-05 Event Gate per profile | B-05 | Critical | Draft | P0A-12, P0A-17 (selesai), P0A-21; keputusan: ambang shock per kelas pasar, durasi blackout dan perilaku saat kalender ekonomi gagal |
 | [P0B-10](batches/P0B-10-b06-trade-proposal.md) | B-06 Trade Proposal hipotetis dan data Signal Card per akun | B-06 | High | Selesai | — |
 | [P0B-11](batches/P0B-11-b07-admission-wiring.md) | B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar | B-07 | Critical | Selesai | — |
 | [P0B-12](batches/P0B-12-db-first-open.md) | DB dibuka dua proses bersamaan tanpa gagal | T0-15 | Critical | Selesai | — (tidak bersamaan dengan P0A-18) |
@@ -185,6 +188,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 |---|---|---|---|---|---|
 | [P11-01](batches/P11-01-p1e1-next-adapters.md) | P1.1 adapter berikutnya per kelas pasar | P1-E1 | High | Draft | M-P0-D; keputusan: Prioritas adapter berikutnya (owner) |
 | [P11-02](batches/P11-02-p1e1-provider-failover.md) | P1.1 failover provider | P1-E1 | High | Draft | P11-01 |
+| [P11-03](batches/P11-03-p1e1-news-metadata.md) | P1.1 perekaman metadata berita, wajib (K-43) | A-13 | High | Draft | M-P0-D, P0A-07 bagian forex dan crypto; keputusan: sumber berita (sisa OD-06) |
 
 **P1.2 Research expansion**
 
@@ -193,7 +197,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P12-01](batches/P12-01-p1e2-lifecycle-library.md) | P1.2 CandidateLifecycle, strategy library, varian exit | P1-E2 | High | Draft | M-P0-D; keputusan: OD-13 |
 | [P12-02](batches/P12-02-p1e2-strategy-builder.md) | P1.2 Strategy Builder | P1-E2 | High | Draft | P12-01; keputusan: TO-04 (format spesifikasi deklaratif) |
 | [P12-03](batches/P12-03-p1e2-router-market-status.md) | P1.2 strategy–market router dan status pasar | P1-E2 | High | Draft | P12-01 |
-| [P12-04](batches/P12-04-p1e2-risk-conflict-sentiment.md) | P1.2 partial scaling, konflik lintas strategi, sentimen/intermarket sebagai hipotesis | P1-E2 | High | Draft | P12-01 |
+| [P12-04](batches/P12-04-p1e2-risk-conflict-sentiment.md) | P1.2 partial scaling, konflik lintas strategi, sentimen/intermarket sebagai hipotesis | P1-E2 | High | Draft | P12-01, P11-03 (K-43) |
 
 **P1.3 Calibration, evidence, drift**
 
@@ -284,9 +288,9 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | OD-01 | Ditutup dengan keterbatasan (20 Des) | — |
 | OD-03 | Terbuka (angka dipakai sebagai asumsi eksplorasi berlabel) | Angka final master rules; validasi SAKSI; batas nilai config (`AUD-P0-RESEARCH-18`) |
 | OD-05 | Ditutup untuk P0 (21 Des, K-7..K-9): forex Exness, crypto CFD Exness + data Binance, saham CFD US Exness; ToS dicek ulang sebelum P2 | Data saham belum bisa diambil lewat Trading API (`P0A-04-F1`), dicari lewat MT5 (K-29): A-08 |
-| OD-06 | Terbuka | A-10 (kalender ekonomi), B-05 (bagian kalender ekonomi) |
+| OD-06 | Ditutup untuk sumber kalender ekonomi (26 Des, K-43); sumber berita dan discovery terbuka | A-13 (sumber berita); discovery P0-B |
 | OD-08 | Terbuka | D-01 |
-| OD-14 | Terbuka | A-13 |
+| OD-14 | Ditutup (26 Des, K-43): berita wajib P1, bukan syarat P0 | — |
 | OD-15 | Sebagian diputuskan (sisa: batas sensitivitas dan proporsi ambigu/unfilled) | C-01 |
 | OD-16 | Ditutup (K-1) | — |
 | OD-17 | Terbuka (arah EWMAC 16/64 ada; definisi bar harian sudah diputuskan, K-26) | B-01, B-02, B-03, B-11 |
@@ -339,10 +343,9 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | A-07 | Adapter crypto: Binance (riset) + CFD crypto Exness (venue) | High · Paralel · B | Selesai | P0A-03, P0A-11, P0A-12, P0A-16, P0A-17, P0A-22 | `docs/reports/P0A-03.md`; `docs/reports/P0A-12.md`; `docs/reports/P0A-11.md`; `docs/reports/P0A-17.md`; branch `feat/p0a-03-a07-crypto-adapter` | **Terbuka: `P0A-16-F2`** (label `GAP` salah di DB P0A-16; harga tidak terpengaruh), diperbaiki di P0A-22. **P0A-16 Selesai (26 Des 2026; `docs/reports/P0A-16.md`):** ingest ulang 7 pair forex + `BTCUSD`/`ETHUSD` ke dua DB baru VPS (18 job `SUCCEEDED`, 0×429, 0×401/1001, 0 koreksi/duplikat/karantina); digest `db1` = `db2` untuk forex dan `ETHUSD`, `BTCUSD` hanya beda volume 2 baris (bid/ask) `2026-12-12T07:00Z` dari raw payload Exness (`P0A-16-F1`, diterima owner sebagai pengecualian terbatas K-40); rekonsiliasi forex 337.413 bar berpasangan per DB: 0 nilai berbeda/0 hanya DB lama/0 hanya DB baru, 11.620 noise-only, 2.863 bar beda kualitas (409/simbol, kalender P0A-17), `F-31` terjelaskan (raw Exness tidak mengirim jam USDCHF `2022-08-07T21:00Z`); crypto cocok dengan P0A-03 Bab 5.2 kecuali klasifikasi gap (dijelaskan P0A-17) dan digest; sampel 256/256 jam per simbol cocok dengan Exness; rerun 9 job dan `rebuild-from-raw` memberi digest sama; `origin_class` satu ejaan `reconstructed_historical`; `P0A-03-F1` baseline baru siap diverifikasi. Adapter Binance Spot + registrasi Exness per kategori (`AUD-2212-1` ditutup) + label recorder `live_crypto_cfd` selesai; bukti live: Binance 81.820 bar/simbol (0× 429, digest identik 2 DB, rerun 0 duplikat), Exness `BTCUSD`/`ETHUSD` 67.893 bar berpasangan (0× 429, digest identik 2 DB); temuan `P0A-03-F2` (401/1001 clock-skew gagal PERMANEN), `F3` (spread pips crypto), `F4` (kalender crypto A-10). **P0A-12 (Selesai dengan catatan, K-34; `docs/reports/P0A-12.md`):** pacing `rate_limiter.rs` min_gap per-operasi dan global; Gate C live di VPS 25 Des 2026 **`INCONCLUSIVE`** (SEBELUM 337/337 ok, 0× 429, 114,46 dtk; SESUDAH 337/337 ok, 0× 429, 114,30 dtk; `P0A-04-F2` tetap terbuka/`INCONCLUSIVE`); pesan gagal 401/1001 membawa jumlah retry, selisih jam, dan jumlah 429; kriteria 1 (reproduksi `P0A-03-F2`) **INCONCLUSIVE** — `P0A-03-F2` tetap terbuka; `F-33` tidak ditautkan. **P0A-11 (Selesai; `docs/reports/P0A-11.md`, `docs/reports/P0A-11-audit.md`):** payload mentah tersimpan gzip sebelum normalisasi (migrasi `0011`, indeks append-only, nomor akun disamarkan) dan DB bisa dibangun ulang tanpa jaringan lewat `rebuild-from-raw`. PoC BTCUSD H1 30 hari: `159.988 B` menjadi `34.983 B`, perkiraan 7 major sejak 2019 `~15,64 MB`. **P0A-17 (Selesai; `docs/reports/P0A-17.md`):** mata uang Exness (`base_currency`/`quote_currency`) & Binance (`exchangeInfo` `baseAsset`/`quoteAsset`) wajib dari provider, forex dibatasi ISO 4217 aktif (`USDCNH` ditolak sebagai keterbatasan), spread crypto & non-forex dilaporkan dalam `bps` (`Decimal`) sementara forex tetap `pips`, `rebuild-from-raw` kompatibel DB lama dengan digest identik, `scope.market`/hash `job-contract-v2` tetap beku (K-24), 617 test Rust lulus (1 pra-ada `ignored`), 22/22 mutasi M1–M21 `KILLED`. |
 | A-08 | Adapter saham (CFD saham US Exness) | High · Paralel · B | Terhalang | P0A-05 | — | CFD saham US di akun Exness ini `trading_disabled` dan tidak punya histori (`P0A-04-F1`). Exness menyatakan Trading API belum mendukung saham. Tetap scope; menunggu PoC histori lewat MT5 (K-29); jalur kedua Alpaca (K-39) |
 | A-09 | Registry dan Market Profile berversi tiga kelas | Critical · Single · A | Belum mulai | P0A-07 | — | Belum bisa mulai: menunggu P0A-17. Bagian saham menunggu A-08 (K-16) |
-| A-10 | Kalender/availability per venue atau deferred_no_provider | High · Paralel · B | Sebagian | P0A-12, P0A-17, P0A-06 | PR #55, #56; `docs/reports/P0A-12.md`; `docs/reports/P0A-17.md` | Kalender ekonomi menunggu OD-06 (P0A-06); `F-08` diterima sebagai keterbatasan sampai kalender resmi masuk di P0A-06 (K-35). **P0A-12 (Selesai dengan catatan, K-34; `docs/reports/P0A-12.md`):** `exness_venue_calendar_id_for_listing` hanya menerima listing ID lengkap `exness:EXNESS_OTC:<simbol>:<kontrak>` → `EXNESS:{simbol}`; test `evaluate_event_gate`: EURUSD 25 Des `LOCKOUT`, kontrol venue `EXNESS_OTC` bukan `LOCKOUT`, BTCUSD 25 Des dan EURUSD Rabu 23 Des bukan `LOCKOUT`. Fungsi belum dipanggil job mana pun; `AUD-P0-DATA-14` tetap terbuka sampai disambungkan di P0B-09. **P0A-17 (Selesai; `docs/reports/P0A-17.md`):** config per instrumen `config/venue_calendar.exness_v0_3.toml` (`exness_calendar_v0.3`, loader ketat maks 366 hari & anti-duplikat), peringatan jendela 14 hari saat start & refresh harian, konversi DST `America/New_York` lewat `chrono-tz`, tutup awal 24 Des + peringatan mismatch provider vs config, kalender crypto Exness disimpan sebelum halaman 1 (tanpa overlay libur forex), Binance `venue_calendar: deferred_no_provider`, dan evaluasi gap historis per instrumen pada tanggal bar + snapshot `historical_calendar` di `request_context_json` (K-25, menutup `AUD-P0-DATA-15`). |
+| A-10 | Kalender/availability per venue atau deferred_no_provider | High · Paralel · B | Sebagian | P0A-12, P0A-17, P0A-06 | PR #55, #56; `docs/reports/P0A-12.md`; `docs/reports/P0A-17.md` | Kalender ekonomi belum ada datanya: sumber sudah dipilih (K-43), dikerjakan di P0A-06; `F-08` diterima sebagai keterbatasan sampai kalender resmi masuk di P0A-06 (K-35). **P0A-12 (Selesai dengan catatan, K-34; `docs/reports/P0A-12.md`):** `exness_venue_calendar_id_for_listing` hanya menerima listing ID lengkap `exness:EXNESS_OTC:<simbol>:<kontrak>` → `EXNESS:{simbol}`; test `evaluate_event_gate`: EURUSD 25 Des `LOCKOUT`, kontrol venue `EXNESS_OTC` bukan `LOCKOUT`, BTCUSD 25 Des dan EURUSD Rabu 23 Des bukan `LOCKOUT`. Fungsi belum dipanggil job mana pun; `AUD-P0-DATA-14` tetap terbuka sampai disambungkan di P0B-09. **P0A-17 (Selesai; `docs/reports/P0A-17.md`):** config per instrumen `config/venue_calendar.exness_v0_3.toml` (`exness_calendar_v0.3`, loader ketat maks 366 hari & anti-duplikat), peringatan jendela 14 hari saat start & refresh harian, konversi DST `America/New_York` lewat `chrono-tz`, tutup awal 24 Des + peringatan mismatch provider vs config, kalender crypto Exness disimpan sebelum halaman 1 (tanpa overlay libur forex), Binance `venue_calendar: deferred_no_provider`, dan evaluasi gap historis per instrumen pada tanggal bar + snapshot `historical_calendar` di `request_context_json` (K-25, menutup `AUD-P0-DATA-15`). |
 | A-11 | Price Recorder di engine daemon dengan deteksi gap, rekaman bertingkat, buffer sebelum sinyal, kapasitas watchlist, format lossless dan retensi sesuai hasil PoC-10; ulang PoC-01 dan PoC-08 di perangkat target | Critical · Single · A | Sebagian | P0A-01, P0A-10, P0A-14, P0A-19, P0A-08 | PR #54, #55, #56, #67; `docs/reports/P0A-01.md`; `docs/reports/P0A-10.md`; `docs/reports/P0A-10-audit.md`; `docs/reports/P0A-19.md`; `docs/reports/P0A-19-audit.md`; `research/p0-a/price-recorder-live/summary-london.json`; `kp10-london.json` | Batch P0A-10 (Selesai; PR #67 merged `41580ec` + fix audit `dcaf04e`): `P0A-01-F1`/`F2` diperbaiki dan diverifikasi live London–NY overlap 61 mnt (disetujui owner, `2026-12-21T14:49:42Z..15:50:43Z`): `23.707` tick, **0 ditolak (0,00%)**, `0%` `missing_event_ts`, 2× disconnect + 14 gap, crash/restart 14/14 segmen utuh + 7 restart gap. **K-P10 #3 median PASS `4,006 GB/thn`, p95 FAIL `6,867 GB/thn` > 6** (`P0A-10-F4`, diterima owner dengan basis median, K-15); **P0A-19 (`Selesai`; `docs/reports/P0A-19.md`):** penjaga demo recorder (`AUD-P0-WORKER-30`) dan penahanan/pelepasan 3 lock daemon (`JobAbandoned` vs `Clean`) dijaga test nyata (fitur `test-tls-extra-root` khusus `[dev-dependencies]`, `cargo tree` normal bersih), `7/7` mutasi M1–M7 `KILLED`, `AUD-P0-WORKER-35` direproduksi 3/500 gagal di Windows lalu diperbaiki di `recorder_runner.rs` dan diverifikasi `500/500` lulus di Windows (250 idle + 250 load), `643` test Rust lulus (1 pra-ada `ignored`); `A-11` tetap Sebagian sampai P0A-08 (crypto/saham) |
 | A-12 | Audit secret dan packaging | High · Paralel · B | Selesai | — | PR #57 | — |
-| A-13 | Metadata berita (opsional) | Low · Paralel · C | Belum mulai | P0A-06 | — | Belum bisa mulai: menunggu A-09 bagian forex dan crypto (K-16); opsional (OD-14) |
 
 ### P0-B — Research Baseline
 
@@ -352,7 +355,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-02 | Implementasi strategi awal di registry | Critical · Single · A | Belum mulai | P0B-06 | — | Belum bisa mulai: menunggu B-01, B-06, B-11, P0A-12, P0A-16, dan P0A-21 |
 | B-03 | Market Discovery: snapshot prioritas/non-prioritas, Top Mover, evalua… | High · Paralel · B | Belum mulai | P0B-08 | — | Belum bisa mulai: menunggu P0A-07 dan rumus Discovery (OD-17) |
 | B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical · Single · A | Selesai | P0B-03, P0B-14 | PR #58, PR #70; `docs/reports/P0B-03.md`; `docs/reports/P0B-03-audit.md`; `docs/reports/legacy/2026-12-21-b04a-risk-tier1.md`; `config/master_rules.tier1_exploratory_v0_2.toml`; `config/gap_profile.exness_fx_h1_v0_1.toml` | **Modul saja.** Belum dipanggil jalur produksi: batas rugi harian, risiko gabungan, cluster, dan stres baru berlaku sesudah P0C-02 (`AUD-P0-RISK-16`) |
-| B-05 | Event Gate per profile | Critical · Single · A | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu bar harian forex dan crypto (P0A-21) dan ambang shock per kelas pasar; bagian kalender ekonomi menunggu OD-06 |
+| B-05 | Event Gate per profile | Critical · Single · A | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu bar harian forex dan crypto (P0A-21) dan ambang shock per kelas pasar; bagian kalender ekonomi menunggu data dari P0A-06 |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Selesai | P0B-10 | `docs/reports/P0B-10.md` | **Modul saja.** Tipe Trade Proposal hipotetis dan SignalCard per akun sudah lengkap dan teruji di `crates/risk-event/src/signal_card.rs`; disambung ke job asli di P0B-06 |
 | B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Sebagian | P0B-02, P0B-11 | `docs/reports/P0B-02.md`, `docs/reports/P0B-11.md`, `docs/reports/P0B-11-audit.md` | Gerbang penerimaan tim (`FR-BOT-04`) sudah tersambung ke `submit-job`, `run-research-baseline`, `run-saksi-shadow`, dan daemon (`P0B-11`: migrasi `0010`, transaksi `IMMEDIATE`, pemulihan job CLI terputus, `job-contract-v2` K-24, derivasi `scope`), tetapi `schedule_team_work` (`FR-BOT-02`) dan `SharedTeamReport` (`FR-BOT-01`, `FR-BOT-05`) belum dipanggil job mana pun dan belum punya batch. Kebijakan sumber daya Manager final (`OD-09`/`OD-19`) di P1 |
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Belum bisa mulai: menunggu B-02 |
@@ -388,6 +391,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
+| A-13 | Metadata berita, wajib (K-43, dipindah dari P0-A) | Low · Paralel · C | Belum mulai | P11-03 | — | Belum bisa mulai: menunggu M-P0-D, A-09 bagian forex dan crypto (K-16), dan pilihan sumber berita (sisa OD-06) |
 | P1-E1 | P1.1 Adapter coverage | High · Paralel · B | Belum mulai | P11-01, P11-02 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builde… | High · Single · A | Belum mulai | P12-01, P12-02, P12-03, P12-04 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | High · Paralel · B | Belum mulai | P13-01, P13-02, P13-03 | — | Belum bisa mulai: menunggu M-P0-D |

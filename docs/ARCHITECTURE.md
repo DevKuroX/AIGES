@@ -5,10 +5,10 @@
 | Atribut | Nilai |
 |---|---|
 | Dokumen | System Architecture |
-| Versi | 0.18 |
-| Status | **Baseline dokumen v2 + keputusan owner 20 Des 2026 (`ADR-035` desktop Windows ACCEPTED, `TO-06` interim) + keputusan owner K-1..K-6 (batas kepercayaan kredensial MT5, profil koneksi, Android client, MCP allowlist).** v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). v0.16 mencatat penerimaan parsial `ADR-035` (desktop Windows) dan lokasi interim `TO-06`. v0.18 menambah ADR-039 (order manual, K-21, K-23) dan acuan UI K-20. ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 headless/`TO-02`, ADR-036) adalah gerbang fase dan menunggu keputusan owner |
+| Versi | 0.19 |
+| Status | **Baseline dokumen v2 + keputusan owner 20 Des 2026 (`ADR-035` desktop Windows ACCEPTED, `TO-06` interim) + keputusan owner K-1..K-6 (batas kepercayaan kredensial MT5, profil koneksi, Android client, MCP allowlist).** v0.13 terkunci di baseline v1; v0.14 menurunkan PRD v0.14; v0.15 menurunkan PRD v0.15 (penyelarasan 20 Des 2026: 16 FR baru, state `WARM_UP`, lihat Bab 16a) dan dikunci sebagai baseline v2 ([`RULES.md`](RULES.md) Bab 9). v0.16 mencatat penerimaan parsial `ADR-035` (desktop Windows) dan lokasi interim `TO-06`. v0.18 menambah ADR-039 (order manual, K-21, K-23) dan acuan UI K-20. v0.19 menyesuaikan ADR-015 dengan K-43. ADR berstatus `ACCEPTED` mengikat; ADR berstatus `PROPOSED` (ADR-029, ADR-035 headless/`TO-02`, ADR-036) adalah gerbang fase dan menunggu keputusan owner |
 | Tanggal | 20 Desember 2026 |
-| Mengikuti | [`PRD.md`](PRD.md) v0.19 |
+| Mengikuti | [`PRD.md`](PRD.md) v0.20 |
 | Diturunkan ke | [`roadmap/ROADMAP.md`](roadmap/ROADMAP.md), [`roadmap/milestones/`](roadmap/milestones/), [`design.md`](design.md) |
 
 ### Porsi dokumen
@@ -578,7 +578,7 @@ Setiap ADR punya tepat satu status: `PROPOSED` (belum mengikat), `ACCEPTED` (men
 | ADR-012 | React + TypeScript sebagai kandidat frontend | PROPOSED (`OD-07`) |
 | ADR-013 | Eksekusi broker dikecualikan dari P0 | ACCEPTED |
 | ADR-014 | Kalender ekonomi IDX di P0 | SUPERSEDED oleh ADR-020 dan ADR-025 |
-| ADR-015 | Berita sebagai metadata konteks P0, bukan input sinyal | ACCEPTED |
+| ADR-015 | Berita sebagai metadata konteks yang direkam mulai P1 (K-43), bukan input sinyal sebelum lolos uji `FR-RESEARCH-15` | ACCEPTED |
 | ADR-016 | Top Mover IDX sebagai konteks pasar | SUPERSEDED oleh ADR-020 dan ADR-021 (aturan bukan pemicu entry tetap berlaku) |
 | ADR-017 | Provider data dan kalender final belum dipilih; Exness Trader API dipilih sebagai provider eksekusi pertama, kapabilitas datanya belum diverifikasi | PROPOSED — pemilihan provider data terbuka (`OD-05`, `OD-06`) |
 | ADR-018 | Bukti pertama global dengan universe tetap | SUPERSEDED oleh ADR-020 |

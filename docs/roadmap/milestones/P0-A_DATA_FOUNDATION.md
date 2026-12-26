@@ -17,12 +17,12 @@ Engine headless merekam data nyata minimal satu instrumen per kelas pasar (forex
 
 ## 3. Requirement
 
-- **Utama:** `FR-EVIDENCE-02`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-DATA-09` (opsional), `FR-DATA-10`, `FR-DATA-11`, `FR-DATA-12` (desain skor kesehatan provider), `FR-DATA-14` (ukur/kumpul profil spread), `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`, `FR-EVENT-09` (ukur warm-up), `FR-PLAT-01`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
+- **Utama:** `FR-EVIDENCE-02`, `FR-DATA-01` s.d. `FR-DATA-06`, `FR-DATA-10`, `FR-DATA-11`, `FR-DATA-12` (desain skor kesehatan provider), `FR-DATA-14` (ukur/kumpul profil spread), `FR-RESEARCH-01`, `FR-EVENT-01`, `FR-EVENT-07`, `FR-EVENT-08`, `FR-EVENT-09` (ukur warm-up), `FR-PLAT-01`, `NFR-01`, `NFR-02`, `NFR-04`, `NFR-07`
 - **Dependensi (bukan klaim milestone ini):** `FR-EVIDENCE-01`, `FR-EVIDENCE-03`, `FR-RESEARCH-02`
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-01` (arah owner: forex major kandidat jalur mendalam; ditutup setelah empat bukti provider), `OD-05`, `OD-06`, `OD-14`, `OD-18` (PRD Bab 15.2); `TO-02` (padanan `TO-02` = `ADR-035` `PROPOSED`), `TO-07` (ARCHITECTURE Bab 17). Keputusan pembuka Tahap 0 sudah ditetapkan 18 Des 2026.
+`OD-01` (arah owner: forex major kandidat jalur mendalam; ditutup setelah empat bukti provider), `OD-05`, `OD-06` (sumber kalender ekonomi ditutup, K-43), `OD-18` (PRD Bab 15.2); `TO-02` (padanan `TO-02` = `ADR-035` `PROPOSED`), `TO-07` (ARCHITECTURE Bab 17). Keputusan pembuka Tahap 0 sudah ditetapkan 18 Des 2026.
 
 ## 5. Entry criteria
 
@@ -31,7 +31,7 @@ Engine headless merekam data nyata minimal satu instrumen per kelas pasar (forex
 
 ## 6. Task
 
-ROADMAP Bab 4.2: `A-01` s.d. `A-13`. Prasyarat: Tahap 0 (Bab 4.1).
+ROADMAP Bab 4.2: `A-01` s.d. `A-12`. Prasyarat: Tahap 0 (Bab 4.1).
 
 ## 7. Boleh dan tidak boleh
 
@@ -101,7 +101,7 @@ Setiap evidence menyebut keterbatasan point-in-time dan lisensi datasetnya.
 
 ## 13. Ditunda
 
-Replay lab penuh (`FR-DATA-08`, P1), adapter tambahan (P1.1), DuckDB/Parquet (ADR-006/007), sentimen berita (`FR-RESEARCH-15`, P1).
+Replay lab penuh (`FR-DATA-08`, P1), adapter tambahan (P1.1), DuckDB/Parquet (ADR-006/007), metadata berita (`FR-DATA-09`, A-13, P1.1; K-43), sentimen berita (`FR-RESEARCH-15`, P1).
 
 ## 14. Definition of Done
 

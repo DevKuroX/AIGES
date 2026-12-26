@@ -26,7 +26,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 - **Masalah / tujuan:** B-05 Event Gate per profile. Isi task dan acceptance ada di ROADMAP (B-05) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** P0A-12, P0A-17 (keduanya selesai), dan **P0A-21**. Job riset dan SAKSI hanya membaca bar harian `idx_equity_eod_professional` (`runner.rs:787`, `:1049`), jadi EURUSD dan BTCUSD belum bisa lewat job asli. A-10 masih `Sebagian`
-- **Keputusan owner yang dibutuhkan:** (1) ambang shock untuk forex dan crypto. Satu-satunya config memakai angka saham IDX: gerak harian 15% dan rentang harian 18% (`config/event_gate.idx_exploratory_v0_1.toml`). Angka usulan harus diukur dari data, bukan ditebak. (2) OD-06 untuk bagian kalender ekonomi. Sampai diputuskan, kalender ekonomi tetap `deferred_no_provider` (FR-EVENT-08)
+- **Keputusan owner yang dibutuhkan:** (1) ambang shock untuk forex dan crypto. Satu-satunya config memakai angka saham IDX: gerak harian 15% dan rentang harian 18% (`config/event_gate.idx_exploratory_v0_1.toml`). Angka usulan harus diukur dari data, bukan ditebak. (2) durasi blackout dan perilaku saat kalender ekonomi gagal. Sumbernya sudah diputuskan (K-43) dan datanya masuk lewat P0A-06; sampai datanya ada, kalender ekonomi tetap `deferred_no_provider` (FR-EVENT-08)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
 
 ## 2. Wajib dibaca
