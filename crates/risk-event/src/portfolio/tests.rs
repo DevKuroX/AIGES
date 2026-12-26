@@ -34,31 +34,32 @@ fn decision_time() -> DateTime<Utc> {
     utc_from_text("2026-12-20T12:00:00Z").unwrap()
 }
 
-fn q(p99: Decimal) -> GapQuantiles {
+fn q(p99: Decimal, point_digits: u32) -> GapQuantiles {
     GapQuantiles {
         observations: 500,
-        p50_price: p99 / dec!(4),
-        p95_price: p99 * dec!(2) / dec!(3),
+        p50_price: (p99 / dec!(4)).round_dp(point_digits),
+        p95_price: (p99 * dec!(2) / dec!(3)).round_dp(point_digits),
         p99_price: p99,
         max_price: p99 * dec!(2),
     }
 }
 
 fn inst(name: &str, intra: Option<Decimal>, cross: Option<Decimal>) -> GapProfileInstrumentV2 {
+    let point_digits = if name.ends_with("JPY") { 3 } else { 5 };
     GapProfileInstrumentV2 {
         canonical_instrument: name.to_string(),
-        point_digits: if name.ends_with("JPY") { 3 } else { 5 },
+        point_digits,
         bars_used: 1_000,
         data_period_start: utc_from_text("2019-03-25T09:00:00Z").unwrap(),
         data_period_end: utc_from_text("2026-11-30T21:00:00Z").unwrap(),
-        intra_session: intra.map(q),
-        cross_close: cross.map(q),
+        intra_session: intra.map(|v| q(v, point_digits)),
+        cross_close: cross.map(|v| q(v, point_digits)),
     }
 }
 
 fn profile_with(status: &str, instruments: Vec<GapProfileInstrumentV2>) -> GapProfileConfigV2 {
     GapProfileConfigV2 {
-        version: aiges_domain::config::GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION.to_string(),
+        version: aiges_domain::config::GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION.to_string(),
         sha256: "b".repeat(64),
         status: status.to_string(),
         source: "test_fixture".to_string(),
@@ -66,6 +67,7 @@ fn profile_with(status: &str, instruments: Vec<GapProfileInstrumentV2>) -> GapPr
         quantile: dec!(0.99),
         min_observations: 100,
         methodology: "synthetic_test_fixture".to_string(),
+        data_cutoff: utc_from_text("2026-12-01T00:00:00Z").unwrap(),
         valid_from: utc_from_text("2026-12-01T00:00:00Z").unwrap(),
         valid_to: utc_from_text("2027-12-01T00:00:00Z").unwrap(),
         recorded_at: utc_from_text("2026-12-01T00:00:00Z").unwrap(),
@@ -974,17 +976,19 @@ fn two_applicable_profiles_use_largest_gap_not_sum_or_smallest() {
     }
 }
 
-/// Gate C sanity on the committed calibrated profile (OD-22e): 7 majors, both groups with
-/// at least 100 observations, cross-close G > intra-session G for every instrument, production
-/// mode accepts it, and a proposal inside its validity uses the calibrated intra-session G.
+/// Gate C sanity on the committed calibrated v0.2 profile (OD-22e, K-41, P0B-14):
+/// 7 majors, both groups >= 100 observations, all prices on the point_digits grid,
+/// cross-close G > intra-session G for every instrument, production mode accepts it,
+/// retrospective use before `recorded_at` carries K-41 disclosure, and contemporaneous
+/// use after `recorded_at` does not.
 #[test]
 fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_intra() {
-    let toml_text = include_str!("../../../../config/gap_profile.exness_fx_h1_v0_1.toml");
+    let toml_text = include_str!("../../../../config/gap_profile.exness_fx_h1_v0_2.toml");
     let profile = load_gap_profile_v2_from_str(toml_text)
         .expect("committed calibrated gap profile must load");
     assert_eq!(
         profile.version,
-        aiges_domain::config::GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION
+        aiges_domain::config::GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION
     );
     assert_eq!(
         profile.status,
@@ -994,6 +998,10 @@ fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_
     assert_eq!(profile.min_observations, 100);
     assert_eq!(profile.instruments.len(), 7);
     assert_eq!(profile.sha256.len(), 64);
+    assert_eq!(
+        profile.data_cutoff,
+        utc_from_text("2026-12-18T22:00:00Z").unwrap()
+    );
     for inst in &profile.instruments {
         let intra = inst
             .intra_session
@@ -1005,6 +1013,23 @@ fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_
             .unwrap_or_else(|| panic!("{} cross missing", inst.canonical_instrument));
         assert!(intra.observations >= 100, "{}", inst.canonical_instrument);
         assert!(cross.observations >= 100, "{}", inst.canonical_instrument);
+        for price in [
+            intra.p50_price,
+            intra.p95_price,
+            intra.p99_price,
+            intra.max_price,
+            cross.p50_price,
+            cross.p95_price,
+            cross.p99_price,
+            cross.max_price,
+        ] {
+            assert!(
+                price.normalize().scale() <= inst.point_digits,
+                "{} price {price} exceeds {} digits",
+                inst.canonical_instrument,
+                inst.point_digits
+            );
+        }
         assert!(
             cross.gap() > intra.gap(),
             "{} cross-close G {} must exceed intra-session G {}",
@@ -1016,12 +1041,13 @@ fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_
 
     let r = rules();
     let cm = cost_model();
-    let at = profile.recorded_at + Duration::hours(1);
+    // Retrospective call inside [valid_from, valid_to) and fx_calendar() (before recorded_at).
+    let at_retro = utc_from_text("2026-12-21T12:00:00Z").unwrap();
+    assert!(profile.recorded_at > at_retro);
     let req = request_with(
-        // 15 minutes at 23:31 UTC on 21 Dec stays inside the calendar session.
-        proposal_with(long_proposal_at("EURUSD", at), eurusd_spec(), 900),
+        proposal_with(long_proposal_at("EURUSD", at_retro), eurusd_spec(), 900),
         usd_account(dec!(10_000)),
-        at.date_naive(),
+        at_retro.date_naive(),
     );
     let out = evaluate_portfolio_risk(
         &req,
@@ -1032,13 +1058,48 @@ fn committed_calibrated_gap_profile_is_production_ready_and_cross_close_exceeds_
         &[],
         GapProfileAccessMode::Production,
     )
-    .expect("calibrated profile must be accepted on production path");
-    // EURUSD intra-session G = p99 0.00023; stressed per lot = 323 + 19 + 18.9735 = 360.9735,
-    // plus swap 7 * 3 * 1.5 = 31.50 -> lot_stressed = floor(200 / 392.4735, 0.01) = 0.50 > planned 0.29 -> 0.29 lot.
+    .expect("calibrated profile must be accepted retrospectively on production path (K-41)");
     assert_eq!(out.proposal_gap_condition, Some(GapCondition::IntraSession));
     assert_eq!(out.proposal_gap_price, Some(dec!(0.00023)));
     assert_eq!(out.decision, RiskDecision::Allow, "{:?}", out.reason_codes);
     assert_eq!(out.lot_size, dec!(0.29));
+    assert!(out.retrospective_gap_profile_used);
+    assert_eq!(
+        out.retrospective_gap_profile_label.as_deref(),
+        Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+    );
+    assert_eq!(out.gap_profile_refs.len(), 1);
+    assert!(out.gap_profile_refs[0].retrospective);
+    assert_eq!(out.gap_profile_refs[0].recorded_at, profile.recorded_at);
+    assert_eq!(out.gap_profile_refs[0].data_cutoff, profile.data_cutoff);
+
+    // Contemporaneous call after recorded_at carries NO retrospective label.
+    let at_contemp = profile.recorded_at + Duration::hours(1);
+    let req_contemp = request_with(
+        proposal_with(long_proposal_at("EURUSD", at_contemp), eurusd_spec(), 900),
+        usd_account(dec!(10_000)),
+        at_contemp.date_naive(),
+    );
+    let out_contemp = evaluate_portfolio_risk(
+        &req_contemp,
+        &r,
+        &one_model(&req_contemp, &cm),
+        std::slice::from_ref(&profile),
+        &[],
+        &[],
+        GapProfileAccessMode::Production,
+    )
+    .expect("calibrated profile must be accepted contemporaneously on production path");
+    assert_eq!(
+        out_contemp.proposal_gap_condition,
+        Some(GapCondition::CrossClose)
+    );
+    assert_eq!(out_contemp.proposal_gap_price, Some(dec!(0.00635)));
+    assert!(!out_contemp.retrospective_gap_profile_used);
+    assert_eq!(out_contemp.retrospective_gap_profile_label, None);
+    assert_eq!(out_contemp.gap_profile_refs.len(), 1);
+    assert!(!out_contemp.gap_profile_refs[0].retrospective);
+    assert_eq!(out_contemp.gap_profile_refs[0].retrospective_label, None);
 }
 
 // ---------------------------------------------------------------------------
@@ -1608,12 +1669,12 @@ fn aud_proposal_and_spec_instrument_must_match() {
     assert_eq!(out.decision, RiskDecision::Reject);
 }
 
-/// RISK-10: a profile is valid for `valid_from <= t < valid_to`, and never before it was
-/// recorded.
+/// RISK-10 + K-41: a v0.2 profile is valid iff `data_cutoff <= valid_from <= t < valid_to`;
+/// a profile recorded after `t` is accepted with the mandatory K-41 retrospective label.
 #[test]
 fn aud_gap_profile_validity_window_is_half_open() {
     let t = decision_time();
-    let run = |edit: &dyn Fn(&mut GapProfileConfigV2)| {
+    let run_out = |edit: &dyn Fn(&mut GapProfileConfigV2)| {
         let mut p = default_profile();
         edit(&mut p);
         let req = request_with(
@@ -1621,8 +1682,9 @@ fn aud_gap_profile_validity_window_is_half_open() {
             usd_account(dec!(10_000)),
             dec20(),
         );
-        eval(&req, &rules(), &cost_model(), &[p], &[]).decision
+        eval(&req, &rules(), &cost_model(), &[p], &[])
     };
+    let run = |edit: &dyn Fn(&mut GapProfileConfigV2)| run_out(edit).decision;
     assert_eq!(run(&|p| p.valid_to = t), RiskDecision::Reject);
     assert_eq!(
         run(&|p| p.valid_to = t + Duration::seconds(1)),
@@ -1645,15 +1707,34 @@ fn aud_gap_profile_validity_window_is_half_open() {
     assert!(v1.gap_for("EURUSD", v1.valid_to).is_none());
     assert_eq!(run(&|p| p.valid_from = t), RiskDecision::Allow);
     assert_eq!(
-        run(&|p| p.recorded_at = t + Duration::seconds(1)),
+        run(&|p| p.valid_from = t + Duration::seconds(1)),
         RiskDecision::Reject
+    );
+    assert_eq!(
+        run(&|p| p.data_cutoff = p.valid_from + Duration::seconds(1)),
+        RiskDecision::Reject
+    );
+    // K-41: recorded_at > decision_time is permitted inside [valid_from, valid_to)
+    // and MUST carry the exact retrospective disclosure label and timestamps.
+    let later = t + Duration::seconds(1);
+    let retro_out = run_out(&|p| p.recorded_at = later);
+    assert_eq!(retro_out.decision, RiskDecision::Allow);
+    assert!(retro_out.retrospective_gap_profile_used);
+    assert_eq!(
+        retro_out.retrospective_gap_profile_label.as_deref(),
+        Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+    );
+    assert_eq!(retro_out.gap_profile_refs[0].recorded_at, later);
+    assert_eq!(
+        retro_out.gap_profile_refs[0].data_cutoff,
+        utc_from_text("2026-12-01T00:00:00Z").unwrap()
     );
 }
 
 /// RISK-11: the calibrated status needs quantile 0.99 and at least 100 observations.
 #[test]
 fn aud_loader_rejects_weak_calibrated_profiles() {
-    let good = include_str!("../../../../config/gap_profile.exness_fx_h1_v0_1.toml");
+    let good = include_str!("../../../../config/gap_profile.exness_fx_h1_v0_2.toml");
     assert!(load_gap_profile_v2_from_str(good).is_ok());
     for (from, to) in [
         ("quantile = \"0.99\"", "quantile = \"0.95\""),
@@ -1707,4 +1788,173 @@ fn aud_calendar_from_the_future_or_in_local_time_is_conservative() {
         }
     }
     assert!(horizon_crosses_market_closure(t, 3_600, &[local]));
+}
+
+/// P0B-14 (Kriteria 7, M13, M14, K-41): retrospective flag and exact label are computed from
+/// timestamps on EffectiveGap, GapProfileRef, PositionRiskBreakdown, and PortfolioRiskAssessment
+/// (including open-position-only retrospective use and Halt/Reject paths).
+#[test]
+fn p0b14_retrospective_label_follows_recorded_at_on_every_risk_output() {
+    let t = decision_time();
+    let cutoff = utc_from_text("2026-12-01T00:00:00Z").unwrap();
+    let retro_recorded = t + Duration::days(6);
+
+    // 1. Profile created AFTER decision_time -> retrospective = true + exact label + timestamps.
+    let mut retro_eur = profile_with(
+        aiges_domain::config::GAP_PROFILE_STATUS_CALIBRATED_OD22,
+        vec![inst("EURUSD", Some(dec!(0.0020)), Some(dec!(0.0020)))],
+    );
+    retro_eur.recorded_at = retro_recorded;
+
+    let mut contemp_gbp = profile_with(
+        aiges_domain::config::GAP_PROFILE_STATUS_CALIBRATED_OD22,
+        vec![inst("GBPUSD", Some(dec!(0.0030)), Some(dec!(0.0030)))],
+    );
+    contemp_gbp.recorded_at = t; // recorded_at == decision_time -> NOT retrospective
+
+    let eff_retro = select_effective_gap(
+        "EURUSD",
+        t,
+        0,
+        None,
+        &[],
+        std::slice::from_ref(&retro_eur),
+        GapProfileAccessMode::Production,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(eff_retro.retrospective);
+    assert_eq!(
+        eff_retro.retrospective_label.as_deref(),
+        Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+    );
+    assert_eq!(eff_retro.profile_recorded_at, retro_recorded);
+    assert_eq!(eff_retro.profile_data_cutoff, cutoff);
+
+    let eff_contemp = select_effective_gap(
+        "GBPUSD",
+        t,
+        0,
+        None,
+        &[],
+        std::slice::from_ref(&contemp_gbp),
+        GapProfileAccessMode::Production,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!eff_contemp.retrospective);
+    assert_eq!(eff_contemp.retrospective_label, None);
+    assert_eq!(eff_contemp.profile_recorded_at, t);
+    assert_eq!(eff_contemp.profile_data_cutoff, cutoff);
+
+    // Open position uses retrospective profile while proposal uses contemporaneous profile:
+    // PositionRiskBreakdown and top-level PortfolioRiskAssessment must both carry the label,
+    // while the GBPUSD ref remains non-retrospective.
+    let mut acct = usd_account(dec!(10_000));
+    acct.open_positions = vec![open_long(
+        "EURUSD",
+        "EUR",
+        "USD",
+        dec!(0.02),
+        dec!(1.10000),
+        dec!(1.09900),
+        dec!(1.09920),
+        Some(dec!(1.09500)),
+        0,
+    )];
+    let req = request_with(
+        proposal_with(
+            long_proposal_at("GBPUSD", t),
+            fx_spec("GBPUSD", "GBP", "USD"),
+            0,
+        ),
+        acct,
+        dec20(),
+    );
+    let mut models = CostModels::new();
+    models.insert("EURUSD".to_string(), cost_model());
+    models.insert("GBPUSD".to_string(), cost_model());
+    let out = evaluate_portfolio_risk(
+        &req,
+        &rules(),
+        &models,
+        &[retro_eur.clone(), contemp_gbp.clone()],
+        &[],
+        &[],
+        GapProfileAccessMode::Production,
+    )
+    .unwrap();
+    assert_eq!(out.open_positions.len(), 1);
+    let pos_bd = &out.open_positions[0];
+    assert!(pos_bd.gap_profile_retrospective);
+    assert_eq!(
+        pos_bd.gap_profile_retrospective_label.as_deref(),
+        Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+    );
+    assert_eq!(pos_bd.gap_profile_recorded_at, Some(retro_recorded));
+    assert_eq!(pos_bd.gap_profile_data_cutoff, Some(cutoff));
+    assert!(out.retrospective_gap_profile_used);
+    assert_eq!(
+        out.retrospective_gap_profile_label.as_deref(),
+        Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+    );
+    let eur_ref = out
+        .gap_profile_refs
+        .iter()
+        .find(|r| r.recorded_at == retro_recorded)
+        .expect("retrospective EURUSD ref must be present");
+    assert!(eur_ref.retrospective);
+    assert_eq!(
+        eur_ref.retrospective_label.as_deref(),
+        Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+    );
+    let gbp_ref = out
+        .gap_profile_refs
+        .iter()
+        .find(|r| r.recorded_at == t)
+        .expect("contemporaneous GBPUSD ref must be present");
+    assert!(!gbp_ref.retrospective);
+    assert_eq!(gbp_ref.retrospective_label, None);
+
+    // 2. All profiles contemporaneous (recorded_at < decision_time and == decision_time) -> NO label.
+    let mut earlier_eur = retro_eur.clone();
+    earlier_eur.recorded_at = t - Duration::seconds(1);
+    let out_clean = evaluate_portfolio_risk(
+        &req,
+        &rules(),
+        &models,
+        &[earlier_eur, contemp_gbp],
+        &[],
+        &[],
+        GapProfileAccessMode::Production,
+    )
+    .unwrap();
+    assert!(!out_clean.open_positions[0].gap_profile_retrospective);
+    assert_eq!(
+        out_clean.open_positions[0].gap_profile_retrospective_label,
+        None
+    );
+    assert!(!out_clean.retrospective_gap_profile_used);
+    assert_eq!(out_clean.retrospective_gap_profile_label, None);
+    assert!(out_clean.gap_profile_refs.iter().all(|r| !r.retrospective));
+
+    // 3. Even on a Halt decision (missing SL on open position), retrospective disclosure is preserved.
+    let mut halt_req = req.clone();
+    halt_req.account.open_positions[0].stop_loss = None;
+    let out_halt = evaluate_portfolio_risk(
+        &halt_req,
+        &rules(),
+        &models,
+        &[retro_eur],
+        &[],
+        &[],
+        GapProfileAccessMode::Production,
+    )
+    .unwrap();
+    assert_eq!(out_halt.decision, RiskDecision::Halt);
+    assert!(out_halt.retrospective_gap_profile_used);
+    assert_eq!(
+        out_halt.retrospective_gap_profile_label.as_deref(),
+        Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+    );
 }

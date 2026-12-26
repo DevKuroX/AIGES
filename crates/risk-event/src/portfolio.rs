@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+pub use aiges_domain::config::RETROSPECTIVE_GAP_PROFILE_LABEL;
 use aiges_domain::config::{
     validate_gap_profile_mode, GapProfileAccessMode, GapProfileConfigV2, GapQuantiles,
     Tier1MasterRulesV2,
@@ -254,7 +255,7 @@ impl GapCondition {
     }
 }
 
-/// Selected effective `G` for one instrument/condition with provenance (OD-22c/22d).
+/// Selected effective `G` for one instrument/condition with provenance (OD-22c/22d, K-41).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EffectiveGap {
     pub condition: GapCondition,
@@ -263,16 +264,24 @@ pub struct EffectiveGap {
     pub profile_version: String,
     pub profile_sha256: String,
     pub profile_status: String,
+    pub profile_data_cutoff: DateTime<Utc>,
+    pub profile_recorded_at: DateTime<Utc>,
+    pub retrospective: bool,
+    pub retrospective_label: Option<String>,
     pub profiles_considered: usize,
     pub selection_note: String,
 }
 
-/// Identifies a gap profile used in an assessment (version + hash + status).
+/// Identifies a gap profile used in an assessment (version + hash + status + K-41 provenance).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GapProfileRef {
     pub version: String,
     pub sha256: String,
     pub status: String,
+    pub data_cutoff: DateTime<Utc>,
+    pub recorded_at: DateTime<Utc>,
+    pub retrospective: bool,
+    pub retrospective_label: Option<String>,
 }
 
 /// One open position with the fields needed for forward/stressed exposure (FR-RISK-16/19).
@@ -330,6 +339,10 @@ pub struct PositionRiskBreakdown {
     pub effective_gap: Option<Decimal>,
     pub gap_profile_version: Option<String>,
     pub gap_profile_sha256: Option<String>,
+    pub gap_profile_data_cutoff: Option<DateTime<Utc>>,
+    pub gap_profile_recorded_at: Option<DateTime<Utc>>,
+    pub gap_profile_retrospective: bool,
+    pub gap_profile_retrospective_label: Option<String>,
     pub fx_quote_to_account: Option<Decimal>,
     pub fx_source: Option<String>,
     pub reason_codes: Vec<String>,
@@ -382,6 +395,10 @@ pub struct PortfolioRiskAssessment {
     pub cost_model_version: String,
     pub cost_model_sha256: String,
     pub gap_profile_refs: Vec<GapProfileRef>,
+    /// True iff any gap profile used in this assessment was recorded after `decision_time` (K-41).
+    pub retrospective_gap_profile_used: bool,
+    /// Exact K-41 disclosure label when [`Self::retrospective_gap_profile_used`] is true.
+    pub retrospective_gap_profile_label: Option<String>,
     pub daily_loss: DailyLossAssessment,
     pub open_positions: Vec<PositionRiskBreakdown>,
     pub forward_exposure_open_total: Decimal,
@@ -611,12 +628,13 @@ fn matching_calendars<'a>(
     }
 }
 
-/// Selects the effective `G` for `instrument` at `decision_time` (OD-22c/22d/22e):
+/// Selects the effective `G` for `instrument` at `decision_time` (OD-22c/22d/22e, K-41):
 /// - condition from the venue calendar over `horizon_seconds` (cross-close if the position
 ///   can cross a market closure before the horizon, otherwise intra-session);
-/// - among all valid profiles (`recorded_at <= decision_time` and inside `[valid_from,
-///   valid_to)`) that have the instrument and the needed group, picks the LARGEST G, never
-///   the sum and never the smallest;
+/// - among all valid profiles (`data_cutoff <= valid_from <= decision_time < valid_to`) that
+///   have the instrument and the needed group, picks the LARGEST G, never the sum and never
+///   the smallest;
+/// - profiles with `recorded_at > decision_time` are marked retrospective from timestamps (K-41);
 /// - missing/expired profile or missing group returns `Ok(None)` (fail-closed);
 /// - `synthetic_test_only` on the production path returns `Err` (F-75).
 #[allow(clippy::too_many_arguments)]
@@ -665,6 +683,8 @@ pub fn select_effective_gap(
     let Some((gap_price, observations, p)) = best else {
         return Ok(None);
     };
+    let retrospective = p.is_retrospective_at(decision_time);
+    let retrospective_label = p.retrospective_label_at(decision_time).map(str::to_string);
     Ok(Some(EffectiveGap {
         condition,
         gap_price,
@@ -672,6 +692,10 @@ pub fn select_effective_gap(
         profile_version: p.version.clone(),
         profile_sha256: p.sha256.clone(),
         profile_status: p.status.clone(),
+        profile_data_cutoff: p.data_cutoff,
+        profile_recorded_at: p.recorded_at,
+        retrospective,
+        retrospective_label,
         profiles_considered: considered,
         selection_note: format!(
             "condition={}; profiles_considered={considered}; chosen=max G among valid profiles (OD-22c), not summed",
@@ -823,6 +847,10 @@ pub fn evaluate_open_position(
         effective_gap: gap.as_ref().map(|g| g.gap_price),
         gap_profile_version: gap.as_ref().map(|g| g.profile_version.clone()),
         gap_profile_sha256: gap.as_ref().map(|g| g.profile_sha256.clone()),
+        gap_profile_data_cutoff: gap.as_ref().map(|g| g.profile_data_cutoff),
+        gap_profile_recorded_at: gap.as_ref().map(|g| g.profile_recorded_at),
+        gap_profile_retrospective: gap.as_ref().is_some_and(|g| g.retrospective),
+        gap_profile_retrospective_label: gap.as_ref().and_then(|g| g.retrospective_label.clone()),
         fx_quote_to_account: fx_q2a.as_ref().map(|(r, _)| *r),
         fx_source: fx_q2a.as_ref().map(|(_, s)| s.clone()),
         reason_codes,
@@ -1098,21 +1126,43 @@ pub fn evaluate_portfolio_risk(
         mode,
     )?;
 
-    // 4. Gap profile references used (version + hash + status), deterministic order.
-    let mut refs: BTreeMap<(String, String, String), GapProfileRef> = BTreeMap::new();
+    // 4. Gap profile references used (version + hash + status + K-41 provenance), deterministic order.
+    type GapProfileRefKey = (String, String, String, DateTime<Utc>, DateTime<Utc>, bool);
+    let mut refs: BTreeMap<GapProfileRefKey, GapProfileRef> = BTreeMap::new();
     for bd in &open_breakdowns {
-        if let (Some(v), Some(h)) = (&bd.gap_profile_version, &bd.gap_profile_sha256) {
+        if let (Some(v), Some(h), Some(cutoff), Some(rec_at)) = (
+            &bd.gap_profile_version,
+            &bd.gap_profile_sha256,
+            bd.gap_profile_data_cutoff,
+            bd.gap_profile_recorded_at,
+        ) {
             let status = gap_profiles
                 .iter()
-                .find(|p| p.version == *v && p.sha256 == *h)
+                .find(|p| {
+                    p.version == *v
+                        && p.sha256 == *h
+                        && p.data_cutoff == cutoff
+                        && p.recorded_at == rec_at
+                })
                 .map(|p| p.status.clone())
                 .unwrap_or_default();
             refs.insert(
-                (v.clone(), h.clone(), status.clone()),
+                (
+                    v.clone(),
+                    h.clone(),
+                    status.clone(),
+                    cutoff,
+                    rec_at,
+                    bd.gap_profile_retrospective,
+                ),
                 GapProfileRef {
                     version: v.clone(),
                     sha256: h.clone(),
                     status,
+                    data_cutoff: cutoff,
+                    recorded_at: rec_at,
+                    retrospective: bd.gap_profile_retrospective,
+                    retrospective_label: bd.gap_profile_retrospective_label.clone(),
                 },
             );
         }
@@ -1123,14 +1173,25 @@ pub fn evaluate_portfolio_risk(
                 g.profile_version.clone(),
                 g.profile_sha256.clone(),
                 g.profile_status.clone(),
+                g.profile_data_cutoff,
+                g.profile_recorded_at,
+                g.retrospective,
             ),
             GapProfileRef {
                 version: g.profile_version.clone(),
                 sha256: g.profile_sha256.clone(),
                 status: g.profile_status.clone(),
+                data_cutoff: g.profile_data_cutoff,
+                recorded_at: g.profile_recorded_at,
+                retrospective: g.retrospective,
+                retrospective_label: g.retrospective_label.clone(),
             },
         );
     }
+    let gap_profile_refs: Vec<GapProfileRef> = refs.into_values().collect();
+    let retrospective_gap_profile_used = gap_profile_refs.iter().any(|r| r.retrospective);
+    let retrospective_gap_profile_label =
+        retrospective_gap_profile_used.then(|| RETROSPECTIVE_GAP_PROFILE_LABEL.to_string());
 
     let b04a_account = AccountRiskSnapshot {
         account_id: account.account_id.clone(),
@@ -1173,7 +1234,9 @@ pub fn evaluate_portfolio_risk(
         rules_status: rules.status.clone(),
         cost_model_version: proposal_cost_model.map_or_else(String::new, |m| m.version.clone()),
         cost_model_sha256: proposal_cost_model.map_or_else(String::new, |m| m.sha256.clone()),
-        gap_profile_refs: refs.into_values().collect(),
+        gap_profile_refs,
+        retrospective_gap_profile_used,
+        retrospective_gap_profile_label,
         daily_loss: daily_loss.clone(),
         open_positions: open_breakdowns.clone(),
         forward_exposure_open_total: forward_open_total,

@@ -38,8 +38,13 @@ pub const GAP_PROFILE_STATUS_EXPLORATORY_OD22: &str = "exploratory_assumption_od
 /// Calibrated, production-eligible gap profile status (OD-22e, B-04b). `synthetic_test_only`
 /// remains accepted by the loader for fixtures but is rejected on the production path (F-75).
 pub const GAP_PROFILE_STATUS_CALIBRATED_OD22: &str = "calibrated_exploratory_od22";
-/// Version of the conditional gap profile schema calibrated from provider H1 bid/ask bars (OD-22e).
-pub const GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION: &str = "gap-profile-exness-fx-h1-v0.1";
+/// Version of the conditional gap profile schema calibrated from provider H1 bid/ask bars
+/// with an explicit point-in-time `data_cutoff` (OD-22e, K-41, P0B-14).
+pub const GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION: &str = "gap-profile-exness-fx-h1-v0.2";
+/// Mandatory disclosure label when a gap profile created after `decision_time` is used
+/// retrospectively (K-41).
+pub const RETROSPECTIVE_GAP_PROFILE_LABEL: &str =
+    "retrospective simulation using a newly created risk profile";
 pub const COST_MODEL_IDX_EXPLORATORY_VERSION: &str = "idx-cost-exploratory-v0.2";
 /// Synthetic non-IDX universal-model instance used in unit tests to prove
 /// per-lot commission, bid/ask spread, swap/rollover, and leverage components.
@@ -1645,7 +1650,7 @@ pub struct GapProfileInstrumentV2 {
     pub cross_close: Option<GapQuantiles>,
 }
 
-/// Versioned, hashed, conditional gap profile calibrated from provider H1 bars (OD-22e).
+/// Versioned, hashed, conditional gap profile calibrated from provider H1 bars (OD-22e, K-41).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GapProfileConfigV2 {
     pub version: String,
@@ -1656,6 +1661,8 @@ pub struct GapProfileConfigV2 {
     pub quantile: Decimal,
     pub min_observations: u64,
     pub methodology: String,
+    /// Upper bound (inclusive) of data allowed inside this profile (prevents data leakage).
+    pub data_cutoff: DateTime<Utc>,
     pub valid_from: DateTime<Utc>,
     pub valid_to: DateTime<Utc>,
     pub recorded_at: DateTime<Utc>,
@@ -1663,14 +1670,15 @@ pub struct GapProfileConfigV2 {
 }
 
 impl GapProfileConfigV2 {
-    /// Profile entry for `canonical_instrument` iff this profile is recorded at or before
-    /// `decision_time` and `decision_time` is inside `[valid_from, valid_to)` (fail-closed).
+    /// Profile entry for `canonical_instrument` iff `data_cutoff <= valid_from <= decision_time < valid_to`
+    /// (fail-closed against data leakage and expired windows). Profiles created after `decision_time`
+    /// are permitted under K-41 and must carry [`RETROSPECTIVE_GAP_PROFILE_LABEL`].
     pub fn entry_for(
         &self,
         canonical_instrument: &str,
         decision_time: DateTime<Utc>,
     ) -> Option<&GapProfileInstrumentV2> {
-        if self.recorded_at > decision_time
+        if self.data_cutoff > self.valid_from
             || decision_time < self.valid_from
             || decision_time >= self.valid_to
         {
@@ -1680,6 +1688,20 @@ impl GapProfileConfigV2 {
             e.canonical_instrument
                 .eq_ignore_ascii_case(canonical_instrument)
         })
+    }
+
+    /// True iff this profile was recorded after `decision_time` (retrospective use, K-41).
+    pub fn is_retrospective_at(&self, decision_time: DateTime<Utc>) -> bool {
+        self.recorded_at > decision_time
+    }
+
+    /// Exact K-41 disclosure label when [`Self::is_retrospective_at`] is true.
+    pub fn retrospective_label_at(&self, decision_time: DateTime<Utc>) -> Option<&'static str> {
+        if self.is_retrospective_at(decision_time) {
+            Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+        } else {
+            None
+        }
     }
 }
 
@@ -1715,6 +1737,7 @@ struct RawGapProfileConfigV2 {
     quantile: Option<String>,
     min_observations: Option<u64>,
     methodology: Option<String>,
+    data_cutoff: Option<String>,
     valid_from: Option<String>,
     valid_to: Option<String>,
     recorded_at: Option<String>,
@@ -1725,6 +1748,7 @@ fn parse_gap_quantiles(
     label: &str,
     raw: Option<RawGapQuantiles>,
     min_observations: u64,
+    point_digits: u32,
 ) -> DomainResult<Option<GapQuantiles>> {
     let Some(raw) = raw else {
         return Ok(None);
@@ -1758,6 +1782,12 @@ fn parse_gap_quantiles(
         ("max_price", max_price),
     ] {
         require_non_negative(&format!("{label}.{name}"), value)?;
+        let scale = value.normalize().scale();
+        if scale > point_digits {
+            return Err(DomainError::ValidationError(format!(
+                "{label}.{name} ({value}) is off the point_digits grid ({point_digits} digits; got scale {scale})"
+            )));
+        }
     }
     if !(p50_price <= p95_price && p95_price <= p99_price && p99_price <= max_price) {
         return Err(DomainError::ValidationError(format!(
@@ -1775,16 +1805,16 @@ fn parse_gap_quantiles(
     }))
 }
 
-/// Parses and validates a conditional gap profile v0.1 TOML fail-closed (OD-22e, ADR-032).
+/// Parses and validates a conditional gap profile v0.2 TOML fail-closed (OD-22e, K-41, ADR-032).
 pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileConfigV2> {
     let raw: RawGapProfileConfigV2 = toml::from_str(content).map_err(|err| {
         DomainError::ValidationError(format!("invalid gap profile v2 TOML: {err}"))
     })?;
 
     let version = required(raw.version, "version")?;
-    if version != GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION {
+    if version != GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION {
         return Err(DomainError::ValidationError(format!(
-            "unknown gap profile v2 config version '{version}' (known: {GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION})"
+            "unknown gap profile v2 config version '{version}' (known: {GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION})"
         )));
     }
     let status = required(raw.status, "status")?;
@@ -1830,6 +1860,7 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
             "gap profile v2 'methodology' must be non-empty".to_string(),
         ));
     }
+    let data_cutoff = crate::provenance::utc_from_text(&required(raw.data_cutoff, "data_cutoff")?)?;
     let valid_from = crate::provenance::utc_from_text(&required(raw.valid_from, "valid_from")?)?;
     let valid_to = crate::provenance::utc_from_text(&required(raw.valid_to, "valid_to")?)?;
     if valid_to < valid_from {
@@ -1838,6 +1869,16 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
         )));
     }
     let recorded_at = crate::provenance::utc_from_text(&required(raw.recorded_at, "recorded_at")?)?;
+    if data_cutoff > valid_from {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile v2 data_cutoff ({data_cutoff}) must be <= valid_from ({valid_from})"
+        )));
+    }
+    if data_cutoff > recorded_at {
+        return Err(DomainError::ValidationError(format!(
+            "gap profile v2 data_cutoff ({data_cutoff}) must be <= recorded_at ({recorded_at})"
+        )));
+    }
 
     let raw_entries = required(raw.instruments, "instruments")?;
     if raw_entries.is_empty() {
@@ -1887,15 +1928,23 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
                 "{label}: data_period_end ({data_period_end}) must be <= recorded_at ({recorded_at})"
             )));
         }
+        if data_period_end > data_cutoff {
+            return Err(DomainError::ValidationError(format!(
+                "{label}: data_period_end ({data_period_end}) must be <= data_cutoff ({data_cutoff})"
+            )));
+        }
+        let point_digits = point_digits_raw as u32;
         let intra_session = parse_gap_quantiles(
             &format!("{label}.intra_session"),
             item.intra_session,
             min_observations,
+            point_digits,
         )?;
         let cross_close = parse_gap_quantiles(
             &format!("{label}.cross_close"),
             item.cross_close,
             min_observations,
+            point_digits,
         )?;
         if intra_session.is_none() && cross_close.is_none() {
             return Err(DomainError::ValidationError(format!(
@@ -1930,6 +1979,7 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
         quantile,
         min_observations,
         methodology,
+        data_cutoff,
         valid_from,
         valid_to,
         recorded_at,
@@ -1937,7 +1987,7 @@ pub fn load_gap_profile_v2_from_str(content: &str) -> DomainResult<GapProfileCon
     })
 }
 
-/// Loads a conditional gap profile v0.1 TOML file fail-closed (OD-22e).
+/// Loads a conditional gap profile v0.2 TOML file fail-closed (OD-22e, K-41).
 pub fn load_gap_profile_v2(path: &Path) -> DomainResult<GapProfileConfigV2> {
     load_gap_profile_v2_from_str(&read_config_file(path)?)
 }
@@ -2576,13 +2626,14 @@ leverage = "100"
     const RULES_V2_TOML: &str =
         include_str!("../../../config/master_rules.tier1_exploratory_v0_2.toml");
     const GAP_V2_SYNTHETIC_TOML: &str = r#"
-version = "gap-profile-exness-fx-h1-v0.1"
+version = "gap-profile-exness-fx-h1-v0.2"
 status = "synthetic_test_only"
 source = "test_fixture"
 data_version = "test-h1-v1"
 quantile = "0.99"
 min_observations = 100
 methodology = "synthetic test fixture"
+data_cutoff = "2026-12-01T00:00:00Z"
 valid_from = "2026-12-01T00:00:00Z"
 valid_to = "2027-12-01T00:00:00Z"
 recorded_at = "2026-12-01T00:00:00Z"
@@ -2652,7 +2703,7 @@ max_price = "0.00600"
     #[test]
     fn gap_profile_v2_loads_conditional_groups_and_validates_fail_closed() {
         let gap = load_gap_profile_v2_from_str(GAP_V2_SYNTHETIC_TOML).unwrap();
-        assert_eq!(gap.version, GAP_PROFILE_EXNESS_FX_H1_V0_1_VERSION);
+        assert_eq!(gap.version, GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION);
         assert_eq!(gap.status, GAP_PROFILE_STATUS_SYNTHETIC_TEST);
         assert_eq!(gap.quantile, dec!(0.99));
         assert_eq!(gap.min_observations, 100);
@@ -2662,11 +2713,40 @@ max_price = "0.00600"
         assert_eq!(inst.cross_close.as_ref().unwrap().gap(), dec!(0.00300));
         let t_ok = crate::provenance::utc_from_text("2026-12-20T12:00:00Z").unwrap();
         assert!(gap.entry_for("EURUSD", t_ok).is_some());
-        // before recorded_at (no lookahead) and expired -> None
+        assert!(!gap.is_retrospective_at(t_ok));
+        assert_eq!(gap.retrospective_label_at(t_ok), None);
+        // before valid_from and at/after valid_to -> None
         let t_early = crate::provenance::utc_from_text("2026-11-30T00:00:00Z").unwrap();
         assert!(gap.entry_for("EURUSD", t_early).is_none());
         let t_late = crate::provenance::utc_from_text("2027-12-02T00:00:00Z").unwrap();
         assert!(gap.entry_for("EURUSD", t_late).is_none());
+        let t_exact_end = crate::provenance::utc_from_text("2027-12-01T00:00:00Z").unwrap();
+        assert!(gap.entry_for("EURUSD", t_exact_end).is_none());
+        // data_cutoff > valid_from is rejected even on an already-constructed struct
+        let mut bad_cutoff = gap.clone();
+        bad_cutoff.data_cutoff = crate::provenance::utc_from_text("2026-12-02T00:00:00Z").unwrap();
+        assert!(bad_cutoff.entry_for("EURUSD", t_ok).is_none());
+        // K-41: recorded_at > decision_time stays valid when inside [valid_from, valid_to)
+        let mut retro = gap.clone();
+        retro.recorded_at = crate::provenance::utc_from_text("2026-12-25T00:00:00Z").unwrap();
+        assert!(retro.entry_for("EURUSD", t_ok).is_some());
+        assert!(retro.is_retrospective_at(t_ok));
+        assert_eq!(
+            retro.retrospective_label_at(t_ok),
+            Some(RETROSPECTIVE_GAP_PROFILE_LABEL)
+        );
+        // recorded_at == decision_time is contemporaneous (not retrospective)
+        let mut exact_rec = gap.clone();
+        exact_rec.recorded_at = t_ok;
+        assert!(!exact_rec.is_retrospective_at(t_ok));
+        assert_eq!(exact_rec.retrospective_label_at(t_ok), None);
+
+        // v0.1 version is no longer accepted.
+        let v01 = GAP_V2_SYNTHETIC_TOML.replace(
+            GAP_PROFILE_EXNESS_FX_H1_V0_2_VERSION,
+            "gap-profile-exness-fx-h1-v0.1",
+        );
+        assert!(load_gap_profile_v2_from_str(&v01).is_err());
 
         // Group below min_observations -> loader rejects fail-closed.
         assert!(load_gap_profile_v2_from_str(&GAP_V2_SYNTHETIC_TOML.replace(
@@ -2871,6 +2951,96 @@ max_price = "0.00600"
         for tz in ["Mars/Phobos", "America/New_York"] {
             let bad = PROFILE_TOML.replace("Asia/Jakarta", tz);
             assert!(load_market_profile_spec_from_str(&bad).is_err(), "{tz}");
+        }
+    }
+
+    /// P0B-14 (Kriteria 4, 5, 8; M7, M8, M15; AUD-P0-RESEARCH-17): cutoff ordering,
+    /// point_digits grid validation on every price, and non-empty metadata fields.
+    #[test]
+    fn gap_profile_v2_enforces_cutoff_grid_and_required_metadata() {
+        // Kriteria 4 (M7): data_cutoff > valid_from, data_cutoff > recorded_at,
+        // and data_period_end > data_cutoff must all be rejected.
+        let cutoff_after_valid_from = GAP_V2_SYNTHETIC_TOML.replace(
+            "data_cutoff = \"2026-12-01T00:00:00Z\"",
+            "data_cutoff = \"2026-12-01T00:00:01Z\"",
+        );
+        let err = load_gap_profile_v2_from_str(&cutoff_after_valid_from).unwrap_err();
+        assert!(err.to_string().contains("data_cutoff"), "{err}");
+
+        let cutoff_after_recorded = GAP_V2_SYNTHETIC_TOML
+            .replace(
+                "data_cutoff = \"2026-12-01T00:00:00Z\"",
+                "data_cutoff = \"2026-12-01T00:00:01Z\"",
+            )
+            .replace(
+                "valid_from = \"2026-12-01T00:00:00Z\"",
+                "valid_from = \"2026-12-01T00:00:01Z\"",
+            );
+        let err = load_gap_profile_v2_from_str(&cutoff_after_recorded).unwrap_err();
+        assert!(err.to_string().contains("data_cutoff"), "{err}");
+
+        let data_past_cutoff = GAP_V2_SYNTHETIC_TOML
+            .replace(
+                "data_period_end = \"2026-11-30T21:00:00Z\"",
+                "data_period_end = \"2026-11-30T22:00:00Z\"",
+            )
+            .replace(
+                "data_cutoff = \"2026-12-01T00:00:00Z\"",
+                "data_cutoff = \"2026-11-30T21:00:00Z\"",
+            );
+        let err = load_gap_profile_v2_from_str(&data_past_cutoff).unwrap_err();
+        assert!(err.to_string().contains("data_cutoff"), "{err}");
+
+        // Kriteria 5 (M8): every quantile price in both groups must lie on the point_digits grid.
+        for (from, to) in [
+            (
+                "p50_price = \"0.00020\"",
+                "p50_price = \"0.0000100000000002\"",
+            ),
+            ("p95_price = \"0.00080\"", "p95_price = \"0.000801\""),
+            ("p99_price = \"0.00200\"", "p99_price = \"0.002001\""),
+            ("max_price = \"0.00400\"", "max_price = \"0.004001\""),
+            ("p50_price = \"0.00050\"", "p50_price = \"0.000501\""),
+            ("p95_price = \"0.00150\"", "p95_price = \"0.001501\""),
+            ("p99_price = \"0.00300\"", "p99_price = \"0.003001\""),
+            ("max_price = \"0.00600\"", "max_price = \"0.006001\""),
+        ] {
+            let bad = GAP_V2_SYNTHETIC_TOML.replace(from, to);
+            assert_ne!(bad, GAP_V2_SYNTHETIC_TOML);
+            let err = load_gap_profile_v2_from_str(&bad).unwrap_err();
+            assert!(err.to_string().contains("grid"), "{from} -> {to}: {err}");
+        }
+        // Trailing zeros within grid precision are allowed.
+        let trailing =
+            GAP_V2_SYNTHETIC_TOML.replace("p50_price = \"0.00020\"", "p50_price = \"0.0002000\"");
+        assert!(load_gap_profile_v2_from_str(&trailing).is_ok());
+
+        // 3-digit JPY instrument rejects 4th decimal digit.
+        let jpy_bad = GAP_V2_SYNTHETIC_TOML
+            .replace("EURUSD", "USDJPY")
+            .replace("point_digits = 5", "point_digits = 3")
+            .replace("p50_price = \"0.00020\"", "p50_price = \"0.0002\"");
+        let err = load_gap_profile_v2_from_str(&jpy_bad).unwrap_err();
+        assert!(err.to_string().contains("grid"), "{err}");
+
+        // Kriteria 8 (M15): version, source, data_cutoff, recorded_at cannot be missing or empty.
+        for key in ["version", "source", "data_cutoff", "recorded_at"] {
+            let missing = without_line(GAP_V2_SYNTHETIC_TOML, key);
+            assert_ne!(missing, GAP_V2_SYNTHETIC_TOML);
+            assert!(
+                load_gap_profile_v2_from_str(&missing).is_err(),
+                "missing {key} must fail"
+            );
+            let line = GAP_V2_SYNTHETIC_TOML
+                .lines()
+                .find(|l| l.starts_with(&format!("{key} =")))
+                .unwrap();
+            let empty = GAP_V2_SYNTHETIC_TOML.replace(line, &format!("{key} = \"\""));
+            assert_ne!(empty, GAP_V2_SYNTHETIC_TOML);
+            assert!(
+                load_gap_profile_v2_from_str(&empty).is_err(),
+                "empty {key} must fail"
+            );
         }
     }
 }
