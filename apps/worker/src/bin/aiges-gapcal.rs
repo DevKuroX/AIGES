@@ -8,6 +8,8 @@
 //! database is never opened for writing.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
@@ -123,50 +125,84 @@ fn file_stamp(path: &Path) -> Result<(u64, Option<SystemTime>), String> {
     Ok((meta.len(), meta.modified().ok()))
 }
 
-/// Refuses an `--out` that resolves to the source database or one of its sidecar files
-/// (`-wal`, `-shm`, `-journal`), including through `..` or a symlink.
-fn refuse_out_on_source(out: &Path, data_dir: &Path, source_db: &Path) -> Result<(), String> {
+/// Refuses an output entry that is the source database or one of its sidecar files (`-wal`,
+/// `-shm`, `-journal`), directly or through a symlink. `dir` must exist.
+fn refuse_out_on_source(
+    dir: &Path,
+    name: &OsStr,
+    data_dir: &Path,
+    source_db: &Path,
+) -> Result<(), String> {
     let resolve = |p: &Path| {
         std::fs::canonicalize(p).map_err(|e| format!("cannot resolve {}: {e}", p.display()))
     };
-    let target = match std::fs::canonicalize(out) {
-        Ok(existing) => existing,
-        Err(_) => {
-            let parent = match out.parent() {
-                Some(p) if !p.as_os_str().is_empty() => p,
-                _ => Path::new("."),
-            };
-            let name = out.file_name().ok_or("--out must name a file")?;
-            match std::fs::canonicalize(parent) {
-                Ok(dir) => dir.join(name),
-                // A parent that does not exist yet cannot be the source directory.
-                Err(_) => return Ok(()),
-            }
-        }
-    };
+    let entry = resolve(dir)?.join(name);
     let source = resolve(source_db)?;
-    let data_dir = resolve(data_dir)?;
-    let on_source = |dir: &Path, db_name: &str| {
-        target.parent() == Some(dir)
-            && target.file_name().is_some_and(|n| {
-                n.to_string_lossy()
-                    .to_ascii_lowercase()
-                    .starts_with(&db_name.to_ascii_lowercase())
-            })
+    let protected = [resolve(data_dir)?.join("aiges.sqlite"), source];
+    let hits = |target: &Path| {
+        protected.iter().any(|db| {
+            let lower = |p: &Path| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default()
+            };
+            target.parent() == db.parent() && lower(target).starts_with(&lower(db))
+        })
     };
-    let source_name = source
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if on_source(&data_dir, "aiges.sqlite")
-        || source.parent().is_some_and(|d| on_source(d, &source_name))
-    {
+    if hits(&entry) || std::fs::canonicalize(&entry).is_ok_and(|t| hits(&t)) {
         return Err(format!(
             "--out {} points at the source database; choose another path",
-            out.display()
+            entry.display()
         ));
     }
     Ok(())
+}
+
+/// Splits `--out` into its directory (`.` when omitted) and file name.
+fn split_out(out: &Path) -> Result<(&Path, &OsStr), String> {
+    let name = out.file_name().ok_or("--out must name a file")?;
+    let dir = match out.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    Ok((dir, name))
+}
+
+/// Writes `text` to a new temporary file next to the target, validates it through the
+/// fail-closed loader, then renames it into place. An existing file is replaced, never written
+/// into, and any failure leaves the target as it was.
+fn write_profile(dir: &Path, name: &OsStr, text: &str, sha256: &str) -> Result<(), String> {
+    let mut temp_name = OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(format!(".tmp-{}", std::process::id()));
+    let temp = dir.join(temp_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| format!("cannot create {}: {e}", temp.display()))?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("cannot write {}: {e}", temp.display()));
+    drop(file);
+    let result = written.and_then(|()| {
+        let reloaded = load_gap_profile_v2(&temp)
+            .map_err(|e| format!("written profile failed validation: {e}"))?;
+        if reloaded.sha256 != sha256 {
+            return Err(format!(
+                "profile hash mismatch after reload: {} != {sha256}",
+                reloaded.sha256
+            ));
+        }
+        let target = dir.join(name);
+        std::fs::rename(&temp, &target)
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
 }
 
 fn point_digits_for(symbol: &str) -> u32 {
@@ -297,7 +333,11 @@ fn run(args: &Args) -> Result<(), String> {
 
     let source_db = args.data_dir.join("aiges.sqlite");
     let (src_size_before, src_mtime_before) = file_stamp(&source_db)?;
-    refuse_out_on_source(&args.out, &args.data_dir, &source_db)?;
+    let (out_dir, out_name) = split_out(&args.out)?;
+    // Early check to fail fast; repeated below once the output directory certainly exists.
+    if out_dir.is_dir() {
+        refuse_out_on_source(out_dir, out_name, &args.data_dir, &source_db)?;
+    }
 
     // Copy the source database into a temporary directory; the source is never opened.
     let temp_dir = std::env::temp_dir().join(format!(
@@ -428,30 +468,10 @@ fn run(args: &Args) -> Result<(), String> {
         ));
     }
 
-    if let Some(parent) = args.out.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create output dir {}: {e}", parent.display()))?;
-        }
-    }
-    std::fs::write(&args.out, toml_text.as_bytes())
-        .map_err(|e| format!("cannot write {}: {e}", args.out.display()))?;
-
-    // Read back through the fail-closed loader to prove the written file is valid.
-    let reloaded = match load_gap_profile_v2(&args.out) {
-        Ok(cfg) => cfg,
-        Err(e) => {
-            let _ = std::fs::remove_file(&args.out);
-            return Err(format!("written profile failed validation: {e}"));
-        }
-    };
-    if reloaded.sha256 != profile_sha256 {
-        let _ = std::fs::remove_file(&args.out);
-        return Err(format!(
-            "profile hash mismatch after reload: {} != {}",
-            reloaded.sha256, profile_sha256
-        ));
-    }
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("cannot create output dir {}: {e}", out_dir.display()))?;
+    refuse_out_on_source(out_dir, out_name, &args.data_dir, &source_db)?;
+    write_profile(out_dir, out_name, &toml_text, &profile_sha256)?;
 
     println!("AIGES_GAPCAL batch=P0B-14 task=B-04 od=OD-22e k=K-41");
     println!(

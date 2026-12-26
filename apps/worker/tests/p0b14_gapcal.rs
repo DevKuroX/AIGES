@@ -1143,3 +1143,72 @@ fn a5_output_path_on_the_source_database_is_refused() {
     let ok = dir.path().join("profile.toml");
     assert!(run_eurusd(dir.path(), &ok, data_end, &[]).status.success());
 }
+
+/// P0B-14-A5 (verifier W1): a parent that does not exist yet must not hide the source directory.
+#[test]
+fn a5_output_through_a_missing_parent_is_refused() {
+    let (dir, data_end) = seeded_eurusd_dir();
+    let db = dir.path().join("aiges.sqlite");
+    let before = db_sha256(&db);
+    let out = dir.path().join("nope").join("..").join("aiges.sqlite");
+    let res = run_eurusd(dir.path(), &out, data_end, &[]);
+    assert_eq!(db_sha256(&db), before, "source database was overwritten");
+    assert_eq!(res.status.code(), Some(1));
+    // A new nested directory is still a valid target.
+    let nested = dir.path().join("a").join("b").join("profile.toml");
+    assert!(run_eurusd(dir.path(), &nested, data_end, &[])
+        .status
+        .success());
+    assert!(load_gap_profile_v2(&nested).is_ok());
+}
+
+/// P0B-14-A5 (verifier W2): the output replaces its directory entry and never writes into an
+/// existing file, so a hard link to the source database cannot damage it.
+#[test]
+fn a5_output_on_a_hard_link_never_writes_into_the_source() {
+    let (dir, data_end) = seeded_eurusd_dir();
+    let db = dir.path().join("aiges.sqlite");
+    let before = db_sha256(&db);
+    let out_dir = tempfile::tempdir_in(dir.path()).unwrap();
+    let out = out_dir.path().join("linked.toml");
+    std::fs::hard_link(&db, &out).unwrap();
+    let res = run_eurusd(dir.path(), &out, data_end, &[]);
+    assert_eq!(db_sha256(&db), before, "source database was overwritten");
+    assert!(res.status.success());
+    assert!(load_gap_profile_v2(&out).is_ok());
+    assert_eq!(std::fs::read_dir(out_dir.path()).unwrap().count(), 1);
+
+    // A target that cannot be replaced fails without leaving a temporary file.
+    let blocked = out_dir.path().join("blocked.toml");
+    std::fs::create_dir(&blocked).unwrap();
+    let res = run_eurusd(dir.path(), &blocked, data_end, &[]);
+    assert_eq!(res.status.code(), Some(1));
+    assert_eq!(std::fs::read_dir(out_dir.path()).unwrap().count(), 2);
+}
+
+/// P0B-14-A5 (verifier W3): when `aiges.sqlite` is itself a symlink, both the link and the real
+/// database directory are protected.
+#[cfg(unix)]
+#[test]
+fn a5_output_on_a_symlinked_source_is_refused_on_both_sides() {
+    let (real, data_end) = seeded_eurusd_dir();
+    let real_db = real.path().join("store.db");
+    std::fs::rename(real.path().join("aiges.sqlite"), &real_db).unwrap();
+    let before = db_sha256(&real_db);
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("aiges.sqlite");
+    std::os::unix::fs::symlink(&real_db, &link).unwrap();
+    for out in [
+        link.clone(),
+        dir.path().join("aiges.sqlite-wal"),
+        real_db.clone(),
+        real.path().join("store.db-wal"),
+    ] {
+        let res = run_eurusd(dir.path(), &out, data_end, &[]);
+        assert_eq!(res.status.code(), Some(1), "{}", out.display());
+        assert_eq!(db_sha256(&real_db), before);
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+    assert!(!dir.path().join("aiges.sqlite-wal").exists());
+    assert!(!real.path().join("store.db-wal").exists());
+}
