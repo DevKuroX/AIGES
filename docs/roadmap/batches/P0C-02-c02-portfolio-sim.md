@@ -37,7 +37,9 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+- **K-41:** simulasi historis hanya memakai profil risiko yang hash-nya sudah dikunci (P0B-05). Laporan yang memakai profil yang dibuat belakangan membawa label `retrospective simulation using a newly created risk profile`.
+
+_Sisanya diisi saat batch naik ke Siap._
 
 ## 4. Pekerjaan
 

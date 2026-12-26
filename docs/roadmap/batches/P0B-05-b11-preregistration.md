@@ -34,7 +34,9 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+- **K-41:** profil risiko untuk jendela uji dibuat dan dibekukan sebelum pengujian. Dokumen ini mengunci versi, SHA-256, sumber data, `data_cutoff`, dan `recorded_at` profil itu, dengan `data_cutoff` sebelum awal periode uji.
+
+_Sisanya diisi saat batch naik ke Siap._
 
 ## 4. Pekerjaan
 

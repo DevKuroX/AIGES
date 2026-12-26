@@ -34,7 +34,9 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+- **K-41 (selection leakage):** profil dan parameter tidak diubah sesudah hasil pengujian dilihat. Perubahan sesudah itu adalah percobaan baru dan butuh periode uji yang belum pernah dibuka (`SP-03`, PRD Bab 12.4).
+
+_Sisanya diisi saat batch naik ke Siap._
 
 ## 4. Pekerjaan
 
