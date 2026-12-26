@@ -1108,6 +1108,22 @@ fn a1_late_h1_after_a_correction_never_changes_an_earlier_decision() {
         high_and_inputs_as_of(&db, &lid, "2024-06-10T12:00:00Z"),
         (dec!(2.0), 24)
     );
+
+    // A correction reverted between runs is also kept when the history holds a late bar.
+    let wrong_12 = h1_with_high(&lid, 12, dec!(2.5), "2024-06-12T12:00:00Z");
+    put("r5", &[wrong_12], "2024-06-12T12:00:00Z");
+    let reverted_12 = h1_with_high(&lid, 12, dec!(1.2), "2024-06-14T12:00:00Z");
+    put("r6", &[reverted_12], "2024-06-14T12:00:00Z");
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 2, 0));
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (0, 0, 1));
+    check_history();
+    for (at, high) in [
+        ("2024-06-12T11:59:59Z", dec!(2.0)),
+        ("2024-06-13T00:00:00Z", dec!(2.5)),
+        ("2024-06-14T12:00:00Z", dec!(2.0)),
+    ] {
+        assert_eq!(high_and_inputs_as_of(&db, &lid, at).0, high, "as_of {at}");
+    }
 }
 
 /// P0A-21-A2: a correction that was reverted before the next run was still in force in between,
