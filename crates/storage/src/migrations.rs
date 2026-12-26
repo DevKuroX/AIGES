@@ -82,6 +82,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "saksi_price_versions",
         sql: include_str!("../migrations/0012_saksi_price_versions.sql"),
     },
+    Migration {
+        version: 13,
+        name: "event_natural_keys",
+        sql: include_str!("../migrations/0013_event_natural_keys.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]

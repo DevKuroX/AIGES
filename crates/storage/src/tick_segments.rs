@@ -675,8 +675,12 @@ impl SqliteMarketStore {
         self.conn
             .execute(
                 "INSERT INTO ledger_segment_refs (ledger_ref_id, segment_id, recorded_at)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(ledger_ref_id, segment_id) DO NOTHING",
+                 SELECT ?1, ?2, ?3
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM ledger_segment_refs
+                     WHERE ledger_ref_id = ?1
+                       AND segment_id = ?2
+                 )",
                 params![ledger_ref_id, segment_id, utc_to_text(&recorded_at)],
             )
             .map_err(|e| DomainError::StorageError(e.to_string()))?;

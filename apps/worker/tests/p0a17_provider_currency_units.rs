@@ -1503,14 +1503,19 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
     // Real recorder loop crossing UTC midnight 2027-03-11 -> 2027-03-12 triggers daily refresh warning (M11).
     struct ShiftedClock {
         offset: Mutex<chrono::Duration>,
+        reads: AtomicUsize,
     }
     impl Clock for ShiftedClock {
         fn now(&self) -> DateTime<Utc> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
             Utc::now() + *self.offset.lock().unwrap()
         }
     }
+    // Starts well before midnight. The test moves it past midnight only once the recorder runs,
+    // so a slow machine cannot start the recorder on the next day.
     let clock = Arc::new(ShiftedClock {
-        offset: Mutex::new(utc_from_text("2027-03-11T23:59:58Z").unwrap() - Utc::now()),
+        offset: Mutex::new(utc_from_text("2027-03-11T23:30:00Z").unwrap() - Utc::now()),
+        reads: AtomicUsize::new(0),
     });
 
     // Local minimal WebSocket server accepting the recorder connection.
@@ -1519,6 +1524,7 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let addr = listener.local_addr().unwrap();
+    let (subscribed_tx, subscribed_rx) = std::sync::mpsc::channel();
     let server_handle = rt.spawn(async move {
         #[allow(clippy::result_large_err)]
         let accept =
@@ -1530,10 +1536,12 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
                 );
                 Ok(resp)
             };
-        if let Ok((stream, _)) = listener.accept().await {
+        while let Ok((stream, _)) = listener.accept().await {
             if let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, accept).await {
                 use futures_util::StreamExt;
-                while let Some(Ok(_)) = ws.next().await {}
+                while let Some(Ok(_)) = ws.next().await {
+                    let _ = subscribed_tx.send(());
+                }
             }
         }
     });
@@ -1551,11 +1559,13 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
         active_instruments: vec!["EURUSD".into()],
         discovery_instruments: vec![],
         config: RecorderConfig {
-            gap_threshold_seconds: 10,
+            // Above the clock jump, so the jump is not taken for a stalled feed.
+            gap_threshold_seconds: 3_600,
             flush_interval_ms: 100,
             ..Default::default()
         },
-        duration_sec: 30,
+        // Longer than every wait below, so only the stop file ends the recording.
+        duration_sec: 180,
         simulate_disconnects: 0,
         holidays_config: Some(cfg_path),
         summary_out: None,
@@ -1605,22 +1615,51 @@ fn c4_calendar_expiry_warning_at_start_and_daily_refresh_and_silent_for_crypto()
         )
     });
 
-    // Wait until daily refresh persists the second calendar after crossing midnight to 2027-03-12.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
+    let eurusd_v = exness_instrument_venue_id("EURUSD");
+    let calendars = || {
         let store = SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
         let cals = store.load_venue_calendars().unwrap_or_default();
-        let eurusd_v = exness_instrument_venue_id("EURUSD");
-        if cals.iter().filter(|c| c.venue_id == eurusd_v).count() >= 2 {
-            break;
+        cals.iter().filter(|c| c.venue_id == eurusd_v).count()
+    };
+    // Every wait ends with a clear failure: on its deadline, or when the recorder ends early.
+    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(!handle.is_finished(), "recorder ended before: {what}");
+            assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+            std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for daily calendar refresh across 2027-03-11 -> 2027-03-12"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    };
+
+    // The recorder reads the clock about four times in every pass of its loop, so this many more
+    // reads are about three whole passes: enough to fetch and store a wrong extra calendar.
+    let several_passes = |when: &str| {
+        let from = clock.reads.load(Ordering::SeqCst);
+        wait_for(when, &|| clock.reads.load(Ordering::SeqCst) >= from + 12);
+    };
+
+    // The recorder runs on 11 March: it stored that day's calendar and subscribed to the feed.
+    wait_for("the recorder to subscribe", &|| {
+        subscribed_rx.try_recv().is_ok()
+    });
+    several_passes("recorder passes before midnight");
+    assert_eq!(calendars(), 1, "no refresh before midnight");
+
+    // Cross midnight to 2027-03-12. Only the daily refresh stores a second calendar, once.
+    *clock.offset.lock().unwrap() = utc_from_text("2027-03-12T00:00:01Z").unwrap() - Utc::now();
+    wait_for(
+        "daily calendar refresh across 2027-03-11 -> 2027-03-12",
+        &|| calendars() >= 2,
+    );
+    several_passes("recorder passes after the refresh");
+    assert_eq!(calendars(), 2, "one refresh per day");
+
     std::fs::write(dir.path().join("engine.stop"), b"stop\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !handle.is_finished() {
+        assert!(Instant::now() < deadline, "recorder did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let summary = handle.join().unwrap().unwrap();
     server_handle.abort();
     assert!(

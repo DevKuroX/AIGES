@@ -570,9 +570,14 @@ pub(crate) fn insert_raw_payload_and_page_in_tx(
         )));
     }
     conn.execute(
-        "INSERT OR IGNORE INTO raw_payloads
+        "INSERT INTO raw_payloads
          (provider, payload_sha256, uncompressed_bytes, compressed_bytes, relative_path, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6
+         WHERE NOT EXISTS (
+             SELECT 1 FROM raw_payloads
+             WHERE provider = ?1
+               AND payload_sha256 = ?2
+         )",
         params![
             payload.provider,
             payload.payload_sha256,

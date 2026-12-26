@@ -9,7 +9,7 @@ Satu-satunya tempat untuk melihat **kondisi aktual setiap task**: mana yang suda
 
 **Status yang sah:** `Selesai` · `Sebagian` · `Berjalan` · `Belum mulai` · `Menunggu keputusan` · `Terhalang` · `Tidak diperlukan`. Selain `Selesai` dan `Belum mulai`, kolom **Alasan** wajib diisi. Kolom **Batch** menunjuk batch yang mengerjakan atau akan mengerjakan task itu; task yang tidak butuh coding (keputusan owner, mis. D-01, atau aksi owner seperti ToS A-04) tidak punya batch. Untuk `Belum mulai`, kolom Alasan menyebut apakah task **bisa mulai** sekarang dan apa yang ditunggu. `Selesai` dengan Alasan diawali **Modul saja** berarti kodenya lengkap dan teruji, tetapi belum dipanggil job mana pun ([`batches/README.md`](batches/README.md) Bab 4).
 
-Terakhir disinkronkan: 26 Des 2026 (P0A-12 `Selesai` dengan catatan, K-34; `F-08` diterima, K-35; VPS sampai 3 sesi, K-36; P0A-18 `Siap`; P0B-09 dipindah ke sesudah P0A-21). Sebelumnya 25 Des 2026 (K-33: kredensial demo di VPS, laptop hanya untuk bukti Windows; jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
+Terakhir disinkronkan: 26 Des 2026 (P0A-12 `Selesai` dengan catatan, K-34; `F-08` diterima, K-35; VPS sampai 3 sesi, K-36; P0A-18 `Review`; P0B-09 dipindah ke sesudah P0A-21). Sebelumnya 25 Des 2026 (K-33: kredensial demo di VPS, laptop hanya untuk bukti Windows; jadwal gelombang 1 sampai 4, P0A-19 `Siap`, P0B-10, P0B-12, P0B-13 selesai; K-25 disetujui dengan batasan, K-27 final, K-32; K-29 saham lewat MT5, K-30 pemeriksaan sesuai risiko, K-31 dua environment; P0A-11 selesai; kode P0A-12 masuk, PoC Exness-nya masih menunggu; P0B-11 selesai, B-07 tetap `Sebagian`; K-24 final; delapan batch P0 dilebur, K-24..K-28; label **Modul saja** untuk B-04, B-09, B-10; `AUD-P0-WORKER-36` masuk P0A-12). Sebelumnya 24 Des 2026 (rekonsiliasi temuan dan batch, [`rekonsiliasi-temuan.md`](../reports/phase-audit/P0/rekonsiliasi-temuan.md); K-16..K-18; pecahan batch UI dan order manual, K-20..K-23).
 
 ## Ringkasan
 
@@ -65,7 +65,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 17 `Selesai` + 1 `Review` + 2 `Siap` + 51 `Draft`**. Sisa P0: 25 (17 Critical, 8 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28) = **71 = 17 `Selesai` + 2 `Review` + 1 `Siap` + 51 `Draft`**. Sisa P0: 25 (17 Critical, 8 bukan Critical). P1 dan P2: 29, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -97,7 +97,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-14](batches/P0A-14-live-recorder-btcusd.md) | Bukti live recorder dengan kode sekarang (BTCUSD, 24/7) | A-11 | Critical | Siap | **prasyarat owner:** persetujuan jam mulai dan `sudo` di VPS |
 | [P0A-16](batches/P0A-16-reingest-forex-crypto.md) | Ingest ulang forex dan crypto ke DB baru, baseline digest baru | A-07 | High | Draft | P0A-11, P0A-12, P0A-13 bagian A, P0A-17 (selesai), P0A-18; prasyarat owner: izin backfill |
 | [P0A-17](batches/P0A-17-provider-currency-units.md) | Mata uang, satuan spread, dan kalender venue lengkap | A-07, A-10 | High | Selesai | — |
-| [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Siap | — |
+| [P0A-18](batches/P0A-18-natural-keys.md) | Kunci alami untuk tabel event | T0-15 | Critical | Review | merge PR #110 dan CI `main` hijau (`docs/reports/P0A-18-audit.md`) |
 | [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Selesai | — |
 | [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Draft | P0A-11 |
 
@@ -279,7 +279,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | T0-12 | Trait MarketDataAdapter + capability declaration; parser BEI menjadi… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-13 | Trait Strategy + registry; pullback IDX di belakang trait; TP dari st… | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-14 | Market Clock dari kalender di database | — | Selesai | — | ROADMAP Bab 4.1 | — |
-| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1; `docs/reports/P0B-12.md`; `docs/reports/P0B-12-audit.md`; `docs/reports/P0A-13.md` (bagian A: `db_inspect`, panduan, PoC upgrade/rollback DB forex dan DB BEI) | — |
+| T0-15 | Skema SQLite universal dengan migrasi berversi | — | Selesai | P0B-12, P0A-13, P0A-18 | ROADMAP Bab 4.1; `docs/reports/P0B-12.md`; `docs/reports/P0B-12-audit.md`; `docs/reports/P0A-13.md` (bagian A: `db_inspect`, panduan, PoC upgrade/rollback DB forex dan DB BEI); `docs/reports/P0A-18.md` (migrasi `0013`, kunci alami + `occurrence`, 22 trigger `BEFORE INSERT`, PoC BEI `v3->v13` & DB1 `v4->v13`, 9/9 mutasi, `652` passed / `1` ignored); `docs/reports/P0A-18-audit.md` | — |
 | T0-16 | Engine host: job runner, kontrak job/report, mode daemon | — | Selesai | P0B-13 | ROADMAP Bab 4.1; `docs/reports/P0B-13.md`; `docs/reports/P0B-13-audit.md` | — |
 | T0-17 | Fixture sintetis untuk test end-to-end tanpa data provider | — | Selesai | — | ROADMAP Bab 4.1 | — |
 | T0-18 | PoC-02 build engine Windows dan jalan sebagai Windows Service | — | Sebagian | P0A-13 | PoC-02 README; `docs/reports/P0A-13.md` | Langkah PoC-02 a–e (install, crash, restart OS tanpa login) butuh admin dan restart oleh owner. Bagian A P0A-13 selesai di VPS; bagian B BLOCKED |

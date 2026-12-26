@@ -1226,6 +1226,25 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             params![first_obs_id],
         )
         .unwrap();
+    // Seed 1 row in the 3 event tables added to the append-only set by migration 0013.
+    s.conn
+        .execute_batch(
+            "INSERT INTO corporate_action_events
+             (form_code, form_name, data_id, data_version, canonical_instrument_id, symbol,
+              action_type, raw_jenis_form, is_post_ex_revision, source_product, source_file,
+              received_at, recorded_at)
+             VALUES ('E0X3', 'D', 'd-ao', 1, 'IDX:BBCA', 'BBCA', 'cash_dividend', 'Div',
+                     0, 'src', 'f', '2026-12-25T00:00:00Z', '2026-12-25T00:00:00Z');
+             INSERT INTO trading_state_events
+             (venue_id, session_date, orderbook_id, timestamp_ns, trading_state, reason,
+              source_product, source_file)
+             VALUES ('IDX', '2021-01-04', 1, 100, 'TRADING', 'open', 'itch', 'f');
+             INSERT INTO quarantine_records
+             (run_id, source_product, source_file, record_locator, symbol, severity, reason,
+              detail, raw_excerpt)
+             VALUES ('run', 'src', 'f', 'loc:1', 'BBCA', 'warning', 'invalid_timestamp', 'd', 'r');",
+        )
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
@@ -1248,6 +1267,7 @@ fn append_only_tables_refuse_update_delete_and_replace() {
     assert_eq!(
         tables,
         vec![
+            "corporate_action_events",
             "daily_bars",
             "evaluated_research_records",
             "exit_event_journal",
@@ -1257,6 +1277,7 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "job_admission_audit",
             "job_reports",
             "ledger_segment_refs",
+            "quarantine_records",
             "raw_artifacts",
             "raw_payload_pages",
             "raw_payloads",
@@ -1267,6 +1288,7 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "saksi_runs",
             "shared_team_reports",
             "team_lifecycle_events",
+            "trading_state_events",
         ]
     );
     for table in tables {
@@ -2613,7 +2635,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 12);
+    assert_eq!(max_v, 13);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -2988,4 +3010,1527 @@ fn p0c09_bar_version_hash_covers_every_price() {
     ];
     let hashes: std::collections::BTreeSet<[u8; 32]> = edits.iter().map(|e| version(e)).collect();
     assert_eq!(hashes.len(), edits.len());
+}
+
+// --- P0A-18 (T0-15, AUD-P0-STORAGE-15, AUD-P0-STORAGE-30) ----------------------------------
+
+fn p0a18_ca(received_at: &str) -> CorporateActionEvent {
+    CorporateActionEvent {
+        form_code: "E0X3".into(),
+        form_name: "D".into(),
+        data_id: Some("d1".into()),
+        data_version: 1,
+        correction_from: None,
+        canonical_instrument_id: CanonicalInstrumentId::new("IDX:BBCA").unwrap(),
+        symbol: Symbol::new("BBCA").unwrap(),
+        isin: None,
+        issuer_name: None,
+        issuer_status: None,
+        action_type: CorporateActionType::CashDividend,
+        raw_jenis_form: "Dividen Tunai".into(),
+        letter_number: None,
+        subject: None,
+        submit_datetime: None,
+        effective_date: None,
+        cum_date: None,
+        ex_date: None,
+        dps_datetime: None,
+        payment_date: None,
+        ratio_numerator: None,
+        ratio_denominator: None,
+        is_post_ex_revision: false,
+        source_product: "x".into(),
+        source_file: "x".into(),
+        timestamps: TimestampSet::received(t(received_at)),
+    }
+}
+
+fn p0a18_ts(symbol: Option<&str>) -> TradingStateEvent {
+    TradingStateEvent {
+        venue_id: VenueId::new("IDX").unwrap(),
+        session_date: NaiveDate::from_ymd_opt(2021, 1, 4).unwrap(),
+        orderbook_id: 42,
+        symbol: symbol.map(|s| Symbol::new(s).unwrap()),
+        isin: None,
+        segment: None,
+        timestamp_ns: 1_000_000,
+        trading_state: "TRADING".into(),
+        reason: "open".into(),
+        source_product: "itch".into(),
+        source_file: "itch.zip".into(),
+    }
+}
+
+fn p0a18_q(symbol: Option<&str>) -> QuarantineRecord {
+    QuarantineRecord {
+        source_product: "itch".into(),
+        source_file: "itch.zip".into(),
+        record_locator: "entry:1".into(),
+        symbol: symbol.map(str::to_string),
+        severity: QuarantineSeverity::Warning,
+        data_quality: DataQuality::Quarantined,
+        reason: QuarantineReason::InvalidTimestamp,
+        detail: "missing date".into(),
+        raw_excerpt: "raw".into(),
+    }
+}
+
+/// AUD-P0-STORAGE-15 (p08): re-ingesting the same batch (even with a different `received_at`
+/// and `started_at`) must stay idempotent for all three event tables and must keep the first
+/// `ingestion_runs.started_at`.
+#[test]
+fn p08_reingest_same_batch_is_idempotent() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let mut p1 = provenance("run-p08");
+    p1.started_at = t("2026-12-15T10:00:00Z");
+    let mut p2 = provenance("run-p08");
+    p2.started_at = t("2026-12-16T12:00:00Z");
+
+    let ca1 = p0a18_ca("2026-12-15T10:00:00Z");
+    let ca2 = p0a18_ca("2026-12-16T12:00:00Z");
+    // Include both NULL and empty string "" on nullable columns to catch missing COALESCE (M5).
+    let ts_null = p0a18_ts(None);
+    let q_null = p0a18_q(None);
+    let q_empty = p0a18_q(Some(""));
+
+    s.persist_ingestion(
+        &p1,
+        &[],
+        &[],
+        &[],
+        &[],
+        std::slice::from_ref(&ca1),
+        std::slice::from_ref(&ts_null),
+        &[q_null.clone(), q_empty.clone()],
+    )
+    .unwrap();
+    let r1 = s.readback_summary().unwrap();
+
+    s.persist_ingestion(
+        &p2,
+        &[],
+        &[],
+        &[],
+        &[],
+        std::slice::from_ref(&ca2),
+        std::slice::from_ref(&ts_null),
+        &[q_null, q_empty],
+    )
+    .unwrap();
+    let r2 = s.readback_summary().unwrap();
+
+    assert_eq!(count(&s.conn, "corporate_action_events"), 1);
+    assert_eq!(count(&s.conn, "trading_state_events"), 1);
+    assert_eq!(count(&s.conn, "quarantine_records"), 2);
+    assert_eq!(r1.db_canonical_digest_sha256, r2.db_canonical_digest_sha256);
+    assert_eq!(r2.corporate_actions_repeated_rows, 0);
+    assert_eq!(r2.trading_state_events_repeated_rows, 0);
+    assert_eq!(r2.quarantine_repeated_rows, 0);
+
+    // Check full stored row contents (not only digest, which omits trading_state & quarantine).
+    let stored_ca = s.load_corporate_actions().unwrap();
+    assert_eq!(stored_ca.len(), 1);
+    assert_eq!(stored_ca[0].symbol.as_str(), "BBCA");
+    assert_eq!(stored_ca[0].data_id.as_deref(), Some("d1"));
+    assert_eq!(stored_ca[0].data_version, 1);
+    assert_eq!(
+        stored_ca[0].timestamps.received_at,
+        ca1.timestamps.received_at
+    );
+
+    let stored_ts: Vec<(i64, Option<String>, i64, i64)> = s
+        .conn
+        .prepare("SELECT orderbook_id, symbol, timestamp_ns, occurrence FROM trading_state_events ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stored_ts, vec![(42, None, 1_000_000, 1)]);
+
+    let stored_q: Vec<(Option<String>, String, i64)> = s
+        .conn
+        .prepare("SELECT symbol, detail, occurrence FROM quarantine_records ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        stored_q,
+        vec![
+            (None, "missing date".into(), 1),
+            (Some("".into()), "missing date".into(), 1),
+        ]
+    );
+
+    // M9: ingestion_runs keeps the original started_at; a different digest for same run_id fails.
+    let started: String = s
+        .conn
+        .query_row(
+            "SELECT started_at FROM ingestion_runs WHERE run_id = 'run-p08'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(started, utc_to_text(&p1.started_at));
+
+    let mut p_conflict = provenance("run-p08");
+    p_conflict.canonical_digest_sha256 = "different-digest".into();
+    let err = s
+        .persist_ingestion(&p_conflict, &[], &[], &[], &[], &[], &[], &[])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("digest") || err.contains("conflict") || err.contains("run-p08"),
+        "expected digest conflict error: {err}"
+    );
+
+    // M5: direct SQL INSERT duplicating a row with NULL nullable column(s) must be rejected
+    // by the COALESCE(..., x'00') unique index / BEFORE INSERT trigger on all 3 event tables.
+    let dup_ca = s.conn.execute(
+        "INSERT INTO corporate_action_events (
+            form_code, form_name, data_id, data_version, correction_from,
+            canonical_instrument_id, symbol, isin, issuer_name, issuer_status,
+            action_type, raw_jenis_form, letter_number, subject,
+            submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
+            ratio_numerator, ratio_denominator, is_post_ex_revision,
+            source_product, source_file,
+            event_time, source_published_at, received_at, available_at, valid_from, valid_to, source_time_raw,
+            occurrence
+        )
+        SELECT
+            form_code, form_name, data_id, data_version, correction_from,
+            canonical_instrument_id, symbol, isin, issuer_name, issuer_status,
+            action_type, raw_jenis_form, letter_number, subject,
+            submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
+            ratio_numerator, ratio_denominator, is_post_ex_revision,
+            source_product, source_file,
+            event_time, source_published_at, '2026-12-20T00:00:00Z', available_at, valid_from, valid_to, source_time_raw,
+            occurrence
+        FROM corporate_action_events LIMIT 1",
+        [],
+    );
+    assert!(
+        dup_ca.is_err(),
+        "direct SQL duplicate corporate_action_events with NULL columns must fail"
+    );
+
+    let dup_ts = s.conn.execute(
+        "INSERT INTO trading_state_events (
+            venue_id, session_date, orderbook_id, symbol, isin, venue_segment,
+            timestamp_ns, trading_state, reason, source_product, source_file, occurrence
+        )
+        SELECT
+            venue_id, session_date, orderbook_id, symbol, isin, venue_segment,
+            timestamp_ns, trading_state, reason, source_product, source_file, occurrence
+        FROM trading_state_events WHERE symbol IS NULL LIMIT 1",
+        [],
+    );
+    assert!(
+        dup_ts.is_err(),
+        "direct SQL duplicate trading_state_events with NULL symbol must fail"
+    );
+
+    let dup_q = s.conn.execute(
+        "INSERT INTO quarantine_records (
+            run_id, source_product, source_file, record_locator, symbol,
+            severity, reason, detail, raw_excerpt, occurrence
+        )
+        SELECT
+            run_id, source_product, source_file, record_locator, symbol,
+            severity, reason, detail, raw_excerpt, occurrence
+        FROM quarantine_records WHERE symbol IS NULL LIMIT 1",
+        [],
+    );
+    assert!(
+        dup_q.is_err(),
+        "direct SQL duplicate quarantine_records with NULL symbol must fail"
+    );
+}
+
+/// Step 2 PoC for P0A-18 on bundled rusqlite SQLite: verifies UPDATE..FROM with ROW_NUMBER(),
+/// COALESCE(col, x'00') distinguishing NULL vs '', UNIQUE INDEX creation over legacy duplicates,
+/// EXPLAIN QUERY PLAN index usage, and BEFORE INSERT rejecting INSERT OR REPLACE when
+/// PRAGMA recursive_triggers = OFF.
+#[test]
+fn poc_rusqlite_occurrence_coalesce_index_and_triggers() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA recursive_triggers = OFF;")
+        .unwrap();
+    let rt: i64 = conn
+        .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rt, 0);
+    let sqlite_ver: String = conn
+        .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+        .unwrap();
+    println!("BUNDLED_SQLITE_VERSION={sqlite_ver}");
+
+    conn.execute_batch(
+        "CREATE TABLE ev (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            k TEXT NOT NULL,
+            opt TEXT,
+            val TEXT NOT NULL
+        );
+        INSERT INTO ev (k, opt, val) VALUES ('a', NULL, 'v1');
+        INSERT INTO ev (k, opt, val) VALUES ('a', NULL, 'v1');
+        INSERT INTO ev (k, opt, val) VALUES ('a', '', 'v1');
+        ALTER TABLE ev ADD COLUMN occurrence INTEGER NOT NULL DEFAULT 1 CHECK (occurrence >= 1);
+        UPDATE ev
+        SET occurrence = ranked.rn
+        FROM (
+            SELECT id,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY k, COALESCE(opt, x'00'), val
+                       ORDER BY id
+                   ) AS rn
+            FROM ev
+        ) AS ranked
+        WHERE ev.id = ranked.id;
+        CREATE UNIQUE INDEX idx_ev_nat ON ev (k, COALESCE(opt, x'00'), val, occurrence);
+        CREATE TRIGGER trg_ev_no_replace BEFORE INSERT ON ev
+        WHEN (NEW.id IS NOT NULL AND EXISTS (SELECT 1 FROM ev WHERE id = NEW.id))
+          OR EXISTS (
+              SELECT 1 FROM ev
+              WHERE k = NEW.k
+                AND COALESCE(opt, x'00') = COALESCE(NEW.opt, x'00')
+                AND val = NEW.val
+                AND occurrence = NEW.occurrence
+          )
+        BEGIN
+            SELECT RAISE(ABORT, 'ev is append-only');
+        END;",
+    )
+    .unwrap();
+
+    let rows: Vec<(i64, Option<String>, i64)> = conn
+        .prepare("SELECT id, opt, occurrence FROM ev ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![(1, None, 1), (2, None, 2), (3, Some("".into()), 1)],
+        "NULL rows must number 1,2 while '' stays distinct at 1"
+    );
+
+    let plan: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             INSERT INTO ev (k, opt, val, occurrence)
+             SELECT ?1, ?2, ?3, ?4
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM ev
+                 WHERE k = ?1
+                   AND COALESCE(opt, x'00') = COALESCE(?2, x'00')
+                   AND val = ?3
+                   AND occurrence = ?4
+             )",
+        )
+        .unwrap()
+        .query_map(params!["a", Option::<String>::None, "v1", 1i64], |r| {
+            r.get::<_, String>(3)
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    println!("POC_EQP={plan:?}");
+    assert!(
+        plan.iter().any(|p| p.contains("idx_ev_nat")),
+        "EXPLAIN QUERY PLAN must use idx_ev_nat: {plan:?}"
+    );
+
+    let err_pk = conn
+        .execute(
+            "INSERT OR REPLACE INTO ev (id, k, opt, val, occurrence) VALUES (1, 'z', 'z', 'z', 1)",
+            [],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err_pk.contains("append-only"), "{err_pk}");
+
+    let err_nat = conn
+        .execute(
+            "INSERT OR REPLACE INTO ev (k, opt, val, occurrence) VALUES ('a', NULL, 'v1', 1)",
+            [],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err_nat.contains("append-only"), "{err_nat}");
+
+    assert_eq!(count(&conn, "ev"), 3);
+    let k1: String = conn
+        .query_row("SELECT k FROM ev WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(k1, "a");
+}
+
+/// P0A-18 criteria 2 & 4 (M3, M4): valid corrections (higher data_version or different content on
+/// the same data_version) are stored, and two identical rows inside one batch remain two rows
+/// (`occurrence = 1, 2`) even after re-ingesting that exact batch.
+#[test]
+fn p08_corrections_and_intra_batch_duplicates_preserved() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let p = provenance("run-p08-dup");
+    let ca_v1 = p0a18_ca("2026-12-15T10:00:00Z");
+    let mut ca_v2 = p0a18_ca("2026-12-15T11:00:00Z");
+    ca_v2.data_version = 2;
+    let mut ca_v1_diff = p0a18_ca("2026-12-15T12:00:00Z");
+    ca_v1_diff.subject = Some("Revised subject on v1".into());
+
+    let ts = p0a18_ts(Some("BBCA"));
+    let q = p0a18_q(Some("BBCA"));
+
+    // Batch contains: 2 identical ca_v1, 1 ca_v2, 1 ca_v1_diff; 2 identical ts; 2 identical q.
+    let cas = vec![ca_v1.clone(), ca_v1.clone(), ca_v2, ca_v1_diff];
+    let tss = vec![ts.clone(), ts];
+    let qs = vec![q.clone(), q];
+    s.persist_ingestion(&p, &[], &[], &[], &[], &cas, &tss, &qs)
+        .unwrap();
+
+    assert_eq!(count(&s.conn, "corporate_action_events"), 4);
+    assert_eq!(count(&s.conn, "trading_state_events"), 2);
+    assert_eq!(count(&s.conn, "quarantine_records"), 2);
+
+    let r1 = s.readback_summary().unwrap();
+    assert_eq!(r1.corporate_actions_repeated_rows, 1);
+    assert_eq!(r1.trading_state_events_repeated_rows, 1);
+    assert_eq!(r1.quarantine_repeated_rows, 1);
+
+    // Re-ingest the exact same batch with a new received_at -> counts and contents stay unchanged.
+    let mut cas_rerun = cas;
+    for ca in &mut cas_rerun {
+        ca.timestamps.received_at = t("2026-12-17T00:00:00Z");
+    }
+    s.persist_ingestion(&p, &[], &[], &[], &[], &cas_rerun, &tss, &qs)
+        .unwrap();
+    assert_eq!(count(&s.conn, "corporate_action_events"), 4);
+    assert_eq!(count(&s.conn, "trading_state_events"), 2);
+    assert_eq!(count(&s.conn, "quarantine_records"), 2);
+    let r2 = s.readback_summary().unwrap();
+    assert_eq!(r1.db_canonical_digest_sha256, r2.db_canonical_digest_sha256);
+
+    let ca_occs: Vec<i64> = s
+        .conn
+        .prepare(
+            "SELECT occurrence FROM corporate_action_events
+             WHERE data_version = 1 AND subject IS NULL ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(ca_occs, vec![1, 2]);
+}
+
+/// P0A-18 Bab 4 #5: `persist_intraday_page` counts only quarantine rows actually inserted.
+#[test]
+fn p08_intraday_quarantine_reingest_counts_only_inserted() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let q = p0a18_q(Some("EURUSD"));
+    let qs = vec![q.clone(), q];
+    let bar = intraday(dec!(1.05), DataQuality::Fresh, "2026-12-20T00:00:00Z");
+    let first = s
+        .persist_intraday_page(
+            "run-iq",
+            "pv",
+            DataOriginClass::ReconstructedHistorical,
+            t("2026-12-20T00:00:00Z"),
+            &artifact("run-iq"),
+            &registration(),
+            "H1",
+            std::slice::from_ref(&bar),
+            &qs,
+            None,
+        )
+        .unwrap();
+    assert_eq!(first.quarantine_inserted, 2);
+    assert_eq!(count(&s.conn, "quarantine_records"), 2);
+
+    let second = s
+        .persist_intraday_page(
+            "run-iq",
+            "pv",
+            DataOriginClass::ReconstructedHistorical,
+            t("2026-12-21T00:00:00Z"),
+            &artifact("run-iq"),
+            &registration(),
+            "H1",
+            &[bar],
+            &qs,
+            None,
+        )
+        .unwrap();
+    assert_eq!(second.quarantine_inserted, 0);
+    assert_eq!(count(&s.conn, "quarantine_records"), 2);
+}
+
+/// P0A-18 Bab 4 #5: proves via EXPLAIN QUERY PLAN that all 3 `WHERE NOT EXISTS` statements
+/// use their respective natural UNIQUE INDEXes.
+#[test]
+fn p08_where_not_exists_uses_natural_indexes() {
+    let s = SqliteMarketStore::open_in_memory().unwrap();
+    let checks: [(&str, &str); 3] = [
+        (
+            "idx_corporate_action_events_natural",
+            "EXPLAIN QUERY PLAN
+             SELECT 1 FROM corporate_action_events
+             WHERE form_code = ?1
+               AND form_name = ?2
+               AND COALESCE(data_id, x'00') = COALESCE(?3, x'00')
+               AND data_version = ?4
+               AND COALESCE(correction_from, x'00') = COALESCE(?5, x'00')
+               AND canonical_instrument_id = ?31
+               AND symbol = ?6
+               AND COALESCE(isin, x'00') = COALESCE(?7, x'00')
+               AND COALESCE(issuer_name, x'00') = COALESCE(?8, x'00')
+               AND COALESCE(issuer_status, x'00') = COALESCE(?9, x'00')
+               AND action_type = ?10
+               AND raw_jenis_form = ?11
+               AND COALESCE(letter_number, x'00') = COALESCE(?12, x'00')
+               AND COALESCE(subject, x'00') = COALESCE(?13, x'00')
+               AND COALESCE(submit_datetime, x'00') = COALESCE(?14, x'00')
+               AND COALESCE(effective_date, x'00') = COALESCE(?15, x'00')
+               AND COALESCE(cum_date, x'00') = COALESCE(?16, x'00')
+               AND COALESCE(ex_date, x'00') = COALESCE(?17, x'00')
+               AND COALESCE(dps_datetime, x'00') = COALESCE(?18, x'00')
+               AND COALESCE(payment_date, x'00') = COALESCE(?19, x'00')
+               AND COALESCE(ratio_numerator, x'00') = COALESCE(?20, x'00')
+               AND COALESCE(ratio_denominator, x'00') = COALESCE(?21, x'00')
+               AND is_post_ex_revision = ?22
+               AND source_product = ?23
+               AND source_file = ?24
+               AND COALESCE(event_time, x'00') = COALESCE(?25, x'00')
+               AND COALESCE(source_published_at, x'00') = COALESCE(?26, x'00')
+               AND COALESCE(available_at, x'00') = COALESCE(?28, x'00')
+               AND COALESCE(valid_from, x'00') = COALESCE(?29, x'00')
+               AND COALESCE(valid_to, x'00') = COALESCE(?30, x'00')
+               AND COALESCE(source_time_raw, x'00') = COALESCE(?32, x'00')
+               AND occurrence = ?34",
+        ),
+        (
+            "idx_trading_state_events_natural",
+            "EXPLAIN QUERY PLAN
+             SELECT 1 FROM trading_state_events
+             WHERE venue_id = ?1
+               AND session_date = ?2
+               AND orderbook_id = ?3
+               AND COALESCE(symbol, x'00') = COALESCE(?4, x'00')
+               AND COALESCE(isin, x'00') = COALESCE(?5, x'00')
+               AND COALESCE(venue_segment, x'00') = COALESCE(?6, x'00')
+               AND timestamp_ns = ?7
+               AND trading_state = ?8
+               AND reason = ?9
+               AND source_product = ?10
+               AND source_file = ?11
+               AND occurrence = ?12",
+        ),
+        (
+            "idx_quarantine_records_natural",
+            "EXPLAIN QUERY PLAN
+             SELECT 1 FROM quarantine_records
+             WHERE run_id = ?1
+               AND source_product = ?2
+               AND source_file = ?3
+               AND record_locator = ?4
+               AND COALESCE(symbol, x'00') = COALESCE(?5, x'00')
+               AND severity = ?6
+               AND reason = ?7
+               AND detail = ?8
+               AND raw_excerpt = ?9
+               AND occurrence = ?10",
+        ),
+    ];
+    for (idx_name, sql) in checks {
+        let mut stmt = s.conn.prepare(sql).unwrap();
+        let n = stmt.parameter_count();
+        let plan: Vec<String> = stmt
+            .query_map(
+                rusqlite::params_from_iter(std::iter::repeat_n("x", n)),
+                |r| r.get::<_, String>(3),
+            )
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.contains(idx_name)),
+            "expected {idx_name} in EXPLAIN QUERY PLAN, got {plan:?}"
+        );
+    }
+}
+
+/// P0A-18 criterion 5 (AUD-P0-STORAGE-30, M7, M8): from a raw connection with
+/// `PRAGMA recursive_triggers = OFF`, `INSERT OR REPLACE` is refused on ALL 22 append-only
+/// tables across BOTH primary keys AND every secondary / partial / natural unique key.
+#[test]
+fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys() {
+    let dir = TempDir::new("no-recursive-triggers");
+    let s = migrated_store(&dir);
+    let sha = crate::sha256_hex_bytes(b"{}");
+    s.conn
+        .execute(
+            "INSERT INTO raw_payloads
+             (provider, payload_sha256, uncompressed_bytes, compressed_bytes, relative_path, created_at)
+             VALUES ('exness', ?1, 2, 22, ?2, '2026-12-25T00:00:00Z')",
+            params![sha, crate::raw_payload_relative_path("exness", &sha).unwrap()],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO raw_payload_pages
+             (job_id, page_seq, provider, source_kind, instrument, timeframe, origin_class,
+              payload_sha256, locator_masked, received_at, pipeline_version, request_context_json)
+             VALUES ('job-ao', 1, 'exness', 'rest_candles', 'EURUSD', 'H1', 'synthetic_fixture',
+                     ?1, '/v1/market-data/accounts/***0001/candles', '2026-12-25T00:00:00Z', 'v1', '{}')",
+            params![sha],
+        )
+        .unwrap();
+    let first_obs_id: i64 = s
+        .conn
+        .query_row("SELECT MIN(observation_id) FROM daily_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let first_ix_id: i64 = s
+        .conn
+        .query_row("SELECT MIN(observation_id) FROM index_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let first_in_id: i64 = s
+        .conn
+        .query_row("SELECT MIN(observation_id) FROM intraday_bars", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO saksi_run_price_versions
+             (run_id, price_version_rule, decision_bars_sha256, simulation_bars_sha256, recorded_at)
+             VALUES ('old-run', 'known_at_use_v1', ?1, ?1, '2026-12-25T00:00:00Z')",
+            params![sha],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO saksi_decision_price_snapshots
+             (run_id, signal_id, listing_id, symbol, trade_date, open, high, low, close,
+              bid, offer, available_at, received_at, source_product, source_file, observation_id)
+             VALUES ('old-run', 'signal-1', 'bei:IDX:BBCA:MB', 'BBCA', '2021-01-04',
+                     NULL, NULL, NULL, '100', NULL, NULL, NULL, '2026-12-25T00:00:00Z',
+                     'src', 'f', ?1)",
+            params![first_obs_id],
+        )
+        .unwrap();
+    // Seed 1 row in each of the 3 event tables AND 1 correction row in daily/index/intraday bars
+    // so the `corrects UNIQUE` key branch (M8) is exercised too.
+    s.conn
+        .execute_batch(&format!(
+            "INSERT INTO daily_bars
+             (corrects, listing_id, symbol, venue_segment, trade_date, close, adjustment_basis,
+              data_quality, source_product, source_file, received_at, recorded_at)
+             VALUES ({first_obs_id}, 'bei:IDX:BBCA:MB', 'BBCA', 'MB', '2021-01-04', '101',
+                     'raw_unadjusted', 'FRESH', 'src', 'f', '2021-01-05T10:00:00Z', '2021-01-05T10:00:00Z');
+             INSERT INTO index_bars
+             (corrects, listing_id, index_name, trade_date, close, source_product, source_file,
+              received_at, recorded_at)
+             VALUES ({first_ix_id}, 'bei:IDX:COMPOSITE', 'Composite Index', '2021-01-04', '6001',
+                     'src', 'f', '2021-01-05T10:00:00Z', '2021-01-05T10:00:00Z');
+             INSERT INTO intraday_bars
+             (corrects, listing_id, canonical_instrument_id, provider_id, venue_id, symbol,
+              timeframe, period_start, period_end, price_basis, open, high, low, close,
+              data_quality, raw_run_id, raw_artifact_id, received_at, source_product)
+             VALUES ({first_in_id}, 'exness:EXNESS:EURUSD', 'FX:EURUSD', 'exness', 'EXNESS', 'EURUSD',
+                     'H1', '2026-12-14T00:00:00.000000Z', '2026-12-14T01:00:00.000000Z', 'bid',
+                     '1.05', '1.1', '1.01', '1.06', 'FRESH', 'run', 'art',
+                     '2026-12-21T00:00:00.000000Z', 'bars_h1');
+             INSERT INTO corporate_action_events
+             (form_code, form_name, data_id, data_version, canonical_instrument_id, symbol,
+              action_type, raw_jenis_form, is_post_ex_revision, source_product, source_file,
+              received_at, recorded_at)
+             VALUES ('E0X3', 'D', 'd-nrt', 1, 'IDX:BBCA', 'BBCA', 'cash_dividend', 'Div',
+                     0, 'src', 'f', '2026-12-25T00:00:00Z', '2026-12-25T00:00:00Z');
+             INSERT INTO trading_state_events
+             (venue_id, session_date, orderbook_id, timestamp_ns, trading_state, reason,
+              source_product, source_file)
+             VALUES ('IDX', '2021-01-04', 7, 100, 'TRADING', 'open', 'itch', 'f');
+             INSERT INTO quarantine_records
+             (run_id, source_product, source_file, record_locator, symbol, severity, reason,
+              detail, raw_excerpt)
+             VALUES ('run', 'src', 'f', 'loc:nrt', NULL, 'warning', 'invalid_timestamp', 'd', 'r');"
+        ))
+        .unwrap();
+    drop(s);
+
+    // Open with a raw external rusqlite connection: recursive_triggers defaults to 0.
+    let ext = Connection::open(dir.db()).unwrap();
+    let rt: i64 = ext
+        .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        rt, 0,
+        "external connection must have recursive_triggers = OFF"
+    );
+
+    // 1. Primary-key INSERT OR REPLACE across all 22 tables (M7).
+    let tables = [
+        "corporate_action_events",
+        "daily_bars",
+        "evaluated_research_records",
+        "exit_event_journal",
+        "exit_events",
+        "index_bars",
+        "intraday_bars",
+        "job_admission_audit",
+        "job_reports",
+        "ledger_segment_refs",
+        "quarantine_records",
+        "raw_artifacts",
+        "raw_payload_pages",
+        "raw_payloads",
+        "research_decision_records",
+        "saksi_decision_price_snapshots",
+        "saksi_evidence_ledger",
+        "saksi_run_price_versions",
+        "saksi_runs",
+        "shared_team_reports",
+        "team_lifecycle_events",
+        "trading_state_events",
+    ];
+    for table in tables {
+        let before = count(&ext, table);
+        assert!(before >= 1, "expected seeded row in {table}");
+        let err = ext
+            .execute(
+                &format!("INSERT OR REPLACE INTO {table} SELECT * FROM {table}"),
+                [],
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("append-only"), "{table} PK replace: {err}");
+        assert_eq!(count(&ext, table), before);
+    }
+
+    // 2. Secondary / partial / natural unique key INSERT OR REPLACE with NULL PK (M8).
+    let secondary_cases: Vec<(&str, String)> = vec![
+        (
+            "daily_bars_partial_first",
+            "INSERT OR REPLACE INTO daily_bars
+             (listing_id, symbol, venue_segment, trade_date, close, adjustment_basis,
+              data_quality, source_product, source_file, received_at, recorded_at)
+             VALUES ('bei:IDX:BBCA:MB', 'BBCA', 'MB', '2021-01-04', '999', 'raw_unadjusted',
+                     'FRESH', 'src', 'f', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
+                .into(),
+        ),
+        (
+            "daily_bars_corrects",
+            format!(
+                "INSERT OR REPLACE INTO daily_bars
+                 (corrects, listing_id, symbol, venue_segment, trade_date, close, adjustment_basis,
+                  data_quality, source_product, source_file, received_at, recorded_at)
+                 VALUES ({first_obs_id}, 'bei:IDX:BBCA:MB', 'BBCA', 'MB', '2021-01-04', '999',
+                         'raw_unadjusted', 'FRESH', 'src', 'f', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
+            ),
+        ),
+        (
+            "index_bars_partial_first",
+            "INSERT OR REPLACE INTO index_bars
+             (listing_id, index_name, trade_date, close, source_product, source_file,
+              received_at, recorded_at)
+             VALUES ('bei:IDX:COMPOSITE', 'Composite Index', '2021-01-04', '999',
+                     'src', 'f', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
+                .into(),
+        ),
+        (
+            "index_bars_corrects",
+            format!(
+                "INSERT OR REPLACE INTO index_bars
+                 (corrects, listing_id, index_name, trade_date, close, source_product, source_file,
+                  received_at, recorded_at)
+                 VALUES ({first_ix_id}, 'bei:IDX:COMPOSITE', 'Composite Index', '2021-01-04', '999',
+                         'src', 'f', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
+            ),
+        ),
+        (
+            "intraday_bars_partial_first",
+            "INSERT OR REPLACE INTO intraday_bars
+             (listing_id, canonical_instrument_id, provider_id, venue_id, symbol, timeframe,
+              period_start, period_end, price_basis, open, high, low, close, data_quality,
+              raw_run_id, raw_artifact_id, received_at, source_product)
+             VALUES ('exness:EXNESS:EURUSD', 'FX:EURUSD', 'exness', 'EXNESS', 'EURUSD', 'H1',
+                     '2026-12-14T00:00:00.000000Z', '2026-12-14T01:00:00.000000Z', 'bid',
+                     '9', '9', '9', '9', 'FRESH', 'run', 'art', '2026-12-26T00:00:00Z', 'bars_h1')"
+                .into(),
+        ),
+        (
+            "intraday_bars_corrects",
+            format!(
+                "INSERT OR REPLACE INTO intraday_bars
+                 (corrects, listing_id, canonical_instrument_id, provider_id, venue_id, symbol,
+                  timeframe, period_start, period_end, price_basis, open, high, low, close,
+                  data_quality, raw_run_id, raw_artifact_id, received_at, source_product)
+                 VALUES ({first_in_id}, 'exness:EXNESS:EURUSD', 'FX:EURUSD', 'exness', 'EXNESS', 'EURUSD',
+                         'H1', '2026-12-14T00:00:00.000000Z', '2026-12-14T01:00:00.000000Z', 'bid',
+                         '9', '9', '9', '9', 'FRESH', 'run', 'art', '2026-12-26T00:00:00Z', 'bars_h1')"
+            ),
+        ),
+        (
+            "exit_events_event_id",
+            "INSERT OR REPLACE INTO exit_events
+             (signal_id, event_seq, event_id, contract_version, issued_at, valid_until,
+              reason, event_json, payload_hash_sha256, received_at)
+             VALUES ('signal-1', 99, 'ev-1', 'v1', 't', 't', 'r', '{}', 'h', 't')"
+                .into(),
+        ),
+        (
+            // The primary key alone: `event_id` is new.
+            "exit_events_primary_key",
+            "INSERT OR REPLACE INTO exit_events
+             (signal_id, event_seq, event_id, contract_version, issued_at, valid_until,
+              reason, event_json, payload_hash_sha256, received_at)
+             SELECT signal_id, event_seq, 'ev-new', contract_version, issued_at, valid_until,
+                    reason, event_json, payload_hash_sha256, received_at
+             FROM exit_events LIMIT 1"
+                .into(),
+        ),
+        (
+            "research_decision_records_record_id",
+            format!(
+                "INSERT OR REPLACE INTO research_decision_records
+                 (record_id, signal_id, research_decision, risk_decision, event_decision, payload_json)
+                 VALUES ('{}', 'signal-1', 'X', 'X', 'X', '{{}}')",
+                ext.query_row("SELECT record_id FROM research_decision_records LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap()
+            ),
+        ),
+        (
+            "raw_payload_pages_job_seq",
+            format!(
+                "INSERT OR REPLACE INTO raw_payload_pages
+                 (job_id, page_seq, provider, source_kind, instrument, timeframe, origin_class,
+                  payload_sha256, locator_masked, received_at, pipeline_version, request_context_json)
+                 VALUES ('job-ao', 1, 'exness', 'rest_candles', 'EURUSD', 'H1', 'synthetic_fixture',
+                         '{sha}', 'm', '2026-12-26T00:00:00Z', 'v1', '{{}}')"
+            ),
+        ),
+        (
+            "corporate_action_events_natural",
+            "INSERT OR REPLACE INTO corporate_action_events
+             (form_code, form_name, data_id, data_version, canonical_instrument_id, symbol,
+              action_type, raw_jenis_form, is_post_ex_revision, source_product, source_file,
+              received_at, recorded_at, occurrence)
+             VALUES ('E0X3', 'D', 'd-nrt', 1, 'IDX:BBCA', 'BBCA', 'cash_dividend', 'Div',
+                     0, 'src', 'f', '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z', 1)"
+                .into(),
+        ),
+        (
+            "trading_state_events_natural",
+            "INSERT OR REPLACE INTO trading_state_events
+             (venue_id, session_date, orderbook_id, timestamp_ns, trading_state, reason,
+              source_product, source_file, occurrence)
+             VALUES ('IDX', '2021-01-04', 7, 100, 'TRADING', 'open', 'itch', 'f', 1)"
+                .into(),
+        ),
+        (
+            "quarantine_records_natural",
+            "INSERT OR REPLACE INTO quarantine_records
+             (run_id, source_product, source_file, record_locator, symbol, severity, reason,
+              detail, raw_excerpt, occurrence)
+             VALUES ('run', 'src', 'f', 'loc:nrt', NULL, 'warning', 'invalid_timestamp', 'd', 'r', 1)"
+                .into(),
+        ),
+    ];
+    for (label, sql) in secondary_cases {
+        let err = match ext.execute(&sql, []) {
+            Ok(n) => panic!("{label}: INSERT OR REPLACE unexpectedly succeeded ({n} rows)"),
+            Err(err) => err.to_string(),
+        };
+        assert!(err.contains("append-only"), "{label}: {err}");
+    }
+
+    // Confirm original daily_bars close value was NOT overwritten.
+    let close: String = ext
+        .query_row(
+            "SELECT close FROM daily_bars WHERE observation_id = ?1",
+            params![first_obs_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(close, "100");
+}
+
+/// P0A-18 criterion 3 (M6, Section 9B): a v12 DB containing legacy duplicate rows (including NULLs
+/// and '') in all three event tables rolls back cleanly when migration 13 fails mid-way, then
+/// upgrades cleanly to v13 preserving every row and reporting exact `*_repeated_rows`, and
+/// stays unchanged when reopened three times.
+#[test]
+fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
+    let dir = TempDir::new("mig-0013");
+    let db = dir.db();
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+            .unwrap();
+        migrations::migrate(&mut conn, &migrations::MIGRATIONS[..12]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO ingestion_runs VALUES ('r12','v','ReconstructedHistorical','2026-12-20T00:00:00Z',0,'','[]');
+             INSERT INTO corporate_action_events
+             (form_code, form_name, data_id, data_version, canonical_instrument_id, symbol,
+              action_type, raw_jenis_form, is_post_ex_revision, source_product, source_file,
+              received_at, recorded_at)
+             VALUES
+              ('E0X3','D',NULL,1,'IDX:BBCA','BBCA','cash_dividend','Div',0,'src','f','2026-12-20T00:00:00Z','2026-12-20T00:00:00Z'),
+              ('E0X3','D',NULL,1,'IDX:BBCA','BBCA','cash_dividend','Div',0,'src','f','2026-12-21T00:00:00Z','2026-12-21T00:00:00Z'),
+              ('E0X3','D','',1,'IDX:BBCA','BBCA','cash_dividend','Div',0,'src','f','2026-12-21T00:00:00Z','2026-12-21T00:00:00Z');
+             INSERT INTO trading_state_events
+             (venue_id, session_date, orderbook_id, symbol, isin, venue_segment, timestamp_ns,
+              trading_state, reason, source_product, source_file)
+             VALUES
+              ('IDX','2021-01-04',10,NULL,NULL,NULL,500,'TRADING','open','itch','f'),
+              ('IDX','2021-01-04',10,NULL,NULL,NULL,500,'TRADING','open','itch','f');
+             INSERT INTO quarantine_records
+             (run_id, source_product, source_file, record_locator, symbol, severity, reason,
+              detail, raw_excerpt)
+             VALUES
+              ('r12','src','f','loc:1',NULL,'warning','invalid_timestamp','d','r'),
+              ('r12','src','f','loc:1',NULL,'warning','invalid_timestamp','d','r');",
+        )
+        .unwrap();
+
+        // Simulate migration 13 failing mid-way -> rollback keeps v12 and all legacy rows.
+        let mut bad = migrations::MIGRATIONS[..12].to_vec();
+        bad.push(migrations::Migration {
+            version: 13,
+            name: "event_natural_keys",
+            sql: "ALTER TABLE corporate_action_events ADD COLUMN occurrence INTEGER NOT NULL DEFAULT 1;
+                  SELECT * FROM intentionally_missing_table_to_force_rollback;",
+        });
+        assert!(migrations::migrate(&mut conn, &bad).is_err());
+        let max_v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, 12, "failed migration 13 must leave DB at v12");
+        assert_eq!(count(&conn, "corporate_action_events"), 3);
+        assert_eq!(count(&conn, "trading_state_events"), 2);
+        assert_eq!(count(&conn, "quarantine_records"), 2);
+    }
+
+    // Upgrade cleanly to v13: zero rows lost, exact occurrences backfilled, NULL != ''.
+    let store = SqliteMarketStore::open(&db).unwrap();
+    let max_v: i64 = store
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(max_v, 13);
+    let summary = store.readback_summary().unwrap();
+    assert_eq!(summary.corporate_actions_total, 3);
+    assert_eq!(summary.corporate_actions_repeated_rows, 1);
+    assert_eq!(summary.trading_state_events_total, 2);
+    assert_eq!(summary.trading_state_events_repeated_rows, 1);
+    assert_eq!(summary.quarantine_total, 2);
+    assert_eq!(summary.quarantine_repeated_rows, 1);
+
+    let ca_rows: Vec<(Option<String>, i64)> = store
+        .conn
+        .prepare("SELECT data_id, occurrence FROM corporate_action_events ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        ca_rows,
+        vec![(None, 1), (None, 2), (Some("".into()), 1)],
+        "legacy NULL duplicates must become 1,2 while '' stays 1"
+    );
+    let mig_count = count(&store.conn, "schema_migrations");
+    drop(store);
+
+    // Reopen three times: zero changes.
+    for _ in 0..3 {
+        let reopened = SqliteMarketStore::open(&db).unwrap();
+        assert_eq!(count(&reopened.conn, "schema_migrations"), mig_count);
+        assert_eq!(reopened.readback_summary().unwrap(), summary);
+    }
+}
+
+/// One edit of a row, for the test below.
+type Edit<T> = Box<dyn Fn(&mut T)>;
+
+/// P0A-18-A2: a row that differs from a stored one in any single content column is a new row,
+/// never a skipped one, and rows of one batch are counted per full content.
+#[test]
+fn p0a18_every_content_column_separates_rows() {
+    let day = NaiveDate::from_ymd_opt(2021, 3, 1);
+    let at = Some(t("2021-03-01T00:00:00Z"));
+    let text = || Some("x".to_string());
+    let isin = || Some(Isin::new("ID1000109507").unwrap());
+
+    let ca_edits: Vec<Edit<CorporateActionEvent>> = vec![
+        Box::new(|_| {}),
+        Box::new(|c| c.form_code = "E0X4".into()),
+        Box::new(|c| c.form_name = "E".into()),
+        Box::new(|c| c.data_id = Some("d2".into())),
+        Box::new(|c| c.data_id = None),
+        Box::new(|c| c.data_id = Some(String::new())),
+        Box::new(|c| c.data_version = 2),
+        Box::new(move |c| c.correction_from = text()),
+        Box::new(|c| {
+            c.canonical_instrument_id = CanonicalInstrumentId::new("IDX:BBRI").unwrap();
+        }),
+        Box::new(|c| c.symbol = Symbol::new("BBRI").unwrap()),
+        Box::new(move |c| c.isin = isin()),
+        Box::new(move |c| c.issuer_name = text()),
+        Box::new(move |c| c.issuer_status = text()),
+        Box::new(|c| c.action_type = CorporateActionType::StockSplit),
+        Box::new(|c| c.raw_jenis_form = "Lain".into()),
+        Box::new(move |c| c.letter_number = text()),
+        Box::new(move |c| c.subject = text()),
+        Box::new(move |c| c.submit_datetime = text()),
+        Box::new(move |c| c.effective_date = day),
+        Box::new(move |c| c.cum_date = day),
+        Box::new(move |c| c.ex_date = day),
+        Box::new(move |c| c.dps_datetime = text()),
+        Box::new(move |c| c.payment_date = day),
+        Box::new(move |c| c.ratio_numerator = text()),
+        Box::new(move |c| c.ratio_denominator = text()),
+        Box::new(|c| c.is_post_ex_revision = true),
+        Box::new(|c| c.source_product = "y".into()),
+        Box::new(|c| c.source_file = "y".into()),
+        Box::new(move |c| c.timestamps.event_time = at),
+        Box::new(move |c| c.timestamps.source_published_at = at),
+        Box::new(move |c| c.timestamps.available_at = at),
+        Box::new(move |c| c.timestamps.valid_from = at),
+        Box::new(move |c| c.timestamps.valid_to = at),
+        Box::new(move |c| c.timestamps.source_time_raw = text()),
+    ];
+    let ts_edits: Vec<Edit<TradingStateEvent>> = vec![
+        Box::new(|_| {}),
+        Box::new(|e| e.venue_id = VenueId::new("XIDX").unwrap()),
+        Box::new(move |e| e.session_date = day.unwrap()),
+        Box::new(|e| e.orderbook_id = 43),
+        Box::new(|e| e.symbol = Some(Symbol::new("BBRI").unwrap())),
+        Box::new(move |e| e.isin = isin()),
+        Box::new(|e| e.segment = Some(VenueSegment::new("RG").unwrap())),
+        Box::new(|e| e.timestamp_ns = 2),
+        Box::new(|e| e.trading_state = "HALTED".into()),
+        Box::new(|e| e.reason = "close".into()),
+        Box::new(|e| e.source_product = "y".into()),
+        Box::new(|e| e.source_file = "y".into()),
+    ];
+    let q_edits: Vec<Edit<QuarantineRecord>> = vec![
+        Box::new(|_| {}),
+        Box::new(|q| q.source_product = "y".into()),
+        Box::new(|q| q.source_file = "y".into()),
+        Box::new(|q| q.record_locator = "entry:2".into()),
+        Box::new(|q| q.symbol = Some("BBRI".into())),
+        Box::new(|q| q.symbol = Some(String::new())),
+        Box::new(|q| q.severity = QuarantineSeverity::Rejected),
+        Box::new(|q| q.reason = QuarantineReason::InvalidIsin),
+        Box::new(|q| q.detail = "y".into()),
+        Box::new(|q| q.raw_excerpt = "y".into()),
+    ];
+    fn variants<T: Clone>(base: &T, edits: &[Edit<T>]) -> Vec<T> {
+        edits
+            .iter()
+            .map(|edit| {
+                let mut row = base.clone();
+                edit(&mut row);
+                row
+            })
+            .collect()
+    }
+    let cas = variants(&p0a18_ca("2026-12-15T10:00:00Z"), &ca_edits);
+    let tss = variants(&p0a18_ts(None), &ts_edits);
+    let qs = variants(&p0a18_q(None), &q_edits);
+
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    // Every content column has a variant above (content = all but id, times, run_id, occurrence).
+    for (table, edited, not_content) in [
+        ("corporate_action_events", 31, 4),
+        ("trading_state_events", 11, 2),
+        ("quarantine_records", 8, 3),
+    ] {
+        let columns: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info(?1)",
+                params![table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, edited + not_content, "{table} has a new column");
+    }
+
+    let run = provenance("run-a");
+    let mut persist = |run: &ProvenanceRecord,
+                       cas: &[CorporateActionEvent],
+                       tss: &[TradingStateEvent],
+                       qs: &[QuarantineRecord]| {
+        s.persist_ingestion(run, &[], &[], &[], &[], cas, tss, qs)
+            .unwrap();
+        (
+            count(&s.conn, "corporate_action_events") as usize,
+            count(&s.conn, "trading_state_events") as usize,
+            count(&s.conn, "quarantine_records") as usize,
+        )
+    };
+    // One call per row, so nothing but the content separates them.
+    for (i, ca) in cas.iter().enumerate() {
+        let n = persist(&run, std::slice::from_ref(ca), &[], &[]);
+        assert_eq!(n.0, i + 1, "corporate action edit {i} was dropped");
+    }
+    for (i, ts) in tss.iter().enumerate() {
+        let n = persist(&run, &[], std::slice::from_ref(ts), &[]);
+        assert_eq!(n.1, i + 1, "trading state edit {i} was dropped");
+    }
+    for (i, q) in qs.iter().enumerate() {
+        let n = persist(&run, &[], &[], std::slice::from_ref(q));
+        assert_eq!(n.2, i + 1, "quarantine edit {i} was dropped");
+    }
+    // The same rows as one batch, in both orders, are all known already.
+    let all = (cas.len(), tss.len(), qs.len());
+    assert_eq!(persist(&run, &cas, &tss, &qs), all);
+    let rev = |n: usize| (0..n).rev();
+    let cas_rev: Vec<_> = rev(cas.len()).map(|i| cas[i].clone()).collect();
+    let tss_rev: Vec<_> = rev(tss.len()).map(|i| tss[i].clone()).collect();
+    let qs_rev: Vec<_> = rev(qs.len()).map(|i| qs[i].clone()).collect();
+    assert_eq!(persist(&run, &cas_rev, &tss_rev, &qs_rev), all);
+    // Quarantine belongs to a run: another run keeps its own rows.
+    let other = persist(&provenance("run-b"), &cas, &tss, &qs);
+    assert_eq!(other, (all.0, all.1, 2 * all.2));
+}
+
+/// P0A-18-A2: the backfill of `occurrence` numbers only fully identical rows. A legacy row that
+/// differs in one column must get 1, or re-ingesting it would store it again.
+#[test]
+fn p0a18_backfill_numbers_only_identical_rows() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    migrations::migrate(&mut conn, &migrations::MIGRATIONS[..12]).unwrap();
+    conn.execute_batch(
+        "INSERT INTO ingestion_runs VALUES ('r1','v','o','t',0,'','[]'), ('r2','v','o','t',0,'','[]');",
+    )
+    .unwrap();
+    for table in [
+        "corporate_action_events",
+        "trading_state_events",
+        "quarantine_records",
+    ] {
+        let columns: Vec<(String, String)> = conn
+            .prepare("SELECT name, type FROM pragma_table_info(?1) WHERE name <> 'id'")
+            .unwrap()
+            .query_map(params![table], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let names: Vec<&str> = columns.iter().map(|(n, _)| n.as_str()).collect();
+        let insert = |changed: &str| {
+            let values: Vec<&str> = columns
+                .iter()
+                .map(|(name, kind)| match (name.as_str(), kind.as_str()) {
+                    ("run_id", _) if changed == "run_id" => "'r2'",
+                    ("run_id", _) => "'r1'",
+                    (n, "INTEGER") if n == changed => "2",
+                    (_, "INTEGER") => "1",
+                    (n, _) if n == changed => "'b'",
+                    _ => "'a'",
+                })
+                .collect();
+            conn.execute(
+                &format!(
+                    "INSERT INTO {table} ({}) VALUES ({})",
+                    names.join(", "),
+                    values.join(", ")
+                ),
+                [],
+            )
+            .unwrap();
+        };
+        insert("");
+        for name in &names {
+            insert(name);
+        }
+    }
+    migrations::migrate(&mut conn, migrations::MIGRATIONS).unwrap();
+    // Only the ingest times are not content, so those two rows repeat the first one.
+    for (table, expected) in [
+        ("corporate_action_events", vec![2, 3]),
+        ("trading_state_events", vec![]),
+        ("quarantine_records", vec![]),
+    ] {
+        let repeated: Vec<i64> = conn
+            .prepare(&format!(
+                "SELECT occurrence FROM {table} WHERE occurrence > 1 ORDER BY id"
+            ))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(repeated, expected, "{table}");
+    }
+}
+
+/// P0A-18-A1: the implicit `rowid` is one more unique key. `INSERT OR REPLACE` that names an
+/// existing `rowid`, with every other key new, must be refused on all append-only tables, on a
+/// new and on an upgraded database, whatever `recursive_triggers` is. Ordinary inserts still work.
+#[test]
+fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
+    let dir = TempDir::new("rowid-replace");
+    let upgraded = dir.db();
+    drop(migrated_store(&dir));
+    let fresh = dir.0.join("fresh.sqlite");
+    drop(SqliteMarketStore::open(&fresh).unwrap());
+
+    for db in [&fresh, &upgraded] {
+        let conn = Connection::open(db).unwrap();
+        // Rows below only need distinct keys, not valid references or values.
+        conn.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
+        let tables: Vec<String> = conn
+            .prepare(
+                "SELECT tbl_name FROM sqlite_master
+                 WHERE type = 'trigger' AND name LIKE '%_no_delete' ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(tables.len(), 22);
+        for table in &tables {
+            // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
+            let columns: Vec<(String, String)> = conn
+                .prepare(
+                    "SELECT name, type FROM pragma_table_info(?1) AS c
+                     WHERE NOT (c.pk = 1 AND c.type = 'INTEGER'
+                                AND 1 = (SELECT COUNT(*) FROM pragma_table_info(?1) WHERE pk > 0))",
+                )
+                .unwrap()
+                .query_map(params![table], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let names = columns
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let new_row = |n: i64| {
+                columns
+                    .iter()
+                    .map(|(name, kind)| match (name.as_str(), kind.as_str()) {
+                        ("corrects", _) => "NULL".to_string(),
+                        (_, "INTEGER") => n.to_string(),
+                        _ => format!("'new-{n}'"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let rows = || -> Vec<String> {
+                let all = columns
+                    .iter()
+                    .map(|(n, _)| format!("quote({n})"))
+                    .collect::<Vec<_>>()
+                    .join("||'|'||");
+                conn.prepare(&format!(
+                    "SELECT rowid||'|'||{all} FROM {table} ORDER BY rowid"
+                ))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+            };
+            // Ordinary inserts, with and without an explicit unused rowid, are accepted.
+            let before = rows();
+            for sql in [
+                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9001)),
+                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9002)),
+                format!(
+                    "INSERT INTO {table} (rowid, {names}) VALUES (7000, {})",
+                    new_row(9003)
+                ),
+                format!(
+                    "INSERT INTO {table} (rowid, {names}) VALUES (0, {})",
+                    new_row(9004)
+                ),
+                format!(
+                    "INSERT INTO {table} (rowid, {names}) VALUES (-5, {})",
+                    new_row(9005)
+                ),
+                format!("INSERT INTO {table} ({names}) VALUES ({})", new_row(9006)),
+            ] {
+                conn.execute(&sql, [])
+                    .unwrap_or_else(|e| panic!("{table}: ordinary insert refused: {e}"));
+            }
+            let stored = rows();
+            assert_eq!(stored.len(), before.len() + 6, "{table}");
+            assert!(before.iter().all(|row| stored.contains(row)), "{table}");
+
+            for recursive in ["OFF", "ON"] {
+                conn.execute_batch(&format!("PRAGMA recursive_triggers = {recursive};"))
+                    .unwrap();
+                let mut attempts = vec![
+                    // Same keys, no rowid: the declared primary key (or natural key) conflicts.
+                    format!("INSERT OR REPLACE INTO {table} ({names}) SELECT {names} FROM {table} WHERE rowid = 7000"),
+                    format!("INSERT INTO {table} ({names}) SELECT {names} FROM {table} WHERE rowid = 7000"),
+                ];
+                if [
+                    "exit_event_journal",
+                    "job_admission_audit",
+                    "team_lifecycle_events",
+                ]
+                .contains(&table.as_str())
+                {
+                    // The rowid is their only unique key, so an equal row is a new event.
+                    attempts.clear();
+                }
+                for (alias, rowid) in [
+                    ("rowid", 7000),
+                    ("_rowid_", 7000),
+                    ("oid", 7000),
+                    ("rowid", 0),
+                    ("rowid", -5),
+                ] {
+                    attempts.push(format!(
+                        "INSERT OR REPLACE INTO {table} ({alias}, {names}) VALUES ({rowid}, {})",
+                        new_row(9007)
+                    ));
+                }
+                for sql in attempts {
+                    let err = match conn.execute(&sql, []) {
+                        Ok(_) => {
+                            panic!("{table}: accepted with recursive_triggers {recursive}: {sql}")
+                        }
+                        Err(e) => e.to_string(),
+                    };
+                    assert_eq!(err, format!("{table} is append-only"), "{sql}");
+                    assert_eq!(rows(), stored, "{table} changed: {sql}");
+                }
+            }
+        }
+    }
+}
+
+/// P0A-18-A3: `OR REPLACE` turns a NULL in a `NOT NULL DEFAULT` column into the default only after
+/// the `BEFORE INSERT` trigger ran. `occurrence` is the only such key column, so a NULL there must
+/// be compared as 1. Valid rows, also with a NULL or missing `occurrence`, are still stored.
+#[test]
+fn p0a18_null_occurrence_cannot_replace_a_stored_event() {
+    let dir = TempDir::new("null-occurrence");
+    let upgraded = dir.db();
+    drop(migrated_store(&dir));
+    let fresh = dir.0.join("fresh.sqlite");
+    drop(SqliteMarketStore::open(&fresh).unwrap());
+
+    for db in [&fresh, &upgraded] {
+        let mut s = SqliteMarketStore::open(db).unwrap();
+        let ca = p0a18_ca("2026-12-15T10:00:00Z");
+        let (ts, q) = (p0a18_ts(None), p0a18_q(None));
+        s.persist_ingestion(
+            &provenance("run-null-occ"),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[ca.clone(), ca],
+            &[ts.clone(), ts],
+            &[q.clone(), q],
+        )
+        .unwrap();
+        drop(s);
+
+        let ext = Connection::open(db).unwrap();
+        let defaults: Vec<(String, String, i64, String)> = ext
+            .prepare(
+                "SELECT DISTINCT t.tbl_name, c.name, c.\"notnull\", c.dflt_value
+                 FROM sqlite_master t, pragma_index_list(t.tbl_name) i,
+                      pragma_index_info(i.name) k, pragma_table_info(t.tbl_name) c
+                 WHERE t.type = 'trigger' AND t.name LIKE '%_no_delete' AND i.\"unique\" = 1
+                   AND c.name = k.name AND c.dflt_value IS NOT NULL
+                 ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let expected = |table: &str| (table.to_string(), "occurrence".into(), 1, "1".to_string());
+        assert_eq!(
+            defaults,
+            [
+                expected("corporate_action_events"),
+                expected("quarantine_records"),
+                expected("trading_state_events"),
+            ],
+            "another key column has a default its trigger must know"
+        );
+
+        // One content column per table that gets a new value for the valid inserts.
+        for (table, column) in [
+            ("corporate_action_events", "subject"),
+            ("trading_state_events", "isin"),
+            ("quarantine_records", "detail"),
+        ] {
+            let names: Vec<String> = ext
+                .prepare(
+                    "SELECT name FROM pragma_table_info(?1) WHERE name NOT IN ('id', 'occurrence')",
+                )
+                .unwrap()
+                .query_map(params![table], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let list = names.join(", ");
+            let id: i64 = ext
+                .query_row(
+                    &format!("SELECT MAX(id) FROM {table} WHERE occurrence = 1"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let rows = || -> Vec<String> {
+                let all = names
+                    .iter()
+                    .map(|n| format!("quote({n})"))
+                    .collect::<Vec<_>>()
+                    .join("||'|'||");
+                ext.prepare(&format!(
+                    "SELECT id||'|'||occurrence||'|'||{all} FROM {table} ORDER BY id"
+                ))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+            };
+            let stored = rows();
+            for recursive in ["OFF", "ON"] {
+                ext.execute_batch(&format!("PRAGMA recursive_triggers = {recursive};"))
+                    .unwrap();
+                for sql in [
+                    format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {list}, NULL FROM {table} WHERE id = {id}"),
+                    format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {list}, 1 FROM {table} WHERE id = {id}"),
+                    format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {list}, 2 FROM {table} WHERE id = {id}"),
+                    format!("INSERT OR REPLACE INTO {table} ({list}) SELECT {list} FROM {table} WHERE id = {id}"),
+                    // The primary key alone: the content is new.
+                    format!("INSERT OR REPLACE INTO {table} (id, {list}, occurrence) SELECT id, {list}, 77 FROM {table} WHERE id = {id}"),
+                ] {
+                    let err = match ext.execute(&sql, []) {
+                        Ok(_) => panic!("accepted with recursive_triggers {recursive}: {sql}"),
+                        Err(e) => e.to_string(),
+                    };
+                    assert_eq!(err, format!("{table} is append-only"), "{sql}");
+                    assert_eq!(rows(), stored, "{table} changed: {sql}");
+                }
+            }
+            // Valid rows: a third occurrence, and new content with NULL or no `occurrence`.
+            let with = |value: &str| {
+                names
+                    .iter()
+                    .map(|n| if n == column { value } else { n.as_str() })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            for sql in [
+                format!("INSERT INTO {table} ({list}, occurrence) SELECT {list}, 3 FROM {table} WHERE id = {id}"),
+                format!("INSERT OR REPLACE INTO {table} ({list}, occurrence) SELECT {}, NULL FROM {table} WHERE id = {id}", with("'new-1'")),
+                format!("INSERT INTO {table} ({list}) SELECT {} FROM {table} WHERE id = {id}", with("'new-2'")),
+            ] {
+                assert_eq!(ext.execute(&sql, []).unwrap(), 1, "{sql}");
+            }
+            let after = rows();
+            assert_eq!(after[..stored.len()], stored[..], "{table}");
+            let occurrences: Vec<i64> = ext
+                .prepare(&format!(
+                    "SELECT occurrence FROM {table} ORDER BY id DESC LIMIT 3"
+                ))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(occurrences, [1, 1, 3], "{table}");
+        }
+    }
+}
+
+/// P0A-18-A3: with only `occurrence` 1 stored, a NULL can conflict with nothing but that row, so
+/// it must be compared as exactly 1. NULL and '' stay different contents for every key column.
+#[test]
+fn p0a18_event_triggers_compare_nulls_exactly() {
+    let dir = TempDir::new("null-exact");
+    drop(SqliteMarketStore::open(&dir.db()).unwrap());
+    let ext = Connection::open(dir.db()).unwrap();
+    ext.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA recursive_triggers = OFF;")
+        .unwrap();
+    for table in [
+        "corporate_action_events",
+        "trading_state_events",
+        "quarantine_records",
+    ] {
+        let columns: Vec<(String, String, bool)> = ext
+            .prepare(
+                "SELECT name, type, \"notnull\" FROM pragma_table_info(?1)
+                 WHERE name NOT IN ('id', 'occurrence')",
+            )
+            .unwrap()
+            .query_map(params![table], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let names = columns
+            .iter()
+            .map(|(n, _, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        // Every nullable column is NULL, except `empty`, which is ''.
+        let insert = |verb: &str, empty: &str, occurrence: &str| {
+            let values = columns
+                .iter()
+                .map(|(name, kind, required)| match (*required, kind.as_str()) {
+                    _ if name == empty => "''",
+                    (true, "INTEGER") => "1",
+                    (true, _) => "'a'",
+                    (false, _) => "NULL",
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            ext.execute(
+                &format!(
+                    "{verb} INTO {table} ({names}, occurrence) VALUES ({values}, {occurrence})"
+                ),
+                [],
+            )
+            .map_err(|e| e.to_string())
+        };
+        let ids = || -> Vec<i64> {
+            ext.prepare(&format!("SELECT id FROM {table} ORDER BY id"))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let nullable = columns.iter().filter(|(_, _, required)| !required);
+        for empty in std::iter::once("").chain(nullable.map(|(n, _, _)| n.as_str())) {
+            assert_eq!(insert("INSERT", empty, "1"), Ok(1), "{table} '{empty}'");
+            let stored = ids();
+            assert_eq!(
+                insert("INSERT OR REPLACE", empty, "NULL"),
+                Err(format!("{table} is append-only")),
+                "{table} '{empty}'"
+            );
+            assert_eq!(ids(), stored, "{table} '{empty}'");
+        }
+    }
 }

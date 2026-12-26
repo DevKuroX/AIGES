@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use aiges_domain::{
@@ -107,8 +107,14 @@ pub struct StorageReadbackSummary {
     pub index_bars_total: usize,
     pub corporate_actions_total: usize,
     pub corporate_actions_post_ex_revisions: usize,
+    #[serde(default)]
+    pub corporate_actions_repeated_rows: usize,
     pub trading_state_events_total: usize,
+    #[serde(default)]
+    pub trading_state_events_repeated_rows: usize,
     pub quarantine_total: usize,
+    #[serde(default)]
+    pub quarantine_repeated_rows: usize,
     pub quarantine_by_reason: BTreeMap<String, usize>,
     pub db_canonical_digest_sha256: String,
 }
@@ -176,6 +182,84 @@ fn evidence_payload_hash(payload_json: &str) -> DomainResult<String> {
         snapshot.remove("received_at");
     }
     canonical_json_hash(&value)
+}
+
+/// Shared idempotent insert for `quarantine_records` (`P0A-18`, `AUD-P0-STORAGE-15`).
+/// Assigns 1-based `occurrence` per identical content tuple within a single batch so legitimate
+/// intra-batch duplicates stay separate while re-ingests are skipped via `idx_quarantine_records_natural`.
+/// Returns the number of rows actually inserted.
+pub(crate) fn insert_quarantine_records_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+    quarantine: &[QuarantineRecord],
+) -> DomainResult<usize> {
+    if quarantine.is_empty() {
+        return Ok(0);
+    }
+    let mut stmt = tx
+        .prepare(
+            "INSERT INTO quarantine_records
+             (run_id, source_product, source_file, record_locator, symbol,
+              severity, reason, detail, raw_excerpt, occurrence)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM quarantine_records
+                 WHERE run_id = ?1
+                   AND source_product = ?2
+                   AND source_file = ?3
+                   AND record_locator = ?4
+                   AND COALESCE(symbol, x'00') = COALESCE(?5, x'00')
+                   AND severity = ?6
+                   AND reason = ?7
+                   AND detail = ?8
+                   AND raw_excerpt = ?9
+                   AND occurrence = ?10
+             )",
+        )
+        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+    type QuarantineKey<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        Option<&'a str>,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+    );
+    let mut occurrences: HashMap<QuarantineKey<'_>, i64> = HashMap::new();
+    let mut inserted = 0usize;
+    for q in quarantine {
+        let key = (
+            run_id,
+            q.source_product.as_str(),
+            q.source_file.as_str(),
+            q.record_locator.as_str(),
+            q.symbol.as_deref(),
+            q.severity.as_str(),
+            q.reason.as_str(),
+            q.detail.as_str(),
+            q.raw_excerpt.as_str(),
+        );
+        let occ = occurrences.entry(key).or_insert(0);
+        *occ += 1;
+        inserted += stmt
+            .execute(params![
+                run_id,
+                q.source_product,
+                q.source_file,
+                q.record_locator,
+                q.symbol,
+                q.severity.as_str(),
+                q.reason.as_str(),
+                q.detail,
+                q.raw_excerpt,
+                *occ,
+            ])
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+    }
+    Ok(inserted)
 }
 
 /// Set on every connection. Without `recursive_triggers`, SQLite does not run the
@@ -492,21 +576,42 @@ impl SqliteMarketStore {
         let lim_json = serde_json::to_string(&provenance.explicit_limitations)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
-        tx.execute(
-            "INSERT OR REPLACE INTO ingestion_runs
-             (run_id, pipeline_version, origin_class, started_at, artifact_count, canonical_digest_sha256, limitations_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                provenance.run_id,
-                provenance.pipeline_version,
-                provenance.origin_class.as_str(),
-                utc_to_text(&provenance.started_at),
-                provenance.artifact_count as i64,
-                provenance.canonical_digest_sha256,
-                lim_json
-            ],
-        )
-        .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        let existing_digest: Option<String> = tx
+            .query_row(
+                "SELECT canonical_digest_sha256 FROM ingestion_runs WHERE run_id = ?1",
+                params![provenance.run_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        match existing_digest {
+            Some(ref d) if d == &provenance.canonical_digest_sha256 => {
+                // Keep existing ingestion_runs row untouched (preserves original started_at).
+            }
+            Some(existing) => {
+                return Err(DomainError::StorageError(format!(
+                    "ingestion_runs conflict for run_id '{}': stored digest '{}' != incoming '{}'",
+                    provenance.run_id, existing, provenance.canonical_digest_sha256
+                )));
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO ingestion_runs
+                     (run_id, pipeline_version, origin_class, started_at, artifact_count, canonical_digest_sha256, limitations_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        provenance.run_id,
+                        provenance.pipeline_version,
+                        provenance.origin_class.as_str(),
+                        utc_to_text(&provenance.started_at),
+                        provenance.artifact_count as i64,
+                        provenance.canonical_digest_sha256,
+                        lim_json
+                    ],
+                )
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            }
+        }
 
         {
             let mut stmt = tx
@@ -514,8 +619,12 @@ impl SqliteMarketStore {
                     "INSERT INTO raw_artifacts
                      (artifact_id, run_id, provider, source_product, file_name, file_size_bytes,
                       sha256_hex, origin_class, schema_version, received_at, limitations_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                     ON CONFLICT(run_id, artifact_id) DO NOTHING",
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM raw_artifacts
+                         WHERE run_id = ?2
+                           AND artifact_id = ?1
+                     )",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for a in artifacts {
@@ -824,7 +933,7 @@ impl SqliteMarketStore {
             }
         }
 
-        {
+        if !corporate_actions.is_empty() {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO corporate_action_events
@@ -833,15 +942,96 @@ impl SqliteMarketStore {
                       submit_datetime, effective_date, cum_date, ex_date, dps_datetime, payment_date,
                       ratio_numerator, ratio_denominator, is_post_ex_revision, source_product, source_file,
                       event_time, source_published_at, received_at, available_at, valid_from, valid_to,
-                      canonical_instrument_id, source_time_raw, recorded_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
-                             ?8, ?9, ?10, ?11, ?12, ?13,
-                             ?14, ?15, ?16, ?17, ?18, ?19,
-                             ?20, ?21, ?22, ?23, ?24,
-                             ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
+                      canonical_instrument_id, source_time_raw, recorded_at, occurrence)
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                            ?8, ?9, ?10, ?11, ?12, ?13,
+                            ?14, ?15, ?16, ?17, ?18, ?19,
+                            ?20, ?21, ?22, ?23, ?24,
+                            ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM corporate_action_events
+                         WHERE form_code = ?1
+                           AND form_name = ?2
+                           AND COALESCE(data_id, x'00') = COALESCE(?3, x'00')
+                           AND data_version = ?4
+                           AND COALESCE(correction_from, x'00') = COALESCE(?5, x'00')
+                           AND canonical_instrument_id = ?31
+                           AND symbol = ?6
+                           AND COALESCE(isin, x'00') = COALESCE(?7, x'00')
+                           AND COALESCE(issuer_name, x'00') = COALESCE(?8, x'00')
+                           AND COALESCE(issuer_status, x'00') = COALESCE(?9, x'00')
+                           AND action_type = ?10
+                           AND raw_jenis_form = ?11
+                           AND COALESCE(letter_number, x'00') = COALESCE(?12, x'00')
+                           AND COALESCE(subject, x'00') = COALESCE(?13, x'00')
+                           AND COALESCE(submit_datetime, x'00') = COALESCE(?14, x'00')
+                           AND COALESCE(effective_date, x'00') = COALESCE(?15, x'00')
+                           AND COALESCE(cum_date, x'00') = COALESCE(?16, x'00')
+                           AND COALESCE(ex_date, x'00') = COALESCE(?17, x'00')
+                           AND COALESCE(dps_datetime, x'00') = COALESCE(?18, x'00')
+                           AND COALESCE(payment_date, x'00') = COALESCE(?19, x'00')
+                           AND COALESCE(ratio_numerator, x'00') = COALESCE(?20, x'00')
+                           AND COALESCE(ratio_denominator, x'00') = COALESCE(?21, x'00')
+                           AND is_post_ex_revision = ?22
+                           AND source_product = ?23
+                           AND source_file = ?24
+                           AND COALESCE(event_time, x'00') = COALESCE(?25, x'00')
+                           AND COALESCE(source_published_at, x'00') = COALESCE(?26, x'00')
+                           AND COALESCE(available_at, x'00') = COALESCE(?28, x'00')
+                           AND COALESCE(valid_from, x'00') = COALESCE(?29, x'00')
+                           AND COALESCE(valid_to, x'00') = COALESCE(?30, x'00')
+                           AND COALESCE(source_time_raw, x'00') = COALESCE(?32, x'00')
+                           AND occurrence = ?34
+                     )",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            let mut occurrences: HashMap<Vec<Option<String>>, i64> = HashMap::new();
             for ca in corporate_actions {
+                let effective_date = ca.effective_date.map(|d| d.to_string());
+                let cum_date = ca.cum_date.map(|d| d.to_string());
+                let ex_date = ca.ex_date.map(|d| d.to_string());
+                let payment_date = ca.payment_date.map(|d| d.to_string());
+                let is_post_ex = if ca.is_post_ex_revision { 1i64 } else { 0i64 };
+                let event_time = opt_ts(&ca.timestamps.event_time);
+                let source_published_at = opt_ts(&ca.timestamps.source_published_at);
+                let available_at = opt_ts(&ca.timestamps.available_at);
+                let valid_from = opt_ts(&ca.timestamps.valid_from);
+                let valid_to = opt_ts(&ca.timestamps.valid_to);
+                let key = vec![
+                    Some(ca.form_code.clone()),
+                    Some(ca.form_name.clone()),
+                    ca.data_id.clone(),
+                    Some(ca.data_version.to_string()),
+                    ca.correction_from.clone(),
+                    Some(ca.canonical_instrument_id.as_str().to_string()),
+                    Some(ca.symbol.as_str().to_string()),
+                    ca.isin.as_ref().map(|i| i.as_str().to_string()),
+                    ca.issuer_name.clone(),
+                    ca.issuer_status.clone(),
+                    Some(ca.action_type.as_str().to_string()),
+                    Some(ca.raw_jenis_form.clone()),
+                    ca.letter_number.clone(),
+                    ca.subject.clone(),
+                    ca.submit_datetime.clone(),
+                    effective_date.clone(),
+                    cum_date.clone(),
+                    ex_date.clone(),
+                    ca.dps_datetime.clone(),
+                    payment_date.clone(),
+                    ca.ratio_numerator.clone(),
+                    ca.ratio_denominator.clone(),
+                    Some(is_post_ex.to_string()),
+                    Some(ca.source_product.clone()),
+                    Some(ca.source_file.clone()),
+                    event_time.clone(),
+                    source_published_at.clone(),
+                    available_at.clone(),
+                    valid_from.clone(),
+                    valid_to.clone(),
+                    ca.timestamps.source_time_raw.clone(),
+                ];
+                let occ = occurrences.entry(key).or_insert(0);
+                *occ += 1;
                 stmt.execute(params![
                     ca.form_code,
                     ca.form_name,
@@ -857,43 +1047,89 @@ impl SqliteMarketStore {
                     ca.letter_number,
                     ca.subject,
                     ca.submit_datetime,
-                    ca.effective_date.map(|d| d.to_string()),
-                    ca.cum_date.map(|d| d.to_string()),
-                    ca.ex_date.map(|d| d.to_string()),
+                    effective_date,
+                    cum_date,
+                    ex_date,
                     ca.dps_datetime,
-                    ca.payment_date.map(|d| d.to_string()),
+                    payment_date,
                     ca.ratio_numerator,
                     ca.ratio_denominator,
-                    if ca.is_post_ex_revision { 1 } else { 0 },
+                    is_post_ex,
                     ca.source_product,
                     ca.source_file,
-                    opt_ts(&ca.timestamps.event_time),
-                    opt_ts(&ca.timestamps.source_published_at),
+                    event_time,
+                    source_published_at,
                     utc_to_text(&ca.timestamps.received_at),
-                    opt_ts(&ca.timestamps.available_at),
-                    opt_ts(&ca.timestamps.valid_from),
-                    opt_ts(&ca.timestamps.valid_to),
+                    available_at,
+                    valid_from,
+                    valid_to,
                     ca.canonical_instrument_id.as_str(),
                     ca.timestamps.source_time_raw,
                     utc_to_text(&ca.timestamps.recorded_at.unwrap_or(recorded_now)),
+                    *occ,
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
         }
 
-        {
+        if !trading_states.is_empty() {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO trading_state_events
                      (venue_id, session_date, orderbook_id, symbol, isin, venue_segment,
-                      timestamp_ns, trading_state, reason, source_product, source_file)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                      timestamp_ns, trading_state, reason, source_product, source_file, occurrence)
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM trading_state_events
+                         WHERE venue_id = ?1
+                           AND session_date = ?2
+                           AND orderbook_id = ?3
+                           AND COALESCE(symbol, x'00') = COALESCE(?4, x'00')
+                           AND COALESCE(isin, x'00') = COALESCE(?5, x'00')
+                           AND COALESCE(venue_segment, x'00') = COALESCE(?6, x'00')
+                           AND timestamp_ns = ?7
+                           AND trading_state = ?8
+                           AND reason = ?9
+                           AND source_product = ?10
+                           AND source_file = ?11
+                           AND occurrence = ?12
+                     )",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            type TradingStateKey<'a> = (
+                &'a str,
+                String,
+                i64,
+                Option<&'a str>,
+                Option<&'a str>,
+                Option<&'a str>,
+                i64,
+                &'a str,
+                &'a str,
+                &'a str,
+                &'a str,
+            );
+            let mut occurrences: HashMap<TradingStateKey<'_>, i64> = HashMap::new();
             for ts in trading_states {
+                let session_date = ts.session_date.to_string();
+                let key = (
+                    ts.venue_id.as_str(),
+                    session_date.clone(),
+                    ts.orderbook_id,
+                    ts.symbol.as_ref().map(|t| t.as_str()),
+                    ts.isin.as_ref().map(|i| i.as_str()),
+                    ts.segment.as_ref().map(|b| b.as_str()),
+                    ts.timestamp_ns,
+                    ts.trading_state.as_str(),
+                    ts.reason.as_str(),
+                    ts.source_product.as_str(),
+                    ts.source_file.as_str(),
+                );
+                let occ = occurrences.entry(key).or_insert(0);
+                *occ += 1;
                 stmt.execute(params![
                     ts.venue_id.as_str(),
-                    ts.session_date.to_string(),
+                    session_date,
                     ts.orderbook_id,
                     ts.symbol.as_ref().map(|t| t.as_str()),
                     ts.isin.as_ref().map(|i| i.as_str()),
@@ -903,35 +1139,13 @@ impl SqliteMarketStore {
                     ts.reason,
                     ts.source_product,
                     ts.source_file,
+                    *occ,
                 ])
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             }
         }
 
-        {
-            let mut stmt = tx
-                .prepare(
-                    "INSERT INTO quarantine_records
-                     (run_id, source_product, source_file, record_locator, symbol,
-                      severity, reason, detail, raw_excerpt)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                )
-                .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            for q in quarantine {
-                stmt.execute(params![
-                    provenance.run_id,
-                    q.source_product,
-                    q.source_file,
-                    q.record_locator,
-                    q.symbol,
-                    q.severity.as_str(),
-                    q.reason.as_str(),
-                    q.detail,
-                    q.raw_excerpt,
-                ])
-                .map_err(|e| DomainError::StorageError(e.to_string()))?;
-            }
-        }
+        insert_quarantine_records_tx(&tx, &provenance.run_id, quarantine)?;
 
         tx.commit()
             .map_err(|e| DomainError::StorageError(e.to_string()))
@@ -982,8 +1196,17 @@ impl SqliteMarketStore {
             corporate_actions_post_ex_revisions: count(
                 "SELECT COUNT(*) FROM corporate_action_events WHERE is_post_ex_revision = 1",
             )?,
+            corporate_actions_repeated_rows: count(
+                "SELECT COUNT(*) FROM corporate_action_events WHERE occurrence > 1",
+            )?,
             trading_state_events_total: count("SELECT COUNT(*) FROM trading_state_events")?,
+            trading_state_events_repeated_rows: count(
+                "SELECT COUNT(*) FROM trading_state_events WHERE occurrence > 1",
+            )?,
             quarantine_total: count("SELECT COUNT(*) FROM quarantine_records")?,
+            quarantine_repeated_rows: count(
+                "SELECT COUNT(*) FROM quarantine_records WHERE occurrence > 1",
+            )?,
             quarantine_by_reason,
             db_canonical_digest_sha256,
         })
@@ -1613,6 +1836,109 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    pub fn integrity_check(&self) -> DomainResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("PRAGMA integrity_check")
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .and_then(|rows| rows.collect())
+            .map_err(|e| DomainError::StorageError(e.to_string()))
+    }
+
+    pub fn foreign_key_check(&self) -> DomainResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("PRAGMA foreign_key_check")
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .and_then(|rows| rows.collect())
+            .map_err(|e| DomainError::StorageError(e.to_string()))
+    }
+
+    pub fn load_ingestion_run_started_at(&self, run_id: &str) -> DomainResult<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT started_at FROM ingestion_runs WHERE run_id = ?1",
+                params![run_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))
+    }
+
+    pub fn load_first_ingestion_run(&self) -> DomainResult<Option<(String, String)>> {
+        self.conn
+            .query_row(
+                "SELECT run_id, started_at FROM ingestion_runs ORDER BY rowid ASC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| DomainError::StorageError(e.to_string()))
+    }
+
+    /// Reads content columns (excluding `id`, `received_at`, `recorded_at`) plus `occurrence`
+    /// for all three event tables, ordered by `id`.
+    #[allow(clippy::type_complexity)]
+    pub fn load_event_rows_for_verification(
+        &self,
+    ) -> DomainResult<(
+        Vec<Vec<Option<String>>>,
+        Vec<Vec<Option<String>>>,
+        Vec<Vec<Option<String>>>,
+    )> {
+        let collect = |sql: &str, ncols: usize| -> DomainResult<Vec<Vec<Option<String>>>> {
+            let mut stmt = self
+                .conn
+                .prepare(sql)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+            stmt.query_map([], |r| {
+                let mut row = Vec::with_capacity(ncols);
+                for i in 0..ncols {
+                    let val = r.get_ref(i)?;
+                    let s = match val {
+                        rusqlite::types::ValueRef::Null => None,
+                        rusqlite::types::ValueRef::Integer(v) => Some(v.to_string()),
+                        rusqlite::types::ValueRef::Real(v) => Some(v.to_string()),
+                        rusqlite::types::ValueRef::Text(b) => {
+                            Some(String::from_utf8_lossy(b).into_owned())
+                        }
+                        rusqlite::types::ValueRef::Blob(b) => Some(hex::encode(b)),
+                    };
+                    row.push(s);
+                }
+                Ok(row)
+            })
+            .and_then(|rows| rows.collect())
+            .map_err(|e| DomainError::StorageError(e.to_string()))
+        };
+        let cas = collect(
+            "SELECT form_code, form_name, data_id, data_version, correction_from,
+                    canonical_instrument_id, symbol, isin, issuer_name, issuer_status,
+                    action_type, raw_jenis_form, letter_number, subject, submit_datetime,
+                    effective_date, cum_date, ex_date, dps_datetime, payment_date,
+                    ratio_numerator, ratio_denominator, is_post_ex_revision, source_product,
+                    source_file, event_time, source_published_at, available_at, valid_from,
+                    valid_to, source_time_raw, occurrence
+             FROM corporate_action_events ORDER BY id",
+            32,
+        )?;
+        let tss = collect(
+            "SELECT venue_id, session_date, orderbook_id, symbol, isin, venue_segment,
+                    timestamp_ns, trading_state, reason, source_product, source_file, occurrence
+             FROM trading_state_events ORDER BY id",
+            12,
+        )?;
+        let qs = collect(
+            "SELECT run_id, source_product, source_file, record_locator, symbol,
+                    severity, reason, detail, raw_excerpt, occurrence
+             FROM quarantine_records ORDER BY id",
+            10,
+        )?;
+        Ok((cas, tss, qs))
+    }
+
     pub fn load_corporate_actions(&self) -> DomainResult<Vec<CorporateActionEvent>> {
         let mut stmt = self
             .conn
@@ -2098,8 +2424,10 @@ impl SqliteMarketStore {
                       pattern_version, profile_version, research_decision, risk_decision, event_decision,
                       eligible_for_saksi_primary, counterfactual_eligible, planned_risk_idr,
                       stressed_risk_idr, allocated_capital_idr, net_tp_idr, net_rr, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
-                     ON CONFLICT(signal_id) DO NOTHING",
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM evaluated_research_records WHERE signal_id = ?1
+                     )",
                 )
                 .map_err(|e| DomainError::StorageError(e.to_string()))?;
             for rec in records {
@@ -3220,7 +3548,8 @@ mod tests {
                 (9, "storage_integrity".to_string()),
                 (10, "job_team_admission".to_string()),
                 (11, "raw_payload_store".to_string()),
-                (12, "saksi_price_versions".to_string())
+                (12, "saksi_price_versions".to_string()),
+                (13, "event_natural_keys".to_string())
             ]
         );
 
@@ -3233,7 +3562,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 12);
+        assert_eq!(count, 13);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3267,7 +3596,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 13, "rejected database must keep its version rows");
+        assert_eq!(rows, 14, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }
