@@ -1255,10 +1255,18 @@ fn run_derive_daily_bars(
     if alg.is_empty() {
         return Err("algorithm_version must not be empty".into());
     }
+    let wall_now = clock.now();
     let eval_now = match now_utc {
         Some(raw) => aiges_domain::utc_from_text(&raw)?,
-        None => clock.now(),
+        None => wall_now,
     };
+    if eval_now > wall_now {
+        return Err(format!(
+            "--now-utc {} is in the future; a day that has not ended must not produce a bar",
+            aiges_domain::utc_to_text(&eval_now)
+        )
+        .into());
+    }
     if !db.exists() {
         return Err(format!("database file '{}' does not exist", db.display()).into());
     }
@@ -1413,7 +1421,7 @@ fn run_derive_daily_bars(
         })
         .collect();
 
-    let persist = store.persist_derived_daily_bars(&listing_id, &chains, eval_now)?;
+    let persist = store.persist_derived_daily_bars(&listing_id, &chains, wall_now)?;
     let (bars_by_quality, bars_by_basis_and_quality) = store
         .derived_daily_bar_counts_by_basis_and_quality(
             &listing_id,

@@ -1143,3 +1143,61 @@ fn a2_correction_reverted_between_runs_keeps_the_intermediate_version() {
         assert_eq!(high_and_inputs_as_of(&db, &lid, at).0, high, "as_of {at}");
     }
 }
+
+/// P0A-21-A3: `--now-utc` may only look back, `recorded_at` is the real write time, and a day
+/// boundary that would cut through an H1 bar is refused.
+#[test]
+fn a3_future_now_and_split_hour_boundary_are_refused_and_recorded_at_is_real() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("now.sqlite");
+    let (sym, lid) = exness_listing_id("EURUSD").unwrap();
+    let reg = make_reg("exness", "EXNESS", MarketClass::Forex, &sym, lid.clone());
+    let bars: Vec<Observation> = (0..24)
+        .map(|h| h1_with_high(&lid, h, dec!(1.2), "2024-06-05T12:00:00Z"))
+        .collect();
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    persist_bars(&mut store, "r1", &reg, &bars, ts("2024-06-05T12:00:00Z"));
+    drop(store);
+
+    let cal = calendar_path();
+    let future = (Utc::now() + Duration::days(2)).to_rfc3339();
+    for (boundary, now_utc, reason) in [
+        ("00:00", future.as_str(), "in the future"),
+        ("00:30", "2024-07-01T00:00:00Z", "whole hour"),
+    ] {
+        let out = run_cli(&[
+            "derive-daily-bars",
+            "--db",
+            db.to_str().unwrap(),
+            "--provider",
+            "exness",
+            "--instrument",
+            "EURUSD",
+            "--day-boundary-utc",
+            boundary,
+            "--weekend-rule",
+            "merge_sunday_into_monday",
+            "--calendar-config",
+            cal.to_str().unwrap(),
+            "--now-utc",
+            now_utc,
+        ]);
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!out.status.success(), "{boundary} {now_utc} must fail");
+        assert!(err.contains(reason), "expected '{reason}' in: {err}");
+    }
+
+    let before = Utc::now();
+    assert_eq!(derive_eurusd(&db, "2024-07-01T00:00:00Z"), (1, 0, 0));
+    let stored = SqliteMarketStore::open(&db)
+        .unwrap()
+        .load_derived_daily_bars(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            DERIVED_DAILY_ALGORITHM_VERSION,
+        )
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].recorded_at >= before - Duration::seconds(1));
+}

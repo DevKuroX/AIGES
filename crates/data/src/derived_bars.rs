@@ -485,6 +485,12 @@ pub fn derive_daily_bars_from_h1_versions(
     inputs: &[H1BarVersionInput],
 ) -> DomainResult<DerivedDailyAggregationReport> {
     weekend_rule.validate_for_market_class(market_class)?;
+    if day_boundary_utc.minute() != 0 {
+        return Err(DomainError::ValidationError(format!(
+            "day boundary {} is not on a whole hour, so H1 bars would straddle it",
+            day_boundary_utc.as_str()
+        )));
+    }
     let boundary_offset = day_boundary_utc.offset_duration();
 
     let mut saturday_anomalies: Vec<SaturdayAnomaly> = Vec::new();
