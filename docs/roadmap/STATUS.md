@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22 dan P11-03 = **73 = 20 `Selesai` + 1 `Review` + 3 `Siap` + 0 `Berjalan` + 49 `Draft`**. Per fase: P0 43, P1 19, P2 11. Sisa P0: 23 (15 Critical, 8 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 26 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22 dan P11-03 = **73 = 20 `Selesai` + 1 `Review` + 2 `Siap` + 1 `Berjalan` + 49 `Draft`**. Per fase: P0 43, P1 19, P2 11. Sisa P0: 23 (15 Critical, 8 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -160,7 +160,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-11](batches/P0B-11-b07-admission-wiring.md) | B-07 penutup: gerbang penerimaan job di antrean dan kunci job kembar | B-07 | Critical | Selesai | — |
 | [P0B-12](batches/P0B-12-db-first-open.md) | DB dibuka dua proses bersamaan tanpa gagal | T0-15 | Critical | Selesai | — (tidak bersamaan dengan P0A-18) |
 | [P0B-13](batches/P0B-13-queue-robustness.md) | Antrean job tahan attempt basi dan baris rusak | T0-16 | Critical | Selesai | — |
-| [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Siap | — |
+| [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Berjalan | — |
 
 **P0-C SAKSI**
 
