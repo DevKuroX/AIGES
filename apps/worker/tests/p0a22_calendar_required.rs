@@ -218,17 +218,27 @@ fn report_has(report: &aiges_domain::ReportContract, needle: &str) -> bool {
 
 /// Normalizes a path for comparison across platforms: resolves Windows 8.3 short names and
 /// `..` segments via the filesystem, strips the `\\?\` verbatim prefix, and unifies separators.
-/// Nonexistent leaf files are resolved through their existing parent directory.
+/// Nonexistent paths are resolved through their nearest existing ancestor.
 fn resolved_path_key(path: &Path) -> String {
-    let resolved = match std::fs::canonicalize(path) {
-        Ok(p) => p,
-        Err(_) => match (
-            path.parent().and_then(|p| std::fs::canonicalize(p).ok()),
-            path.file_name(),
-        ) {
-            (Some(parent), Some(name)) => parent.join(name),
-            _ => path.to_path_buf(),
-        },
+    let mut suffix: Vec<OsString> = Vec::new();
+    let mut current = path.to_path_buf();
+    let resolved = loop {
+        if let Ok(canon) = std::fs::canonicalize(&current) {
+            let mut joined = canon;
+            for name in suffix.iter().rev() {
+                joined.push(name);
+            }
+            break joined;
+        }
+        let parent = current.parent().map(Path::to_path_buf);
+        let file_name = current.file_name().map(|n| n.to_os_string());
+        match (parent, file_name) {
+            (Some(parent), Some(name)) if parent != current => {
+                suffix.push(name);
+                current = parent;
+            }
+            _ => break path.to_path_buf(),
+        }
     };
     let mut text = resolved.display().to_string();
     if let Some(rest) = text.strip_prefix(r"\\?\") {
