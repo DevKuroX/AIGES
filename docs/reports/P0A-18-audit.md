@@ -10,7 +10,7 @@
 | Auditor | Claude Opus 5.6, sesi terpisah dari pembuat batch (VPS Linux, 2 vCPU) |
 | Verifikator | Dua agen berkonteks baru: yang pertama memeriksa `9140c45` dan menolak, yang kedua memeriksa kode akhir dan setuju, terakhir secara eksplisit untuk `cb2d718` (Bab 6) |
 | Tanggal | 26 Des 2026 |
-| CI | 4 job hijau di `cb2d718` (run [`51876449945`](https://github.com/DevKuroX/AIGES/actions/runs/51876449945)): Ubuntu 657 lulus, Windows 651 lulus, 0 gagal. Di `84fe09e` dan `774eca7`, yang hanya menambah dokumen, job Windows gagal karena `AUD-P0-WORKER-39` (Bab 5). CI SHA kepala dicatat di komentar PR saat merge |
+| CI | 4 job hijau di `cb2d718` (run [`51876449945`](https://github.com/DevKuroX/AIGES/actions/runs/51876449945)): Ubuntu 657 lulus, Windows 651 lulus, 0 gagal. Di `84fe09e` dan `774eca7`, yang hanya menambah dokumen, job Windows gagal karena `AUD-P0-WORKER-39` (Bab 5). CI SHA kepala `18ae58b` (run [`51888674189`](https://github.com/DevKuroX/AIGES/actions/runs/51888674189)) dan CI `main` `5462c68` (run [`51889337274`](https://github.com/DevKuroX/AIGES/actions/runs/51889337274)): 4 job hijau |
 | Keputusan | **Merge (squash)**, izin owner 26 Des 2026, sesudah CI hijau di SHA kepala. Sesudah `a31aa09` kode produksi tidak berubah; yang berubah hanya dokumen dan satu file test (`c9051cb`, `57c6dde`) |
 
 ## 1. Checklist `AUDIT.md` Bab 3
@@ -21,7 +21,7 @@
 | Lint | `fmt` dan `clippy -D warnings` bersih |
 | Lingkup | Semua file di `Touches` ditambah file batch itu sendiri. Migrasi 0001 sampai 0012 tidak berubah. Tanpa dependency baru |
 | Skema | `sqlite_master` di `40b99c9` dan `a31aa09`: 188 objek, tepat 14 berbeda, semuanya trigger `trg_*_no_replace` yang diizinkan owner. Tabel, primary key, indeks, dan `tick_frames` identik |
-| Status | `roadmap-status` OK; batch tetap `Review` sampai merge dan CI `main` hijau (syarat owner) |
+| Status | `roadmap-status` OK; batch `Selesai` sesudah merge `5462c68` dan CI `main` hijau (syarat owner) |
 | Secret | `secret-scan --ref HEAD`: 0 temuan |
 
 ## 2. Kriteria terima
@@ -156,7 +156,9 @@ Run [`51885549987`](https://github.com/DevKuroX/AIGES/actions/runs/51885549987),
 - Test lama dijalankan 36 kali per versi di tiga mesin itu: 0 gagal di keduanya. Jadi kegagalan CI tidak terulang di pengukuran ini; sebabnya dibuktikan lewat jeda buatan.
 - Produksi: 0013 berjalan sekali per DB. Buka ulang bertambah 1 sampai 2 ms, dan waktu recorder siap tidak berubah. Tidak ada masalah performa yang perlu ditangani.
 - Pencilan di atas 4 detik muncul di kedua versi (runner berhenti sejenak), jadi maksimum tidak dipakai untuk menyimpulkan.
-- Yang tidak diukur: laptop owner, dan DB besar di Windows.
+- Dampak saat sibuk berbeda antar mesin: median selisih 31, 106, dan 189 ms. Di mesin release yang tenang selisihnya -4 ms, dan 2 detik terlampaui 3 kali tanpa 0013, 0 kali dengan 0013.
+- Di tiap putaran pengukuran DB, versi tanpa 0013 selalu jalan lebih dulu, jadi bias kecil karena urutan tidak bisa dikesampingkan.
+- Yang tidak diukur: laptop owner, DB besar di Windows, dan biaya trigger per insert di Windows.
 
 ## 6. Verdict verifikator (disalin utuh)
 
@@ -495,6 +497,80 @@ T1 ditutup sesudahnya di `57c6dde`.
 > - Baris `AUD-P0-WORKER-39` di `bug_finding.md` masih `CONFIRMED` dan perlu diperbarui di commit dokumen.
 >
 > Worktree bersih di `c9051cb`. Tidak ada commit, push, atau perbaikan dari gua. Skrip dan log: `/tmp/claude-1000/s/059219669402/scratchpad/verif3`.
+
+### Verdict SHA kepala, `18ae58b`: setuju
+
+> ## Verifikasi akhir PR #110: `18ae58b314190e7d65ad373bab1eb243eed22114cadcd4e42126119325d5cc77`
+>
+> **Apakah versi final di `18ae58b` disetujui? YA, SETUJU.**
+>
+> Persetujuan ini mencakup migrasi 0013, perubahan test, dan isi laporan. CI untuk SHA ini, CI `main` sesudah merge, dan izin merge tidak termasuk. Tidak ada temuan yang menahan merge menurut AUDIT.md Bab 5.0.
+>
+> ### 1. Perubahan `cb2d718..18ae58b`
+> - Di luar `docs/`, hanya `apps/worker/tests/p0a17_provider_currency_units.rs` yang berubah.
+> - Hash tree `crates` (termasuk migrasi 0013), `config`, `.github`, dan `Cargo.lock` identik. Di `apps`, hanya file test itu yang beda. Jadi persetujuan desain di `cb2d718` tetap berlaku.
+> - File batch dengan kriteria terimanya identik byte per byte.
+> - **A4 dan A5:** severity Low dan status `CONFIRMED` tidak berubah. Uraiannya ditambah sesuai catatan gua sebelumnya, dan isinya benar.
+> - Status P0A-18 `Review`, menunggu merge dan CI `main`. A1, A3, dan `AUD-P0-WORKER-39` masih `FIXED_PENDING_VERIFICATION`, sesuai keadaan.
+>
+> ### 2. T1 tertutup
+> Semua dijalankan pada file test final.
+>
+> | Kasus | Hasil |
+> |---|---|
+> | Tanpa perubahan | lulus, 4,7 detik |
+> | Recorder telat 3 detik | lulus |
+> | Koneksi pertama putus sesudah subscribe | lulus |
+> | Setiap fetch lambat 3 detik | lulus |
+> | Refresh di setiap putaran | **tertangkap**: `no refresh before midnight` |
+> | Hari terakhir tidak diingat | **tertangkap**, pesan sama |
+> | Satu refresh ekstra sesudah start | **tertangkap**, juga saat koneksi pertama putus |
+> | Satu refresh ekstra di putaran ke-2 | **tertangkap** |
+> | Refresh tidak pernah terpicu | tertangkap, habis waktu 30 detik |
+> | Peringatan hanya saat start (M11) | tertangkap |
+>
+> **Pengulangan:** 10/10 lulus saat sepi (4,6–4,7 detik) dan 10/10 dengan 6 proses beban di 2 vCPU (5,0 detik). Seluruh file test: 9/9.
+>
+> **Apakah menghitung pembacaan jam itu cara yang sah? Ya, cukup untuk test ini.**
+> - **Tidak tercampur bacaan test:** test tidak pernah memanggil `clock.now()`; ia hanya mengubah offset. Yang terhitung hanya recorder.
+> - **Hitungannya cocok dengan kode:** tiap putaran membaca jam tiga kali, ditambah satu kali saat cek feed berkala. Dua belas bacaan berarti sekitar tiga putaran.
+> - **Gagal palsu:** tidak ditemukan. Recorder yang benar tidak me-refresh sebelum tengah malam. Mesin lambat hanya memperpanjang tunggu, dengan batas 30 detik per tahap.
+> - **Lulus palsu:** mungkin, tetapi hanya di kondisi yang tidak terjadi di test ini:
+>   - Fetch lebih lambat dari sekitar tiga putaran. Gua coba refresh ekstra dengan fetch 3 detik, dan mutasi itu **lolos**. Fetch di test ini langsung selesai.
+>   - Koneksi yang putus berulang bisa menambah bacaan tanpa mencapai cek refresh. Ini dari membaca kode, tidak diuji.
+> - Kedua batas itu hanya melemahkan deteksi mutasi, bukan membuat CI merah tanpa sebab. Severity Info.
+>
+> ### 3. Pengukuran Windows: gua hitung ulang dari `result.log`
+> Yang diukur: buat DB baru sampai recorder berlangganan, berpasangan per putaran.
+>
+> | Kondisi | Median selisih (CI 95%) | Lewat 2 detik: tanpa / dengan 0013 |
+> |---|---|---|
+> | debug, tenang (96) | 13 ms (10–18) | 0 / 0 |
+> | debug, sibuk (96) | 82 ms (29–168) | 7 / 12 |
+> | release, sibuk (32) | 84 ms (1–156) | 0 / 1 |
+> | release, tenang (32) | −4 ms (−9 sampai 9) | 3 / 0 |
+>
+> Angka inti laporan cocok; beda kecil di batas CI berasal dari pengacakan bootstrap. Median tabel besar juga cocok. Sebagian p95 beda karena aturan pembulatan. Test lama: 36/36 lulus di kedua versi.
+>
+> **Kesimpulan laporan adil:**
+> - **Dampak kecil: ya.** Sekitar 6% saat sibuk (82 dari 1.392 ms).
+> - **Bukan akar masalah: ya.** Batas 2 detik sudah terlewati tanpa 0013, dan jeda 3 detik menggagalkan test lama tanpa bergantung pada migrasi.
+> - **Tidak ada masalah performa produksi: ya, sebatas yang diukur.** Migrasi jalan sekali per DB, buka ulang bertambah sekitar 1 ms, dan waktu siap recorder tidak berubah (selisih median −0,2 sampai 1 ms).
+>
+> **Catatan supaya tidak dibaca berlebihan, semuanya Info:**
+> - 7 lawan 12 tidak signifikan (Fisher p = 0,33), tetapi itu juga **tidak membuktikan** peluang gagal test lama sama. 0013 mungkin sedikit menaikkannya. Laporan sudah menulis bahwa datanya terlalu sedikit.
+> - Dampak saat sibuk beda antar mesin: median 31, 106, dan 189 ms. Laporan hanya memberi angka gabungan.
+> - Kolom "release, tenang" tidak ada di tabel ukuran inti. Isinya 3 / 0, jadi tidak menyembunyikan kerugian 0013.
+> - Pada pengukuran DB, versi tanpa 0013 selalu jalan lebih dulu di tiap putaran. Urutan ini tidak disebut di laporan dan bisa memberi bias kecil.
+> - Biaya insert karena trigger tidak diukur di Windows; angka di laporan berasal dari Linux.
+>
+> ### 4. Tidak diverifikasi
+> - CI pada `18ae58b`, termasuk job Windows. Perbaikan test ini baru gua uji di Linux.
+> - Klaim "17 run CI lain lulus" dan isi run GitHub yang dirujuk; gua hanya membaca log mentah lokal.
+> - Test seluruh workspace, fmt, clippy, `roadmap-status`, dan `secret-scan` pada SHA ini.
+> - Laptop owner, dan DB besar di Windows.
+>
+> Worktree bersih di `18ae58b`. Tidak ada commit, push, perbaikan, atau komentar GitHub dari gua. Log: `/tmp/claude-1000/s/059219669402/scratchpad/verif3` (`final.out`, `rep.out`).
 
 ## 7. Yang tidak dibuktikan auditor
 
