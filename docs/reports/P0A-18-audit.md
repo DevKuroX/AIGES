@@ -10,7 +10,7 @@
 | Auditor | Claude Opus 5.6, sesi terpisah dari pembuat batch (VPS Linux, 2 vCPU) |
 | Verifikator | Dua agen berkonteks baru: yang pertama memeriksa `9140c45` dan menolak, yang kedua memeriksa kode akhir dan setuju, terakhir secara eksplisit untuk `cb2d718` (Bab 6) |
 | Tanggal | 26 Des 2026 |
-| CI | 4 job hijau di `cb2d718` (run [`51876449945`](https://github.com/DevKuroX/AIGES/actions/runs/51876449945)): Ubuntu 657 lulus, Windows 651 lulus, 0 gagal |
+| CI | 4 job hijau di `cb2d718` (run [`51876449945`](https://github.com/DevKuroX/AIGES/actions/runs/51876449945)): Ubuntu 657 lulus, Windows 651 lulus, 0 gagal. Di commit dokumen `84fe09e` job Windows gagal karena `AUD-P0-WORKER-39` (Bab 5); kodenya sama dengan `cb2d718` |
 | Keputusan | **Merge (squash)**, izin owner 26 Des 2026, sesudah CI hijau di SHA kepala. Sesudah `a31aa09` hanya dokumen yang berubah |
 
 ## 1. Checklist `AUDIT.md` Bab 3
@@ -97,6 +97,14 @@ Di trigger `BEFORE INSERT`, SQLite memberi `NEW.rowid` nilai -1 bila `rowid` bel
 ### `P0A-18-A5` (Low, terbuka, di luar scope) — `tick_frames` bisa diganti lewat `REPLACE`
 
 Ditemukan verifikator. Tanpa `recursive_triggers`, `INSERT OR REPLACE` mengganti baris `tick_frames`, juga untuk segmen yang dirujuk ledger dan `DELETE`-nya ditolak. Sudah ada sebelum PR ini. Untuk segmen yang tidak dirujuk, `REPLACE` diterima juga dengan pragma menyala, karena penghapusannya memang diizinkan untuk retensi. Tabel itu bukan bagian dari 22 tabel batch, dan owner meminta perilaku retensinya tidak diubah. Menurut pemeriksaan verifikator, satu-satunya koneksi produksi yang menulis `tick_frames` menyalakan pragma itu dan memakai `INSERT` biasa. Sebaiknya dibereskan sebelum ledger mulai merujuk segmen tick di jalur produksi.
+
+### `AUD-P0-WORKER-39` (Low, terbuka, di luar scope) — test kalender kadang gagal di mesin lambat
+
+- **Terlihat di** CI Windows run [`51879013046`](https://github.com/DevKuroX/AIGES/actions/runs/51879013046) pada `84fe09e`, yang hanya berisi dokumen.
+- **Akar masalah:** jam test mulai pukul 23:59:58 UTC. Bila recorder baru jalan lebih dari 2 detik kemudian, ia sudah mulai di hari berikutnya, jadi pergantian hari yang ditunggu test tidak terjadi dan test habis waktu sesudah 15 detik.
+- **Bukti:** dengan jeda 3 detik sebelum recorder mulai, test gagal dengan pesan yang sama di `main` `6f7c799` dan di `84fe09e`. File test dan `apps/worker/src` identik di keduanya. Migrasi 0013 menambah sekitar 8 ms saat membuat DB baru (Linux; di Windows tidak diukur).
+- **Dampak:** hanya CI. Recorder tetap memberi peringatan kalender saat mulai.
+- **Tindakan:** dicatat, tidak diperbaiki di PR ini, karena izin owner tidak mencakup perubahan kode atau test sesudah `cb2d718`.
 
 ## 6. Verdict verifikator (disalin utuh)
 
