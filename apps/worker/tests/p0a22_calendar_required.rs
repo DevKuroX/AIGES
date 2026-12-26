@@ -579,6 +579,10 @@ fn criterion7_rebuild_from_raw_reproduces_digest_and_labels() {
         src_store.intraday_db_canonical_digest().unwrap(),
         dst_store.intraday_db_canonical_digest().unwrap()
     );
+    assert_eq!(
+        src_store.intraday_db_market_data_digest().unwrap(),
+        dst_store.intraday_db_market_data_digest().unwrap()
+    );
     let (_, lid) = exness_listing_id("EURUSD").unwrap();
     let src_rows = src_store.load_intraday_bars(&lid, "H1").unwrap();
     let dst_rows = dst_store.load_intraday_bars(&lid, "H1").unwrap();

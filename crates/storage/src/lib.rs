@@ -31,7 +31,9 @@ pub use derived_bars::{
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
     BackfillCheckpoint, IntradayInstrumentSummary, IntradayPagePersistOutcome,
-    IntradaySpreadSummary, StoredIntradayRow,
+    IntradaySpreadSummary, StoredIntradayRow, INTRADAY_DB_CANONICAL_DIGEST_VERSION,
+    INTRADAY_DB_MARKET_DATA_DIGEST_VERSION, INTRADAY_INSTRUMENT_CANONICAL_DIGEST_VERSION,
+    INTRADAY_INSTRUMENT_MARKET_DATA_DIGEST_VERSION,
 };
 pub use jobs::{CancelOutcome, FinishOutcome, SubmitJobResult};
 pub use raw_payloads::{

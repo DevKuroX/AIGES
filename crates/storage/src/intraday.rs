@@ -63,6 +63,11 @@ pub struct IntradaySpreadSummary {
     pub max: Option<f64>,
 }
 
+pub const INTRADAY_INSTRUMENT_CANONICAL_DIGEST_VERSION: &str = "aiges-intraday-canonical-v1";
+pub const INTRADAY_INSTRUMENT_MARKET_DATA_DIGEST_VERSION: &str = "aiges-intraday-market-data-v1";
+pub const INTRADAY_DB_CANONICAL_DIGEST_VERSION: &str = "aiges-intraday-db-canonical-v1";
+pub const INTRADAY_DB_MARKET_DATA_DIGEST_VERSION: &str = "aiges-intraday-db-market-data-v1";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IntradayInstrumentSummary {
     pub listing_id: String,
@@ -76,7 +81,10 @@ pub struct IntradayInstrumentSummary {
     pub last_bar_utc: Option<String>,
     pub quality_counts: BTreeMap<String, usize>,
     pub spread_close: IntradaySpreadSummary,
+    pub canonical_digest_version: String,
     pub canonical_digest_sha256: String,
+    pub market_data_digest_version: String,
+    pub market_data_digest_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -768,7 +776,10 @@ impl SqliteMarketStore {
         let mut last_bar_utc: Option<String> = None;
 
         let mut hasher = Sha256::new();
-        hasher.update(b"aiges-intraday-canonical-v1\0");
+        hasher.update(format!("{INTRADAY_INSTRUMENT_CANONICAL_DIGEST_VERSION}\0").as_bytes());
+        let mut market_data_hasher = Sha256::new();
+        market_data_hasher
+            .update(format!("{INTRADAY_INSTRUMENT_MARKET_DATA_DIGEST_VERSION}\0").as_bytes());
 
         for row in &rows {
             if first_bar_utc.is_none() {
@@ -791,6 +802,31 @@ impl SqliteMarketStore {
                 _ => {}
             }
 
+            let open_text = row
+                .open
+                .as_ref()
+                .map(decimal_to_canonical_text)
+                .unwrap_or_default();
+            let high_text = row
+                .high
+                .as_ref()
+                .map(decimal_to_canonical_text)
+                .unwrap_or_default();
+            let low_text = row
+                .low
+                .as_ref()
+                .map(decimal_to_canonical_text)
+                .unwrap_or_default();
+            let close_text = decimal_to_canonical_text(&row.close);
+            let volume_text = row
+                .volume
+                .as_ref()
+                .map(decimal_to_canonical_text)
+                .unwrap_or_default();
+            let volume_kind_text = row.volume_kind.map(|v| v.as_str()).unwrap_or("");
+            let availability_text = row.availability.map(|a| a.as_str()).unwrap_or("");
+            let data_quality_text = row.data_quality.as_str();
+
             let line = format!(
                 "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
                 row.listing_id,
@@ -798,28 +834,31 @@ impl SqliteMarketStore {
                 row.period_start,
                 row.period_end,
                 row.price_basis.as_str(),
-                row.open
-                    .as_ref()
-                    .map(decimal_to_canonical_text)
-                    .unwrap_or_default(),
-                row.high
-                    .as_ref()
-                    .map(decimal_to_canonical_text)
-                    .unwrap_or_default(),
-                row.low
-                    .as_ref()
-                    .map(decimal_to_canonical_text)
-                    .unwrap_or_default(),
-                decimal_to_canonical_text(&row.close),
-                row.volume
-                    .as_ref()
-                    .map(decimal_to_canonical_text)
-                    .unwrap_or_default(),
-                row.volume_kind.map(|v| v.as_str()).unwrap_or(""),
-                row.availability.map(|a| a.as_str()).unwrap_or(""),
-                row.data_quality.as_str(),
+                open_text,
+                high_text,
+                low_text,
+                close_text,
+                volume_text,
+                volume_kind_text,
+                availability_text,
+                data_quality_text,
             );
             hasher.update(line.as_bytes());
+            let market_data_line = format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                row.listing_id,
+                row.timeframe,
+                row.period_start,
+                row.period_end,
+                row.price_basis.as_str(),
+                open_text,
+                high_text,
+                low_text,
+                close_text,
+                volume_text,
+                volume_kind_text,
+            );
+            market_data_hasher.update(market_data_line.as_bytes());
         }
 
         let market_class_raw: Option<String> = self
@@ -897,7 +936,10 @@ impl SqliteMarketStore {
             last_bar_utc,
             quality_counts,
             spread_close,
+            canonical_digest_version: INTRADAY_INSTRUMENT_CANONICAL_DIGEST_VERSION.to_string(),
             canonical_digest_sha256: hex::encode(hasher.finalize()),
+            market_data_digest_version: INTRADAY_INSTRUMENT_MARKET_DATA_DIGEST_VERSION.to_string(),
+            market_data_digest_sha256: hex::encode(market_data_hasher.finalize()),
         })
     }
 
@@ -1033,8 +1075,9 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))
     }
 
-    /// Computes a canonical SHA-256 digest across the current view of ALL intraday bars in the database
-    /// (sorted by `listing_id`, `timeframe`, `period_start`, `price_basis`).
+    /// Computes the Full Database Digest: a canonical SHA-256 digest across the current view of
+    /// ALL intraday bars in the database (sorted by `listing_id`, `timeframe`, `period_start`,
+    /// `price_basis`), including `availability` and `data_quality`.
     pub fn intraday_db_canonical_digest(&self) -> DomainResult<String> {
         let mut stmt = self
             .conn
@@ -1049,7 +1092,7 @@ impl SqliteMarketStore {
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
 
         let mut hasher = Sha256::new();
-        hasher.update(b"aiges-intraday-db-canonical-v1\0");
+        hasher.update(format!("{INTRADAY_DB_CANONICAL_DIGEST_VERSION}\0").as_bytes());
         let rows = stmt
             .query_map([], |r| {
                 Ok(format!(
@@ -1067,6 +1110,49 @@ impl SqliteMarketStore {
                     r.get::<_, String>(10)?,
                     r.get::<_, String>(11)?,
                     r.get::<_, String>(12)?,
+                ))
+            })
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        for line in rows {
+            let line = line.map_err(|e| DomainError::StorageError(e.to_string()))?;
+            hasher.update(line.as_bytes());
+        }
+        Ok(hex::encode(hasher.finalize()))
+    }
+
+    /// Computes the Market Data Digest: a canonical SHA-256 digest across the current view of ALL
+    /// intraday bars in the database, using the same row selection, ordering, separators, and
+    /// canonical decimal formatting as [`Self::intraday_db_canonical_digest`], but hashing only
+    /// market-data fields and excluding `availability` and `data_quality`.
+    pub fn intraday_db_market_data_digest(&self) -> DomainResult<String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT listing_id, timeframe, period_start, period_end, price_basis,
+                        COALESCE(open, ''), COALESCE(high, ''), COALESCE(low, ''), close,
+                        COALESCE(volume, ''), COALESCE(volume_kind, '')
+                 FROM intraday_bars_current
+                 ORDER BY listing_id ASC, timeframe ASC, period_start ASC, price_basis ASC",
+            )
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
+
+        let mut hasher = Sha256::new();
+        hasher.update(format!("{INTRADAY_DB_MARKET_DATA_DIGEST_VERSION}\0").as_bytes());
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(format!(
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
                 ))
             })
             .map_err(|e| DomainError::StorageError(e.to_string()))?;

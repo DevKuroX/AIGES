@@ -1204,6 +1204,7 @@ fn run_intraday_summary(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteMarketStore::open(&db)?;
     let db_digest = store.intraday_db_canonical_digest()?;
+    let db_market_data_digest = store.intraday_db_market_data_digest()?;
     let instrument_summary = if let Some(sym) = instrument {
         let (norm_symbol, listing_id) = match provider.trim().to_ascii_lowercase().as_str() {
             "binance" => aiges_data::providers::binance::binance_spot_listing_id(&sym)?,
@@ -1221,7 +1222,10 @@ fn run_intraday_summary(
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
+            "db_canonical_digest_version": aiges_storage::INTRADAY_DB_CANONICAL_DIGEST_VERSION,
             "db_canonical_digest_sha256": db_digest,
+            "db_market_data_digest_version": aiges_storage::INTRADAY_DB_MARKET_DATA_DIGEST_VERSION,
+            "db_market_data_digest_sha256": db_market_data_digest,
             "instrument_summary": instrument_summary,
         }))?
     );

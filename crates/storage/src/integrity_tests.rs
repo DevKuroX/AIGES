@@ -513,6 +513,92 @@ fn same_symbol_of_two_listings_stays_separate() {
 }
 
 #[test]
+fn market_data_digest_excludes_quality_and_availability_while_full_digest_includes_them() {
+    let d20 = "2026-12-20T00:00:00Z";
+
+    let mut fresh = SqliteMarketStore::open_in_memory().unwrap();
+    page(
+        &mut fresh,
+        "r-fresh",
+        intraday(dec!(1.05), DataQuality::Fresh, d20),
+    )
+    .unwrap();
+
+    let mut labelled = SqliteMarketStore::open_in_memory().unwrap();
+    let mut labelled_bar = intraday(dec!(1.05), DataQuality::Gap, d20);
+    labelled_bar.availability = Some(Availability::Holiday);
+    page(&mut labelled, "r-labelled", labelled_bar).unwrap();
+
+    let fresh_summary = fresh
+        .intraday_bars_summary(&eurusd(), "EURUSD", "H1")
+        .unwrap();
+    let labelled_summary = labelled
+        .intraday_bars_summary(&eurusd(), "EURUSD", "H1")
+        .unwrap();
+
+    // Full digests cover labels/availability and therefore differ for the same market data.
+    assert_ne!(
+        fresh.intraday_db_canonical_digest().unwrap(),
+        labelled.intraday_db_canonical_digest().unwrap()
+    );
+    assert_ne!(
+        fresh_summary.canonical_digest_sha256,
+        labelled_summary.canonical_digest_sha256
+    );
+
+    // Market Data Digests exclude labels/availability and therefore match.
+    assert_eq!(
+        fresh.intraday_db_market_data_digest().unwrap(),
+        labelled.intraday_db_market_data_digest().unwrap()
+    );
+    assert_eq!(
+        fresh_summary.market_data_digest_sha256,
+        labelled_summary.market_data_digest_sha256
+    );
+
+    // Changing a market-data field changes both digests.
+    let mut changed = SqliteMarketStore::open_in_memory().unwrap();
+    page(
+        &mut changed,
+        "r-changed",
+        intraday(dec!(1.06), DataQuality::Fresh, d20),
+    )
+    .unwrap();
+    let changed_summary = changed
+        .intraday_bars_summary(&eurusd(), "EURUSD", "H1")
+        .unwrap();
+    assert_ne!(
+        fresh.intraday_db_market_data_digest().unwrap(),
+        changed.intraday_db_market_data_digest().unwrap()
+    );
+    assert_ne!(
+        fresh_summary.market_data_digest_sha256,
+        changed_summary.market_data_digest_sha256
+    );
+    assert_ne!(
+        fresh.intraday_db_canonical_digest().unwrap(),
+        changed.intraday_db_canonical_digest().unwrap()
+    );
+
+    assert_eq!(
+        fresh_summary.canonical_digest_version,
+        INTRADAY_INSTRUMENT_CANONICAL_DIGEST_VERSION
+    );
+    assert_eq!(
+        fresh_summary.market_data_digest_version,
+        INTRADAY_INSTRUMENT_MARKET_DATA_DIGEST_VERSION
+    );
+    assert_eq!(
+        INTRADAY_DB_CANONICAL_DIGEST_VERSION,
+        "aiges-intraday-db-canonical-v1"
+    );
+    assert_eq!(
+        INTRADAY_DB_MARKET_DATA_DIGEST_VERSION,
+        "aiges-intraday-db-market-data-v1"
+    );
+}
+
+#[test]
 fn intraday_revision_is_recorded_and_read_from_the_time_it_was_received() {
     let mut s = SqliteMarketStore::open_in_memory().unwrap();
     let (d20, d22) = ("2026-12-20T00:00:00Z", "2026-12-22T00:00:00Z");
