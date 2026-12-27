@@ -873,7 +873,7 @@ fn slow_but_healthy_feed_keeps_its_connection_and_every_tick() {
             ..Default::default()
         },
     );
-    std::thread::sleep(Duration::from_secs(27));
+    std::thread::sleep(Duration::from_secs(30));
     let (summary, events, _) = rec.stop();
     assert_eq!(server.connections(), 1, "{summary:?}");
     assert!(events.is_empty(), "{events:?}");
