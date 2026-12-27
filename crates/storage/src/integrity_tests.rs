@@ -598,6 +598,50 @@ fn market_data_digest_excludes_quality_and_availability_while_full_digest_includ
     );
 }
 
+/// The digests are a versioned contract (ADR-040): the expected values are built here from literal
+/// lines, so dropping, reordering or reformatting any field fails without a version bump.
+#[test]
+fn digest_lines_match_the_documented_fields_and_order() {
+    use sha2::{Digest, Sha256};
+
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let mut bar = intraday(dec!(1.0600), DataQuality::Gap, "2026-12-20T00:00:00Z");
+    let ObservationKind::Bar(b) = &mut bar.kind else {
+        unreachable!()
+    };
+    b.volume = ObservationValue::present(dec!(120));
+    b.volume_kind = ObservationValue::present(VolumeKind::Tick);
+    bar.availability = Some(Availability::Holiday);
+    page(&mut s, "r", bar).unwrap();
+
+    let market = format!(
+        "{}|H1|2026-12-14T00:00:00.000000Z|2026-12-14T01:00:00.000000Z|bid|1.05|1.1|1.01|1.06|120|tick",
+        eurusd().as_str()
+    );
+    let full = format!("{market}|HOLIDAY|GAP");
+    let expected = |version: &str, line: &str| {
+        hex::encode(Sha256::digest(format!("{version}\0{line}\n").as_bytes()))
+    };
+
+    let summary = s.intraday_bars_summary(&eurusd(), "EURUSD", "H1").unwrap();
+    assert_eq!(
+        s.intraday_db_canonical_digest().unwrap(),
+        expected("aiges-intraday-db-canonical-v1", &full)
+    );
+    assert_eq!(
+        s.intraday_db_market_data_digest().unwrap(),
+        expected("aiges-intraday-db-market-data-v1", &market)
+    );
+    assert_eq!(
+        summary.canonical_digest_sha256,
+        expected("aiges-intraday-canonical-v1", &full)
+    );
+    assert_eq!(
+        summary.market_data_digest_sha256,
+        expected("aiges-intraday-market-data-v1", &market)
+    );
+}
+
 #[test]
 fn intraday_revision_is_recorded_and_read_from_the_time_it_was_received() {
     let mut s = SqliteMarketStore::open_in_memory().unwrap();
