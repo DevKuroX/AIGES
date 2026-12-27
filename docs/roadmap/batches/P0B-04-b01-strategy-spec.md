@@ -10,7 +10,7 @@
 | Kelas agen | A |
 | Touches | docs/research/strategies/, docs/reports/P0B-04.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | — |
+| Paralel dengan | P0A-23 |
 | Branch | feat/p0b-04-b01-strategy-spec |
 | Laporan | docs/reports/P0B-04.md |
 
