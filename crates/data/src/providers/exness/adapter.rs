@@ -249,6 +249,64 @@ impl HistoricalGapCalendar {
             .find(|rw| rw.covers_instrument(&self.instrument) && rw.covers_date(date))
     }
 
+    /// Validates that this calendar slice has a valid `regular_week` registration for
+    /// `self.instrument` covering every UTC calendar date in `start_date..=end_date` inclusive
+    /// (`K-47`, P0A-23). Unrecorded holiday closures are NOT a reason to reject.
+    pub fn validate_date_range(
+        &self,
+        start_date: NaiveDate,
+        end_date: NaiveDate,
+    ) -> DomainResult<()> {
+        let mut matching: Vec<&VenueRegularWeekEntry> = self
+            .regular_weeks
+            .iter()
+            .filter(|rw| {
+                rw.covers_instrument(&self.instrument) && regular_week_open_windows(rw).is_some()
+            })
+            .collect();
+        if matching.is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "instrument '{}' is not registered in venue calendar '{}' (no regular_week entry covering {}..={})",
+                self.instrument, self.config_version, start_date, end_date
+            )));
+        }
+        if end_date < start_date {
+            return Err(DomainError::ValidationError(format!(
+                "invalid calendar validation range for instrument '{}' in venue calendar '{}': {}..={}",
+                self.instrument, self.config_version, start_date, end_date
+            )));
+        }
+        matching.sort_by_key(|rw| rw.valid_from);
+        let mut cursor = start_date;
+        for rw in matching {
+            if rw.valid_to.is_some_and(|to| to < cursor) {
+                continue;
+            }
+            if rw.valid_from > cursor {
+                return Err(DomainError::ValidationError(format!(
+                    "venue calendar '{}' does not cover instrument '{}' on {} (requested range {}..={})",
+                    self.config_version, self.instrument, cursor, start_date, end_date
+                )));
+            }
+            match rw.valid_to {
+                None => return Ok(()),
+                Some(to) if to >= end_date => return Ok(()),
+                Some(to) => {
+                    cursor = to.succ_opt().ok_or_else(|| {
+                        DomainError::ValidationError(format!(
+                            "venue calendar '{}' validity upper bound overflow for instrument '{}'",
+                            self.config_version, self.instrument
+                        ))
+                    })?;
+                }
+            }
+        }
+        Err(DomainError::ValidationError(format!(
+            "venue calendar '{}' does not cover instrument '{}' on {} (requested range {}..={})",
+            self.config_version, self.instrument, cursor, start_date, end_date
+        )))
+    }
+
     /// Evaluates every missing bar slot in `[first_missing, end)` against this instrument's
     /// calendar on each slot's own date (`closure` first, then `regular_week` with `±1h` DST
     /// shift). Returns `Some(bases)` when every missing slot is explained, or `None` when any
@@ -1917,5 +1975,62 @@ mod tests {
         // Bar after weekday gap marked DataQuality::Gap.
         assert_eq!(out.bars[4].data_quality, DataQuality::Gap);
         assert_eq!(out.bars[5].data_quality, DataQuality::Gap);
+    }
+
+    #[test]
+    fn historical_gap_calendar_validate_date_range_checks_registration_and_full_coverage() {
+        let d = |y, m, day| chrono::NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let cfg = repo_calendar_config();
+        let eurgbp = HistoricalGapCalendar::from_venue_calendar_config("EURGBP", &cfg);
+        let err = eurgbp
+            .validate_date_range(d(2026, 12, 11), d(2026, 12, 14))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("EURGBP"));
+        assert!(err.contains("exness_calendar_v0.3"));
+        assert!(err.to_lowercase().contains("not registered"));
+
+        let eurusd = HistoricalGapCalendar::from_venue_calendar_config("EURUSD", &cfg);
+        assert!(eurusd
+            .validate_date_range(d(2019, 3, 25), d(2026, 12, 14))
+            .is_ok());
+        assert!(eurusd
+            .validate_date_range(d(2023, 12, 25), d(2023, 12, 25))
+            .is_ok());
+        let err = eurusd
+            .validate_date_range(d(2019, 3, 24), d(2019, 3, 26))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("EURUSD"));
+        assert!(err.contains("exness_calendar_v0.3"));
+        assert!(err.contains("2019-03-24"));
+
+        // Contiguous multi-entry passes; 1-day gap between entries fails naming that exact date.
+        let mut rw1 = eurusd.regular_weeks[0].clone();
+        rw1.valid_from = d(2019, 3, 25);
+        rw1.valid_to = Some(d(2022, 12, 31));
+        let mut rw2 = rw1.clone();
+        rw2.valid_from = d(2023, 1, 1);
+        rw2.valid_to = None;
+        let contiguous = HistoricalGapCalendar {
+            instrument: "EURUSD".into(),
+            config_version: "exness_calendar_v0.3".into(),
+            regular_weeks: vec![rw2.clone(), rw1.clone()],
+            closures: vec![],
+        };
+        assert!(contiguous
+            .validate_date_range(d(2022, 12, 25), d(2023, 1, 10))
+            .is_ok());
+
+        rw2.valid_from = d(2023, 1, 2);
+        let gapped = HistoricalGapCalendar {
+            regular_weeks: vec![rw1, rw2],
+            ..contiguous
+        };
+        let err = gapped
+            .validate_date_range(d(2022, 12, 25), d(2023, 1, 10))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("2023-01-01"));
     }
 }
