@@ -134,7 +134,7 @@ Implementasi referensi ditulis dari teks spesifikasi (Lampiran). Auditor sudah m
 
 ## 6. Temuan
 
-Semuanya celah spesifikasi, bukan bug kode, jadi dicatat di laporan ini dan tidak di `bug_finding.md`. Kalimat di bawah adalah **usulan auditor**, bukan keputusan owner.
+Semuanya celah spesifikasi, bukan bug kode, jadi dicatat di laporan ini dan tidak di `bug_finding.md`. Kalimat di bawah adalah usulan auditor. **Owner menyetujui usulan A1 s.d. A5 pada 28 Des 2026 (WIB)**, sesudah audit ini. Persetujuan itu tidak mengubah verdict R4: spesifikasi di SHA yang diaudit tetap `FAIL`.
 
 | ID | Severity | Masalah | Usulan kalimat | Butuh owner |
 |---|---|---|---|---|
@@ -159,8 +159,8 @@ Semuanya celah spesifikasi, bukan bug kode, jadi dicatat di laporan ini dan tida
 
 ## 8. Langkah berikutnya
 
-1. Owner memutuskan A1–A5.
-2. Penulis memperbaiki spesifikasi, termasuk A6 dan A7.
+1. Selesai: owner menyetujui usulan A1–A5.
+2. Penulis mencatat keputusan itu di ROADMAP dan memperbaiki spesifikasi, termasuk A6 dan A7.
 3. Pemeriksa mengulang R4 dan bagian R1 yang berubah, di sesi yang bukan penulis.
 
 `P0B-06` tetap belum boleh mulai: B-01 belum selesai, dan `P0A-21-A5`, `-A7`, `-A9` masih terbuka.
