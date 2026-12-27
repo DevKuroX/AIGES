@@ -26,6 +26,10 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 - **Masalah / tujuan:** B-02 implementasi strategi awal di registry. Isi task dan acceptance ada di ROADMAP (B-02) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** B-01, B-06, B-11, T0-13, P0A-12, P0A-16, P0A-21
+- **Prasyarat temuan (owner, 27 Des 2026):** batch ini tidak boleh dimulai sebelum tiga temuan berikut selesai (`RESOLVED` di [`bug_finding.md`](../../reports/bug_finding.md)). Ketiganya memengaruhi kebenaran dan reproduksibilitas bar harian yang dipakai strategi:
+  - `P0A-21-A5`: kualitas bar harian tidak dinilai ulang saat kalender berubah, dan versi kalender tidak tersimpan di baris. Strategi bisa memakai label usang tanpa peringatan (K-46).
+  - `P0A-21-A7`: versi antara tidak tersimpan bila koreksi lalu H1 telat masuk di antara dua kali jalan. `as_of` di antaranya memberi versi yang lebih lama.
+  - `P0A-21-A9`: bila jam mesin mundur di antara dua koreksi H1, bar harian terbaru memakai koreksi yang salah.
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
 
