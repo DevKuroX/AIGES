@@ -930,7 +930,7 @@ fn forex_condition() -> Value {
 #[test]
 fn holidays_stay_closed_for_majors_and_crosses_after_the_daily_refresh() {
     let clock = ShiftedClock::new();
-    clock.advance(utc_from_text("2026-12-23T23:59:57Z").unwrap() - clock.now());
+    clock.advance(utc_from_text("2026-12-23T23:55:00Z").unwrap() - clock.now());
     let server = Server::start(clock.clone(), |_| Act::Stream);
     let cfg_dir = tempfile::tempdir().unwrap();
     let cfg_path = cfg_dir.path().join("venue_calendar_with_eurgbp.toml");
@@ -980,9 +980,13 @@ fn holidays_stay_closed_for_majors_and_crosses_after_the_daily_refresh() {
             },
         )
     });
+    // The recorder connects only after it stored the first day's calendars. Moving the clock
+    // earlier would let a slow start land on the new day, with no rollover left to observe.
+    wait_until("recorder connection", || server.connections() >= 1);
+    let store = SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
+    clock.advance(utc_from_text("2026-12-24T00:00:01Z").unwrap() - clock.now());
     let deadline = Instant::now() + Duration::from_secs(20);
     let calendars = loop {
-        let store = SqliteMarketStore::open(&dir.path().join("aiges.sqlite")).unwrap();
         let cals = store.load_venue_calendars().unwrap_or_default();
         let eurusd_venue = exness_instrument_venue_id("EURUSD");
         let eurgbp_venue = exness_instrument_venue_id("EURGBP");
