@@ -307,9 +307,15 @@ impl Default for Setup {
     }
 }
 
-fn one_second_silence() -> Setup {
+/// Feed threshold for tests that must tell a silent feed from a stalled recorder. A pause of the
+/// whole process longer than this is a stall by design, so it has to outlast a slow CI machine:
+/// 1 s did not (AUD-P0-WORKER-44).
+const FEED_THRESHOLD_SECS: i64 = 5;
+
+/// Silence limit equal to [`FEED_THRESHOLD_SECS`].
+fn short_silence() -> Setup {
     Setup {
-        gap_threshold_seconds: 1,
+        gap_threshold_seconds: FEED_THRESHOLD_SECS,
         timing: RecorderTiming {
             silence_factor: 1,
             ..fast()
@@ -467,7 +473,7 @@ fn silent_feed_while_open_is_a_gap_and_reconnects() {
         1 => Act::TickThenSilent,
         _ => Act::Stream,
     });
-    let mut rec = start(&server, &clock, one_second_silence());
+    let mut rec = start(&server, &clock, short_silence());
     rec.wait("gap row after reconnect", |rec| {
         server.connections() >= 2 && !rec.events().is_empty()
     });
@@ -486,7 +492,10 @@ fn silent_feed_while_open_is_a_gap_and_reconnects() {
     assert_eq!(events[0].event_kind, "GAP", "{events:?}");
     assert!(events[0].reason.contains("feed silent"), "{events:?}");
     let (from, to) = span(&events[0]);
-    assert!(to - from >= chrono::Duration::seconds(1), "{from} -> {to}");
+    assert!(
+        to - from >= chrono::Duration::seconds(FEED_THRESHOLD_SECS),
+        "{from} -> {to}"
+    );
     assert_eq!(summary.gap_events_recorded, 1);
     assert_eq!(summary.reconnects_succeeded, 1);
 }
@@ -500,11 +509,11 @@ fn silence_while_closed_is_not_a_gap() {
         &clock,
         Setup {
             fetch: always(condition("trading_disabled")),
-            ..one_second_silence()
+            ..short_silence()
         },
     );
     rec.wait("first tick", |rec| rec.last_tick("BTCUSD").is_some());
-    std::thread::sleep(Duration::from_millis(2_500)); // 2.5x the threshold
+    std::thread::sleep(Duration::from_millis(12_500)); // 2.5x the threshold
     let (summary, events, _) = rec.stop();
     assert_eq!(server.connections(), 1, "closed market must not reconnect");
     assert_eq!(summary.gap_events_recorded, 0, "{events:?}");
@@ -649,7 +658,7 @@ fn rejected_subscription_is_a_gap_and_messages_are_counted() {
         1 => Act::RejectSubscribe,
         _ => Act::Stream,
     });
-    let mut rec = start(&server, &clock, one_second_silence());
+    let mut rec = start(&server, &clock, short_silence());
     rec.wait("gap row", |rec| !rec.events().is_empty());
     let (summary, events, _) = rec.stop();
     assert_eq!(events[0].event_kind, "GAP", "{events:?}");
@@ -798,19 +807,19 @@ fn after_half_open(cond: Value) -> (usize, Vec<TickGapEventRow>) {
         1 => Act::HalfOpen,
         _ => Act::TickThenSilent,
     });
-    // The silence limit is 20 s here, so only the unanswered ping can end the connection.
+    // The silence limit is 100 s here, so only the unanswered ping can end the connection.
     let rec = start(
         &server,
         &clock,
         Setup {
-            gap_threshold_seconds: 1,
+            gap_threshold_seconds: FEED_THRESHOLD_SECS,
             fetch: always(cond),
             ..Default::default()
         },
     );
     let begun = Instant::now();
     wait_until("reconnect", || server.connections() >= 2);
-    assert!(begun.elapsed() < Duration::from_secs(15));
+    assert!(begun.elapsed() < Duration::from_secs(50));
     std::thread::sleep(Duration::from_secs(3)); // the second connection answers pings
     let (_, events, _) = rec.stop();
     (server.connections(), events)
@@ -850,20 +859,25 @@ fn dead_connection_is_replaced_in_open_closed_and_deferred_markets() {
 #[test]
 fn slow_but_healthy_feed_keeps_its_connection_and_every_tick() {
     let clock = ShiftedClock::new();
-    let server = Server::start(clock.clone(), |_| Act::Slow(Duration::from_millis(2_500)));
+    let server = Server::start(clock.clone(), |_| Act::Slow(Duration::from_secs(8)));
+    // Longer than the feed threshold, and an unanswered ping would be noticed before each tick.
     let rec = start(
         &server,
         &clock,
         Setup {
-            gap_threshold_seconds: 1,
+            gap_threshold_seconds: FEED_THRESHOLD_SECS,
+            timing: RecorderTiming {
+                pong_timeout: Duration::from_secs(2),
+                ..fast()
+            },
             ..Default::default()
         },
     );
-    std::thread::sleep(Duration::from_secs(11));
+    std::thread::sleep(Duration::from_secs(27));
     let (summary, events, _) = rec.stop();
     assert_eq!(server.connections(), 1, "{summary:?}");
     assert!(events.is_empty(), "{events:?}");
-    // One tick on subscribe, then one every 2.5 s.
+    // One tick on subscribe, then one every 8 s.
     assert!(summary.ticks_recorded_per_instrument["BTCUSD"].total_ticks >= 4);
 }
 
@@ -1103,7 +1117,7 @@ fn a_silent_feed_is_replaced_without_calendar_and_without_pongs() {
         &clock,
         Setup {
             fetch: always(cond),
-            ..one_second_silence()
+            ..short_silence()
         },
     );
     rec.wait("gap row", |rec| {
@@ -1160,11 +1174,11 @@ fn a_stalled_recorder_records_the_time_it_was_not_reading() {
 fn slow_startup_and_connect_do_not_emit_false_gap_or_stall() {
     let clock = ShiftedClock::new();
     let server = Server::start(clock.clone(), |_| {
-        Act::SlowConnect(chrono::Duration::seconds(3))
+        Act::SlowConnect(chrono::Duration::seconds(3 * FEED_THRESHOLD_SECS))
     });
     let clock_fetch = clock.clone();
     let fetch: ConditionFetcher = Arc::new(move |_| {
-        clock_fetch.advance(chrono::Duration::seconds(3));
+        clock_fetch.advance(chrono::Duration::seconds(3 * FEED_THRESHOLD_SECS));
         Ok(condition("enabled"))
     });
     let mut rec = start(
@@ -1172,7 +1186,7 @@ fn slow_startup_and_connect_do_not_emit_false_gap_or_stall() {
         &clock,
         Setup {
             fetch,
-            ..one_second_silence()
+            ..short_silence()
         },
     );
     rec.wait("first tick after slow startup", |rec| {
