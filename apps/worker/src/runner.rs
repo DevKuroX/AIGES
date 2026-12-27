@@ -1474,24 +1474,63 @@ fn first_expected_bar_start(from_utc: DateTime<Utc>, grid: Duration) -> DateTime
     }
 }
 
-fn load_default_exness_calendar_config() -> Result<Option<VenueHolidayConfig>, String> {
+#[derive(Debug, Clone)]
+struct MissingExnessCalendar {
+    attempted: Vec<PathBuf>,
+    cwd: PathBuf,
+}
+
+impl MissingExnessCalendar {
+    fn error_message(&self, symbol: &str) -> String {
+        let tried = self
+            .attempted
+            .iter()
+            .map(|p| format!("'{}'", p.display()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "missing required venue calendar config for forex instrument '{symbol}'; tried paths: [{tried}]; working directory: '{}'",
+            self.cwd.display()
+        )
+    }
+}
+
+enum DefaultExnessCalendar {
+    Found(VenueHolidayConfig),
+    NotFound(MissingExnessCalendar),
+}
+
+/// Locates the default Exness venue calendar config, distinguishing "found" from "not found"
+/// so non-crypto backfill can fail closed with every path it tried (`P0A-22`, `P0A-16-F2`).
+fn load_default_exness_calendar_config() -> Result<DefaultExnessCalendar, String> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let default_path = PathBuf::from(VENUE_CALENDAR_EXNESS_DEFAULT_PATH);
+    let default_candidate = if default_path.is_absolute() {
+        default_path.clone()
+    } else {
+        cwd.join(&default_path)
+    };
+    let mut attempted = vec![default_candidate.clone()];
     if default_path.exists() {
         return load_venue_holidays_config(&default_path)
-            .map(Some)
-            .map_err(|e| format!("failed to load '{}': {e}", default_path.display()));
+            .map(DefaultExnessCalendar::Found)
+            .map_err(|e| format!("failed to load '{}': {e}", default_candidate.display()));
     }
     if let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
         let workspace_path = PathBuf::from(manifest_dir)
             .join("../..")
             .join(VENUE_CALENDAR_EXNESS_DEFAULT_PATH);
+        attempted.push(workspace_path.clone());
         if workspace_path.exists() {
             return load_venue_holidays_config(&workspace_path)
-                .map(Some)
+                .map(DefaultExnessCalendar::Found)
                 .map_err(|e| format!("failed to load '{}': {e}", workspace_path.display()));
         }
     }
-    Ok(None)
+    Ok(DefaultExnessCalendar::NotFound(MissingExnessCalendar {
+        attempted,
+        cwd,
+    }))
 }
 
 /// Executes a paginated Exness H1 backfill against any [`ExnessCandleSource`] (live HTTP
@@ -1509,21 +1548,36 @@ pub fn run_backfill_with_source(
     account_id_masked: &str,
     provider_condition: &serde_json::Value,
 ) -> Result<JobRunOutput, JobExecutionError> {
-    let default_cal = match load_default_exness_calendar_config() {
-        Ok(cfg) => cfg,
+    let lookup = match load_default_exness_calendar_config() {
+        Ok(lookup) => lookup,
         Err(msg) => return Err(classify_failure(msg)),
     };
-    run_backfill_with_source_and_calendar(
-        job,
-        store,
-        clock,
-        params,
-        source,
-        origin_class,
-        account_id_masked,
-        provider_condition,
-        default_cal.as_ref(),
-    )
+    match lookup {
+        DefaultExnessCalendar::Found(cfg) => run_backfill_with_source_impl(
+            job,
+            store,
+            clock,
+            params,
+            source,
+            origin_class,
+            account_id_masked,
+            provider_condition,
+            Some(&cfg),
+            None,
+        ),
+        DefaultExnessCalendar::NotFound(missing) => run_backfill_with_source_impl(
+            job,
+            store,
+            clock,
+            params,
+            source,
+            origin_class,
+            account_id_masked,
+            provider_condition,
+            None,
+            Some(&missing),
+        ),
+    }
 }
 
 /// Same as [`run_backfill_with_source`], with an explicit per-instrument venue calendar config
@@ -1540,6 +1594,33 @@ pub fn run_backfill_with_source_and_calendar(
     provider_condition: &serde_json::Value,
     calendar_cfg: Option<&VenueHolidayConfig>,
 ) -> Result<JobRunOutput, JobExecutionError> {
+    run_backfill_with_source_impl(
+        job,
+        store,
+        clock,
+        params,
+        source,
+        origin_class,
+        account_id_masked,
+        provider_condition,
+        calendar_cfg,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_backfill_with_source_impl(
+    job: &JobContract,
+    store: &mut SqliteMarketStore,
+    clock: &dyn Clock,
+    params: &BackfillProviderBarsParams,
+    source: &dyn ExnessCandleSource,
+    origin_class: DataOriginClass,
+    account_id_masked: &str,
+    provider_condition: &serde_json::Value,
+    calendar_cfg: Option<&VenueHolidayConfig>,
+    calendar_missing: Option<&MissingExnessCalendar>,
+) -> Result<JobRunOutput, JobExecutionError> {
     let mut rt = JobRuntime {
         job,
         store,
@@ -1555,6 +1636,7 @@ pub fn run_backfill_with_source_and_calendar(
         account_id_masked,
         provider_condition,
         calendar_cfg,
+        calendar_missing,
     ) {
         Ok(out) => Ok(out),
         Err(ExecError::Interrupted(interrupt)) => Err(JobExecutionError::Interrupted(interrupt)),
@@ -1562,6 +1644,7 @@ pub fn run_backfill_with_source_and_calendar(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_backfill_with_source_inner(
     rt: &mut JobRuntime<'_>,
     params: &BackfillProviderBarsParams,
@@ -1570,6 +1653,7 @@ fn run_backfill_with_source_inner(
     account_id_masked: &str,
     provider_condition: &serde_json::Value,
     calendar_cfg: Option<&VenueHolidayConfig>,
+    calendar_missing: Option<&MissingExnessCalendar>,
 ) -> Result<JobRunOutput, ExecError> {
     if !params.provider.trim().eq_ignore_ascii_case("exness") {
         return Err(ExecError::Failed(format!(
@@ -1589,12 +1673,26 @@ fn run_backfill_with_source_inner(
     let count_per_page = params.count_per_page.clamp(1, 1000);
     let registration = exness_registration_from_condition(&params.instrument, provider_condition)?;
     let symbol = registration.listing.symbol.as_str().to_string();
-    let historical_calendar: Option<HistoricalGapCalendar> =
-        match registration.instrument.market_class {
-            MarketClass::Crypto => None,
-            _ => calendar_cfg
-                .map(|cfg| HistoricalGapCalendar::from_venue_calendar_config(&symbol, cfg)),
-        };
+    // P0A-22 (P0A-16-F2): non-crypto backfill must never proceed without a venue calendar.
+    // Checked after market class is known and before any candle request or persistence.
+    let venue_calendar_cfg: Option<&VenueHolidayConfig> = match registration.instrument.market_class
+    {
+        MarketClass::Crypto => None,
+        _ => match calendar_cfg {
+            Some(cfg) => Some(cfg),
+            None => {
+                let msg = match calendar_missing {
+                        Some(missing) => missing.error_message(&symbol),
+                        None => format!(
+                            "missing required venue calendar config for forex instrument '{symbol}' (no calendar config provided)"
+                        ),
+                    };
+                return Err(ExecError::Failed(msg));
+            }
+        },
+    };
+    let historical_calendar: Option<HistoricalGapCalendar> = venue_calendar_cfg
+        .map(|cfg| HistoricalGapCalendar::from_venue_calendar_config(&symbol, cfg));
     let conditions = ExnessBarConditions::from_provider_condition_with_calendar(
         &registration,
         provider_condition,
@@ -1873,6 +1971,9 @@ fn run_backfill_with_source_inner(
         })
         .unwrap_or(0);
 
+    let (venue_calendar_version, venue_calendar_sha256) = venue_calendar_cfg
+        .map(|cfg| (cfg.version.clone(), cfg.sha256.clone()))
+        .unwrap_or_else(|| ("not_applicable".to_string(), "not_applicable".to_string()));
     let output_json = serde_json::to_string_pretty(&serde_json::json!({
         "provider": "exness",
         "account_id_masked": account_id_masked,
@@ -1902,6 +2003,8 @@ fn run_backfill_with_source_inner(
         "trade_sessions_entries": cond_sessions_entries,
         "trade_sessions_enabled_entries": cond_sessions_enabled,
         "provider_trade_sessions": cond_trade_sessions,
+        "venue_calendar_version": venue_calendar_version,
+        "venue_calendar_sha256": venue_calendar_sha256,
         "venue_calendar_persisted": crypto_calendar_id,
         "storage_summary": summary,
     }))?;
@@ -1947,6 +2050,8 @@ fn run_backfill_with_source_inner(
             retry_stats.auth_1001_retries,
             retry_stats.transport_retries
         ),
+        format!("venue_calendar_version={venue_calendar_version}"),
+        format!("venue_calendar_sha256={venue_calendar_sha256}"),
         format!(
             "canonical_digest_sha256={}",
             summary.canonical_digest_sha256
@@ -2026,16 +2131,29 @@ fn run_backfill_provider_bars(
         )));
     }
 
-    let calendar_cfg = load_default_exness_calendar_config().map_err(ExecError::Failed)?;
-    run_backfill_with_source_inner(
-        rt,
-        &params,
-        &client,
-        DataOriginClass::ReconstructedHistorical,
-        &account_masked,
-        &condition,
-        calendar_cfg.as_ref(),
-    )
+    let calendar_lookup = load_default_exness_calendar_config().map_err(ExecError::Failed)?;
+    match calendar_lookup {
+        DefaultExnessCalendar::Found(cfg) => run_backfill_with_source_inner(
+            rt,
+            &params,
+            &client,
+            DataOriginClass::ReconstructedHistorical,
+            &account_masked,
+            &condition,
+            Some(&cfg),
+            None,
+        ),
+        DefaultExnessCalendar::NotFound(missing) => run_backfill_with_source_inner(
+            rt,
+            &params,
+            &client,
+            DataOriginClass::ReconstructedHistorical,
+            &account_masked,
+            &condition,
+            None,
+            Some(&missing),
+        ),
+    }
 }
 
 /// Records the result of a job execution in storage. Used by both the CLI and the daemon.

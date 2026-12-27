@@ -1,0 +1,1196 @@
+{
+  "captured_at_utc": "2026-12-26T23:54:22Z",
+  "criteria": {
+    "1": "PASS",
+    "2": "PASS",
+    "3": "PASS",
+    "4": "PASS",
+    "5": "PASS",
+    "6": "PASS",
+    "7": "PASS",
+    "8": "PASS",
+    "9": "PASS"
+  },
+  "digest_comparison": {
+    "db_level": {
+      "db1": {
+        "full_digest_sha256": "c770b3a0acc1ee9555816b95870e605d9012094b3576ea314c2476f0684d48f6",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "c165a9d245500087afe26b70e781f919bd60ef109e10649c9430c2c4ffa802c3",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "db2": {
+        "full_digest_sha256": "888c8b49fd2e60e31f568b9e724aa5fe0ba970a90bb08f15bef9def7ab35415a",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "new": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "new_before_rerun": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "rebuild_after_rerun": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      },
+      "rebuild_before_rerun": {
+        "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+        "full_digest_version": "aiges-intraday-db-canonical-v1",
+        "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+        "market_data_digest_version": "aiges-intraday-db-market-data-v1"
+      }
+    },
+    "independent_checker": {
+      "method": "Separate Python implementation reading SQLite rows only, no Rust calls; verifies official intraday-summary JSON.",
+      "results": {
+        "db1": {
+          "all_symbol_full_match": true,
+          "all_symbol_market_match": true,
+          "db_full_match": true,
+          "db_market_match": true,
+          "symbols_checked": 9
+        },
+        "db2": {
+          "all_symbol_full_match": true,
+          "all_symbol_market_match": true,
+          "db_full_match": true,
+          "db_market_match": true,
+          "symbols_checked": 9
+        },
+        "new": {
+          "all_symbol_full_match": true,
+          "all_symbol_market_match": true,
+          "db_full_match": true,
+          "db_market_match": true,
+          "symbols_checked": 9
+        }
+      },
+      "script": "evidence/market_data_digest_check.py"
+    },
+    "note": "K-44 dual digest. Full Database Digest versions: DB aiges-intraday-db-canonical-v1, instrument aiges-intraday-canonical-v1; 13 fields including availability and data_quality. Market Data Digest versions: DB aiges-intraday-db-market-data-v1, instrument aiges-intraday-market-data-v1; 11 fields excluding availability and data_quality. Both use version+NUL prefix, pipe-delimited lines with newline, canonical decimal text, availability_note excluded. Definitions in docs/ARCHITECTURE.md Bab 8.5/ADR-040.",
+    "per_symbol": {
+      "AUDUSD": {
+        "db1_full_digest_sha256": "34b61fccd7bb9ff5e592a55810803d636f8a2b3ede386f223d22418376dc6df0",
+        "db1_market_data_digest_sha256": "dc10c7b47bb7de6066d489083f7ee5b7995e8a2dbe348689ae3aeb4e9fa3d4bc",
+        "db2_full_digest_sha256": "34b61fccd7bb9ff5e592a55810803d636f8a2b3ede386f223d22418376dc6df0",
+        "db2_market_data_digest_sha256": "dc10c7b47bb7de6066d489083f7ee5b7995e8a2dbe348689ae3aeb4e9fa3d4bc",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "a5db0500a3bb46a9bdd6f9b7e2ac6a464f59d8bd1e565f72f5c1145e6573b0e4",
+        "new_market_data_digest_sha256": "dc10c7b47bb7de6066d489083f7ee5b7995e8a2dbe348689ae3aeb4e9fa3d4bc",
+        "paired_h1_bars": 48202,
+        "quality_counts": {
+          "FRESH": 96360,
+          "GAP": 44
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "BTCUSD": {
+        "db1_full_digest_sha256": "3c6509f4892995134265f73ad83b05b4ab571fa713edcab95487016e35f89121",
+        "db1_market_data_digest_sha256": "1794806940d25912bc8e17751cf13b9a89ae6ac6d865edc71da6aba0186215ad",
+        "db2_full_digest_sha256": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
+        "db2_market_data_digest_sha256": "e3fd3add29758f780920e13a8f598b9cd304cbbfdb3a1373825505d50da33701",
+        "full_equal_db1": false,
+        "full_equal_db2": true,
+        "k40_volume_only_exception_vs_db1": true,
+        "market_equal_db1": false,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
+        "new_market_data_digest_sha256": "e3fd3add29758f780920e13a8f598b9cd304cbbfdb3a1373825505d50da33701",
+        "paired_h1_bars": 67893,
+        "quality_counts": {
+          "FRESH": 135778,
+          "GAP": 8
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "ETHUSD": {
+        "db1_full_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "db1_market_data_digest_sha256": "8d1299dd240b4ca2675279abaf3252b79b6c7402904eae2d6600dbb124973e61",
+        "db2_full_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "db2_market_data_digest_sha256": "8d1299dd240b4ca2675279abaf3252b79b6c7402904eae2d6600dbb124973e61",
+        "full_equal_db1": true,
+        "full_equal_db2": true,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "new_market_data_digest_sha256": "8d1299dd240b4ca2675279abaf3252b79b6c7402904eae2d6600dbb124973e61",
+        "paired_h1_bars": 67893,
+        "quality_counts": {
+          "FRESH": 135778,
+          "GAP": 8
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "EURUSD": {
+        "db1_full_digest_sha256": "a0eda7bbec3ad499cb88cf30d63e9a244f95e230ab8a68e6fe5a762e964c5aec",
+        "db1_market_data_digest_sha256": "194c13e702920959f7580ad49cdd31b432145c61bfcc00fd49451de3beb52f73",
+        "db2_full_digest_sha256": "a0eda7bbec3ad499cb88cf30d63e9a244f95e230ab8a68e6fe5a762e964c5aec",
+        "db2_market_data_digest_sha256": "194c13e702920959f7580ad49cdd31b432145c61bfcc00fd49451de3beb52f73",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "7b80cf90a1c88cb1b0b972ef235b2d6051484075971ab59f0b1468408581d988",
+        "new_market_data_digest_sha256": "194c13e702920959f7580ad49cdd31b432145c61bfcc00fd49451de3beb52f73",
+        "paired_h1_bars": 48202,
+        "quality_counts": {
+          "FRESH": 96360,
+          "GAP": 44
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "GBPUSD": {
+        "db1_full_digest_sha256": "ea016ffc5b5e67f72eed50fed50280f2072f80f7715328843cd8231b90122d0e",
+        "db1_market_data_digest_sha256": "353c3bc0ad4cd563d8e2f275ff7d8f97877d46e45323eafa3bbf99fec1e97028",
+        "db2_full_digest_sha256": "ea016ffc5b5e67f72eed50fed50280f2072f80f7715328843cd8231b90122d0e",
+        "db2_market_data_digest_sha256": "353c3bc0ad4cd563d8e2f275ff7d8f97877d46e45323eafa3bbf99fec1e97028",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "5fffa5eeb338d5d538fc952227395237168ddc8d89151cfb18cf5a0238690666",
+        "new_market_data_digest_sha256": "353c3bc0ad4cd563d8e2f275ff7d8f97877d46e45323eafa3bbf99fec1e97028",
+        "paired_h1_bars": 48202,
+        "quality_counts": {
+          "FRESH": 96360,
+          "GAP": 44
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "NZDUSD": {
+        "db1_full_digest_sha256": "0138ff0f9a5a84bd09a78381b6d2624b890043c35d2c7227c08ea5377314b463",
+        "db1_market_data_digest_sha256": "5d38307f1dc77a51e552f9500fb289901a535cee5e6f924c446553fe30e24cbe",
+        "db2_full_digest_sha256": "0138ff0f9a5a84bd09a78381b6d2624b890043c35d2c7227c08ea5377314b463",
+        "db2_market_data_digest_sha256": "5d38307f1dc77a51e552f9500fb289901a535cee5e6f924c446553fe30e24cbe",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "1a7ba9162c1deff415dc86c6b0372836a9ac9087a7e2cc955242829baf97543f",
+        "new_market_data_digest_sha256": "5d38307f1dc77a51e552f9500fb289901a535cee5e6f924c446553fe30e24cbe",
+        "paired_h1_bars": 48202,
+        "quality_counts": {
+          "FRESH": 96360,
+          "GAP": 44
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "USDCAD": {
+        "db1_full_digest_sha256": "5fda1434fd4dd151de9d54c03fee8b5994401b18fbefe6653b7c331a3e6e845a",
+        "db1_market_data_digest_sha256": "5d0c7e4065dc6c19926d57274d558810a594d7605c617a1b33898f45dfea639d",
+        "db2_full_digest_sha256": "5fda1434fd4dd151de9d54c03fee8b5994401b18fbefe6653b7c331a3e6e845a",
+        "db2_market_data_digest_sha256": "5d0c7e4065dc6c19926d57274d558810a594d7605c617a1b33898f45dfea639d",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "3801aa03a991398216bafdb080975a82ea6ae01ec0018a013dbf240d3fff5447",
+        "new_market_data_digest_sha256": "5d0c7e4065dc6c19926d57274d558810a594d7605c617a1b33898f45dfea639d",
+        "paired_h1_bars": 48202,
+        "quality_counts": {
+          "FRESH": 96360,
+          "GAP": 44
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "USDCHF": {
+        "db1_full_digest_sha256": "f647d3424f8ca95115da41529f1027fa50ea32e80ef143c9149e2167ab2f5462",
+        "db1_market_data_digest_sha256": "3f9bc8669bbda69af2c2c2005b76d1831c56182b949765224a8a50e8a720d05a",
+        "db2_full_digest_sha256": "f647d3424f8ca95115da41529f1027fa50ea32e80ef143c9149e2167ab2f5462",
+        "db2_market_data_digest_sha256": "3f9bc8669bbda69af2c2c2005b76d1831c56182b949765224a8a50e8a720d05a",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "ca590f61286ee8d189df5c22f88e49f76fb0036a1a45c665c2d209858ec944fa",
+        "new_market_data_digest_sha256": "3f9bc8669bbda69af2c2c2005b76d1831c56182b949765224a8a50e8a720d05a",
+        "paired_h1_bars": 48201,
+        "quality_counts": {
+          "FRESH": 96356,
+          "GAP": 46
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      },
+      "USDJPY": {
+        "db1_full_digest_sha256": "7d5e2c14c760d6345bc62ce68b87dd1dd730f315944f3daa2689fdfc235304ee",
+        "db1_market_data_digest_sha256": "4492d2633692685744756b044f6ce4386cfcfea7dae49de092d9b0b138b6b4cf",
+        "db2_full_digest_sha256": "7d5e2c14c760d6345bc62ce68b87dd1dd730f315944f3daa2689fdfc235304ee",
+        "db2_market_data_digest_sha256": "4492d2633692685744756b044f6ce4386cfcfea7dae49de092d9b0b138b6b4cf",
+        "full_equal_db1": false,
+        "full_equal_db2": false,
+        "k40_volume_only_exception_vs_db1": false,
+        "market_equal_db1": true,
+        "market_equal_db2": true,
+        "new_full_digest_sha256": "7593dac5150682973a1b6bff7bc536c939adc3d9a603f53faa540a9b0d04d08c",
+        "new_market_data_digest_sha256": "4492d2633692685744756b044f6ce4386cfcfea7dae49de092d9b0b138b6b4cf",
+        "paired_h1_bars": 48202,
+        "quality_counts": {
+          "FRESH": 96360,
+          "GAP": 44
+        },
+        "rerun_full_digest_equal": true,
+        "rerun_market_data_digest_equal": true
+      }
+    }
+  },
+  "environment": {
+    "account_class": "demo_verified_is_demo_true",
+    "base_main_sha": "1de0aa3c25f65d4b8d9589dc6d569cacfb43a10e76760db60fbe458c9c2c8ee4",
+    "binary": "/home/ubuntu/aiges/target/p0a-22/release/aiges-worker",
+    "binary_sha256": "a814a9b5e600822847609ba09cab95faac2cef16d3323d1c7993a8bf8b9944fb",
+    "calendar_path": "config/venue_calendar.exness_v0_3.toml",
+    "calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+    "calendar_version": "exness_calendar_v0.3",
+    "crypto_requested_from_utc": "2017-01-01T00:00:00Z",
+    "crypto_requested_to_utc": "2026-12-22T14:00:00Z",
+    "daemon_cwd": "/home/ubuntu/aiges/wt/p0a-22",
+    "db_inspect_sha256": "12bba1fa103cb48638877bc1de71321964cd2205f71f0d46b3c007e2615dd415",
+    "digest_documentation": "docs/ARCHITECTURE.md Bab 8.5 / ADR-040; docs/PRD.md K-44",
+    "forex_requested_from_utc": "2019-03-25T00:00:00Z",
+    "forex_requested_to_utc": "2026-12-18T22:00:00Z",
+    "ingest_binary_sha256": "88449be77bd716316545d737a6e357d41262e316f2baec130f82e033cbb03a39",
+    "ingest_code_head_sha": "99230619c89754b8a40235992627c8ecf7c0b40ef265bb1268bd563c067fa033",
+    "os": "Ubuntu VPS (Linux)",
+    "owner_decision": "K-44 (26 Dec 2026)",
+    "provider": "exness",
+    "schema_version_new_db": 14,
+    "tested_code_head_sha": "f295fdcd3b6642d1a9c225a7ac312f7a8e2b3072488e15cceea1b70ef957b223",
+    "timeframe": "H1"
+  },
+  "findings": {
+    "P0A-16-F2": {
+      "severity": "High",
+      "status": "proposed FIXED pending independent auditor verification",
+      "summary": "Forex backfill without calendar no longer succeeds; fail-closed before candle request/persistence; PoC reproduced, tests and M1-M5 caught; new DB labels correct; first-ingest history retained."
+    },
+    "P0A-22-F1": {
+      "owner_decision": "K-44",
+      "pending": "Independent auditor verification of cause and impact before changing status to FIXED; bug_finding.md not modified by executor.",
+      "resolution": "Owner K-44 approved Market Data Digest as market-data comparator without removing Full Database Digest; implemented and documented in ADR-040/Bab 8.5; independent Python checker reproduces both digest classes.",
+      "severity": "High",
+      "status": "OPEN",
+      "summary": "Criterion 4 P0A-22 conflicted with current digest implementation and criteria 5/6: canonical digest includes data_quality and availability, so corrected labels necessarily change forex digests vs P0A-16 db1. Batch Bab 1 statement \"Digest tidak memuat data_quality\" was false for intraday_db_canonical_digest/intraday_bars_summary."
+    }
+  },
+  "forex_reconciliation_vs_db1": {
+    "diff_field_counts": {
+      "availability_note": 5444,
+      "data_quality": 5444,
+      "volume": 2
+    },
+    "diff_rows": 5446,
+    "identical_rows": 940952,
+    "label_transitions": {
+      "GAP->FRESH": 5444
+    },
+    "only_new": 0,
+    "only_old": 0,
+    "per_symbol": {
+      "AUDUSD": {
+        "diff_field_counts": {
+          "availability_note": 778,
+          "data_quality": 778
+        },
+        "diff_rows": 778,
+        "identical": 95626,
+        "label_change_paired_timestamps": 389,
+        "label_transitions": {
+          "GAP->FRESH": 778
+        },
+        "new_rows": 96404,
+        "old_rows": 96404,
+        "volume_diff_timestamps": []
+      },
+      "BTCUSD": {
+        "diff_field_counts": {
+          "volume": 2
+        },
+        "diff_rows": 2,
+        "identical": 135784,
+        "label_change_paired_timestamps": 0,
+        "label_transitions": {},
+        "new_rows": 135786,
+        "old_rows": 135786,
+        "volume_diff_timestamps": [
+          "2026-12-12T07:00:00.000000Z"
+        ]
+      },
+      "ETHUSD": {
+        "diff_field_counts": {},
+        "diff_rows": 0,
+        "identical": 135786,
+        "label_change_paired_timestamps": 0,
+        "label_transitions": {},
+        "new_rows": 135786,
+        "old_rows": 135786,
+        "volume_diff_timestamps": []
+      },
+      "EURUSD": {
+        "diff_field_counts": {
+          "availability_note": 778,
+          "data_quality": 778
+        },
+        "diff_rows": 778,
+        "identical": 95626,
+        "label_change_paired_timestamps": 389,
+        "label_transitions": {
+          "GAP->FRESH": 778
+        },
+        "new_rows": 96404,
+        "old_rows": 96404,
+        "volume_diff_timestamps": []
+      },
+      "GBPUSD": {
+        "diff_field_counts": {
+          "availability_note": 778,
+          "data_quality": 778
+        },
+        "diff_rows": 778,
+        "identical": 95626,
+        "label_change_paired_timestamps": 389,
+        "label_transitions": {
+          "GAP->FRESH": 778
+        },
+        "new_rows": 96404,
+        "old_rows": 96404,
+        "volume_diff_timestamps": []
+      },
+      "NZDUSD": {
+        "diff_field_counts": {
+          "availability_note": 778,
+          "data_quality": 778
+        },
+        "diff_rows": 778,
+        "identical": 95626,
+        "label_change_paired_timestamps": 389,
+        "label_transitions": {
+          "GAP->FRESH": 778
+        },
+        "new_rows": 96404,
+        "old_rows": 96404,
+        "volume_diff_timestamps": []
+      },
+      "USDCAD": {
+        "diff_field_counts": {
+          "availability_note": 778,
+          "data_quality": 778
+        },
+        "diff_rows": 778,
+        "identical": 95626,
+        "label_change_paired_timestamps": 389,
+        "label_transitions": {
+          "GAP->FRESH": 778
+        },
+        "new_rows": 96404,
+        "old_rows": 96404,
+        "volume_diff_timestamps": []
+      },
+      "USDCHF": {
+        "diff_field_counts": {
+          "availability_note": 776,
+          "data_quality": 776
+        },
+        "diff_rows": 776,
+        "identical": 95626,
+        "label_change_paired_timestamps": 388,
+        "label_transitions": {
+          "GAP->FRESH": 776
+        },
+        "new_rows": 96402,
+        "old_rows": 96402,
+        "volume_diff_timestamps": []
+      },
+      "USDJPY": {
+        "diff_field_counts": {
+          "availability_note": 778,
+          "data_quality": 778
+        },
+        "diff_rows": 778,
+        "identical": 95626,
+        "label_change_paired_timestamps": 389,
+        "label_transitions": {
+          "GAP->FRESH": 778
+        },
+        "new_rows": 96404,
+        "old_rows": 96404,
+        "volume_diff_timestamps": []
+      }
+    },
+    "total_rows": 946398
+  },
+  "independent_gap_check": {
+    "config_path": "config/venue_calendar.exness_v0_3.toml",
+    "method": "separate Python script reimplementing K-25/P0A-17 B9 from config + DB timestamps without calling crates/data gap functions; shift 0 then +/-1h tolerance",
+    "mismatch_total": 0,
+    "per_symbol": {
+      "AUDUSD": {
+        "bars_paired": 48202,
+        "expected_fresh_explained_gaps": 389,
+        "expected_gap_unexplained_gaps": 22,
+        "initial_range_gap_counted_by_job_report": 1,
+        "inter_bar_gaps_total": 411,
+        "mismatch_count": 0,
+        "quality_bid_ask_consistent": true,
+        "tolerance_only_count": 262
+      },
+      "EURUSD": {
+        "bars_paired": 48202,
+        "expected_fresh_explained_gaps": 389,
+        "expected_gap_unexplained_gaps": 22,
+        "initial_range_gap_counted_by_job_report": 1,
+        "inter_bar_gaps_total": 411,
+        "mismatch_count": 0,
+        "quality_bid_ask_consistent": true,
+        "tolerance_only_count": 262
+      },
+      "GBPUSD": {
+        "bars_paired": 48202,
+        "expected_fresh_explained_gaps": 389,
+        "expected_gap_unexplained_gaps": 22,
+        "initial_range_gap_counted_by_job_report": 1,
+        "inter_bar_gaps_total": 411,
+        "mismatch_count": 0,
+        "quality_bid_ask_consistent": true,
+        "tolerance_only_count": 262
+      },
+      "NZDUSD": {
+        "bars_paired": 48202,
+        "expected_fresh_explained_gaps": 389,
+        "expected_gap_unexplained_gaps": 22,
+        "initial_range_gap_counted_by_job_report": 1,
+        "inter_bar_gaps_total": 411,
+        "mismatch_count": 0,
+        "quality_bid_ask_consistent": true,
+        "tolerance_only_count": 262
+      },
+      "USDCAD": {
+        "bars_paired": 48202,
+        "expected_fresh_explained_gaps": 389,
+        "expected_gap_unexplained_gaps": 22,
+        "initial_range_gap_counted_by_job_report": 1,
+        "inter_bar_gaps_total": 411,
+        "mismatch_count": 0,
+        "quality_bid_ask_consistent": true,
+        "tolerance_only_count": 262
+      },
+      "USDCHF": {
+        "bars_paired": 48201,
+        "expected_fresh_explained_gaps": 388,
+        "expected_gap_unexplained_gaps": 23,
+        "initial_range_gap_counted_by_job_report": 1,
+        "inter_bar_gaps_total": 411,
+        "mismatch_count": 0,
+        "quality_bid_ask_consistent": true,
+        "tolerance_only_count": 261
+      },
+      "USDJPY": {
+        "bars_paired": 48202,
+        "expected_fresh_explained_gaps": 389,
+        "expected_gap_unexplained_gaps": 22,
+        "initial_range_gap_counted_by_job_report": 1,
+        "inter_bar_gaps_total": 411,
+        "mismatch_count": 0,
+        "quality_bid_ask_consistent": true,
+        "tolerance_only_count": 262
+      }
+    }
+  },
+  "ingest": {
+    "jobs": [
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "7b80cf90a1c88cb1b0b972ef235b2d6051484075971ab59f0b1468408581d988",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T21:56:09.117334Z",
+        "finished_at": "2026-12-26T21:57:05.319779Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-EURUSD-full",
+        "job_id": "job-1753b1853d0d197fb5f4ea44c96cae74",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T21:56:09.208539Z",
+        "status": "SUCCEEDED",
+        "symbol": "EURUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "5fffa5eeb338d5d538fc952227395237168ddc8d89151cfb18cf5a0238690666",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T21:57:06.088718Z",
+        "finished_at": "2026-12-26T21:57:56.963730Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-GBPUSD-full",
+        "job_id": "job-095cd7c5c237e0c2ce0198e237e9635f",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T21:57:06.138018Z",
+        "status": "SUCCEEDED",
+        "symbol": "GBPUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "7593dac5150682973a1b6bff7bc536c939adc3d9a603f53faa540a9b0d04d08c",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T21:57:57.569101Z",
+        "finished_at": "2026-12-26T21:58:47.883679Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-USDJPY-full",
+        "job_id": "job-1056f61d3b81e60022642c2e46203d7f",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T21:57:57.576701Z",
+        "status": "SUCCEEDED",
+        "symbol": "USDJPY",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "a5db0500a3bb46a9bdd6f9b7e2ac6a464f59d8bd1e565f72f5c1145e6573b0e4",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T21:58:48.103255Z",
+        "finished_at": "2026-12-26T21:59:38.576773Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-AUDUSD-full",
+        "job_id": "job-d8ecfe73aab1e538dd42823a1dfa83b0",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T21:58:48.290830Z",
+        "status": "SUCCEEDED",
+        "symbol": "AUDUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "3801aa03a991398216bafdb080975a82ea6ae01ec0018a013dbf240d3fff5447",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T21:59:39.724637Z",
+        "finished_at": "2026-12-26T22:00:30.418403Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-USDCAD-full",
+        "job_id": "job-b1141f258a367cbc8b0779081d90ca93",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T21:59:39.788800Z",
+        "status": "SUCCEEDED",
+        "symbol": "USDCAD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "ca590f61286ee8d189df5c22f88e49f76fb0036a1a45c665c2d209858ec944fa",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:00:31.011339Z",
+        "finished_at": "2026-12-26T22:01:21.265396Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-USDCHF-full",
+        "job_id": "job-c3f79edf803fa307a14d96419c01a5b9",
+        "observation_rows": 96402,
+        "paired_h1_bars": 48201,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:00:31.027794Z",
+        "status": "SUCCEEDED",
+        "symbol": "USDCHF",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 24,
+        "weekend_or_holiday_gap_count": 388
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "1a7ba9162c1deff415dc86c6b0372836a9ac9087a7e2cc955242829baf97543f",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:01:21.454278Z",
+        "finished_at": "2026-12-26T22:02:12.083614Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-NZDUSD-full",
+        "job_id": "job-791b1191a23cabf5f678d48e4943a834",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:01:21.471959Z",
+        "status": "SUCCEEDED",
+        "symbol": "NZDUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:02:13.133020Z",
+        "finished_at": "2026-12-26T22:03:22.788201Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-BTCUSD-full",
+        "job_id": "job-8320c11389cf51725ff14812ed0df77e",
+        "observation_rows": 135786,
+        "paired_h1_bars": 67893,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 68,
+        "started_at": "2026-12-26T22:02:13.296557Z",
+        "status": "SUCCEEDED",
+        "symbol": "BTCUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "not_applicable",
+        "venue_calendar_version": "not_applicable",
+        "weekday_gap_count": 5,
+        "weekend_or_holiday_gap_count": 0
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:03:23.779068Z",
+        "finished_at": "2026-12-26T22:04:33.806415Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-ETHUSD-full",
+        "job_id": "job-ba4308b198edd268fdd378db690b3723",
+        "observation_rows": 135786,
+        "paired_h1_bars": 67893,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 68,
+        "started_at": "2026-12-26T22:03:23.800714Z",
+        "status": "SUCCEEDED",
+        "symbol": "ETHUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "not_applicable",
+        "venue_calendar_version": "not_applicable",
+        "weekday_gap_count": 5,
+        "weekend_or_holiday_gap_count": 0
+      }
+    ],
+    "total_auth_1001_retries": 0,
+    "total_rate_limit_429": 0,
+    "total_requests": 479
+  },
+  "limitations": [
+    "Proven labels conform to locked exness_calendar_v0.3, not that the calendar matches historical Exness opening hours.",
+    "Owner K-44 approved Full Database Digest plus Market Data Digest; criterion 4 PASS uses Market Data Digest. P0A-22-F1 remains OPEN High and P0A-16-F2 is proposed FIXED pending independent auditor verification.",
+    "New DB is a PROPOSED candidate correct-label baseline under K-40/K-44, not canonical until auditor verifies P0A-16-F2, P0A-22-F1 and all integrity/reconciliation evidence; db1, db2 and raw payloads are retained immutable.",
+    "DB schema version 14 vs P0A-16 db1 schema 13 (main has newer migrations; no migration added by this batch)."
+  ],
+  "new_db": {
+    "baseline_status": "PROPOSED candidate correct-label baseline under K-40/K-44; not canonical until auditor verifies P0A-16-F2, P0A-22-F1 and all integrity/reconciliation evidence; owner decides adoption after audit",
+    "corrections_total": 0,
+    "db_canonical_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "db_canonical_digest_sha256_after_rerun": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "db_canonical_digest_sha256_before_rerun": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "db_canonical_digest_version": "aiges-intraday-db-canonical-v1",
+    "db_market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "db_market_data_digest_sha256_after_rerun": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "db_market_data_digest_sha256_before_rerun": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "db_market_data_digest_version": "aiges-intraday-db-market-data-v1",
+    "foreign_key_check": [],
+    "ingestion_runs_total": 18,
+    "integrity_check": [
+      "ok"
+    ],
+    "intraday_bars_total_after_rerun": 946398,
+    "intraday_bars_total_before_rerun": 946398,
+    "jobs_total": 18,
+    "origin_class_counts": {
+      "ingestion_runs": {
+        "reconstructed_historical": 18
+      },
+      "raw_artifacts": {
+        "reconstructed_historical": 958
+      },
+      "raw_payload_pages": {
+        "reconstructed_historical": 958
+      }
+    },
+    "path": "/home/ubuntu/.local/share/AIGES/p0a-22/db/aiges.sqlite",
+    "quality_counts_after_rerun": {
+      "FRESH": 946072,
+      "GAP": 326
+    },
+    "quality_counts_before_rerun": {
+      "FRESH": 946072,
+      "GAP": 326
+    },
+    "raw_artifacts_total": 958,
+    "raw_forex_pages": 686,
+    "raw_forex_pages_with_null_calendar": 0,
+    "raw_payload_pages_after_rerun": 958,
+    "raw_payload_pages_before_rerun": 479,
+    "raw_payloads_after_rerun": 481,
+    "raw_payloads_before_rerun": 479,
+    "schema_version": 14,
+    "sha256_after_rerun": "460cf4026d375f39d55f64736de81f355a6c77e3763aced7ea4bc7ebe69de5a6",
+    "sha256_before_rerun": "0d631fe53fba91ccab61ce2ed024a3224661e3a0c3880c95501379838d4036e5",
+    "venue_calendars_total": 5
+  },
+  "overall_verdict": "PASS",
+  "p0a16_dbs": {
+    "db1_path": "/home/ubuntu/.local/share/AIGES/p0a-16/db1/aiges.sqlite",
+    "db1_sha256_after": "40a9e582446f1c1fda047f50f8f2cb2ddbc26f578881255fb58b71954b2b63b5",
+    "db1_sha256_before": "40a9e582446f1c1fda047f50f8f2cb2ddbc26f578881255fb58b71954b2b63b5",
+    "db2_path": "/home/ubuntu/.local/share/AIGES/p0a-16/db2/aiges.sqlite",
+    "db2_sha256_after": "18f00b6587f754be294214a5c1cec7973a6788a468fe871f7467d3f2e916c9f1",
+    "db2_sha256_before": "18f00b6587f754be294214a5c1cec7973a6788a468fe871f7467d3f2e916c9f1",
+    "unchanged": true
+  },
+  "proposed_status": {
+    "P0A-16-F2": "FIXED pending independent auditor verification (PoC reproduced; code + tests + M1-M5; DB labels correct; history retained)",
+    "P0A-22-F1": "OPEN High pending independent auditor verification of cause and impact (K-44 dual digest implemented; Market Data Digest matches db1/db2 for 7 forex pairs + ETHUSD; BTCUSD matches db2 and differs db1 only volume K-40)",
+    "new_db_baseline": "PROPOSED candidate correct-label baseline under K-40/K-44; not canonical until auditor verifies P0A-16-F2, P0A-22-F1 and all integrity/reconciliation evidence; owner decides adoption after audit",
+    "pr_120": "OPEN, not merged; batch Review; Selesai only after auditor verification and all criteria PASS"
+  },
+  "raw_calendar_check": {
+    "crypto_pages_null_calendar": {
+      "BTCUSD": 68,
+      "ETHUSD": 68
+    },
+    "per_symbol": {
+      "AUDUSD": {
+        "config_mismatches": 0,
+        "null_calendar_pages": 0,
+        "pages": 49,
+        "pages_checked": 49
+      },
+      "EURUSD": {
+        "config_mismatches": 0,
+        "null_calendar_pages": 0,
+        "pages": 49,
+        "pages_checked": 49
+      },
+      "GBPUSD": {
+        "config_mismatches": 0,
+        "null_calendar_pages": 0,
+        "pages": 49,
+        "pages_checked": 49
+      },
+      "NZDUSD": {
+        "config_mismatches": 0,
+        "null_calendar_pages": 0,
+        "pages": 49,
+        "pages_checked": 49
+      },
+      "USDCAD": {
+        "config_mismatches": 0,
+        "null_calendar_pages": 0,
+        "pages": 49,
+        "pages_checked": 49
+      },
+      "USDCHF": {
+        "config_mismatches": 0,
+        "null_calendar_pages": 0,
+        "pages": 49,
+        "pages_checked": 49
+      },
+      "USDJPY": {
+        "config_mismatches": 0,
+        "null_calendar_pages": 0,
+        "pages": 49,
+        "pages_checked": 49
+      }
+    }
+  },
+  "rebuild_from_raw": {
+    "after_rerun": {
+      "digest_exact_match": true,
+      "full_digest_equal": true,
+      "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+      "label_note_diff": 0,
+      "market_data_digest_equal": true,
+      "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+      "observations_duplicate_ignored": 946398,
+      "observations_inserted": 946398,
+      "pages_replayed": 958,
+      "target_db": "/home/ubuntu/.local/share/AIGES/p0a-22/rebuild-from-raw-after-rerun/aiges.sqlite",
+      "target_sha256": "8040e0a65dddc0a5c3874355c11e3f50d74497e784c0f216521a9c215f88b48c"
+    },
+    "before_rerun": {
+      "digest_exact_match": true,
+      "full_digest_equal": true,
+      "full_digest_sha256": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+      "label_note_diff": 0,
+      "market_data_digest_equal": true,
+      "market_data_digest_sha256": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+      "observations_inserted": 946398,
+      "pages_replayed": 479,
+      "target_db": "/home/ubuntu/.local/share/AIGES/p0a-22/rebuild-from-raw/aiges.sqlite",
+      "target_sha256": "953340152b566c924d553e2f551dc7f3cd8e453ef359e9ce42568e4c17b1fe64"
+    }
+  },
+  "rerun": {
+    "bars_after": 946398,
+    "bars_before": 946398,
+    "corrections_after": 0,
+    "corrections_before": 0,
+    "digest_after": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "digest_before": "a87900ea44a47959e898784f395ca49ab6953bd9bd76f36ab6e85f51d9c3d666",
+    "jobs": [
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "7b80cf90a1c88cb1b0b972ef235b2d6051484075971ab59f0b1468408581d988",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:09:13.451780Z",
+        "finished_at": "2026-12-26T22:10:04.016378Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-EURUSD-rerun",
+        "job_id": "job-99a0cee0a35382a6e56b988d2f4d3466",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:09:13.581819Z",
+        "status": "SUCCEEDED",
+        "symbol": "EURUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "5fffa5eeb338d5d538fc952227395237168ddc8d89151cfb18cf5a0238690666",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:10:04.836162Z",
+        "finished_at": "2026-12-26T22:10:55.002124Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-GBPUSD-rerun",
+        "job_id": "job-9a6d5386d387d22cfbbfd466f45f0f5b",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:10:05.033703Z",
+        "status": "SUCCEEDED",
+        "symbol": "GBPUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "7593dac5150682973a1b6bff7bc536c939adc3d9a603f53faa540a9b0d04d08c",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:10:55.987440Z",
+        "finished_at": "2026-12-26T22:11:46.570948Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-USDJPY-rerun",
+        "job_id": "job-e3f520d2c9b8b1187d55a43673f02e65",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:10:56.012985Z",
+        "status": "SUCCEEDED",
+        "symbol": "USDJPY",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "a5db0500a3bb46a9bdd6f9b7e2ac6a464f59d8bd1e565f72f5c1145e6573b0e4",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:11:47.543467Z",
+        "finished_at": "2026-12-26T22:12:37.483420Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-AUDUSD-rerun",
+        "job_id": "job-20350d1dddec4ce54cda161a84325b99",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:11:47.586430Z",
+        "status": "SUCCEEDED",
+        "symbol": "AUDUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "3801aa03a991398216bafdb080975a82ea6ae01ec0018a013dbf240d3fff5447",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:12:37.559707Z",
+        "finished_at": "2026-12-26T22:13:28.015632Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-USDCAD-rerun",
+        "job_id": "job-be56e7bbc5b2b285d5e5845bf670eed8",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:12:37.689804Z",
+        "status": "SUCCEEDED",
+        "symbol": "USDCAD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "ca590f61286ee8d189df5c22f88e49f76fb0036a1a45c665c2d209858ec944fa",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:13:28.455648Z",
+        "finished_at": "2026-12-26T22:14:18.868179Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-USDCHF-rerun",
+        "job_id": "job-6e823b64cdcaed04eca64e6d1dd5ccfb",
+        "observation_rows": 96402,
+        "paired_h1_bars": 48201,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:13:28.625131Z",
+        "status": "SUCCEEDED",
+        "symbol": "USDCHF",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 24,
+        "weekend_or_holiday_gap_count": 388
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "1a7ba9162c1deff415dc86c6b0372836a9ac9087a7e2cc955242829baf97543f",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:14:19.153547Z",
+        "finished_at": "2026-12-26T22:15:09.445537Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-NZDUSD-rerun",
+        "job_id": "job-dfd80bc73bcf43e1cef2590489923256",
+        "observation_rows": 96404,
+        "paired_h1_bars": 48202,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 49,
+        "started_at": "2026-12-26T22:14:19.275989Z",
+        "status": "SUCCEEDED",
+        "symbol": "NZDUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+        "venue_calendar_version": "exness_calendar_v0.3",
+        "weekday_gap_count": 23,
+        "weekend_or_holiday_gap_count": 389
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "dc6e93203fefdc7eddd54da627aa7793418befc7f060a92676b07c2e618db55c",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:15:10.207668Z",
+        "finished_at": "2026-12-26T22:16:20.135055Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-BTCUSD-rerun",
+        "job_id": "job-d30c32672fb6d0851575ae4217a9fa51",
+        "observation_rows": 135786,
+        "paired_h1_bars": 67893,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 68,
+        "started_at": "2026-12-26T22:15:10.255595Z",
+        "status": "SUCCEEDED",
+        "symbol": "BTCUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "not_applicable",
+        "venue_calendar_version": "not_applicable",
+        "weekday_gap_count": 5,
+        "weekend_or_holiday_gap_count": 0
+      },
+      {
+        "attempts": 1,
+        "auth_1001_retries": 0,
+        "body_read_retries": 0,
+        "canonical_digest_sha256": "a12d7118a776e42a856549ef9a0570a654dbebd68acb4e506b3988fdac6737a7",
+        "coverage_status": "INCOMPLETE",
+        "created_at": "2026-12-26T22:16:21.248569Z",
+        "finished_at": "2026-12-26T22:17:31.196692Z",
+        "http_5xx_retries": 0,
+        "idempotency_key": "p0a22-db-ETHUSD-rerun",
+        "job_id": "job-49adfa890418be0c9874b26f91708072",
+        "observation_rows": 135786,
+        "paired_h1_bars": 67893,
+        "quarantine_total": 0,
+        "rate_limit_429_count": 0,
+        "requests_made": 68,
+        "started_at": "2026-12-26T22:16:21.347178Z",
+        "status": "SUCCEEDED",
+        "symbol": "ETHUSD",
+        "transport_retries": 0,
+        "venue_calendar_sha256": "not_applicable",
+        "venue_calendar_version": "not_applicable",
+        "weekday_gap_count": 5,
+        "weekend_or_holiday_gap_count": 0
+      }
+    ],
+    "labels_equal": true,
+    "market_data_digest_after": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "market_data_digest_before": "e39c6981fd76e815fbfa3222e33b1452ad8d6ecea8871ddfe4dd9a3b25ff377a",
+    "row_diff_before_vs_after": 0,
+    "total_auth_1001_retries": 0,
+    "total_rate_limit_429": 0,
+    "total_requests": 479
+  },
+  "schema_version": "aiges-p0a-22-summary-v1",
+  "status": "REVIEW",
+  "step_d_small_job": {
+    "attempts": 1,
+    "auth_1001_retries": 0,
+    "data_dir": "/home/ubuntu/aiges/tmp/p0a-22/d-poc",
+    "historical_calendar_present": true,
+    "instrument": "EURUSD",
+    "job_id": "job-787ce83fb30d6c6166945e320fc6370d",
+    "opening_bar_quality": "FRESH",
+    "opening_bar_utc": "2026-12-13T22:00:00.000000Z",
+    "paired_h1_bars": 7,
+    "range_utc": [
+      "2026-12-11T20:00:00Z",
+      "2026-12-14T02:00:00Z"
+    ],
+    "rate_limit_429_count": 0,
+    "raw_pages": 1,
+    "requests_made": 1,
+    "status": "SUCCEEDED",
+    "venue_calendar_sha256": "0c4b85f746327239d7cbfdd3eed63c87e79f4e8cd2fa60d5858007726f061d4c",
+    "venue_calendar_version": "exness_calendar_v0.3",
+    "weekday_gap_count": 0,
+    "weekend_or_holiday_gap_count": 1
+  },
+  "tests_and_mutations": {
+    "independent_digest_checker": "OK for new/db1/db2 DB full+market and 9/9 symbols full+market",
+    "k44_release_binary_digest_check": "Release binary from f295fdc matches official DB-level full/market digests for new/db1/db2",
+    "k44_storage_test": "market_data_digest_excludes_quality_and_availability_while_full_digest_includes_them: passed",
+    "mutations": {
+      "M1": "KILLED by criterion1 tests",
+      "M2": "KILLED by criterion1 DB-empty assertions (and crypto test)",
+      "M3": "KILLED by criterion2 crypto test",
+      "M4": "KILLED by criterion3 custom-calendar report test",
+      "M5": "KILLED by old_pages_with_null_historical_calendar_remain_rebuildable"
+    },
+    "new_tests": 8,
+    "rust_workspace_tests_after": {
+      "failed": 0,
+      "ignored": 1,
+      "ignored_test": "tick_segments::tests::p0a10_local_rejection_diagnostic",
+      "passed": 701
+    },
+    "saksi_python": "OK (reference self-check: OK)"
+  },
+  "verdict_reason": "K-44: 9/9 acceptance criteria PASS. Criterion 4 uses Market Data Digest (aiges-intraday-db-market-data-v1 / aiges-intraday-market-data-v1, 11 fields, excludes availability and data_quality): matches db1/db2 for 7 forex pairs and ETHUSD; BTCUSD matches db2 and differs from db1 only in volume (2 rows, K-40). Full Database Digest (aiges-intraday-db-canonical-v1 / aiges-intraday-canonical-v1, 13 fields) is still computed and reported; its change on 7 forex pairs is caused only by GAP->FRESH label corrections and is allowed by K-44. P0A-16-F2 is proposed FIXED and P0A-22-F1 remains OPEN High pending independent auditor verification; PR #120 remains open, batch Review."
+}

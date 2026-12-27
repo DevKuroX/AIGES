@@ -3,12 +3,12 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-22 |
-| Status | Siap |
+| Status | Selesai |
 | Task | A-07 |
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | apps/worker/src/runner.rs, apps/worker/tests/p0a22_calendar_required.rs, research/p0-a/exness-h1-backfill/, docs/reports/P0A-22.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | apps/worker/src/runner.rs, apps/worker/src/main.rs, apps/worker/tests/p0a22_calendar_required.rs, crates/storage/src/intraday.rs, crates/storage/src/lib.rs, crates/storage/src/integrity_tests.rs, research/p0-a/exness-h1-backfill/, docs/reports/P0A-22.md, docs/ARCHITECTURE.md, docs/PRD.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | P0B-14 |
 | Branch | fix/p0a-22-backfill-calendar-required |
@@ -26,20 +26,20 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
   - `load_default_exness_calendar_config` (`apps/worker/src/runner.rs`) mencari `config/venue_calendar.exness_v0_3.toml` relatif terhadap folder kerja. Bila tidak ketemu, hasilnya `Ok(None)`, dan backfill forex tetap jalan sampai `SUCCEEDED`.
   - Tanpa kalender, setiap jeda dianggap tidak terjelaskan. Bar pertama sesudah akhir pekan berlabel `GAP`.
   - Itu sudah terjadi di P0A-16. Halaman raw ingest pertama menyimpan `historical_calendar=null`. Laporan job mencatat jeda hari kerja/akhir pekan 413/0 per pair forex. Rerun yang memakai kalender mencatat 23/389 (USDCHF 24/388).
-  - Digest tidak memuat `data_quality`, jadi semua pemeriksaan digest tetap `PASS`.
+  - Full Database Digest memuat `data_quality` dan `availability`, jadi koreksi label `GAP→FRESH` mengubahnya; pembanding kesamaan data pasar memakai Market Data Digest yang tidak memuat kedua field itu (K-44).
   - `derive-bars` di `main.rs` dan recorder sudah menolak bila kalender tidak ada. Hanya jalur backfill yang tidak.
 - **Dampak:** harga, waktu, dan volume tidak terpengaruh. Labelnya yang salah, di `db1`, `db2`, dan hasil `rebuild-from-raw`. Riset, Event Gate, dan SAKSI menolak bar `GAP`, jadi bar pembukaan tiap awal pekan akan ditolak bila DB itu dipakai langsung. Bar harian P0A-21 menilai jam yang hilang dengan kalendernya sendiri dan menerima `GAP`.
 - **Temuan yang ditutup:** `P0A-16-F2` (Medium)
 - **Deliverable:** satu PR berisi isi Bab 4, test, dan laporan `docs/reports/P0A-22.md`.
 - **Dependensi:** P0A-16, P0A-17 (`Selesai`).
 - **Prasyarat owner:** Terpenuhi (K-42).
-- **Di luar scope:** mengubah kalender atau aturan penjelasan jeda (K-25), mengubah isi digest, mengubah, menimpa, atau menghapus DB P0A-16, lokasi file konfigurasi untuk Windows Service, saham, Binance.
+- **Di luar scope:** mengubah kalender atau aturan penjelasan jeda (K-25), mengubah algoritma Full Database Digest, mengubah, menimpa, atau menghapus DB P0A-16, lokasi file konfigurasi untuk Windows Service, saham, Binance. Penambahan Market Data Digest (tanpa menghilangkan Full Database Digest) dan dokumentasinya dilakukan atas keputusan owner K-44.
 - **Yang tidak boleh berubah:** keputusan produk dan arsitektur, migrasi lama, format `request_context_json`, pembacaan halaman raw lama yang konteksnya `null`, test yang sudah ada (tidak dihapus atau dilonggarkan), dan larangan jalur order.
 - **Kriteria terima:**
   1. Backfill forex tanpa file kalender gagal sebelum meminta candle, dengan pesan yang menyebut path yang dicari. Tidak ada bar, halaman raw, atau checkpoint yang tersimpan.
   2. Backfill crypto tetap berjalan tanpa file kalender.
   3. Laporan job forex memuat versi dan SHA-256 kalender yang dipakai.
-  4. DB baru: digest tiap pair forex dan `ETHUSD` sama dengan `db1` P0A-16. `BTCUSD` hanya boleh berbeda di `volume` menurut K-40.
+  4. DB baru: **Market Data Digest** tiap pair forex dan `ETHUSD` sama dengan `db1` P0A-16; `BTCUSD` hanya boleh berbeda di `volume` menurut K-40. **Full Database Digest** tetap dihitung dan dilaporkan; koreksi label `GAP→FRESH` boleh mengubah Full Database Digest. Perbedaan data pasar selain pengecualian K-40 tetap `FAIL`. Definisi, field, algoritma, dan versi kedua digest mengikuti K-44 dan `ARCHITECTURE.md` Bab 8.5 / ADR-040.
   5. DB baru: setiap halaman raw forex menyimpan `historical_calendar` yang sama dengan kalender instrumen itu di file konfigurasi. Tidak ada yang `null`.
   6. Label setiap jeda forex di DB baru cocok 100% dengan hasil hitung terpisah dari file kalender (Bab 4.4). Jumlah jeda per pair sama dengan rerun P0A-16 (23/389; USDCHF 24/388), atau setiap selisihnya dijelaskan.
   7. `rebuild-from-raw` dari DB baru memberi digest **dan** label setiap bar yang sama.
@@ -52,7 +52,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5, termasuk mulai dari `main` te
 
 ## 3. Keputusan owner yang berlaku
 
-K-25 (kalender per instrumen, dinilai pada tanggal datanya), K-33 (VPS, kredensial demo), K-40 (`volume` boleh berbeda bila terbukti dari raw payload), K-42 (tarik ulang diizinkan dengan DB terpisah, raw payload dan metadata tersimpan, verifikasi kalender sebelum dan sesudah ingest, rekonsiliasi, idempotency, dan riwayat kegagalan tidak dihapus).
+K-25 (kalender per instrumen, dinilai pada tanggal datanya), K-33 (VPS, kredensial demo), K-40 (`volume` boleh berbeda bila terbukti dari raw payload), K-42 (tarik ulang diizinkan dengan DB terpisah, raw payload dan metadata tersimpan, verifikasi kalender sebelum dan sesudah ingest, rekonsiliasi, idempotency, dan riwayat kegagalan tidak dihapus), K-44 (Market Data Digest tanpa `data_quality`/`availability` sebagai pembanding kesamaan data pasar; Full Database Digest tetap mencakup seluruh data; koreksi `GAP→FRESH` boleh mengubah Full Database Digest; DB baru calon baseline berlabel benar sampai verifikasi auditor).
 
 ## 4. Pekerjaan
 
