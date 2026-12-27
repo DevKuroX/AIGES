@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-04 |
-| Status | Review |
+| Status | Berjalan |
 | Task | B-01 |
 | Risiko | Critical |
 | Mode | Single |
@@ -72,7 +72,7 @@ Pengecualian uji mutasi disetujui owner khusus batch ini (K-48 S9). R1–R4 dike
 | A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | NOT RUN |
 | B — Design | Batas crate, ADR terkait, kontrak data | NOT RUN |
 | C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu | NOT RUN |
-| D — Implementation | Tidak ada kode. Diganti R1–R4 (K-48 S9) | NOT RUN |
+| D — Implementation | Tidak ada kode. Diganti R1–R4 (K-48 S9): R1–R3 `PASS`, R4 `FAIL` ([audit](../../reports/P0B-04-audit.md)) | FAIL |
 | E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | NOT RUN |
 | F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
 
