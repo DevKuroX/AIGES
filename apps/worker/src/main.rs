@@ -1337,6 +1337,17 @@ fn run_derive_daily_bars(
             };
             let cfg = load_venue_holidays_config(&cal_path)?;
             let cal = HistoricalGapCalendar::from_venue_calendar_config(&norm_symbol, &cfg);
+            let min_date = stored_h1
+                .iter()
+                .map(|r| r.period_start.date_naive())
+                .min()
+                .expect("stored_h1 checked non-empty");
+            let max_date = stored_h1
+                .iter()
+                .map(|r| r.period_start.date_naive())
+                .max()
+                .expect("stored_h1 checked non-empty");
+            cal.validate_date_range(min_date, max_date)?;
             (Some(cfg.version), Some(ExnessGapSchedule::Historical(cal)))
         }
         other => {

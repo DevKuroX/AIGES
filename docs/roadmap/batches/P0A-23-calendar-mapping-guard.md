@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-23 |
-| Status | Siap |
+| Status | Review |
 | Task | A-10 |
 | Risiko | High |
 | Mode | Paralel |

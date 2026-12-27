@@ -1693,6 +1693,11 @@ fn run_backfill_with_source_inner(
     };
     let historical_calendar: Option<HistoricalGapCalendar> = venue_calendar_cfg
         .map(|cfg| HistoricalGapCalendar::from_venue_calendar_config(&symbol, cfg));
+    // K-47 (P0A-23): reject unregistered pairs or dates outside calendar validity before
+    // conditions setup, checkpointing, or any candle request.
+    if let Some(ref cal) = historical_calendar {
+        cal.validate_date_range(from_utc.date_naive(), to_utc.date_naive())?;
+    }
     let conditions = ExnessBarConditions::from_provider_condition_with_calendar(
         &registration,
         provider_condition,
