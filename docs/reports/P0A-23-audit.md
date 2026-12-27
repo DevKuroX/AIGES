@@ -10,7 +10,7 @@
 | Auditor | Claude Opus 5.6, sesi terpisah dari pembuat batch (Linux, 2 vCPU, `cargo` 1.97.0) |
 | Tanggal | 27 Des 2026 |
 | CI | 4 job hijau di `6d61854` (run [`52094972203`](https://github.com/DevKuroX/AIGES/actions/runs/52094972203)), termasuk Windows |
-| Keputusan | **PASS**, status `Selesai`. Satu temuan Low yang tidak menahan: `P0A-23-A1` (Bab 5) |
+| Keputusan | **PASS**, status `Selesai`. Satu temuan Low yang tidak menahan: `P0A-23-A1` (Bab 5), ditutup sesudah audit di #128 |
 
 Semua bukti di laporan ini **sintetis**. `p0a-22/db`, `p0a-16/db1`, dan `p0a-16/db2` tidak dibuka, dan tidak ada akses ke Exness.
 
@@ -79,13 +79,14 @@ X3 dijalankan dua kali. Versi pertama gagal karena tanggal di pesannya salah, bu
 
 ## 5. Temuan
 
-### `P0A-23-A1` (Low, celah test) — terbuka, tidak menahan
+### `P0A-23-A1` (Low, celah test) — ditutup di #128
 
 - **Isi:** tidak ada test permanen untuk rentang yang berakhir tepat di `valid_to`, atau tepat satu hari sesudahnya. Bila kelak batas itu bergeser satu hari, test tidak akan mendeteksinya.
 - **Perilaku sekarang benar.** Test sementara dengan `valid_to = 2025-12-31` di kedua jalur: rentang yang berakhir 2025-12-31 diterima, dan yang berakhir 2026-01-01 ditolak dengan menyebut 2026-01-01. Test yang sama gagal pada X4c dan X4d.
 - **Dampak sekarang: tidak ada.** Kedua entri `regular_week` di `config/venue_calendar.exness_v0_3.toml` tidak punya `valid_to`.
 - **Kenapa tidak menahan:** kriteria 2 dan 5 terpenuhi, dan tidak ada data yang salah (AUDIT Bab 5.0). Tidak masuk `bug_finding.md`, karena registry itu hanya untuk perilaku salah.
 - **Tindakan:** tambahkan test batas `valid_to` di kedua jalur, paling lambat sebelum entri `regular_week` pertama yang memakai `valid_to` masuk ke file kalender. Tidak ditambahkan di sini karena PR ini hanya dokumen.
+- **Pembaruan (#128, `e44eb02`):** test `valid_to_boundary_is_inclusive_in_backfill_and_derive` ditambahkan untuk kedua jalur. X4c dan X4d sekarang tertangkap. Tabel di Bab 4.2 tetap mencatat hasil pada saat audit.
 
 ### Temuan yang ditutup
 
