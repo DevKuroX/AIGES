@@ -22,7 +22,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 - **Masalah / tujuan:** B-03 Market Discovery. Isi task dan acceptance ada di ROADMAP (B-03) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** P0A-07 untuk forex dan crypto (K-16). Bagian saham menunggu A-08
-- **Keputusan owner yang dibutuhkan:** OD-17 (rumus/alasan Discovery P0-B)
+- **Keputusan owner yang dibutuhkan:** rumus/alasan Discovery P0-B (sisa `OD-17`; spesifikasinya dikerjakan di batch ini, K-48 S7)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-B_RESEARCH_BASELINE.md`](../milestones/P0-B_RESEARCH_BASELINE.md).
 
 ## 2. Wajib dibaca
