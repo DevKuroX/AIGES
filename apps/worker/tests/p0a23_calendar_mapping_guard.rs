@@ -1495,3 +1495,70 @@ fn criterion9_rebuild_from_raw_accepts_null_and_empty_historical_calendar() {
                 && r.data_quality == DataQuality::Gap));
     }
 }
+
+/// P0A-23-A1: `valid_to` is inclusive in both paths. A range ending on the last covered day is
+/// accepted; one ending a single day later is rejected and names that day.
+#[test]
+fn valid_to_boundary_is_inclusive_in_backfill_and_derive() {
+    let toml = calendar_with_eurusd_validity_ended(); // valid_to = "2025-12-31"
+    let cfg = load_venue_holidays_config_from_str(&toml).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cal_path = write_calendar_file(dir.path(), "ended_cal.toml", &toml);
+    let clock = FixedClock::new(utc_from_text("2026-12-20T01:00:00Z").unwrap());
+
+    let backfill = |label: &str, to: &str| -> Result<(), String> {
+        let db = dir.path().join(format!("backfill_{label}.sqlite"));
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        let params = BackfillProviderBarsParams {
+            provider: "exness".to_string(),
+            instrument: "EURUSD".to_string(),
+            timeframe: "H1".to_string(),
+            from: "2025-12-29T00:00:00Z".to_string(),
+            to: to.to_string(),
+            count_per_page: 100,
+        };
+        let key = format!("p0a23-edge-{label}");
+        let job = submit_and_claim(&mut store, &key, "forex", &params, &clock);
+        let candles = vec![candle_at("2025-12-29T00:00:00Z", 108_000, 5)];
+        let src = CountingSource::new(vec![json!({ "candles": candles })]);
+        run_backfill_with_source_and_calendar(
+            &job,
+            &mut store,
+            &clock,
+            &params,
+            &src,
+            DataOriginClass::SyntheticFixture,
+            "***0001",
+            &fx_condition("Majors", "EUR", "USD", 5),
+            Some(&cfg),
+        )
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+    };
+    let derive = |label: &str, last_h1: &str| -> Result<(), String> {
+        let db = dir.path().join(format!("derive_{label}.sqlite"));
+        let now = "2026-01-10T00:00:00Z";
+        let starts = [ts("2025-12-30T00:00:00Z"), ts(last_h1)];
+        {
+            let mut store = SqliteMarketStore::open(&db).unwrap();
+            let reg = make_fx_reg("EURUSD", "USD");
+            seed_h1_bars(&mut store, label, &reg, "USD", &starts, ts(now));
+        }
+        let rule = "merge_sunday_into_monday";
+        let out = run_derive_cli(&db, "EURUSD", rule, Some(&cal_path), now);
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    };
+
+    backfill("last_day", "2025-12-31T23:00:00Z").expect("backfill up to valid_to must succeed");
+    derive("last_day", "2025-12-31T23:00:00Z").expect("H1 on valid_to must be accepted");
+    for err in [
+        backfill("day_after", "2026-01-01T00:00:00Z").expect_err("backfill past valid_to"),
+        derive("day_after", "2026-01-01T00:00:00Z").expect_err("H1 past valid_to"),
+    ] {
+        assert!(err.contains("EURUSD' on 2026-01-01"), "{err}");
+    }
+}
