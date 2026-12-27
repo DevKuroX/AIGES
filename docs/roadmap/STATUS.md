@@ -107,7 +107,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 27 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, dan P0A-23 = **74 = 22 `Selesai` + 1 `Review` + 2 `Siap` + 0 `Berjalan` + 49 `Draft`**. Per fase: P0 44, P1 19, P2 11. Sisa P0: 22 (14 Critical, 8 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 27 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, dan P0A-23 = **74 = 22 `Selesai` + 1 `Review` + 1 `Siap` + 1 `Berjalan` + 49 `Draft`**. Per fase: P0 44, P1 19, P2 11. Sisa P0: 22 (14 Critical, 8 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -143,7 +143,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-19](batches/P0A-19-demo-guard-tests.md) | Test penjaga akun demo dan pelepasan lock | A-11 | Critical | Selesai | — |
 | [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Selesai | — |
 | [P0A-22](batches/P0A-22-backfill-calendar-required.md) | Backfill forex wajib memakai kalender, dan DB baseline berlabel benar (`P0A-16-F2`) | A-07 | High | Selesai | — |
-| [P0A-23](batches/P0A-23-calendar-mapping-guard.md) | Tolak pair tanpa kalender valid di backfill dan bar harian (K-47) | A-10 | High | Siap | P0A-17, P0A-21, P0A-22 (selesai) |
+| [P0A-23](batches/P0A-23-calendar-mapping-guard.md) | Tolak pair tanpa kalender valid di backfill dan bar harian (K-47) | A-10 | High | Berjalan | P0A-17, P0A-21, P0A-22 (selesai) |
 
 **P0-B Research Baseline**
 
