@@ -881,81 +881,120 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
     let cal_path = write_calendar_file(dir.path(), "repo_cal.toml", repo_calendar_toml());
     let clock = FixedClock::new(utc_from_text("2026-12-20T01:00:00Z").unwrap());
 
-    let pairs: &[(&str, &str, &str, i64, u8, &str, &str, &str)] = &[
-        (
-            "EURUSD",
-            "EUR",
-            "USD",
-            105_000,
-            5,
-            "fbb9848dd6af7502cabbde2ea9b46c741284532cf9b9449c82a71aaa393e618f",
-            "c3c116712584b83eb586694826c619a01190cb4212b4e5f8e0c3e5006a92788c",
-            "3c4803bf0b494c86faede8e32bb30684ac93e442fac580287d6d78d4c0865b2e",
-        ),
-        (
-            "GBPUSD",
-            "GBP",
-            "USD",
-            125_000,
-            5,
-            "6d2ead1ed2552067c0824145750bcc8f161a072da45d4dc6888801b309d3a4d0",
-            "ef192572d87e9dfcadd8cea38dc515fb8aa3c07c4a007d133da05fe656833726",
-            "9352f3195d0460233d8ceed42d0fda6c41409a84ccd79e375b164cad0d9e424d",
-        ),
-        (
-            "USDJPY",
-            "USD",
-            "JPY",
-            150_000,
-            3,
-            "0a67c34f866224097f8ee18139eacc584516cd7521829efb2e06a7500bf42033",
-            "9cdeccb68785e01a2b8954530b2621e6591c324305814f9ce00f0b37075af738",
-            "28d31c29f344933197a66c6386537780fe7bf3fc565ab8b589eeca38dd56fcbc",
-        ),
-        (
-            "AUDUSD",
-            "AUD",
-            "USD",
-            65_000,
-            5,
-            "9dafd7583abee7fb1f13d5b19fba267c5ebb57b2b8deca977a21270c727a6bf0",
-            "d9de68c0b3d0f4e165f0e9cc460138f612ae6bac221bb4fd152a243f2a034b21",
-            "e2039b7ca9a5cffb7434d55b899ada47d9ffde959bb91170ee233394992406f2",
-        ),
-        (
-            "USDCAD",
-            "USD",
-            "CAD",
-            140_000,
-            5,
-            "9f08c70e8710b7d64e7d9744b66191562fc4b19494c655e70cc8ec58c1d7b08a",
-            "626f5a326b75d3a428eb5bb10a5d8735a6ffcfd8ee32309d273c456983f1cac9",
-            "6cde99127d820fca31d53f65fea00d62b6b91f38f30323c9917e37e0f4c35db9",
-        ),
-        (
-            "USDCHF",
-            "USD",
-            "CHF",
-            88_000,
-            5,
-            "0722438b3ed284b321ec010f9ed36b50b05e4761d675dd375b0ed1d00a39e9dd",
-            "07a8388fe98db043ae05a81339b19b8f89701b5d410ede1d36fd281165765741",
-            "5b98d292de9756862e74f62f9677e6ffcdfc6c052de46a20d28fe36cf3029bf3",
-        ),
-        (
-            "NZDUSD",
-            "NZD",
-            "USD",
-            58_000,
-            5,
-            "a0bfb5477aba815d4c672423345b659183e9833a61d407e88f06834dbc1b8ea9",
-            "7745de512fcf6c415ba7c2349bc8d1c5873477e3232a0db70a18aa0d0a613fb0",
-            "75f93c10fa302bef640f4088eb86eaa4ecdf8fb99d1cd0bbb84205287cfd0929",
-        ),
+    struct FxPairBaseline {
+        sym: &'static str,
+        base: &'static str,
+        quote: &'static str,
+        base_units: i64,
+        digits: u8,
+        expected_full_digest: &'static str,
+        expected_market_digest: &'static str,
+        expected_derived_digest: &'static str,
+    }
+    let pairs: &[FxPairBaseline] = &[
+        FxPairBaseline {
+            sym: "EURUSD",
+            base: "EUR",
+            quote: "USD",
+            base_units: 105_000,
+            digits: 5,
+            expected_full_digest:
+                "fbb9848dd6af7502cabbde2ea9b46c741284532cf9b9449c82a71aaa393e618f",
+            expected_market_digest:
+                "c3c116712584b83eb586694826c619a01190cb4212b4e5f8e0c3e5006a92788c",
+            expected_derived_digest:
+                "3c4803bf0b494c86faede8e32bb30684ac93e442fac580287d6d78d4c0865b2e",
+        },
+        FxPairBaseline {
+            sym: "GBPUSD",
+            base: "GBP",
+            quote: "USD",
+            base_units: 125_000,
+            digits: 5,
+            expected_full_digest:
+                "6d2ead1ed2552067c0824145750bcc8f161a072da45d4dc6888801b309d3a4d0",
+            expected_market_digest:
+                "ef192572d87e9dfcadd8cea38dc515fb8aa3c07c4a007d133da05fe656833726",
+            expected_derived_digest:
+                "9352f3195d0460233d8ceed42d0fda6c41409a84ccd79e375b164cad0d9e424d",
+        },
+        FxPairBaseline {
+            sym: "USDJPY",
+            base: "USD",
+            quote: "JPY",
+            base_units: 150_000,
+            digits: 3,
+            expected_full_digest:
+                "0a67c34f866224097f8ee18139eacc584516cd7521829efb2e06a7500bf42033",
+            expected_market_digest:
+                "9cdeccb68785e01a2b8954530b2621e6591c324305814f9ce00f0b37075af738",
+            expected_derived_digest:
+                "28d31c29f344933197a66c6386537780fe7bf3fc565ab8b589eeca38dd56fcbc",
+        },
+        FxPairBaseline {
+            sym: "AUDUSD",
+            base: "AUD",
+            quote: "USD",
+            base_units: 65_000,
+            digits: 5,
+            expected_full_digest:
+                "9dafd7583abee7fb1f13d5b19fba267c5ebb57b2b8deca977a21270c727a6bf0",
+            expected_market_digest:
+                "d9de68c0b3d0f4e165f0e9cc460138f612ae6bac221bb4fd152a243f2a034b21",
+            expected_derived_digest:
+                "e2039b7ca9a5cffb7434d55b899ada47d9ffde959bb91170ee233394992406f2",
+        },
+        FxPairBaseline {
+            sym: "USDCAD",
+            base: "USD",
+            quote: "CAD",
+            base_units: 140_000,
+            digits: 5,
+            expected_full_digest:
+                "9f08c70e8710b7d64e7d9744b66191562fc4b19494c655e70cc8ec58c1d7b08a",
+            expected_market_digest:
+                "626f5a326b75d3a428eb5bb10a5d8735a6ffcfd8ee32309d273c456983f1cac9",
+            expected_derived_digest:
+                "6cde99127d820fca31d53f65fea00d62b6b91f38f30323c9917e37e0f4c35db9",
+        },
+        FxPairBaseline {
+            sym: "USDCHF",
+            base: "USD",
+            quote: "CHF",
+            base_units: 88_000,
+            digits: 5,
+            expected_full_digest:
+                "0722438b3ed284b321ec010f9ed36b50b05e4761d675dd375b0ed1d00a39e9dd",
+            expected_market_digest:
+                "07a8388fe98db043ae05a81339b19b8f89701b5d410ede1d36fd281165765741",
+            expected_derived_digest:
+                "5b98d292de9756862e74f62f9677e6ffcdfc6c052de46a20d28fe36cf3029bf3",
+        },
+        FxPairBaseline {
+            sym: "NZDUSD",
+            base: "NZD",
+            quote: "USD",
+            base_units: 58_000,
+            digits: 5,
+            expected_full_digest:
+                "a0bfb5477aba815d4c672423345b659183e9833a61d407e88f06834dbc1b8ea9",
+            expected_market_digest:
+                "7745de512fcf6c415ba7c2349bc8d1c5873477e3232a0db70a18aa0d0a613fb0",
+            expected_derived_digest:
+                "75f93c10fa302bef640f4088eb86eaa4ecdf8fb99d1cd0bbb84205287cfd0929",
+        },
     ];
 
-    for &(sym, base, quote, base_units, digits, expected_full, expected_market, expected_derived) in
-        pairs
+    for &FxPairBaseline {
+        sym,
+        base,
+        quote,
+        base_units,
+        digits,
+        expected_full_digest,
+        expected_market_digest,
+        expected_derived_digest,
+    } in pairs
     {
         let db = dir.path().join(format!("{sym}.sqlite"));
         let mut store = SqliteMarketStore::open(&db).unwrap();
@@ -1051,9 +1090,12 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             intraday_labels.iter().find(|(t, b, _)| t == "2026-12-13T22:00:00.000000Z" && b == "bid").map(|x| x.2)
         );
         assert_eq!(bar_counts, (54, 54), "{sym} intraday bar counts");
-        assert_eq!(full_digest, expected_full, "{sym} intraday full digest");
         assert_eq!(
-            market_digest, expected_market,
+            full_digest, expected_full_digest,
+            "{sym} intraday full digest"
+        );
+        assert_eq!(
+            market_digest, expected_market_digest,
             "{sym} intraday market data digest"
         );
         assert_eq!(
@@ -1065,7 +1107,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
         );
         assert_eq!(derived_rows.len(), 4, "{sym} derived bar count");
         assert_eq!(
-            derived_digest, expected_derived,
+            derived_digest, expected_derived_digest,
             "{sym} derived daily canonical digest"
         );
         assert_eq!(
