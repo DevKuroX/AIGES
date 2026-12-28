@@ -19,7 +19,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
 | P0-A — Data Foundation | 6 | 4 | 0 | 1 | 0 | 1 | 0 |
-| P0-B — Research Baseline | 5 | 1 | 0 | 5 | 0 | 0 | 0 |
+| P0-B — Research Baseline | 5 | 1 | 1 | 4 | 0 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 7 | 1 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
 | P1 — Expansion | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
@@ -47,7 +47,7 @@ Semua gelombang P0 berjalan di VPS. **C** = Critical, **H** = High.
 | 4 | P0A-21 **C** (selesai) · P0A-16 **H** (selesai) · P0B-04 **C** (selesai) | — |
 | 5 | P0B-14 **C** (selesai) · P0A-22 **H** (selesai) · P0B-05 **C** · P0C-01 **C** | P0B-05: keputusan model swap historis (K-48 S5; P0B-04 selesai); P0C-01: sisa OD-15, O-13 |
 | 6 | P0A-07 **C** · P0C-02 **C** | P0B-14 (selesai), P0C-01; P0C-02: definisi forward exposure |
-| 7 | P0B-06 **C** · P0C-04 **C** | P0B-06: `Siap`; P0C-04: P0C-02 |
+| 7 | P0B-06 **C** · P0C-04 **C** | P0B-06: `Berjalan`; P0C-04: P0C-02 |
 | 8 | P0A-08 **C** · P0B-07 **C** · P0C-03 **C** | P0A-14; P0B-06; P0C-01 |
 | 9 | P0A-05 **H** · P0A-06 **H** · P0D-01 **C** | PoC MT5; P0A-08, durasi blackout dan perilaku saat kalender gagal; P0B-05, OD-08 |
 | 10 | P0B-08 **H** | P0A-07, rumus Discovery (sisa OD-17, K-48) |
@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 28 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, dan P0A-24 = **75 = 25 `Selesai` + 1 `Review` + 1 `Siap` + 0 `Berjalan` + 48 `Draft`**. Per fase: P0 45, P1 19, P2 11. Sisa P0: 20 (13 Critical, 7 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 28 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, dan P0A-24 = **75 = 25 `Selesai` + 1 `Review` + 0 `Siap` + 1 `Berjalan` + 48 `Draft`**. Per fase: P0 45, P1 19, P2 11. Sisa P0: 20 (13 Critical, 7 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -154,7 +154,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian, kalibrasi G | B-04 | Critical | Selesai | — |
 | [P0B-04](batches/P0B-04-b01-strategy-spec.md) | B-01 spesifikasi tertulis strategi awal | B-01 | Critical | Selesai | A-01, A-05, A-06 (Selesai); K-48, K-49, K-50, K-51. Audit `a870731`: R1–R3 `PASS`, R4 `FAIL`; audit ulang `91a34c3`: R4 masih `FAIL` ([audit](../reports/P0B-04-audit.md)). Revisi `K-51` (`A8`–`A13`, `T1`–`T2`) dan PRD v0.23 selesai ditulis. Audit `b93f142`: R1–R3 `PASS`, R4 `FAIL` menurut aturan lama dan `PASS` menurut K-52. `P0B-04-A14` s.d. `-A17` dibawa ke P0B-06, P0C-01, P0C-02 |
 | [P0B-05](batches/P0B-05-b11-preregistration.md) | B-11 dokumen pra-registrasi baseline (di-hash sebelum histori dibuka) | B-11 | Critical | Draft | B-01, A-01; keputusan: model swap historis (K-48 S5). Gerbang wajib sebelum histori harga dibuka (K-49), bersama opsi B penyimpanan (K-56) |
-| [P0B-06](batches/P0B-06-b02-strategy-impl.md) | B-02 implementasi strategi awal di registry | B-02 | Critical | Siap | Dependensi selesai, termasuk P0A-24; izin mulai diberikan owner 28 Des 2026. Penyimpanan: opsi A, hanya data sintetis (K-56) |
+| [P0B-06](batches/P0B-06-b02-strategy-impl.md) | B-02 implementasi strategi awal di registry | B-02 | Critical | Berjalan | Dependensi selesai, termasuk P0A-24; izin mulai diberikan owner 28 Des 2026. Penyimpanan: opsi A, hanya data sintetis (K-56) |
 | [P0B-07](batches/P0B-07-b08-signal-validator.md) | B-08 validator anti-lookahead, dedup, umur sinyal | B-08 | Critical | Draft | B-02 |
 | [P0B-08](batches/P0B-08-b03-market-discovery.md) | B-03 Market Discovery | B-03 | High | Draft | P0A-07; keputusan: rumus/alasan Discovery P0-B (sisa OD-17, dikerjakan di batch ini, K-48); bagian saham menunggu A-08 |
 | [P0B-09](batches/P0B-09-b05-event-gate-profile.md) | B-05 Event Gate per profile | B-05 | Critical | Draft | P0A-12, P0A-17, P0A-21 (selesai); keputusan: ambang shock per kelas pasar, durasi blackout dan perilaku saat kalender ekonomi gagal |
@@ -355,7 +355,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
 | B-01 | Spesifikasi tertulis 1–2 strategi awal, dikunci versinya | Critical · Single · A | Selesai | P0B-04 | `docs/reports/P0B-04.md` | Spesifikasi [`ewmac-16-64-v1.md`](../research/strategies/ewmac-16-64-v1.md) dan `PRD` v0.23 diperbaiki untuk K-51 (`P0B-04-A8` s.d. `-A12`, `A13`, `T1`, `T2`) sesudah audit ulang `91a34c3` (R4 `FAIL`, [audit](../reports/P0B-04-audit.md)). Audit `b93f142`: R1–R3 `PASS`, R4 `PASS` menurut K-52. Bukan klaim edge. Pemeriksaan biaya pengganti net RR (`OD-21`) belum ada di kode; dikerjakan di P0B-06 |
-| B-02 | Implementasi strategi awal di registry | Critical · Single · A | Belum mulai | P0B-06 | — | Dependensi selesai, termasuk P0A-24; spesifikasi batch P0B-06 ditulis (K-54). Izin mulai diberikan owner 28 Des 2026. Tidak menunggu B-11, tetapi hanya data sintetis sampai B-11 `Selesai` (K-49) dan opsi B penyimpanan selesai (K-56). B-01, B-06, P0A-12, P0A-16, dan P0A-21 sudah selesai |
+| B-02 | Implementasi strategi awal di registry | Critical · Single · A | Berjalan | P0B-06 | — | Sedang dikerjakan di `feat/p0b-06-b02-strategy-impl` (dasar `76105f1c`). Hanya data sintetis, opsi A tanpa migrasi (K-56). B-01, B-06, P0A-12, P0A-16, P0A-21, dan P0A-24 sudah selesai |
 | B-03 | Market Discovery: snapshot prioritas/non-prioritas, Top Mover, evalua… | High · Paralel · B | Belum mulai | P0B-08 | — | Belum bisa mulai: menunggu P0A-07 dan rumus Discovery (sisa OD-17, dikerjakan di P0B-08, K-48) |
 | B-04 | Risk Tier 1: sizing desimal (planned dan stressed), batas margin, net RR, TP setelah biaya, pemisahan ABSTAIN/REJECT, risiko gabungan, leverage efektif dan exposure, stres agregat | Critical · Single · A | Selesai | P0B-03, P0B-14 | PR #58, PR #70; `docs/reports/P0B-03.md`; `docs/reports/P0B-03-audit.md`; `docs/reports/legacy/2026-12-21-b04a-risk-tier1.md`; `docs/reports/P0B-14.md`; `docs/reports/P0B-14-audit.md`; `config/master_rules.tier1_exploratory_v0_2.toml`; `config/gap_profile.exness_fx_h1_v0_2.toml` | **Modul saja.** Belum dipanggil jalur produksi: batas rugi harian, risiko gabungan, cluster, dan stres baru berlaku sesudah P0C-02 (`AUD-P0-RISK-16`). **P0B-14 (`Selesai`):** kalibrasi gap v0.2 dengan `data_cutoff` & `load_intraday_bars_as_of`, `FRESH`+`GAP`, cek grid `point_digits`, validasi digit observasi, dan label retrospektif `K-41` (hanya menutup data leakage; selection leakage di `P0B-05`/`P0C-02`/`P0D-01`; `17/17` mutasi, `693` passed / `1` ignored sesudah perbaikan auditor) |
 | B-05 | Event Gate per profile | Critical · Single · A | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu ambang shock per kelas pasar; bar harian forex dan crypto (P0A-21) sudah selesai; bagian kalender ekonomi menunggu data dari P0A-06 |
