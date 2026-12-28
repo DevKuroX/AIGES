@@ -19,7 +19,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 |---|---|---|---|---|---|---|---|
 | Tahap 0 — Penyelarasan kode | 18 | 2 | 0 | 0 | 0 | 0 | 1 |
 | P0-A — Data Foundation | 6 | 4 | 0 | 1 | 0 | 1 | 0 |
-| P0-B — Research Baseline | 4 | 1 | 1 | 5 | 0 | 0 | 0 |
+| P0-B — Research Baseline | 5 | 1 | 0 | 5 | 0 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 7 | 1 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
 | P1 — Expansion | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
