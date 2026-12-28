@@ -14,7 +14,7 @@
 | Branch | feat/p0b-06-b02-strategy-impl |
 | Laporan | docs/reports/P0B-06.md |
 
-> **Implementasi belum diizinkan.** Owner (28 Des 2026, K-54) mengizinkan spesifikasi ini ditulis; merge dokumennya bukan izin coding. Status tetap `Draft` sampai keputusan yang tersisa di Bab 3.3 ada **dan** owner memberi izin mulai. Jangan dikerjakan sebelum itu.
+> **Implementasi belum diizinkan.** Owner (28 Des 2026, K-54) mengizinkan spesifikasi ini ditulis; merge dokumennya bukan izin coding. Status tetap `Draft` sampai keputusan yang tersisa di Bab 3.4 ada **dan** owner memberi izin mulai. Jangan dikerjakan sebelum itu.
 >
 > `Migrasi: ya` di header hanya menandai kemungkinan, supaya batch ini tidak dijalankan bersamaan dengan batch lain yang bermigrasi. Migrasi, nomor, dan tabelnya **belum disetujui** (K-54).
 
@@ -30,8 +30,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 - **Bukan tujuan:** membuktikan edge, profit, atau hasil di data asli.
 - **Dependensi (harus `Selesai`):** B-01, B-06, T0-13, P0A-12, P0A-16, P0A-21, P0A-24.
 - **Prasyarat temuan (owner, K-49):** `P0A-21-A5`, `-A7`, dan `-A9` `RESOLVED` lewat implementasi dan audit P0A-24 (#131, [audit](../../reports/P0A-24-audit.md)). Batch ini tidak mengubah status itu. Bila salah satunya dibuka lagi, batch ini berhenti.
-- **Prasyarat owner (wajib sebelum mulai):** empat butir Bab 3.3.
-- **Temuan yang ditutup:** `AUD-P0-RESEARCH-12`, `AUD-P0-RESEARCH-20`, `AUD-P0-RESEARCH-26`, `P0B-04-A16` (bagian pencatatan quote).
+- **Prasyarat owner (wajib sebelum mulai):** dua butir Bab 3.4.
+- **Temuan yang ditutup:** `AUD-P0-RESEARCH-12`, `AUD-P0-RESEARCH-20`, `AUD-P0-RESEARCH-26`, `AUD-P0-RISK-17`, `P0B-04-A16` (bagian pencatatan quote).
 
 **Kriteria terima:**
 
@@ -41,21 +41,21 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 4. **Transisi.** Setiap baris tabel Bab 4.4 (T1 sampai T7) punya test, termasuk hari tidak layak di tengah pergantian arah.
 5. **ABSTAIN.** Setiap alasan di Bab 4.5, termasuk kalender yang tidak mencakup timeout (D-1), menghasilkan jenis ABSTAIN yang benar, tanpa entry, SL, atau arah yang dikarang.
 6. **Sinyal.** Satu pergantian menghasilkan tepat satu sinyal dengan `reversal_id` yang tetap. Sinyal tidak membawa asumsi biaya.
-7. **Event exit.** Sinyal baru menerbitkan tepat satu event exit untuk sinyal sebelumnya pada waktu sinyal, dengan `valid_until` menurut D-2. Bila tidak bisa dibuat, statusnya eksplisit dan tidak ada event yang tersimpan. Menjalankan ulang tidak menambah event.
-8. **Biaya dan risiko per akun.** Aturan Bab 4.7. Akun A yang ditolak tidak mengubah sinyal atau keputusan akun B.
+7. **Event exit.** Sinyal baru menerbitkan tepat satu event exit untuk sinyal sebelumnya pada waktu sinyal, dengan `valid_until` menurut D-2. Bila tidak bisa dibuat, catatan kegagalannya lengkap (Bab 4.6) dan tidak ada event yang tersimpan. Menjalankan ulang tidak menambah event.
+8. **Biaya dan risiko per akun.** Aturan Bab 4.7. Akun A yang ditolak tidak mengubah sinyal atau keputusan akun B. Keputusan akun atas sinyal pengganti menyebut sinyal lama yang harus selesai dulu.
 9. **Kasus kontrak K-51** nomor 14 sampai 18 (spesifikasi Bab 10) lulus. Kasus lain dikerjakan P0B-09, P0C-01, dan P0C-02.
 10. **Ulang dan lanjut.** Dua DB kosong dengan input dan konfigurasi sama memberi digest sama. Menjalankan ulang job: 0 baris keputusan baru. Dijalankan bertahap atau sekaligus: hasil sama, bila semua data sudah ada sejak awal.
 11. **Crash.** Proses dimatikan di titik mana pun lalu diulang memberi hasil yang sama dengan proses yang tidak terputus.
 12. **Trial.** Setiap jalan tercatat **sebelum** keputusan pertama dihitung. Konfigurasi sama = satu trial, dua jalan. Swap penuh dan swap nol = dua trial.
 13. **Jalur lama utuh.** Keluaran job IDX, SAKSI, dan digest yang ada tidak berubah, juga bila DB-nya memuat keputusan EWMAC. DB lama berisi data tetap terbaca tanpa kehilangan. Bila desain penyimpanan yang disetujui membutuhkan migrasi, upgrade dan kegagalan di tengahnya diuji.
-14. **Demo.** Satu perintah menghasilkan DB sintetis, menjalankan job asli, dan menampilkan sedikitnya satu sinyal long, satu short, kedua jenis ABSTAIN, satu event exit, satu `ALLOW` atau `REDUCE`, dan satu `REJECT` karena biaya.
+14. **Demo.** Satu perintah menghasilkan DB sintetis, menjalankan job asli, dan menampilkan sedikitnya satu sinyal long, satu short, kedua jenis ABSTAIN, satu event exit, satu `ALLOW` atau `REDUCE`, dan satu `REJECT` karena biaya. Asal sintetis tertulis di setiap keputusan, kartu, dan laporan.
 
 **Di luar scope:** fill, latency, order aktif, dan pembatalan (P0C-01); penilaian akun yang tertunda, posisi terbuka, dan risiko gabungan (P0C-02, termasuk `P0B-04-A14` dan `-A17`); sumber `LOCKOUT`, `WARM_UP`, dan ambang shock (P0B-09, P0A-06); umur sinyal, dedup, dan cooldown (P0B-07); Discovery (P0B-08); Market Profile forex (P0A-07); model swap histori (P0B-05); perluasan kalender dan batas panjang jendelanya (D-1, belum punya batch); desain penyimpanan (D-3b); protokol statistik trial (P0D-01); UI; order dalam bentuk apa pun.
 
 ## 2. Wajib dibaca
 
 - Spesifikasi strategi, seluruhnya: [`ewmac-16-64-v1.md`](../../research/strategies/ewmac-16-64-v1.md). Bila batch ini berbeda dengan spesifikasi, **spesifikasi yang berlaku**; berhenti dan laporkan.
-- K-46 sampai K-54 di [`ROADMAP.md`](../ROADMAP.md); [`P0B-04-audit.md`](../../reports/P0B-04-audit.md) Bab 10 dan 11.
+- K-46 sampai K-55 di [`ROADMAP.md`](../ROADMAP.md); [`P0B-04-audit.md`](../../reports/P0B-04-audit.md) Bab 10 dan 11.
 - PRD `FR-RESEARCH-04`, `-06`, `-07`, `-09`, `-21`, `-22`, `-23`, `FR-RISK-02`, `-06`, `-15`, `-19`, `FR-UX-01`, `FR-EVENT-03`, `-08`, `SAKSI-C08`, `-C13`, `-C14`.
 - ARCHITECTURE Bab 9 dan 10.1, ADR-031, ADR-032, ADR-034.
 - [`P0A-24-daily-bar-versions.md`](P0A-24-daily-bar-versions.md) Bab 4.3; [`P0A-18-audit.md`](../../reports/P0A-18-audit.md) Bab 5 (tabel append-only).
@@ -80,18 +80,21 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 | **D-3a** Tipe data EWMAC tanpa TP | `LOCKED` |
 | **D-3b** Tabel baru, jumlahnya, dan migrasinya | **Belum disetujui**; lewat keputusan arsitektur terpisah |
 
-### 3.3 Yang masih dibutuhkan dari owner sebelum coding
+### 3.3 K-55 (owner, 28 Des 2026)
 
-1. **Desain penyimpanan (D-3b).** Bahan keputusannya di Bab 4.8. Kriteria 7, 8, 10, 11, dan 12 menguji hasilnya, bukan bentuk tabelnya.
-2. **Penegasan dua akibat K-54.** Keduanya usulan auditor yang memengaruhi exit atau entry:
-   - **Baris T6 (D-1).** K-54 menetapkan sinyalnya `ABSTAIN_INSUFFICIENT_DATA`, tetapi tidak menyebut nasib arah dan event exit. Spesifikasi Bab 6 langkah 5 menerbitkan event exit begitu arah berganti, dan langkah 4 menyerahkan kasus ini ke sini. **Usulan auditor:** cek kalender dilakukan sebelum langkah 5 dan diperlakukan sama dengan ABSTAIN data lain (`K-50 A1`, `K-51 A9`): arah tetap dan tidak ada event exit. Akibatnya:
-     - (a) Pergantian **sebelum** awal jendela kalender baru menjadi sinyal di hari pertama jendela, jadi entry bisa jauh terlambat dari pergantian aslinya.
-     - (b) **Sesudah** batas akhir, tidak ada lagi sinyal atau event exit dengan kalender itu. Posisi lama hanya ditutup SL atau timeout.
-     - (c) Kalender yang diperluas berarti generasi dan DB baru (K-46, Bab 4.4). Kelanjutan arah, sinyal, dan posisi dari generasi lama **belum diputuskan**; demo sintetis tidak membutuhkannya.
-     - **Alternatif:** event exit untuk sinyal lama tetap terbit walau sinyal barunya `ABSTAIN`, sehingga posisi lama tertutup mengikuti pergantian arah. Bila alternatif dipilih, owner juga perlu menetapkan apakah arah tersimpan ikut berubah.
-   - **Baris T7 (D-2).** Bila event exit tidak bisa dibuat, sinyal baru tetap terbit. Posisi lama sudah ditutup atau akan ditutup timeout dalam kurang dari 24 jam.
-3. **Profil gap untuk data sintetis.** Tier 1 menolak trade tanpa profil gap yang berlaku. Aturan `F-75` melarang profil berstatus `synthetic_test_only` di jalur produksi, dan profil hasil kalibrasi berasal dari histori serta baru berlaku sejak 18 Des 2026. `F-75` saat ini hanya ditegakkan di jalur portofolio; Tier 1 tidak memeriksa status profil. Tanpa keputusan, profil sintetis tidak boleh dipakai job, jadi demo hanya `REJECT`, sehingga bagian `ALLOW`/`REDUCE` di kriteria 14 tidak tercapai. **Usulan auditor:** job strategi menerima profil sintetis hanya bila seluruh H1 yang dibacanya berasal dari `SyntheticFixture`; satu baris asal lain membuat job gagal, dan keluarannya diberi label sintetis. `F-75` untuk data asli tidak berubah. Penjagaan asal data harus dibuat di job ini.
-4. **Izin mulai implementasi.**
+| Keputusan | Status |
+|---|---|
+| **1. Arah berganti, kalender tidak cukup (T6).** `ABSTAIN_INSUFFICIENT_DATA`, tanpa event exit. Arah, status, SL, dan timeout posisi lama tidak berubah; posisi itu hanya berakhir lewat mekanisme exit yang sudah berlaku. Tidak ada order berlawanan dari sinyal yang tidak lolos pemeriksaan kalender | Disetujui |
+| **2. Event exit gagal dibuat.** Sinyal baru tetap terbit sebagai hasil riset. Eksekusi tidak boleh membuka posisi berlawanan selama posisi lama belum selesai. Kegagalan dicatat (Bab 4.6), tidak diubah menjadi keberhasilan, dan jejak pergantiannya tidak dihapus | Disetujui dengan pengaman eksekusi |
+| **3. Profil gap sintetis.** Hanya bila seluruh H1 dalam job sintetis; tercampur = job gagal. Asal data bisa ditelusuri dari input sampai output, dan hasilnya bukan bukti kualitas data historis. `F-75` juga diperiksa Risk Tier 1 | Disetujui dengan provenance dan pemeriksaan Tier 1 |
+| **4. Usulan arsitektur penyimpanan** | Boleh ditulis; [usulannya](../../dev-notes/2026-12-28-p0b-06-opsi-penyimpanan.md) belum diputuskan |
+
+Perluasan kalender tetap pekerjaan tersendiri. Demo sintetis tidak membuktikan Research Engine siap berjalan terus-menerus.
+
+### 3.4 Yang masih dibutuhkan dari owner sebelum coding
+
+1. **Opsi penyimpanan (K-54 D-3b):** Bab 7 di [usulan](../../dev-notes/2026-12-28-p0b-06-opsi-penyimpanan.md). Kriteria 7, 8, 10, 11, dan 12 menguji hasilnya, bukan bentuk tabelnya.
+2. **Izin mulai implementasi.**
 
 Tidak menahan demo sintetis, tetapi wajib ditegaskan owner sebelum strategi berjalan maju di data asli: apakah H1 yang diterima terlambat boleh dipakai sebagai quote (Bab 4.2).
 
@@ -108,7 +111,7 @@ Tidak menahan demo sintetis, tetapi wajib ditegaskan owner sebelum strategi berj
 ### 4.2 Input: quote, tick, dan kalender
 
 - **Quote sinyal (P-04):** bar H1 selesai berlabel `FRESH` atau `GAP`, close bid dan ask dari jam yang sama, waktu quote = akhir bar, umur ≤ 1 jam inklusif. Quote tidak valid dilewati ke quote sebelumnya selama masih ≤ 1 jam. Dibaca lewat `load_intraday_bars_as_of`.
-- **H1 yang diterima belakangan (K-27):** untuk quote, versi pertama yang tersimpan dianggap diketahui sejak bar tutup, sama seperti histori yang diunduh belakangan; koreksi hanya terbaca sesudah diterima. Untuk histori dan data sintetis ini mengikuti K-27. Untuk H1 yang telat saat berjalan maju, ini tafsir auditor dan wajib ditegaskan owner sebelum dipakai di data asli (Bab 3.3). Bar harian lebih ketat karena P0A-24 bisa membedakan H1 telat dari versi harian pertama. Keputusan yang sudah tersimpan tidak berubah oleh H1 yang datang kemudian (Bab 4.4).
+- **H1 yang diterima belakangan (K-27):** untuk quote, versi pertama yang tersimpan dianggap diketahui sejak bar tutup, sama seperti histori yang diunduh belakangan; koreksi hanya terbaca sesudah diterima. Untuk histori dan data sintetis ini mengikuti K-27. Untuk H1 yang telat saat berjalan maju, ini tafsir auditor dan wajib ditegaskan owner sebelum dipakai di data asli (Bab 3.4). Bar harian lebih ketat karena P0A-24 bisa membedakan H1 telat dari versi harian pertama. Keputusan yang sudah tersimpan tidak berubah oleh H1 yang datang kemudian (Bab 4.4).
 - **Selalu disimpan (`P0B-04-A16`):** bid, ask, waktu, `received_at`, umur, dan `quote_fallback` (benar setiap kali bar atau quote yang lebih baru dilewati). Quote yang diterima sesudah waktu keputusan ditandai, supaya terlihat bahwa ia bergantung pada K-27. Label `STALE` tidak dipakai untuk ini.
 - **Fungsi pemilih quote sama** untuk quote sinyal, quote akun, dan kurs. Waktu rujukannya parameter.
 - **Tick (P-08)** dan ukuran kontrak dari konfigurasi instrumen berversi yang disebut di konfigurasi run. Untuk demo: file sintetis baru, berlabel jelas. Tidak ada nilai bawaan.
@@ -136,7 +139,7 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 | T3 | Arah `belum ada`, \|forecast\| ≥ ambang | `ABSTAIN_NO_SETUP`, alasan `initial_direction` | Menurut tanda forecast | Tidak |
 | T4 | \|forecast\| < ambang | `ABSTAIN_NO_SETUP` | Tetap | Tidak |
 | T5 | Arah sama | `ABSTAIN_NO_SETUP` | Tetap | Tidak |
-| T6 (usulan, Bab 3.3) | Arah berganti, tetapi kalender tidak mencakup timeout (D-1) | `ABSTAIN_INSUFFICIENT_DATA`, alasan `timeout_calendar_not_covered` | Tetap | Tidak |
+| T6 (K-55) | Arah berganti, tetapi kalender tidak mencakup timeout (D-1) | `ABSTAIN_INSUFFICIENT_DATA`, alasan `timeout_calendar_not_covered` | Tetap | Tidak |
 | T7 | Arah berganti, kalender mencakup timeout | `SIGNAL_CANDIDATE` | Arah baru; sinyal terakhir = sinyal ini | Untuk sinyal terakhir sebelumnya, bila ada (Bab 4.6) |
 
 - Pergantian yang terjadi saat T1 atau T6 diproses pada keputusan layak berikutnya (P-04), sekali saja.
@@ -165,6 +168,7 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 | Timeout sudah lewat | `failed_timeout_passed`, tanpa event |
 
 - Waktu sinyal dan timeout sama-sama 00:00 UTC, jadi dari job selisihnya selalu kelipatan 24 jam. Selisih di antaranya diuji di tingkat fungsi.
+- **Isi catatan kegagalan (K-55):** alasan, `signal_id` lama dan baru, timeout lama, dan sisa waktunya saat event seharusnya dibuat (nol atau negatif bila sudah lewat). Catatan ini tidak bisa diubah.
 - Kedua status gagal dihitung di laporan job. Job tidak berhenti karenanya.
 - **Riwayat:** event yang tersimpan tidak diubah atau dihapus. Batch ini tidak pernah mengubah atau membatalkan event exit; bila kelak dibutuhkan, itu event baru dengan nomor berikutnya dan kontraknya diputuskan tersendiri.
 - **Aturan nomor urut (`AUD-P0-RESEARCH-12`):** nomor berikutnya = nomor terakhir yang **diterapkan** + 1. Event yang hangus tidak menghabiskan nomor.
@@ -178,13 +182,16 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 - **Kurs komisi:** biaya dalam mata uang A dinyatakan dalam mata uang kuotasi B memakai harga beli A: `ask` bila pair-nya A/B, `1 ÷ bid` bila B/A (`SAKSI-C08`).
 - **Swap penuh atau nol** (L-27) dipilih di konfigurasi run dan ikut di-hash sebagai trial. Swap penuh membutuhkan tarif dalam satuan harga per malam beserta bukti satuannya. Tarif `account_currency_per_lot_per_night` di model biaya sekarang adalah asumsi, jadi hasilnya `REJECT`.
 - Fungsi Tier 1 yang ada tetap menolak `signal_reversal` tanpa pemeriksaan biaya. Jalur baru memakai ulang perhitungan sizing-nya, bukan menyalin.
-- **Profil gap** untuk test dan demo memakai file sintetis yang masa berlaku dan `recorded_at`-nya mencakup tanggal keputusan. Profil hasil kalibrasi histori tidak dipakai. Cara job menerimanya menunggu Bab 3.3 butir 3.
+- **Profil gap** untuk test dan demo memakai file sintetis yang masa berlaku dan `recorded_at`-nya mencakup tanggal keputusan. Profil hasil kalibrasi histori tidak dipakai.
+- **`F-75` di Tier 1 (K-55, `AUD-P0-RISK-17`):** semua jalur Tier 1 menolak profil `synthetic_test_only`, kecuali pemanggil membawa bukti bahwa seluruh H1 yang dibaca job berasal dari `SyntheticFixture`. Bukti itu hanya bisa dibentuk oleh pemeriksaan asal data, bukan oleh konfigurasi atau argumen CLI. Test Tier 1 yang ada tetap memakai mode test.
+- **Asal data:** diperiksa dari `raw_artifacts.origin_class` setiap H1 yang dibaca, sebelum keputusan pertama. H1 tanpa asal yang jelas dianggap bukan sintetis. Asalnya ditulis di keputusan, keputusan akun, kartu, dan laporan job.
+- **Pengaman eksekusi (K-55):** keputusan akun atas sinyal yang menggantikan sinyal lama memuat `requires_closed_signal_id` = sinyal lama, baik event exit-nya berhasil dibuat maupun tidak. Batch ini tidak punya posisi atau order; yang menegakkannya adalah P0C-02 di simulasi dan jalur eksekusi di P2, sesuai aturan penutupan terkonfirmasi K-51 A8.
 - **Event:** kalender ekonomi belum ada datanya, jadi `WARNING` dengan `deferred_no_provider` (`FR-EVENT-08`). `LOCKOUT` diterima sebagai input dan diuji: sinyal tetap tersimpan, tidak ada akun yang lolos.
 - Hasilnya `HypotheticalTradeProposal` dan Signal Card dari `build_trade_proposals`, satu per akun. Risiko gabungan ditulis belum dinilai, bukan nol. Kesempatan akun per `reversal_id` (P-06) hanya sekali per trial. Dasarnya L-27: swap penuh dan swap nol adalah trial terpisah atas sinyal yang sama; ini evaluasi hipotetis, bukan order. Trial baru memakai sinyal yang sudah tersimpan hanya bila semua konfigurasi yang memengaruhi sinyal sama (parameter, konfigurasi forecast, tick); bila berbeda, job gagal. Keputusan akunnya memakai data `as_of` waktu sinyal itu.
 
 ### 4.8 Kebutuhan penyimpanan (bahan keputusan D-3b)
 
-Hasil audit skema di `adf359b` (migrasi `0001` sampai `0015`). Bagian ini mencatat kebutuhan, bukan memilih tabel atau nomor migrasi.
+Hasil audit skema di `adf359b` (migrasi `0001` sampai `0015`). Bagian ini mencatat kebutuhan, bukan memilih tabel atau nomor migrasi. Opsi dan rekomendasinya: [usulan penyimpanan](../../dev-notes/2026-12-28-p0b-06-opsi-penyimpanan.md).
 
 **Entitas, pemilik, dan yang sudah ada**
 
@@ -208,7 +215,7 @@ Hasil audit skema di `adf359b` (migrasi `0001` sampai `0015`). Bagian ini mencat
 | Evidence Ledger | Baris ledger merujuk `evaluated_research_records` dan `research_decision_records`. `load_ledger_decision` membaca isinya sebagai tipe lama, jadi gagal bila catatan yang dirujuk berisi tipe EWMAC |
 | IDX | `count_evaluated_research_records` menghitung semua baris dan tampil di keluaran job IDX (`persisted_in_sqlite`). Keputusan EWMAC di DB yang sama akan mengubah angka itu |
 
-**Syarat untuk desain mana pun:** append-only menurut aturan P0A-18; tidak ada angka nol atau teks penanda di kolom uang; satu keputusan tidak bisa tersimpan dua kali; keputusan satu hari tersimpan utuh atau bisa dilanjutkan tanpa selisih (kriteria 11); konflik isi membuat job gagal.
+**Syarat untuk desain mana pun:** append-only menurut aturan P0A-18; tidak ada angka nol pengganti di kolom uang, dan teks penanda di sana hanya bila owner menyetujuinya (usulan Bab 7 butir 2); satu keputusan tidak bisa tersimpan dua kali; keputusan satu hari tersimpan utuh atau bisa dilanjutkan tanpa selisih (kriteria 11); konflik isi membuat job gagal.
 
 **Migrasi, kompatibilitas, dan rollback:** dibutuhkan bila E2 atau E3 dijaga lewat kolom atau kunci baru; tidak dibutuhkan bila desainnya hanya memakai struktur yang ada. Bila ada migrasi: satu transaksi, migrasi lama tidak diubah, biner lama menolak DB yang lebih baru (`migrations.rs`), dan rollback berarti memulihkan salinan sebelum upgrade ([`db-backup-upgrade.md`](../../operations/db-backup-upgrade.md)); tidak ada migrasi turun. Nomor migrasi ditentukan saat desainnya disetujui.
 
@@ -261,7 +268,11 @@ Hasil audit skema di `adf359b` (migrasi `0001` sampai `0015`). Bagian ini mencat
 | M28 | `valid_until` dipanjangkan ke 24 jam walau melewati timeout | D-2 |
 | M29 | Event exit gagal dibuat tanpa status | D-2 |
 | M30 | TP diisi nilai penanda | D-3a |
-| M31 | Profil gap sintetis diterima walau ada H1 yang bukan sintetis | Bab 3.3 butir 3 |
+| M31 | Profil gap sintetis diterima walau ada H1 yang bukan sintetis | Bab 4.7 |
+| M32 | Tier 1 menerima profil sintetis tanpa bukti asal data | `AUD-P0-RISK-17` |
+| M33 | H1 tanpa asal yang jelas dianggap sintetis | Bab 4.7 |
+| M34 | `requires_closed_signal_id` kosong saat event exit gagal dibuat | K-55 |
+| M35 | Catatan kegagalan event exit tanpa sisa waktu atau `signal_id` lama | K-55 |
 
 ## 6. Validation gates
 
