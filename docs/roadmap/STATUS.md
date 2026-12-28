@@ -107,7 +107,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 28 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, dan P0A-24 = **75 = 24 `Selesai` + 1 `Review` + 2 `Siap` + 0 `Berjalan` + 48 `Draft`**. Per fase: P0 45, P1 19, P2 11. Sisa P0: 21 (14 Critical, 7 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 28 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, dan P0A-24 = **75 = 24 `Selesai` + 1 `Review` + 1 `Siap` + 1 `Berjalan` + 48 `Draft`**. Per fase: P0 45, P1 19, P2 11. Sisa P0: 21 (14 Critical, 7 bukan Critical); angka 24 sebelumnya salah hitung. P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -144,7 +144,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-21](batches/P0A-21-derived-bars.md) | Bar multi-timeframe dari rekaman (FR-DATA-03) | A-06 | Critical | Selesai | — |
 | [P0A-22](batches/P0A-22-backfill-calendar-required.md) | Backfill forex wajib memakai kalender, dan DB baseline berlabel benar (`P0A-16-F2`) | A-07 | High | Selesai | — |
 | [P0A-23](batches/P0A-23-calendar-mapping-guard.md) | Tolak pair tanpa kalender valid di backfill dan bar harian (K-47) | A-10 | High | Selesai | [`P0A-23-audit.md`](../reports/P0A-23-audit.md). `P0A-23-A1` (Low, celah test) ditutup di #128 |
-| [P0A-24](batches/P0A-24-daily-bar-versions.md) | Versi bar harian yang benar: identitas kalender, koreksi sebelum H1 telat, dan jam mundur (`P0A-21-A5`, `-A7`, `-A9`) | A-06 | Critical | Siap | P0A-21, P0A-23 (Selesai). Menahan P0B-06 |
+| [P0A-24](batches/P0A-24-daily-bar-versions.md) | Versi bar harian yang benar: identitas kalender, koreksi sebelum H1 telat, dan jam mundur (`P0A-21-A5`, `-A7`, `-A9`) | A-06 | Critical | Berjalan | P0A-21, P0A-23 (Selesai). Menahan P0B-06 |
 
 **P0-B Research Baseline**
 
