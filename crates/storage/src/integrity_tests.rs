@@ -1387,14 +1387,16 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "INSERT INTO derived_daily_bars
              (listing_id, trade_date, period_start, period_end, price_basis,
               day_boundary_utc, weekend_rule, algorithm_version,
+              calendar_version, calendar_sha256,
               open, high, low, close, volume, volume_kind, null_reasons_json,
-              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              data_quality, quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
               gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
              VALUES ('exness:EXNESS:EURUSD', '2026-12-14',
                      '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
                      '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     'exness_calendar_v0.3', 'cal-sha-1',
                      '1.05', '1.1', '1.01', '1.08', '10', 'tick', '[]',
-                     'FRESH', 1, 24, '[]', NULL, ?1,
+                     'FRESH', NULL, 1, 24, '[]', NULL, ?1,
                      '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z')",
             params![sha],
         )
@@ -2806,7 +2808,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 14);
+    assert_eq!(max_v, 15);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -3837,14 +3839,16 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
              INSERT INTO derived_daily_bars
              (listing_id, trade_date, period_start, period_end, price_basis,
               day_boundary_utc, weekend_rule, algorithm_version,
+              calendar_version, calendar_sha256,
               open, high, low, close, volume, volume_kind, null_reasons_json,
-              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              data_quality, quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
               gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
              VALUES ('exness:EXNESS:EURUSD', '2026-12-14',
                      '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
                      '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     'exness_calendar_v0.3', 'cal-sha-1',
                      '1.05', '1.1', '1.01', '1.08', '10', 'tick', '[]',
-                     'FRESH', 1, 24, '[]', NULL, '{sha}',
+                     'FRESH', NULL, 1, 24, '[]', NULL, '{sha}',
                      '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z');"
         ))
         .unwrap();
@@ -3861,14 +3865,16 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
             "INSERT INTO derived_daily_bars
              (corrects, listing_id, trade_date, period_start, period_end, price_basis,
               day_boundary_utc, weekend_rule, algorithm_version,
+              calendar_version, calendar_sha256,
               open, high, low, close, volume, volume_kind, null_reasons_json,
-              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              data_quality, quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
               gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
              VALUES ({first_derived_id}, 'exness:EXNESS:EURUSD', '2026-12-14',
                      '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
                      '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     'exness_calendar_v0.3', 'cal-sha-1',
                      '1.05', '1.1', '1.02', '1.09', '10', 'tick', '[]',
-                     'FRESH', 1, 24, '[]', NULL, '{sha}-v2',
+                     'FRESH', NULL, 1, 24, '[]', NULL, '{sha}-v2',
                      '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
              INSERT INTO derived_daily_bar_inputs (derived_bar_id, input_observation_id)
              VALUES ({first_derived_id}, {first_in_id});"
@@ -4060,14 +4066,16 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
                 "INSERT OR REPLACE INTO derived_daily_bars
                  (listing_id, trade_date, period_start, period_end, price_basis,
                   day_boundary_utc, weekend_rule, algorithm_version,
+                  calendar_version, calendar_sha256,
                   open, high, low, close, volume, volume_kind, null_reasons_json,
-                  data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+                  data_quality, quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
                   gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
                  VALUES ('exness:EXNESS:EURUSD', '2026-12-14',
                          '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
                          '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                         'exness_calendar_v0.3', 'cal-sha-1',
                          '9', '9', '9', '9', '9', 'tick', '[]',
-                         'FRESH', 1, 24, '[]', NULL, '{sha}-dup',
+                         'FRESH', NULL, 1, 24, '[]', NULL, '{sha}-dup',
                          '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
             ),
         ),
@@ -4077,14 +4085,16 @@ fn append_only_tables_refuse_replace_without_recursive_triggers_all_unique_keys(
                 "INSERT OR REPLACE INTO derived_daily_bars
                  (corrects, listing_id, trade_date, period_start, period_end, price_basis,
                   day_boundary_utc, weekend_rule, algorithm_version,
+                  calendar_version, calendar_sha256,
                   open, high, low, close, volume, volume_kind, null_reasons_json,
-                  data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+                  data_quality, quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
                   gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
                  VALUES ({first_derived_id}, 'exness:EXNESS:EURUSD', '2026-12-14',
                          '2026-12-14T00:00:00.000000Z', '2026-12-15T00:00:00.000000Z', 'bid',
                          '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                         'exness_calendar_v0.3', 'cal-sha-1',
                          '9', '9', '9', '9', '9', 'tick', '[]',
-                         'FRESH', 1, 24, '[]', NULL, '{sha}-dup2',
+                         'FRESH', NULL, 1, 24, '[]', NULL, '{sha}-dup2',
                          '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')"
             ),
         ),
@@ -4174,7 +4184,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 14);
+    assert_eq!(max_v, 15);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4805,6 +4815,8 @@ fn p0a21_new_bar(
         day_boundary_utc: boundary.to_string(),
         weekend_rule: rule.to_string(),
         algorithm_version: alg.to_string(),
+        calendar_version: "exness_calendar_v0.3".to_string(),
+        calendar_sha256: "cal-sha-1".to_string(),
         open: Some(close),
         high: Some(close),
         low: Some(close),
@@ -4813,6 +4825,7 @@ fn p0a21_new_bar(
         volume_kind: Some(VolumeKind::Tick),
         null_reasons: vec![],
         data_quality: DataQuality::Fresh,
+        quality_reason: None,
         input_bar_count: obs_ids.len(),
         expected_slot_count: 24,
         missing_hours_utc: vec![],
@@ -4882,6 +4895,7 @@ fn p0a21_rerun_idempotent_late_h1_correction_and_as_of() {
             "00:00",
             "merge_sunday_into_monday",
             "derived_daily_h1_v1",
+            "cal-sha-1",
         )
         .unwrap();
 
@@ -4899,6 +4913,7 @@ fn p0a21_rerun_idempotent_late_h1_correction_and_as_of() {
             "00:00",
             "merge_sunday_into_monday",
             "derived_daily_h1_v1",
+            "cal-sha-1",
         )
         .unwrap(),
         d1
@@ -4940,6 +4955,7 @@ fn p0a21_rerun_idempotent_late_h1_correction_and_as_of() {
             "00:00",
             "merge_sunday_into_monday",
             "derived_daily_h1_v1",
+            "cal-sha-1",
             t("2024-06-04T23:59:59Z"),
         )
         .unwrap();
@@ -4950,6 +4966,7 @@ fn p0a21_rerun_idempotent_late_h1_correction_and_as_of() {
             "00:00",
             "merge_sunday_into_monday",
             "derived_daily_h1_v1",
+            "cal-sha-1",
             t("2024-06-05T00:00:00Z"),
         )
         .unwrap();
@@ -4963,6 +4980,7 @@ fn p0a21_rerun_idempotent_late_h1_correction_and_as_of() {
             "00:00",
             "merge_sunday_into_monday",
             "derived_daily_h1_v1",
+            "cal-sha-1",
             t("2024-06-06T12:00:00Z"),
         )
         .unwrap();
@@ -5017,6 +5035,7 @@ fn p0a21_two_independent_dbs_with_different_observation_ids_match_digest() {
             "00:00",
             "merge_sunday_into_monday",
             "derived_daily_h1_v1",
+            "cal-sha-1",
         )
         .unwrap(),
         s2.derived_daily_bars_canonical_digest(
@@ -5024,6 +5043,7 @@ fn p0a21_two_independent_dbs_with_different_observation_ids_match_digest() {
             "00:00",
             "merge_sunday_into_monday",
             "derived_daily_h1_v1",
+            "cal-sha-1",
         )
         .unwrap()
     );
@@ -5168,6 +5188,26 @@ fn p0a21_every_first_key_column_separates_rows() {
             ),
             o1,
         ),
+        (
+            lid1.clone(),
+            {
+                let mut b = p0a21_new_bar(
+                    "2024-06-04",
+                    BarPriceBasis::Bid,
+                    "00:00",
+                    "merge_sunday_into_monday",
+                    "derived_daily_h1_v1",
+                    dec!(1.10),
+                    "h-cal-sha",
+                    vec![o1],
+                    "2024-06-05T00:00:00Z",
+                    "2024-06-05T00:00:00Z",
+                );
+                b.calendar_sha256 = "cal-sha-2".to_string();
+                b
+            },
+            o1,
+        ),
     ];
     for (lid, bar, _) in variants {
         let out = s
@@ -5175,21 +5215,23 @@ fn p0a21_every_first_key_column_separates_rows() {
             .unwrap();
         assert_eq!(out.versions_inserted, 1);
     }
-    assert_eq!(count(&s.conn, "derived_daily_bars"), 7);
+    assert_eq!(count(&s.conn, "derived_daily_bars"), 8);
 
-    // Direct SQL duplicate of `base` v1 (exact same 6 key columns, corrects = NULL) must fail.
+    // Direct SQL duplicate of `base` v1 (exact same 7 key columns, corrects = NULL) must fail.
     let err = s
         .conn
         .execute(
             "INSERT INTO derived_daily_bars
              (listing_id, trade_date, period_start, period_end, price_basis,
               day_boundary_utc, weekend_rule, algorithm_version,
+              calendar_version, calendar_sha256,
               open, high, low, close, volume, volume_kind, null_reasons_json,
-              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              data_quality, quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
               gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
              VALUES (?1, '2024-06-04', '2024-06-04T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z',
                      'bid', '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
-                     '1', '1', '1', '1', '1', 'tick', '[]', 'FRESH', 1, 24, '[]', NULL, 'h-dup',
+                     'exness_calendar_v0.3', 'cal-sha-1',
+                     '1', '1', '1', '1', '1', 'tick', '[]', 'FRESH', NULL, 1, 24, '[]', NULL, 'h-dup',
                      '2024-06-05T00:00:00Z', '2024-06-05T00:00:00Z', '2024-06-05T00:00:00Z')",
             params![lid1.as_str()],
         )
@@ -5257,8 +5299,435 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 14);
+    assert_eq!(max_v, 15);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
+}
+
+/// P0A-24 Criterion 8 (M5): upgrading a populated schema-14 DB preserves every row and `corrects`
+/// link, stamps `unknown` calendar sentinels and `NULL` `quality_reason`, never returns those rows
+/// for any known calendar SHA or `not_applicable`, keeps FK/integrity clean, and rolls back cleanly
+/// if migration 15 fails mid-way.
+#[test]
+fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_on_failure() {
+    let dir = TempDir::new("mig-0015");
+    let db = dir.db();
+    let v1_id: i64;
+    let v2_id: i64;
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+            .unwrap();
+        migrations::migrate(&mut conn, &migrations::MIGRATIONS[..14]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO ingestion_runs VALUES ('r14','v','ReconstructedHistorical','2026-12-20T00:00:00Z',0,'','[]');
+             INSERT INTO providers (provider_id) VALUES ('exness');
+             INSERT INTO venues (venue_id) VALUES ('EXNESS');
+             INSERT INTO canonical_instruments (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
+             VALUES ('FX:EURUSD', 'forex', NULL, NULL, '[]');
+             INSERT INTO listings (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment, price_currency, settlement_currency, contract_type, source_product)
+             VALUES ('exness:EXNESS:EURUSD', 'FX:EURUSD', 'EXNESS', 'exness', 'EURUSD', '', 'USD', 'USD', 'cfd', 'bars_h1');
+             INSERT INTO raw_artifacts VALUES ('art14', 'r14', 'exness', 'bars_h1', 'f', 1, '00', 'ReconstructedHistorical', '1', '2026-12-20T00:00:00Z', '[]');
+             INSERT INTO intraday_bars
+             (listing_id, canonical_instrument_id, provider_id, venue_id, symbol, timeframe,
+              period_start, period_end, price_basis, open, high, low, close, data_quality,
+              raw_run_id, raw_artifact_id, received_at, source_product)
+             VALUES ('exness:EXNESS:EURUSD', 'FX:EURUSD', 'exness', 'EXNESS', 'EURUSD', 'H1',
+                     '2024-06-04T00:00:00.000000Z', '2024-06-04T01:00:00.000000Z', 'bid',
+                     '1.1', '1.2', '1.0', '1.15', 'FRESH', 'r14', 'art14',
+                     '2024-06-04T01:00:00.000000Z', 'bars_h1');
+             INSERT INTO derived_daily_bars
+             (listing_id, trade_date, period_start, period_end, price_basis,
+              day_boundary_utc, weekend_rule, algorithm_version,
+              open, high, low, close, volume, volume_kind, null_reasons_json,
+              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+             VALUES ('exness:EXNESS:EURUSD', '2024-06-04',
+                     '2024-06-04T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z', 'bid',
+                     '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     '1.1', '1.2', '1.0', '1.15', '10', 'tick', '[]',
+                     'GAP', 1, 24, '[\"2024-06-04T01:00:00.000000Z\"]', NULL, 'h14-v1',
+                     '2024-06-05T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z');",
+        )
+        .unwrap();
+        let obs_id: i64 = conn
+            .query_row("SELECT MIN(observation_id) FROM intraday_bars", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        v1_id = conn
+            .query_row(
+                "SELECT MIN(derived_bar_id) FROM derived_daily_bars",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO derived_daily_bars
+             (corrects, listing_id, trade_date, period_start, period_end, price_basis,
+              day_boundary_utc, weekend_rule, algorithm_version,
+              open, high, low, close, volume, volume_kind, null_reasons_json,
+              data_quality, input_bar_count, expected_slot_count, missing_hours_json,
+              gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+             VALUES (?1, 'exness:EXNESS:EURUSD', '2024-06-04',
+                     '2024-06-04T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z', 'bid',
+                     '00:00', 'merge_sunday_into_monday', 'derived_daily_h1_v1',
+                     '1.1', '1.35', '1.0', '1.25', '12', 'tick', '[]',
+                     'FRESH', 2, 24, '[]', NULL, 'h14-v2',
+                     '2024-06-06T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z', '2024-06-06T00:00:00.000000Z')",
+            params![v1_id],
+        )
+        .unwrap();
+        v2_id = conn
+            .query_row(
+                "SELECT MAX(derived_bar_id) FROM derived_daily_bars",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO derived_daily_bar_inputs (derived_bar_id, input_observation_id) VALUES ({v1_id}, {obs_id});
+             INSERT INTO derived_daily_bar_inputs (derived_bar_id, input_observation_id) VALUES ({v2_id}, {obs_id});"
+        ))
+        .unwrap();
+
+        let mut bad = migrations::MIGRATIONS[..14].to_vec();
+        bad.push(migrations::Migration {
+            version: 15,
+            name: "derived_daily_bar_versions",
+            sql: "CREATE TABLE derived_daily_bars_new (id INTEGER PRIMARY KEY);
+                  SELECT * FROM intentionally_missing_table_to_force_rollback;",
+        });
+        assert!(migrations::migrate(&mut conn, &bad).is_err());
+        let max_v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, 14, "failed migration 15 must leave DB at v14");
+        assert!(!migrations::table_exists(&conn, "derived_daily_bars_new").unwrap());
+        assert_eq!(count(&conn, "derived_daily_bars"), 2);
+        assert_eq!(count(&conn, "derived_daily_bar_inputs"), 2);
+    }
+
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    let max_v: i64 = store
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(max_v, 15);
+    assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+    assert!(store.foreign_key_check().unwrap().is_empty());
+    assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
+    assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 2);
+
+    let migrated: Vec<_> = store
+        .conn
+        .prepare(
+            "SELECT derived_bar_id, corrects, calendar_version, calendar_sha256, quality_reason, close, data_quality
+             FROM derived_daily_bars ORDER BY derived_bar_id ASC",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                (
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ),
+                (
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                ),
+            ))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        migrated,
+        vec![
+            (
+                (v1_id, None, "unknown".to_string(), "unknown".to_string()),
+                (None, "1.15".to_string(), "GAP".to_string()),
+            ),
+            (
+                (
+                    v2_id,
+                    Some(v1_id),
+                    "unknown".to_string(),
+                    "unknown".to_string(),
+                ),
+                (None, "1.25".to_string(), "FRESH".to_string()),
+            ),
+        ]
+    );
+
+    let lid = eurusd();
+    // Never returned for known calendar SHA or not_applicable.
+    assert!(store
+        .load_derived_daily_bars(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+            "known-cal-sha",
+        )
+        .unwrap()
+        .is_empty());
+    assert!(store
+        .load_derived_daily_bars(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+            crate::DERIVED_CALENDAR_NOT_APPLICABLE,
+        )
+        .unwrap()
+        .is_empty());
+    assert!(store
+        .load_derived_daily_bars_as_of(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+            "known-cal-sha",
+            t("2026-12-20T00:00:00Z"),
+        )
+        .unwrap()
+        .is_empty());
+    // Explicit query with `unknown` still sees the migrated chain.
+    let unk = store
+        .load_derived_daily_bars(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v1",
+            crate::DERIVED_CALENDAR_UNKNOWN,
+        )
+        .unwrap();
+    assert_eq!(unk.len(), 1);
+    assert_eq!(unk[0].close, Some(dec!(1.25)));
+    assert_eq!(unk[0].input_bar_count, 2);
+
+    // Post-migration autoincrement insert with a known calendar works cleanly.
+    let obs_id = p0a21_seed_h1(&mut store, &lid, 2, dec!(1.40), "2024-06-05T00:00:00Z");
+    let new_bar = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v1",
+        dec!(1.40),
+        "h15-known",
+        vec![obs_id],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    let out = store
+        .persist_derived_daily_bars(&lid, &[vec![new_bar]], t("2024-06-05T01:00:00Z"))
+        .unwrap();
+    assert_eq!(out.versions_inserted, 1);
+    assert_eq!(count(&store.conn, "derived_daily_bars"), 3);
+    assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+    assert!(store.foreign_key_check().unwrap().is_empty());
+}
+
+/// P0A-24 Criteria 3, 4, 12 (M4, M6): empty `calendar_sha256` rejected, crypto `not_applicable`
+/// duplicate rejected, and `INVALID` ↔ `quality_reason` / calendar sentinel CHECK constraints hold.
+#[test]
+fn p0a24_calendar_and_quality_constraints() {
+    let mut s = SqliteMarketStore::open_in_memory().unwrap();
+    let lid = eurusd();
+    let o1 = p0a21_seed_h1(&mut s, &lid, 0, dec!(1.10), "2024-06-05T00:00:00Z");
+
+    // Empty calendar_sha256 fails on every reader.
+    assert!(s
+        .load_derived_daily_bars(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v2",
+            ""
+        )
+        .is_err());
+    assert!(s
+        .load_derived_daily_bars_as_of(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v2",
+            "   ",
+            t("2024-06-06T00:00:00Z"),
+        )
+        .is_err());
+    assert!(s
+        .derived_daily_bars_canonical_digest(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v2",
+            ""
+        )
+        .is_err());
+    assert!(s
+        .derived_daily_bars_full_digest(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v2",
+            ""
+        )
+        .is_err());
+    assert!(s
+        .derived_daily_bars_market_data_digest(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v2",
+            ""
+        )
+        .is_err());
+
+    // INVALID without reason rejected; FRESH with reason rejected; sentinel mismatch rejected.
+    let mut bad_invalid = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v2",
+        dec!(1.10),
+        "h-bad-inv",
+        vec![o1],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    bad_invalid.data_quality = DataQuality::Invalid;
+    bad_invalid.quality_reason = None;
+    assert!(s
+        .persist_derived_daily_bars(&lid, &[vec![bad_invalid]], t("2024-06-05T01:00:00Z"))
+        .is_err());
+
+    let mut bad_fresh = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v2",
+        dec!(1.10),
+        "h-bad-fresh",
+        vec![o1],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    bad_fresh.quality_reason = Some("received_order_untrusted".to_string());
+    assert!(s
+        .persist_derived_daily_bars(&lid, &[vec![bad_fresh]], t("2024-06-05T01:00:00Z"))
+        .is_err());
+
+    let mut bad_sentinel = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v2",
+        dec!(1.10),
+        "h-bad-sent",
+        vec![o1],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    bad_sentinel.calendar_version = crate::DERIVED_CALENDAR_NOT_APPLICABLE.to_string();
+    assert!(s
+        .persist_derived_daily_bars(&lid, &[vec![bad_sentinel]], t("2024-06-05T01:00:00Z"))
+        .is_err());
+
+    // Crypto not_applicable duplicate rejected directly at SQL level (M6).
+    let mut crypto = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "calendar_day",
+        "derived_daily_h1_v2",
+        dec!(1.10),
+        "h-crypto",
+        vec![o1],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    crypto.calendar_version = crate::DERIVED_CALENDAR_NOT_APPLICABLE.to_string();
+    crypto.calendar_sha256 = crate::DERIVED_CALENDAR_NOT_APPLICABLE.to_string();
+    let out = s
+        .persist_derived_daily_bars(&lid, &[vec![crypto]], t("2024-06-05T01:00:00Z"))
+        .unwrap();
+    assert_eq!(out.versions_inserted, 1);
+
+    let dup_err = s
+        .conn
+        .execute(
+            "INSERT INTO derived_daily_bars
+             (listing_id, trade_date, period_start, period_end, price_basis,
+              day_boundary_utc, weekend_rule, algorithm_version,
+              calendar_version, calendar_sha256,
+              open, high, low, close, volume, volume_kind, null_reasons_json,
+              data_quality, quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
+              gap_basis, input_hash_sha256, received_at, available_at, recorded_at)
+             VALUES (?1, '2024-06-04', '2024-06-04T00:00:00.000000Z', '2024-06-05T00:00:00.000000Z',
+                     'bid', '00:00', 'calendar_day', 'derived_daily_h1_v2',
+                     'not_applicable', 'not_applicable',
+                     '1', '1', '1', '1', '1', 'tick', '[]', 'FRESH', NULL, 1, 24, '[]', NULL, 'h-crypto-dup',
+                     '2024-06-05T00:00:00Z', '2024-06-05T00:00:00Z', '2024-06-05T00:00:00Z')",
+            params![lid.as_str()],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        dup_err.contains("append-only"),
+        "expected append-only rejection: {dup_err}"
+    );
+
+    // Label-only version change (same input_hash_sha256) is persisted as a new version (M17).
+    let mut v1 = p0a21_new_bar(
+        "2024-06-04",
+        BarPriceBasis::Bid,
+        "00:00",
+        "merge_sunday_into_monday",
+        "derived_daily_h1_v2",
+        dec!(1.10),
+        "same-hash",
+        vec![o1],
+        "2024-06-05T00:00:00Z",
+        "2024-06-05T00:00:00Z",
+    );
+    v1.data_quality = DataQuality::Fresh;
+    let mut v2 = v1.clone();
+    v2.data_quality = DataQuality::Invalid;
+    v2.quality_reason = Some("received_order_untrusted".to_string());
+    v2.received_at = t("2024-06-06T00:00:00Z");
+    let out = s
+        .persist_derived_daily_bars(&lid, &[vec![v1, v2]], t("2024-06-06T01:00:00Z"))
+        .unwrap();
+    assert_eq!(out.versions_inserted, 1);
+    assert_eq!(out.versions_corrected, 1);
+    let latest = s
+        .load_derived_daily_bars(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            "derived_daily_h1_v2",
+            "cal-sha-1",
+        )
+        .unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].data_quality, DataQuality::Invalid);
+    assert_eq!(
+        latest[0].quality_reason.as_deref(),
+        Some("received_order_untrusted")
+    );
+    assert!(latest[0].has_data_quality_block());
 }

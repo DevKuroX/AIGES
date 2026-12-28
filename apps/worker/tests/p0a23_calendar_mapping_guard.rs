@@ -396,6 +396,7 @@ fn seed_h1_bars(
 }
 
 fn derived_bar_row_count(db_path: &Path, listing_id: &ListingId) -> usize {
+    let cal_sha = repo_calendar_cfg().sha256;
     let store = SqliteMarketStore::open_existing_read_only(db_path).unwrap();
     store
         .load_derived_daily_bars(
@@ -403,6 +404,7 @@ fn derived_bar_row_count(db_path: &Path, listing_id: &ListingId) -> usize {
             "00:00",
             "merge_sunday_into_monday",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            &cal_sha,
         )
         .unwrap()
         .len()
@@ -903,7 +905,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             expected_market_digest:
                 "c3c116712584b83eb586694826c619a01190cb4212b4e5f8e0c3e5006a92788c",
             expected_derived_digest:
-                "3c4803bf0b494c86faede8e32bb30684ac93e442fac580287d6d78d4c0865b2e",
+                "d4ec697e105ef9d20d85f85f9ce4c16658c56c5eb2980f9ec63b26e47e4e9b37",
         },
         FxPairBaseline {
             sym: "GBPUSD",
@@ -916,7 +918,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             expected_market_digest:
                 "ef192572d87e9dfcadd8cea38dc515fb8aa3c07c4a007d133da05fe656833726",
             expected_derived_digest:
-                "9352f3195d0460233d8ceed42d0fda6c41409a84ccd79e375b164cad0d9e424d",
+                "b3039fd055a6c8e6d466c30c59c201c8090f9216ecb39e426074d8b4c89764eb",
         },
         FxPairBaseline {
             sym: "USDJPY",
@@ -929,7 +931,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             expected_market_digest:
                 "9cdeccb68785e01a2b8954530b2621e6591c324305814f9ce00f0b37075af738",
             expected_derived_digest:
-                "28d31c29f344933197a66c6386537780fe7bf3fc565ab8b589eeca38dd56fcbc",
+                "836a5b53ea835d5aceb91213c46a135871392d63ad3f377dd917af8be9ae96bb",
         },
         FxPairBaseline {
             sym: "AUDUSD",
@@ -942,7 +944,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             expected_market_digest:
                 "d9de68c0b3d0f4e165f0e9cc460138f612ae6bac221bb4fd152a243f2a034b21",
             expected_derived_digest:
-                "e2039b7ca9a5cffb7434d55b899ada47d9ffde959bb91170ee233394992406f2",
+                "e5b923ac5fe54ae580f54e2306c094ba92c957acc0166fd2dded6d2d991e5638",
         },
         FxPairBaseline {
             sym: "USDCAD",
@@ -955,7 +957,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             expected_market_digest:
                 "626f5a326b75d3a428eb5bb10a5d8735a6ffcfd8ee32309d273c456983f1cac9",
             expected_derived_digest:
-                "6cde99127d820fca31d53f65fea00d62b6b91f38f30323c9917e37e0f4c35db9",
+                "ab809a88e68aa7260460433dede27c7599daa4c8a6a431e0ef5a3eccdda596cb",
         },
         FxPairBaseline {
             sym: "USDCHF",
@@ -968,7 +970,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             expected_market_digest:
                 "07a8388fe98db043ae05a81339b19b8f89701b5d410ede1d36fd281165765741",
             expected_derived_digest:
-                "5b98d292de9756862e74f62f9677e6ffcdfc6c052de46a20d28fe36cf3029bf3",
+                "7f2d3d3d3993620d408353e4490fcfcc626bd952b5a652273dd2fc0333df0530",
         },
         FxPairBaseline {
             sym: "NZDUSD",
@@ -981,7 +983,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             expected_market_digest:
                 "7745de512fcf6c415ba7c2349bc8d1c5873477e3232a0db70a18aa0d0a613fb0",
             expected_derived_digest:
-                "75f93c10fa302bef640f4088eb86eaa4ecdf8fb99d1cd0bbb84205287cfd0929",
+                "9f038f8b03001246aa15ca981672021af9de9e3f549bfd730e594fde237bc0a4",
         },
     ];
 
@@ -1063,6 +1065,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
                 "00:00",
                 "merge_sunday_into_monday",
                 DERIVED_DAILY_ALGORITHM_VERSION,
+                &cfg.sha256,
             )
             .unwrap();
         let derived_digest = ro
@@ -1071,6 +1074,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
                 "00:00",
                 "merge_sunday_into_monday",
                 DERIVED_DAILY_ALGORITHM_VERSION,
+                &cfg.sha256,
             )
             .unwrap();
         let derived_labels: Vec<(String, String, DataQuality, Option<String>)> = derived_rows
@@ -1317,6 +1321,7 @@ fn criterion8_crypto_succeeds_without_calendar_in_backfill_and_derive() {
             "00:00",
             "calendar_day",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            aiges_storage::DERIVED_CALENDAR_NOT_APPLICABLE,
         )
         .unwrap();
     let derived_digest = ro
@@ -1325,6 +1330,7 @@ fn criterion8_crypto_succeeds_without_calendar_in_backfill_and_derive() {
             "00:00",
             "calendar_day",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            aiges_storage::DERIVED_CALENDAR_NOT_APPLICABLE,
         )
         .unwrap();
     println!(
@@ -1343,7 +1349,7 @@ fn criterion8_crypto_succeeds_without_calendar_in_backfill_and_derive() {
     assert_eq!(derived_rows.len(), 4);
     assert_eq!(
         derived_digest,
-        "9b1b8ef33c2bb314cb6b65fae2a4694376e9055e638a61f613ccdbaccf62b454"
+        "09b553025209a522ae3f4e3d9ee1b697e8039a602164bb74fc9ed0a73af7e31c"
     );
 }
 

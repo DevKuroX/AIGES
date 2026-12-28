@@ -16,8 +16,16 @@ use sha2::{Digest, Sha256};
 
 use crate::providers::exness::{explain_missing_bars_with_schedule, ExnessGapSchedule};
 
-/// Version identifier stamped onto every derived daily bar produced by this algorithm.
-pub const DERIVED_DAILY_ALGORITHM_VERSION: &str = "derived_daily_h1_v1";
+/// Version identifier stamped onto every derived daily bar produced by this algorithm (`P0A-24`).
+pub const DERIVED_DAILY_ALGORITHM_VERSION: &str = "derived_daily_h1_v2";
+/// Legacy v1 algorithm identifier kept for parity comparison (`P0A-24` Bab 4.4).
+pub const DERIVED_DAILY_ALGORITHM_VERSION_V1: &str = "derived_daily_h1_v1";
+/// Explicit `quality_reason` recorded when a derived daily bar uses an untrusted-clock H1 row.
+pub const DERIVED_QUALITY_REASON_RECEIVED_ORDER_UNTRUSTED: &str = "received_order_untrusted";
+/// Explicit calendar sentinel for crypto bars (no venue holiday calendar applies).
+pub const DERIVED_CALENDAR_NOT_APPLICABLE: &str = "not_applicable";
+/// Explicit calendar sentinel for schema-14 rows migrated before calendar identity was recorded.
+pub const DERIVED_CALENDAR_UNKNOWN: &str = "unknown";
 
 /// Explicit UTC day-boundary offset (`HH:MM`). Intentionally does NOT implement `Default`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -161,6 +169,7 @@ pub struct DerivedDailyBarVersion {
     pub volume_kind: Option<VolumeKind>,
     pub null_reasons: Vec<String>,
     pub data_quality: DataQuality,
+    pub quality_reason: Option<String>,
     pub input_bar_count: usize,
     pub expected_slot_count: usize,
     pub missing_hours_utc: Vec<DateTime<Utc>>,
@@ -169,6 +178,13 @@ pub struct DerivedDailyBarVersion {
     pub input_observation_ids: Vec<i64>,
     pub received_at: DateTime<Utc>,
     pub available_at: DateTime<Utc>,
+}
+
+impl DerivedDailyBarVersion {
+    /// Fail-closed quality gate matching `DailyBar::has_data_quality_block`.
+    pub fn has_data_quality_block(&self) -> bool {
+        self.data_quality != DataQuality::Fresh
+    }
 }
 
 /// Ordered version chain for a single `(trade_date, price_basis)` key.
@@ -285,6 +301,7 @@ fn aggregate_snapshot(
     algorithm_version: &str,
     gap_schedule: Option<&ExnessGapSchedule>,
     active_by_start: &BTreeMap<DateTime<Utc>, &H1BarVersionInput>,
+    meragukan_obs_ids: &BTreeSet<i64>,
     received_at_override: Option<DateTime<Utc>>,
 ) -> Option<DerivedDailyBarVersion> {
     let mut usable: Vec<&H1BarVersionInput> = Vec::new();
@@ -409,10 +426,18 @@ fn aggregate_snapshot(
         flush_range(rs, window_end);
     }
 
-    let data_quality = if missing_hours.is_empty() {
-        DataQuality::Fresh
+    let has_untrusted = usable
+        .iter()
+        .any(|b| meragukan_obs_ids.contains(&b.observation_id));
+    let (data_quality, quality_reason) = if has_untrusted {
+        (
+            DataQuality::Invalid,
+            Some(DERIVED_QUALITY_REASON_RECEIVED_ORDER_UNTRUSTED.to_string()),
+        )
+    } else if !missing_hours.is_empty() {
+        (DataQuality::Gap, None)
     } else {
-        DataQuality::Gap
+        (DataQuality::Fresh, None)
     };
     let gap_basis = if gap_bases.is_empty() {
         None
@@ -461,6 +486,7 @@ fn aggregate_snapshot(
         volume_kind,
         null_reasons,
         data_quality,
+        quality_reason,
         input_bar_count: usable.len(),
         expected_slot_count,
         missing_hours_utc: missing_hours.into_iter().collect(),
@@ -472,7 +498,8 @@ fn aggregate_snapshot(
     })
 }
 
-/// Derives daily bar version chains from H1 observation versions for one listing.
+/// Derives daily bar version chains from H1 observation versions for one listing without any
+/// previously stored first-version inputs.
 #[allow(clippy::too_many_arguments)]
 pub fn derive_daily_bars_from_h1_versions(
     listing_id: &ListingId,
@@ -484,6 +511,37 @@ pub fn derive_daily_bars_from_h1_versions(
     now_utc: DateTime<Utc>,
     inputs: &[H1BarVersionInput],
 ) -> DomainResult<DerivedDailyAggregationReport> {
+    derive_daily_bars_with_stored_v1(
+        listing_id,
+        market_class,
+        day_boundary_utc,
+        weekend_rule,
+        algorithm_version,
+        gap_schedule,
+        now_utc,
+        inputs,
+        &BTreeMap::new(),
+    )
+}
+
+/// Derives daily bar version chains using `observation_id` ordering and listing-wide clock-order
+/// validation (`P0A-24` Bab 4.3).
+///
+/// `stored_first_version_inputs` maps each already-stored `(trade_date, price_basis)` to the H1
+/// `observation_id`s belonging to its first daily version. Any `corrects IS NULL` row outside that
+/// set is treated as a late H1 arrival and never leaks into versions before its `received_at`.
+#[allow(clippy::too_many_arguments)]
+pub fn derive_daily_bars_with_stored_v1(
+    listing_id: &ListingId,
+    market_class: MarketClass,
+    day_boundary_utc: DayBoundaryUtc,
+    weekend_rule: WeekendRule,
+    algorithm_version: &str,
+    gap_schedule: Option<&ExnessGapSchedule>,
+    now_utc: DateTime<Utc>,
+    inputs: &[H1BarVersionInput],
+    stored_first_version_inputs: &BTreeMap<(NaiveDate, BarPriceBasis), BTreeSet<i64>>,
+) -> DomainResult<DerivedDailyAggregationReport> {
     weekend_rule.validate_for_market_class(market_class)?;
     if day_boundary_utc.minute() != 0 {
         return Err(DomainError::ValidationError(format!(
@@ -492,6 +550,22 @@ pub fn derive_daily_bars_from_h1_versions(
         )));
     }
     let boundary_offset = day_boundary_utc.offset_duration();
+
+    // Precompute suspicious clock rows across the ENTIRE listing (all days, bid and ask) ordered
+    // by `observation_id ASC` (`P0A-24` Bab 4.3).
+    let mut by_obs: Vec<&H1BarVersionInput> = inputs.iter().collect();
+    by_obs.sort_by_key(|b| b.observation_id);
+    let mut suspicious_clock_obs: BTreeSet<i64> = BTreeSet::new();
+    let mut max_received_before: Option<DateTime<Utc>> = None;
+    for r in by_obs {
+        let went_back = max_received_before.is_some_and(|m| r.received_at < m);
+        let before_end = r.received_at < r.period_end;
+        if went_back || before_end {
+            suspicious_clock_obs.insert(r.observation_id);
+        }
+        max_received_before =
+            Some(max_received_before.map_or(r.received_at, |m| m.max(r.received_at)));
+    }
 
     let mut saturday_anomalies: Vec<SaturdayAnomaly> = Vec::new();
     let mut rejected_unclosed_h1_inputs = 0usize;
@@ -538,22 +612,49 @@ pub fn derive_daily_bars_from_h1_versions(
             continue;
         }
 
-        // Split initial versions (`corrects IS NULL`) and corrections (`corrects IS NOT NULL`).
-        let mut initial_rows: Vec<&H1BarVersionInput> = Vec::new();
-        let mut corrections: Vec<&H1BarVersionInput> = Vec::new();
-        for r in rows {
+        let stored_v1_set = stored_first_version_inputs.get(&(trade_date, price_basis));
+        let mut v1_initial: Vec<&H1BarVersionInput> = Vec::new();
+        let mut non_v1_rows: Vec<&H1BarVersionInput> = Vec::new();
+        let mut late_h1_obs_ids: BTreeSet<i64> = BTreeSet::new();
+        let mut late_h1_rec_by_hour: BTreeMap<DateTime<Utc>, DateTime<Utc>> = BTreeMap::new();
+
+        for r in &rows {
             if r.corrects.is_none() {
-                initial_rows.push(r);
+                if stored_v1_set.is_none_or(|s| s.contains(&r.observation_id)) {
+                    v1_initial.push(*r);
+                } else {
+                    late_h1_obs_ids.insert(r.observation_id);
+                    late_h1_rec_by_hour
+                        .entry(r.period_start)
+                        .and_modify(|prev| *prev = (*prev).min(r.received_at))
+                        .or_insert(r.received_at);
+                    non_v1_rows.push(*r);
+                }
             } else {
-                corrections.push(r);
+                non_v1_rows.push(*r);
             }
         }
-        initial_rows.sort_by_key(|b| (b.period_start, b.observation_id));
-        corrections.sort_by_key(|b| (b.received_at, b.observation_id));
+        v1_initial.sort_by_key(|b| (b.period_start, b.observation_id));
 
-        let mut active: BTreeMap<DateTime<Utc>, &H1BarVersionInput> = BTreeMap::new();
-        for r in initial_rows {
-            active.entry(r.period_start).or_insert(r);
+        let meragukan_obs_ids: BTreeSet<i64> = rows
+            .iter()
+            .filter(|r| {
+                (r.corrects.is_some() || late_h1_obs_ids.contains(&r.observation_id))
+                    && suspicious_clock_obs.contains(&r.observation_id)
+            })
+            .map(|r| r.observation_id)
+            .collect();
+
+        let mut v1_active: BTreeMap<DateTime<Utc>, &H1BarVersionInput> = BTreeMap::new();
+        for r in &v1_initial {
+            v1_active
+                .entry(r.period_start)
+                .and_modify(|cur| {
+                    if r.observation_id > cur.observation_id {
+                        *cur = *r;
+                    }
+                })
+                .or_insert(*r);
         }
 
         let mut versions: Vec<DerivedDailyBarVersion> = Vec::new();
@@ -567,20 +668,39 @@ pub fn derive_daily_bars_from_h1_versions(
             weekend_rule,
             algorithm_version,
             gap_schedule,
-            &active,
+            &v1_active,
+            &meragukan_obs_ids,
             None,
         ) {
             versions.push(v1);
         }
 
-        // Replay corrections grouped by identical `received_at`.
-        let mut corr_groups: BTreeMap<DateTime<Utc>, Vec<&H1BarVersionInput>> = BTreeMap::new();
-        for c in corrections {
-            corr_groups.entry(c.received_at).or_default().push(c);
-        }
-        for (group_received_at, group_rows) in corr_groups {
-            for r in group_rows {
-                active.insert(r.period_start, r);
+        // Compute visibility instant for every late H1 and correction row (`P0A-24` Bab 4.3).
+        let visible_rows: Vec<(DateTime<Utc>, &H1BarVersionInput)> = non_v1_rows
+            .into_iter()
+            .map(|r| {
+                let visible_from = late_h1_rec_by_hour
+                    .get(&r.period_start)
+                    .map_or(r.received_at, |&late_rec| r.received_at.max(late_rec));
+                (visible_from, r)
+            })
+            .collect();
+        let event_times: BTreeSet<DateTime<Utc>> =
+            visible_rows.iter().map(|(vis, _)| *vis).collect();
+
+        for t in event_times {
+            let mut active = v1_active.clone();
+            for &(vis, r) in &visible_rows {
+                if vis <= t {
+                    active
+                        .entry(r.period_start)
+                        .and_modify(|cur| {
+                            if r.observation_id > cur.observation_id {
+                                *cur = r;
+                            }
+                        })
+                        .or_insert(r);
+                }
             }
             if let Some(cand) = aggregate_snapshot(
                 listing_id,
@@ -593,11 +713,16 @@ pub fn derive_daily_bars_from_h1_versions(
                 algorithm_version,
                 gap_schedule,
                 &active,
-                Some(group_received_at),
+                &meragukan_obs_ids,
+                Some(t),
             ) {
                 let changed = versions
                     .last()
-                    .map(|prev| prev.input_hash_sha256 != cand.input_hash_sha256)
+                    .map(|prev| {
+                        prev.input_hash_sha256 != cand.input_hash_sha256
+                            || prev.data_quality != cand.data_quality
+                            || prev.quality_reason != cand.quality_reason
+                    })
                     .unwrap_or(true);
                 if changed {
                     versions.push(cand);
@@ -1216,7 +1341,7 @@ mod tests {
                 BarPriceBasis::Bid,
                 DayBoundaryUtc::parse("00:00").unwrap(),
                 WeekendRule::MergeSundayIntoMonday,
-                "derived_daily_h1_v2",
+                "derived_daily_h1_v3",
             ),
         ];
         for (name, lid, td, basis, boundary, rule, alg) in id_variants {
@@ -1288,5 +1413,435 @@ mod tests {
         assert_eq!(rep.series.len(), 1);
         assert_eq!(rep.series[0].versions[0].input_bar_count, 24);
         assert_eq!(rep.series[0].versions[0].data_quality, DataQuality::Fresh);
+    }
+
+    #[test]
+    fn p0a24_a7_a9_combined_and_clock_rules() {
+        let lid = fx_listing();
+        let boundary = DayBoundaryUtc::parse("00:00").unwrap();
+        let sched = fx_schedule_2024();
+        let base23: Vec<H1BarVersionInput> = (0..24)
+            .filter(|&h| h != 15)
+            .map(|h| {
+                h1(
+                    i64::from(h) + 1,
+                    None,
+                    &format!("2024-06-04T{h:02}:00:00Z"),
+                    BarPriceBasis::Bid,
+                    dec!(1.1),
+                    dec!(1.2),
+                    dec!(1.0),
+                    dec!(1.1),
+                    Some(dec!(1)),
+                    Some(VolumeKind::Tick),
+                    DataQuality::Fresh,
+                    "2024-06-05T12:00:00Z",
+                )
+            })
+            .collect();
+        let v1_ids: BTreeSet<i64> = base23.iter().map(|b| b.observation_id).collect();
+        let mut stored_v1 = BTreeMap::new();
+        stored_v1.insert(
+            (
+                NaiveDate::from_ymd_opt(2024, 6, 4).unwrap(),
+                BarPriceBasis::Bid,
+            ),
+            v1_ids,
+        );
+
+        // A7: correction hour 10 (Jun 6, 1.5), late H1 hour 15 (Jun 8, 1.9).
+        let mut a7_in = base23.clone();
+        a7_in.push(h1(
+            100,
+            Some(11),
+            "2024-06-04T10:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.5),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-06T12:00:00Z",
+        ));
+        a7_in.push(h1(
+            101,
+            None,
+            "2024-06-04T15:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.9),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-08T12:00:00Z",
+        ));
+        let rep = derive_daily_bars_with_stored_v1(
+            &lid,
+            MarketClass::Forex,
+            boundary,
+            WeekendRule::MergeSundayIntoMonday,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            Some(&sched),
+            ts("2024-07-01T00:00:00Z"),
+            &a7_in,
+            &stored_v1,
+        )
+        .unwrap();
+        let vs = &rep.series[0].versions;
+        assert_eq!(vs.len(), 3);
+        assert_eq!(
+            (vs[0].high, vs[0].input_bar_count, vs[0].data_quality),
+            (Some(dec!(1.2)), 23, DataQuality::Gap)
+        );
+        assert_eq!(
+            (
+                vs[1].high,
+                vs[1].input_bar_count,
+                vs[1].data_quality,
+                vs[1].received_at
+            ),
+            (
+                Some(dec!(1.5)),
+                23,
+                DataQuality::Gap,
+                ts("2024-06-06T12:00:00Z")
+            )
+        );
+        assert_eq!(
+            (
+                vs[2].high,
+                vs[2].input_bar_count,
+                vs[2].data_quality,
+                vs[2].received_at
+            ),
+            (
+                Some(dec!(1.9)),
+                24,
+                DataQuality::Fresh,
+                ts("2024-06-08T12:00:00Z")
+            )
+        );
+        assert!(vs[0].has_data_quality_block());
+        assert!(!vs[2].has_data_quality_block());
+
+        // G1: correction hour 10 (Jun 10, 1.5), late H1 hour 15 (Jun 8, 1.3 -> backward clock).
+        let mut g1_in = base23.clone();
+        g1_in.push(h1(
+            100,
+            Some(11),
+            "2024-06-04T10:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.5),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-10T12:00:00Z",
+        ));
+        g1_in.push(h1(
+            101,
+            None,
+            "2024-06-04T15:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.3),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-08T12:00:00Z",
+        ));
+        let g1_rep = derive_daily_bars_with_stored_v1(
+            &lid,
+            MarketClass::Forex,
+            boundary,
+            WeekendRule::MergeSundayIntoMonday,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            Some(&sched),
+            ts("2024-07-01T00:00:00Z"),
+            &g1_in,
+            &stored_v1,
+        )
+        .unwrap();
+        let g1v = &g1_rep.series[0].versions;
+        assert_eq!(g1v.len(), 3);
+        assert_eq!(
+            (
+                g1v[1].high,
+                g1v[1].data_quality,
+                g1v[1].quality_reason.as_deref()
+            ),
+            (
+                Some(dec!(1.3)),
+                DataQuality::Invalid,
+                Some("received_order_untrusted")
+            )
+        );
+        assert_eq!(
+            (
+                g1v[2].high,
+                g1v[2].data_quality,
+                g1v[2].quality_reason.as_deref()
+            ),
+            (
+                Some(dec!(1.5)),
+                DataQuality::Invalid,
+                Some("received_order_untrusted")
+            )
+        );
+        assert!(g1v[1].has_data_quality_block());
+        assert!(g1v[2].has_data_quality_block());
+
+        // G2 + G3: late H1 hour 15 (Jun 10, 1.3), backward correction (Jun 8, 1.7), normal correction (Jun 12, 1.4).
+        let mut g23_in = base23.clone();
+        g23_in.push(h1(
+            100,
+            None,
+            "2024-06-04T15:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.3),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-10T12:00:00Z",
+        ));
+        g23_in.push(h1(
+            101,
+            Some(100),
+            "2024-06-04T15:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.7),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-08T12:00:00Z",
+        ));
+        g23_in.push(h1(
+            102,
+            Some(101),
+            "2024-06-04T15:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.4),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-12T12:00:00Z",
+        ));
+        let g23_rep = derive_daily_bars_with_stored_v1(
+            &lid,
+            MarketClass::Forex,
+            boundary,
+            WeekendRule::MergeSundayIntoMonday,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            Some(&sched),
+            ts("2024-07-01T00:00:00Z"),
+            &g23_in,
+            &stored_v1,
+        )
+        .unwrap();
+        let gv = &g23_rep.series[0].versions;
+        assert_eq!(gv.len(), 3);
+        assert_eq!(
+            (gv[0].high, gv[0].data_quality),
+            (Some(dec!(1.2)), DataQuality::Gap)
+        );
+        assert_eq!(
+            (
+                gv[1].high,
+                gv[1].data_quality,
+                gv[1].quality_reason.as_deref(),
+                gv[1].received_at
+            ),
+            (
+                Some(dec!(1.7)),
+                DataQuality::Invalid,
+                Some("received_order_untrusted"),
+                ts("2024-06-10T12:00:00Z")
+            )
+        );
+        assert_eq!(
+            (
+                gv[2].high,
+                gv[2].data_quality,
+                gv[2].quality_reason.as_deref(),
+                gv[2].received_at
+            ),
+            (
+                Some(dec!(1.4)),
+                DataQuality::Fresh,
+                None,
+                ts("2024-06-12T12:00:00Z")
+            )
+        );
+
+        // M14: backward clock caused by prior row on another day / Ask side.
+        let mut m14_in = base23.clone();
+        // Ask row on another day (2024-06-03) with later received_at than Jun 4 correction.
+        m14_in.push(h1(
+            50,
+            None,
+            "2024-06-03T10:00:00Z",
+            BarPriceBasis::Ask,
+            dec!(1.1),
+            dec!(1.2),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-09T00:00:00Z",
+        ));
+        m14_in.push(h1(
+            60,
+            Some(11),
+            "2024-06-04T10:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.6),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-08T00:00:00Z",
+        ));
+        let m14_rep = derive_daily_bars_with_stored_v1(
+            &lid,
+            MarketClass::Forex,
+            boundary,
+            WeekendRule::MergeSundayIntoMonday,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            Some(&sched),
+            ts("2024-07-01T00:00:00Z"),
+            &m14_in,
+            &stored_v1,
+        )
+        .unwrap();
+        let m14_bid = m14_rep
+            .series
+            .iter()
+            .find(|c| {
+                c.trade_date == NaiveDate::from_ymd_opt(2024, 6, 4).unwrap()
+                    && c.price_basis == BarPriceBasis::Bid
+            })
+            .unwrap();
+        assert_eq!(
+            m14_bid.versions.last().unwrap().data_quality,
+            DataQuality::Invalid
+        );
+        assert_eq!(
+            m14_bid.versions.last().unwrap().quality_reason.as_deref(),
+            Some("received_order_untrusted")
+        );
+
+        // M19: received_at strictly before period_end (even with monotonic prior received_at) -> INVALID;
+        // exact equal received_at -> NOT untrusted.
+        let mut m19_in = full_day_hours(
+            1,
+            "2024-06-04",
+            0..24,
+            BarPriceBasis::Bid,
+            "2024-06-04T00:00:00Z",
+        );
+        // Set each initial row received_at = period_end (exact equal -> normal).
+        for b in &mut m19_in {
+            b.received_at = b.period_end;
+        }
+        // Correction received 1s before period_end of its own hour.
+        let mut bad_corr = h1(
+            100,
+            Some(24),
+            "2024-06-04T23:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.8),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-04T23:59:59Z",
+        );
+        bad_corr.received_at = ts("2024-06-04T23:59:59Z");
+        m19_in.push(bad_corr);
+        let m19_rep = derive_daily_bars_with_stored_v1(
+            &lid,
+            MarketClass::Forex,
+            boundary,
+            WeekendRule::MergeSundayIntoMonday,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            Some(&sched),
+            ts("2024-07-01T00:00:00Z"),
+            &m19_in,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            m19_rep.series[0].versions[0].data_quality,
+            DataQuality::Fresh
+        );
+        assert_eq!(
+            m19_rep.series[0].versions[1].data_quality,
+            DataQuality::Invalid
+        );
+        assert_eq!(
+            m19_rep.series[0].versions[1].quality_reason.as_deref(),
+            Some("received_order_untrusted")
+        );
+
+        // Equal received_at with prior row -> NOT untrusted.
+        let mut eq_in = full_day_hours(
+            1,
+            "2024-06-04",
+            0..24,
+            BarPriceBasis::Bid,
+            "2024-06-05T12:00:00Z",
+        );
+        eq_in.push(h1(
+            100,
+            Some(11),
+            "2024-06-04T10:00:00Z",
+            BarPriceBasis::Bid,
+            dec!(1.1),
+            dec!(1.6),
+            dec!(1.0),
+            dec!(1.1),
+            Some(dec!(1)),
+            Some(VolumeKind::Tick),
+            DataQuality::Fresh,
+            "2024-06-05T12:00:00Z",
+        ));
+        let eq_rep = derive_daily_bars_with_stored_v1(
+            &lid,
+            MarketClass::Forex,
+            boundary,
+            WeekendRule::MergeSundayIntoMonday,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            Some(&sched),
+            ts("2024-07-01T00:00:00Z"),
+            &eq_in,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            eq_rep.series[0].versions.last().unwrap().data_quality,
+            DataQuality::Fresh
+        );
     }
 }

@@ -326,7 +326,7 @@ struct DeriveDailyBarsArgs {
     /// Optional UTC evaluation instant (RFC 3339); defaults to current UTC time
     #[arg(long)]
     now_utc: Option<String>,
-    /// Optional algorithm version label (defaults to derived_daily_h1_v1)
+    /// Optional algorithm version label (defaults to derived_daily_h1_v2)
     #[arg(long, default_value = aiges_data::derived_bars::DERIVED_DAILY_ALGORITHM_VERSION)]
     algorithm_version: String,
 }
@@ -1245,12 +1245,16 @@ fn run_derive_daily_bars(
     clock: &dyn Clock,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use aiges_data::derived_bars::{
-        derive_daily_bars_from_h1_versions, DayBoundaryUtc, H1BarVersionInput, WeekendRule,
+        derive_daily_bars_with_stored_v1, DayBoundaryUtc, H1BarVersionInput, WeekendRule,
+        DERIVED_CALENDAR_NOT_APPLICABLE,
     };
     use aiges_data::providers::exness::{ExnessGapSchedule, HistoricalGapCalendar};
     use aiges_domain::config::VENUE_CALENDAR_EXNESS_DEFAULT_PATH;
     use aiges_domain::load_venue_holidays_config;
-    use aiges_storage::NewDerivedDailyBar;
+    use aiges_storage::{
+        NewDerivedDailyBar, DERIVED_DAILY_FULL_DIGEST_VERSION,
+        DERIVED_DAILY_MARKET_DATA_DIGEST_VERSION,
+    };
     use std::collections::BTreeMap;
 
     let boundary = DayBoundaryUtc::parse(&day_boundary_utc)?;
@@ -1307,8 +1311,12 @@ fn run_derive_daily_bars(
         .into());
     }
 
-    let (calendar_version, gap_schedule) = match market_class {
-        MarketClass::Crypto => (None, None),
+    let (calendar_version, calendar_sha256, gap_schedule) = match market_class {
+        MarketClass::Crypto => (
+            DERIVED_CALENDAR_NOT_APPLICABLE.to_string(),
+            DERIVED_CALENDAR_NOT_APPLICABLE.to_string(),
+            None,
+        ),
         MarketClass::Forex => {
             let cal_path = if let Some(p) = calendar_config {
                 p
@@ -1348,7 +1356,11 @@ fn run_derive_daily_bars(
                 .max()
                 .expect("stored_h1 checked non-empty");
             cal.validate_date_range(min_date, max_date)?;
-            (Some(cfg.version), Some(ExnessGapSchedule::Historical(cal)))
+            (
+                cfg.version,
+                cfg.sha256,
+                Some(ExnessGapSchedule::Historical(cal)),
+            )
         }
         other => {
             return Err(format!(
@@ -1379,7 +1391,17 @@ fn run_derive_daily_bars(
         })
         .collect();
 
-    let report = derive_daily_bars_from_h1_versions(
+    let boundary_txt = boundary.as_str();
+    let rule_txt = rule.as_str().to_string();
+    let stored_v1_inputs = store.load_derived_daily_first_version_inputs(
+        &listing_id,
+        &boundary_txt,
+        &rule_txt,
+        alg,
+        &calendar_sha256,
+    )?;
+
+    let report = derive_daily_bars_with_stored_v1(
         &listing_id,
         market_class,
         boundary,
@@ -1388,10 +1410,9 @@ fn run_derive_daily_bars(
         gap_schedule.as_ref(),
         eval_now,
         &inputs,
+        &stored_v1_inputs,
     )?;
 
-    let boundary_txt = boundary.as_str();
-    let rule_txt = rule.as_str().to_string();
     let mut missing_hours_total = 0usize;
     let mut missing_hours_by_basis: BTreeMap<String, usize> = BTreeMap::new();
     let chains: Vec<Vec<NewDerivedDailyBar>> = report
@@ -1415,6 +1436,8 @@ fn run_derive_daily_bars(
                     day_boundary_utc: boundary_txt.clone(),
                     weekend_rule: rule_txt.clone(),
                     algorithm_version: v.algorithm_version.clone(),
+                    calendar_version: calendar_version.clone(),
+                    calendar_sha256: calendar_sha256.clone(),
                     open: v.open,
                     high: v.high,
                     low: v.low,
@@ -1423,6 +1446,7 @@ fn run_derive_daily_bars(
                     volume_kind: v.volume_kind,
                     null_reasons: v.null_reasons.clone(),
                     data_quality: v.data_quality,
+                    quality_reason: v.quality_reason.clone(),
                     input_bar_count: v.input_bar_count,
                     expected_slot_count: v.expected_slot_count,
                     missing_hours_utc: v.missing_hours_utc.clone(),
@@ -1443,9 +1467,30 @@ fn run_derive_daily_bars(
             &boundary_txt,
             &rule_txt,
             alg,
+            &calendar_sha256,
         )?;
-    let digest =
-        store.derived_daily_bars_canonical_digest(&listing_id, &boundary_txt, &rule_txt, alg)?;
+    let invalid_bars_count = bars_by_quality.get("INVALID").copied().unwrap_or(0);
+    let digest = store.derived_daily_bars_canonical_digest(
+        &listing_id,
+        &boundary_txt,
+        &rule_txt,
+        alg,
+        &calendar_sha256,
+    )?;
+    let full_digest = store.derived_daily_bars_full_digest(
+        &listing_id,
+        &boundary_txt,
+        &rule_txt,
+        alg,
+        &calendar_sha256,
+    )?;
+    let market_data_digest = store.derived_daily_bars_market_data_digest(
+        &listing_id,
+        &boundary_txt,
+        &rule_txt,
+        alg,
+        &calendar_sha256,
+    )?;
 
     println!(
         "{}",
@@ -1458,8 +1503,10 @@ fn run_derive_daily_bars(
             "weekend_rule": rule_txt,
             "algorithm_version": alg,
             "calendar_version": calendar_version,
+            "calendar_sha256": calendar_sha256,
             "bars_by_quality": bars_by_quality,
             "bars_by_basis_and_quality": bars_by_basis_and_quality,
+            "invalid_bars_count": invalid_bars_count,
             "h1_inputs_used_per_basis": report.h1_inputs_used_per_basis,
             "missing_hours_total": missing_hours_total,
             "missing_hours_by_basis": missing_hours_by_basis,
@@ -1473,6 +1520,10 @@ fn run_derive_daily_bars(
             "versions_corrected": persist.versions_corrected,
             "versions_unchanged": persist.versions_unchanged,
             "canonical_digest_sha256": digest,
+            "full_digest_version": DERIVED_DAILY_FULL_DIGEST_VERSION,
+            "full_digest_sha256": full_digest,
+            "market_data_digest_version": DERIVED_DAILY_MARKET_DATA_DIGEST_VERSION,
+            "market_data_digest_sha256": market_data_digest,
         }))?
     );
     Ok(())
