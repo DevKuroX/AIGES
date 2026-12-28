@@ -49,6 +49,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
   - Backtest historis dilarang sampai P0B-05 `Selesai`, pra-registrasi di-hash, model swap historis dibekukan, dan Trial Registry (`FR-RESEARCH-23`) aktif.
 - **P-06:** keputusan risiko satu akun tidak memengaruhi `ResearchSignal` atau akun lain.
 - **P-10:** satuan swap yang belum terbukti = biaya tidak diketahui = `REJECT`. Tidak ada nilai pengganti.
+- **K-51 (28 Des 2026):** implementasikan `WARM_UP` (`A9`), `quote_fallback` + pencatatan umur + sumber bar H1 `FRESH`/`GAP` untuk quote sinyal/akun/kurs (`A11`, `A12`, `T1`), dan evaluasi biaya pada waktu penilaian akun dengan mid sinyal tetap (`A8`); kasus uji [`ewmac-16-64-v1.md`](../../research/strategies/ewmac-16-64-v1.md) Bab 10: #14–#18.
 
 _Sisanya diisi saat batch naik ke Siap. `Touches` perlu ditinjau: spesifikasi Bab 9 membutuhkan perubahan di `config/`, yang belum terdaftar._
 

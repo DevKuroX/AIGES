@@ -38,6 +38,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 3. Keputusan owner yang berlaku
 
 - **K-41:** simulasi historis hanya memakai profil risiko yang hash-nya sudah dikunci (P0B-05). Laporan yang memakai profil yang dibuat belakangan membawa label `retrospective simulation using a newly created risk profile`.
+- **K-51 (28 Des 2026):** implementasikan penundaan penilaian akun sampai penutupan terkonfirmasi/SL/timeout (batas 24 jam, `A8`), exposure dan floating ke realized tanpa hitung ganda (`FR-RISK-16`), quote/kurs/swap/`LOCKOUT` pada waktu penilaian akun (`A8`, `A12`, `T1`), dan urutan quote bertimestamp sama (`SAKSI-C12`); kasus uji [`ewmac-16-64-v1.md`](../../research/strategies/ewmac-16-64-v1.md) Bab 10: #1–#12, #17–#18.
 
 _Sisanya diisi saat batch naik ke Siap._
 
