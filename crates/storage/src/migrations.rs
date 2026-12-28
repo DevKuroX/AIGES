@@ -92,6 +92,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "derived_daily_bars",
         sql: include_str!("../migrations/0014_derived_daily_bars.sql"),
     },
+    Migration {
+        version: 15,
+        name: "derived_daily_bar_versions",
+        sql: include_str!("../migrations/0015_derived_daily_bar_versions.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]

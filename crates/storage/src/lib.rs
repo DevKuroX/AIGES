@@ -26,7 +26,10 @@ mod saksi_versions;
 mod teams;
 mod tick_segments;
 pub use derived_bars::{
-    DerivedDailyPersistOutcome, NewDerivedDailyBar, StoredDerivedDailyBar, StoredIntradayBarVersion,
+    DerivedDailyPersistOutcome, NewDerivedDailyBar, StoredDerivedDailyBar,
+    StoredIntradayBarVersion, DERIVED_CALENDAR_NOT_APPLICABLE, DERIVED_CALENDAR_UNKNOWN,
+    DERIVED_DAILY_CANONICAL_DIGEST_VERSION, DERIVED_DAILY_FULL_DIGEST_VERSION,
+    DERIVED_DAILY_MARKET_DATA_DIGEST_VERSION,
 };
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
@@ -3556,7 +3559,8 @@ mod tests {
                 (11, "raw_payload_store".to_string()),
                 (12, "saksi_price_versions".to_string()),
                 (13, "event_natural_keys".to_string()),
-                (14, "derived_daily_bars".to_string())
+                (14, "derived_daily_bars".to_string()),
+                (15, "derived_daily_bar_versions".to_string())
             ]
         );
 
@@ -3569,7 +3573,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 14);
+        assert_eq!(count, 15);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3603,7 +3607,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 15, "rejected database must keep its version rows");
+        assert_eq!(rows, 16, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

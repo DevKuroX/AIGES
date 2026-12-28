@@ -35,6 +35,14 @@ fn calendar_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/venue_calendar.exness_v0_3.toml")
 }
 
+fn repo_cal_sha() -> String {
+    load_venue_holidays_config_from_str(include_str!(
+        "../../../config/venue_calendar.exness_v0_3.toml"
+    ))
+    .unwrap()
+    .sha256
+}
+
 fn repo_fx_schedule(symbol: &str) -> ExnessGapSchedule {
     let cfg = load_venue_holidays_config_from_str(include_str!(
         "../../../config/venue_calendar.exness_v0_3.toml"
@@ -377,6 +385,7 @@ fn cli_derives_forex_and_crypto_matching_manual_ohlc_links_and_rerun_idempotency
             "00:00",
             "merge_sunday_into_monday",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            &repo_cal_sha(),
         )
         .unwrap();
     assert_eq!(stored_fx.len(), 3);
@@ -585,7 +594,8 @@ fn cli_failure_paths_exit_nonzero_and_store_nothing() {
             &fx_lid,
             "00:00",
             "merge_sunday_into_monday",
-            DERIVED_DAILY_ALGORITHM_VERSION
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            &repo_cal_sha(),
         )
         .unwrap()
         .is_empty());
@@ -594,7 +604,8 @@ fn cli_failure_paths_exit_nonzero_and_store_nothing() {
             &c_lid,
             "00:00",
             "calendar_day",
-            DERIVED_DAILY_ALGORITHM_VERSION
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            aiges_storage::DERIVED_CALENDAR_NOT_APPLICABLE,
         )
         .unwrap()
         .is_empty());
@@ -725,12 +736,14 @@ fn as_of_equivalence_with_intraday_as_of_and_two_dbs_match_digest() {
     ];
     // At midnight 00:00 (after period_end, BEFORE bar 23's available_at = 02:00),
     // the stored derived bar must NOT be visible yet (Criterion 4, M7).
+    let cal_sha = repo_cal_sha();
     assert!(s1
         .load_derived_daily_bars_as_of(
             &lid,
             "00:00",
             "merge_sunday_into_monday",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            &cal_sha,
             ts("2024-06-05T00:00:00Z"),
         )
         .unwrap()
@@ -744,6 +757,7 @@ fn as_of_equivalence_with_intraday_as_of_and_two_dbs_match_digest() {
                 "00:00",
                 "merge_sunday_into_monday",
                 DERIVED_DAILY_ALGORITHM_VERSION,
+                &cal_sha,
                 at,
             )
             .unwrap();
@@ -809,6 +823,7 @@ fn as_of_equivalence_with_intraday_as_of_and_two_dbs_match_digest() {
             "00:00",
             "merge_sunday_into_monday",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            &cal_sha,
             ts("2024-06-05T02:00:00Z"),
         )
         .unwrap();
@@ -819,6 +834,7 @@ fn as_of_equivalence_with_intraday_as_of_and_two_dbs_match_digest() {
             "00:00",
             "merge_sunday_into_monday",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            &cal_sha,
             ts("2024-06-06T12:00:00Z"),
         )
         .unwrap();
@@ -935,6 +951,7 @@ fn real_binary_kill_mid_derivation_leaves_db_clean_and_retry_matches_uninterrupt
                 "00:00",
                 "merge_sunday_into_monday",
                 DERIVED_DAILY_ALGORITHM_VERSION,
+                &repo_cal_sha(),
             )
             .unwrap();
         assert!(
@@ -978,7 +995,8 @@ fn real_binary_kill_mid_derivation_leaves_db_clean_and_retry_matches_uninterrupt
             &lid,
             "00:00",
             "merge_sunday_into_monday",
-            DERIVED_DAILY_ALGORITHM_VERSION
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            &repo_cal_sha(),
         )
         .unwrap()
         .len(),
@@ -1029,6 +1047,7 @@ fn high_and_inputs_as_of(db: &Path, lid: &ListingId, at: &str) -> (Decimal, usiz
             "00:00",
             "merge_sunday_into_monday",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            &repo_cal_sha(),
             ts(at),
         )
         .unwrap();
@@ -1212,6 +1231,7 @@ fn a3_future_now_and_split_hour_boundary_are_refused_and_recorded_at_is_real() {
             "00:00",
             "merge_sunday_into_monday",
             DERIVED_DAILY_ALGORITHM_VERSION,
+            &repo_cal_sha(),
         )
         .unwrap();
     assert_eq!(stored.len(), 1);
