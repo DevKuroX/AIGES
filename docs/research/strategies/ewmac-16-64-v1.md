@@ -5,10 +5,10 @@
 | ID dan versi | `ewmac-16-64`, `v1` |
 | Tanggal | 28 Desember 2026 |
 | Task | B-01 (batch [`P0B-04`](../../roadmap/batches/P0B-04-b01-strategy-spec.md)) |
-| Dasar keputusan | `K-48` dan `K-49` ([`ROADMAP.md`](../../roadmap/ROADMAP.md)); teks lengkap di [catatan S1–S9](../../dev-notes/2026-12-27-s1-s9-opsi-strategi.md) Bagian E |
+| Dasar keputusan | `K-48`, `K-49`, dan `K-50` ([`ROADMAP.md`](../../roadmap/ROADMAP.md)); teks lengkap K-48 di [catatan S1–S9](../../dev-notes/2026-12-27-s1-s9-opsi-strategi.md) Bagian E; usulan audit A1–A7 di [`P0B-04-audit.md`](../../reports/P0B-04-audit.md) |
 | Menggantikan | [`ewmac-16-64-proposal.md`](ewmac-16-64-proposal.md) sebagai acuan aturan. Asal angka, estimasi sampel, dan skripnya tetap di sana |
 | Histori harga | Tidak dibuka dan tidak dipakai untuk memilih parameter |
-| Status | **Belum boleh dikoding.** Semua aturan sudah diputuskan owner; menunggu validasi independen R1–R4. Syarat mulai coding lainnya ada di batch [`P0B-06`](../../roadmap/batches/P0B-06-b02-strategy-impl.md) |
+| Status | **Belum boleh dikoding.** Semua aturan sudah diputuskan owner (`K-48`–`K-50`); revisi `P0B-04-A1` s.d. `-A7` menunggu pemeriksaan ulang independen R4 dan bagian R1 yang berubah. Syarat mulai coding lainnya ada di batch [`P0B-06`](../../roadmap/batches/P0B-06-b02-strategy-impl.md) |
 
 **Batas dokumen ini.** Yang dikunci adalah hipotesis dan cara mengujinya. Dokumen ini tidak menyatakan EWMAC punya edge, bukan Statistical PASS, dan bukan izin live trading. Perubahan aturan sesudah pra-registrasi (B-11) adalah versi dan trial baru.
 
@@ -47,7 +47,7 @@
 | L-02 | Sumber histori | Bar H1 bid/ask Exness, mulai 2019-03-25 | `OD-01` |
 | L-03 | Bar harian | Dibentuk dari H1, batas 00:00 UTC, jam Minggu masuk Senin | K-26 |
 | L-04 | Larangan look-ahead | Keputusan hanya memakai data yang tersedia pada waktu keputusan. Versi harga mengikuti K-27 | `FR-RESEARCH-04`, K-27 |
-| L-05 | Harga hitungan | Mid per bar H1: rata-rata bid dan ask untuk close, high, dan low. Close harian = mid-close H1 terakhir; high harian = mid-high H1 tertinggi; low harian = mid-low H1 terendah | K-48 S2 |
+| L-05 | Harga hitungan | Mid per bar H1: rata-rata bid dan ask untuk close, high, dan low. Close harian = mid-close H1 terakhir; high harian = mid-high H1 tertinggi; low harian = mid-low H1 terendah. Bila ada jam H1 yang hanya punya satu sisi, bar harian itu tidak layak (P-03) | K-48 S2; K-50 (`P0B-04-A3`) |
 
 ### 4.2 Sinyal dan arah
 
@@ -70,8 +70,8 @@ Batas ±20 tidak memengaruhi arah. Besar posisi tidak mengikuti kekuatan forecas
 | L-13 | Take profit | Tidak ada. Jenis exit = `signal_reversal` | K-48 S2; `FR-RISK-15` |
 | L-14 | Stop loss | Mid saat keputusan − 4 × ATR (long) atau + 4 × ATR (short). Ditetapkan saat sinyal terbit dan tidak digeser | K-48 S2; `FR-RISK-06` |
 | L-15 | Sesudah kena SL | Tidak masuk lagi sampai arah berganti | K-48 S2 |
-| L-16 | Batas harga entry | Long: harga **beli maksimum** = mid saat keputusan + 0,25 × ATR. Short: harga **jual minimum** = mid saat keputusan − 0,25 × ATR. Berlaku 24 jam sejak waktu keputusan; tidak terisi = hangus | K-48 S2 klarifikasi 1 |
-| L-17 | Timeout | 250 hari bursa sejak waktu keputusan | K-48 S2; `SAKSI-C09` |
+| L-16 | Batas harga entry | Long: harga **beli maksimum** = mid saat keputusan + 0,25 × ATR. Short: harga **jual minimum** = mid saat keputusan − 0,25 × ATR. Berlaku 24 jam sejak waktu keputusan; tidak terisi = hangus. Batas 24 jam inklusif (`SAKSI-C02`). Quote yang waktunya sama dengan keputusan berikutnya diproses untuk order lama lebih dulu, baru langkah 5. Harga tepat di batas belum mengisi (`SAKSI-C02`) | K-48 S2 klarifikasi 1; K-50 (`P0B-04-A4`); `SAKSI-C02` (`P0B-04-A7`) |
+| L-17 | Timeout | 250 hari bursa sejak waktu keputusan. Timeout tanpa latency, event exit sesudah latency (`SAKSI-C09`, `SAKSI-C11`) | K-48 S2; `SAKSI-C09`, `SAKSI-C11` (`P0B-04-A7`) |
 | L-18 | ATR | 20 hari, sampai bar terakhir yang selesai. TR = max(high, close kemarin) − min(low, close kemarin). ATR baru = ATR lama + (TR − ATR lama) / 20; nilai awal = rata-rata 20 TR pertama | K-48 S2 |
 | L-19 | Besar posisi | Risk Engine. SL tidak digeser supaya muat | `FR-RISK-02`, `FR-RISK-06` |
 | L-20 | Order dan fill | Limit sampai expiry, latency, SL dulu bila ambigu, exit sinyal sebagai event | `SAKSI-C01` s.d. `C04`, `SAKSI-C11` |
@@ -93,10 +93,10 @@ diterima bila biaya / ATR <= 0,2
 |---|---|---|---|---|
 | L-21 | Batas | Total biaya ≤ 0,2 × ATR, termasuk swap | K-48 S3 | `UNVERIFIED`: bergantung pada Sharpe 0,24 dan lama posisi sekitar 70 malam |
 | L-22 | Biaya tidak diketahui | Komponen mana pun yang tidak diketahui membuat trade ditolak | K-48 S3 | — |
-| L-23 | Spread | Ask − bid saat keputusan, dihitung satu kali untuk masuk dan keluar | K-48 S3 | — |
+| L-23 | Spread | Ask − bid saat keputusan, dihitung satu kali untuk masuk dan keluar. Dari quote akun yang dinilai | K-48 S3 (`P0B-04-A6`) | — |
 | L-24 | Slippage | Per sisi, dari model biaya berversi. Tetap dihitung untuk limit entry sebagai cadangan khusus gerbang ini | K-48 S3 | Angka 0,5 bps `UNVERIFIED` (`OD-03`) |
 | L-25 | Komisi | Per lot per sisi, diubah ke satuan harga | K-48 S3 | — |
-| L-26 | Swap harapan | Tarif sisi yang dibayar × 70 malam (sudah termasuk malam tiga kali lipat). Swap yang diterima dihitung nol. Satuannya wajib terbukti (P-10) | K-48 S3, K-49 | 70 malam dan satuan swap API `UNVERIFIED` |
+| L-26 | Swap harapan | Tarif sisi yang dibayar × 70 malam (sudah termasuk malam tiga kali lipat). Swap yang diterima dihitung nol. Satuannya wajib terbukti (P-10). Berjalan maju: kondisi instrumen akun saat keputusan; histori: L-28 | K-48 S3, K-49 (`P0B-04-A6`) | 70 malam dan satuan swap API `UNVERIFIED` |
 | L-27 | Konfigurasi swap | Swap penuh = konfigurasi utama. Swap nol = konfigurasi dan trial terpisah. Kesimpulan tidak boleh memilih yang lebih menguntungkan | K-48 S4; `FR-RESEARCH-23` | Akun swap-free `UNVERIFIED` |
 | L-28 | Swap histori | Model belum dikunci. Diputuskan, dibekukan, dan dibandingkan dengan snapshot swap broker di P0B-05 sebelum histori dibuka. Tanpa model itu, trade histori pada konfigurasi swap penuh ditolak | K-48 S5 | — |
 
@@ -111,24 +111,24 @@ Trade yang ditolak batas ini tetap `SIGNAL_CANDIDATE` dengan `RiskDecision` `REJ
 | L-31 | ABSTAIN | Tidak menutup posisi yang sudah terbuka. Exit hanya karena arah berganti, SL, atau timeout | K-48 S6e |
 | L-32 | Discovery | Tidak dipakai strategi ini; instrumennya tetap (L-01). Spesifikasi Discovery dikerjakan di P0B-08 | K-48 S7 |
 
-Alasan ABSTAIN: `ABSTAIN_NO_SETUP` bila arah tidak berganti; `ABSTAIN_INSUFFICIENT_DATA` bila bar kurang dari 300 atau data tidak layak (P-01, P-03, P-04, P-08). `LOCKOUT` tidak menghapus sinyal; keputusan Event dicatat terpisah (`FR-RESEARCH-09`).
+Alasan ABSTAIN: `ABSTAIN_NO_SETUP` bila arah tidak berganti; `ABSTAIN_INSUFFICIENT_DATA` bila bar kurang dari 300 atau data tidak layak (P-01, P-03, P-04, P-08; untuk P-04 dan P-08 arah tersimpan tidak berubah, tidak ada event exit, dan pergantian diproses pada keputusan layak berikutnya). `LOCKOUT` tidak menghapus sinyal; keputusan Event dicatat terpisah (`FR-RESEARCH-09`).
 
-## 5. Perincian yang dikunci lewat K-49
+## 5. Perincian yang dikunci lewat K-49 dan K-50
 
-K-48 tidak menyebut sepuluh hal ini. Owner memutuskannya 28 Des 2026; P-06 dan P-10 disetujui dengan revisi. Tidak satu pun dipilih dari histori harga.
+K-48 tidak menyebut sepuluh hal ini. Owner memutuskannya 28 Des 2026; P-06 dan P-10 disetujui dengan revisi (`K-49`). Penjelasan `P0B-04-A1` s.d. `-A5` ditambahkan lewat `K-50` (28 Des 2026). Tidak satu pun dipilih dari histori harga.
 
 | ID | Hal | Aturan | Status |
 |---|---|---|---|
 | P-01 | Rumus volatilitas di L-07 | Akar dari EWMA kuadrat selisih close harian dalam satuan harga; α = 2/33; tanpa dikurangi rata-rata; nilai awal = kuadrat selisih pertama. Volatilitas nol = data tidak layak | `LOCKED` |
 | P-02 | TR pertama | Dihitung dari bar kedua, karena bar pertama tidak punya close sebelumnya | `LOCKED` |
-| P-03 | Bar yang dipakai | Hanya bar harian yang `FRESH` di sisi bid **dan** ask masuk hitungan EMA, volatilitas, ATR, dan pemanasan. 300 berarti 300 bar layak, bukan 300 hari kalender. "Kemarin" berarti bar layak sebelumnya | `LOCKED` |
-| P-04 | Kapan keputusan boleh dibuat | Bar hari bursa sebelumnya ada dan `FRESH`, dan quote terakhir layak di kedua sisi. Umur quote = waktu keputusan − waktu quote; lebih dari 1 jam = tidak layak. Selain itu `ABSTAIN_INSUFFICIENT_DATA`: arah tersimpan tidak berubah, dan pergantian diproses pada keputusan layak berikutnya. Pada data bar, quote = close bid/ask H1 terakhir yang selesai dan waktunya = akhir bar itu | `LOCKED` |
+| P-03 | Bar yang dipakai | Hanya bar harian yang `FRESH` di sisi bid **dan** ask, serta tidak memiliki jam H1 dengan satu sisi saja (L-05, `K-50`), masuk hitungan EMA, volatilitas, ATR, dan pemanasan. 300 berarti 300 bar layak, bukan 300 hari kalender. "Kemarin" berarti bar layak sebelumnya | `LOCKED` |
+| P-04 | Kapan keputusan boleh dibuat | Bar hari bursa sebelumnya ada dan `FRESH`, dan quote terakhir layak di kedua sisi. Umur quote = waktu keputusan − waktu quote; lebih dari 1 jam = tidak layak. Selain itu `ABSTAIN_INSUFFICIENT_DATA`: arah tersimpan tidak berubah, dan pergantian diproses pada keputusan layak berikutnya. Pada data bar, quote diambil dari bar H1 terakhir yang selesai dan punya close bid dan ask; waktunya = akhir bar itu. Quote dengan bid ≥ ask tidak layak (`SAKSI-C14`, `K-50`) | `LOCKED` |
 | P-05 | Arah awal dan tepat di ambang | Arah mulai dicatat pada bar layak ke-300. Arah pertama hanya keadaan awal, bukan pergantian, jadi tidak entry. \|forecast\| ≥ 0,000001 menentukan arah; di bawahnya arah bertahan | `LOCKED` |
 | P-06 | Satu kesempatan per pergantian | Lihat Bab 5.1 | `LOCKED` (revisi owner) |
 | P-07 | Saat timeout jatuh | Hari keputusan = hari ke-0. Timeout pada 00:00 UTC hari bursa ke-250 sesudahnya, memakai versi kalender yang dibekukan saat keputusan | `LOCKED` |
-| P-08 | Pembulatan ke tick | Batas entry dan SL: long ke bawah, short ke atas. Tick berasal dari metadata instrumen yang valid; tanpa itu `ABSTAIN_INSUFFICIENT_DATA` | `LOCKED` |
+| P-08 | Pembulatan ke tick | Batas entry dan SL: long ke bawah, short ke atas. Tick berasal dari metadata instrumen yang valid. Tick diperiksa di langkah 2. Tick tidak valid diperlakukan seperti P-04: arah tersimpan tidak berubah, tidak ada event exit, dan pergantian diproses pada keputusan layak berikutnya (`K-50`) | `LOCKED` |
 | P-09 | Batas lain dari entry zone (`SAKSI-C02`) | Mid saat keputusan. Hanya memengaruhi label, bukan harga atau syarat fill | `LOCKED` |
-| P-10 | Satuan biaya | Lihat Bab 5.2 | `LOCKED` (revisi owner) |
+| P-10 | Satuan biaya | Lihat Bab 5.2 | `LOCKED` (revisi owner; `K-50`) |
 
 ### 5.1 P-06: satu kesempatan per pergantian
 
@@ -141,7 +141,7 @@ K-48 tidak menyebut sepuluh hal ini. Owner memutuskannya 28 Des 2026; P-06 dan P
 ### 5.2 P-10: satuan biaya
 
 - **Slippage** = 2 × bps per sisi × mid saat keputusan.
-- **Komisi** = 2 × komisi per lot per sisi ÷ ukuran kontrak, dikonversi ke mata uang kuotasi pada kurs saat keputusan.
+- **Komisi** = 2 × komisi per lot per sisi ÷ ukuran kontrak, dikonversi ke mata uang kuotasi pada kurs saat keputusan. Kurs konversi memakai sisi bid/ask sesuai arah konversi (`SAKSI-C08`). Kurs tidak ada atau lebih tua dari 1 jam = biaya tidak diketahui (`K-50`, `P0B-04-A5`).
 - **Swap** harus sudah dalam satuan harga per malam, dari sumber yang satuannya terbukti dan tercatat. Satuan swap di API Exness masih `UNVERIFIED` dan **tidak boleh dianggap point**.
 - Satuan swap belum terbukti berarti biaya tidak diketahui, jadi trade di konfigurasi swap penuh `REJECT` (L-22). Ini berlaku untuk kedua sisi, termasuk sisi yang swap-nya diterima.
 - Konfigurasi swap nol (L-27) tidak memakai angka swap API, jadi tidak terkena aturan ini.
@@ -151,10 +151,10 @@ K-48 tidak menyebut sepuluh hal ini. Owner memutuskannya 28 Des 2026; P-06 dan P
 Untuk satu instrumen pada satu waktu keputusan:
 
 1. Pair tanpa kalender venue yang valid tidak punya bar harian (K-47), jadi tidak ada keputusan.
-2. Periksa kelayakan data (P-04) dan jumlah bar (L-08). Tidak layak: `ABSTAIN_INSUFFICIENT_DATA`, selesai.
+2. Periksa kelayakan data (P-04, termasuk jam H1 satu sisi pada L-05/P-03), validitas tick dari metadata instrumen (P-08), dan jumlah bar (L-08). Tick diperiksa di langkah 2. Tick tidak valid diperlakukan seperti P-04: arah tersimpan tidak berubah, tidak ada event exit, dan pergantian diproses pada keputusan layak berikutnya (`K-50`, `P0B-04-A1`). Tidak layak atau bar kurang dari 300: `ABSTAIN_INSUFFICIENT_DATA`, selesai.
 3. Hitung EMA, volatilitas, forecast, dan ATR dari bar terpakai (L-05 s.d. L-07, L-18, P-01 s.d. P-03).
 4. Tentukan arah (L-10, P-05). Tidak berganti: `ABSTAIN_NO_SETUP`, selesai. Posisi terbuka dibiarkan (L-31).
-5. Arah berganti: batalkan order yang belum terisi (P-06) dan terbitkan event exit untuk posisi terbuka (L-12).
+5. Quote yang waktunya sama dengan keputusan berikutnya diproses untuk order lama lebih dulu, baru langkah 5 (`K-50`, `P0B-04-A4`; `SAKSI-C02`). Arah berganti: batalkan order yang belum terisi (P-06). Event exit terbit untuk sinyal sebelumnya tanpa melihat posisi akun; tanpa posisi dicatat tidak berlaku (`FR-RESEARCH-22`, `P0B-04-A7`; L-12).
 6. Terbitkan `SIGNAL_CANDIDATE` untuk arah baru dengan `reversal_id`, batas entry, SL, expiry, dan horizon (L-14, L-16, L-17, P-06 s.d. P-09).
 7. Untuk **setiap akun secara terpisah**, Risk Engine menilai batas biaya (Bab 4.4, P-10) dan ukuran posisi; Event Gate dicatat terpisah. Akun yang ditolak tidak mencoba lagi untuk `reversal_id` itu; akun lain tidak terpengaruh (P-06).
 
