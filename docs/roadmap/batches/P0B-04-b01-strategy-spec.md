@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-04 |
-| Status | Review |
+| Status | Berjalan |
 | Task | B-01 |
 | Risiko | Critical |
 | Mode | Single |
@@ -42,7 +42,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 - **Urutan kerja (owner, 27 Des 2026):** spesifikasi ini, lalu validasi R1–R4, baru coding EWMAC. Lulus implementasi teknis tidak berarti strategi punya edge.
 - **K-49 (28 Des 2026):** P-01 s.d. P-10 dikunci; P-06 dan P-10 dengan revisi owner. PR batch ini tidak di-merge sebelum R1–R4 semuanya `PASS`.
 - **K-50 (28 Des 2026):** usulan audit `P0B-04-A1` s.d. `-A5` disetujui owner ([`P0B-04-audit.md`](../../reports/P0B-04-audit.md) Bab 6). `A6` dan `A7` mengikuti `K-48 S3` serta requirement yang sudah ada (`SAKSI-C02`, `SAKSI-C09`, `SAKSI-C11`, `FR-RESEARCH-22`). Spesifikasi diperbaiki; audit ulang `91a34c3` R4 masih `FAIL` (`P0B-04-A8` s.d. `-A13`).
-- **K-51 (28 Des 2026):** keputusan owner atas `P0B-04-A8` s.d. `-A12`, `T1`, dan `T2` (termasuk `A13` dari `SAKSI-C09`); menyelaraskan `PRD` v0.23 (`SAKSI-C01`, `C02`, `C09`, `C12`, `FR-EVENT-03`), `ROADMAP` v1.43, dan spesifikasi EWMAC v1 tanpa mengubah teks `K-48`–`K-50`. Menunggu pemeriksaan ulang independen R1–R4.
+- **K-51 (28 Des 2026):** keputusan owner atas `P0B-04-A8` s.d. `-A12`, `T1`, dan `T2` (termasuk `A13` dari `SAKSI-C09`); menyelaraskan `PRD` v0.23 (`SAKSI-C01`, `C02`, `C09`, `C12`, `FR-EVENT-03`), `ROADMAP` v1.43, dan spesifikasi EWMAC v1 tanpa mengubah teks `K-48`–`K-50`. Audit ulang `b93f142`: R1–R3 `PASS`, R4 masih `FAIL` (`P0B-04-A14` s.d. `-A16`).
 
 ## 4. Pekerjaan
 
@@ -74,7 +74,7 @@ Pengecualian uji mutasi disetujui owner khusus batch ini (K-48 S9). R1–R4 dike
 | A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | NOT RUN |
 | B — Design | Batas crate, ADR terkait, kontrak data | NOT RUN |
 | C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu | NOT RUN |
-| D — Implementation | Tidak ada kode. Diganti R1–R4 (K-48 S9): audit awal `a870731` R1–R3 `PASS`, R4 `FAIL` ([audit](../../reports/P0B-04-audit.md)). Audit ulang `91a34c3`: R1 baris yang berubah `PASS`, R4 `FAIL`. Revisi `K-51` menunggu pemeriksaan ulang R1–R4 | FAIL |
+| D — Implementation | Tidak ada kode. Diganti R1–R4 (K-48 S9): audit awal `a870731` R1–R3 `PASS`, R4 `FAIL` ([audit](../../reports/P0B-04-audit.md)). Audit ulang `91a34c3`: R1 baris yang berubah `PASS`, R4 `FAIL`. Audit ulang `b93f142` (`K-51`): R1–R3 `PASS`, R4 `FAIL` | FAIL |
 | E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | NOT RUN |
 | F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
 

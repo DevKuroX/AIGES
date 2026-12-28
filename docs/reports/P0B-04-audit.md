@@ -11,6 +11,7 @@
 | Verdict | R1 `PASS` · R2 `PASS` · R3 `PASS` · **R4 `FAIL`** |
 | Keputusan | **Dikembalikan.** PR tidak di-merge, batch kembali `Berjalan` |
 | Audit ulang | SHA `91a34c3`: R1 baris yang berubah `PASS` · **R4 `FAIL`** (Bab 9) |
+| Audit ulang kedua | SHA `b93f142`: R1–R3 `PASS` · **R4 `FAIL`** (Bab 10) |
 
 Auditor tidak mengubah spesifikasi, PRD, kode, atau config. Histori harga, DB, dan Exness tidak dibuka.
 
@@ -160,8 +161,8 @@ Semuanya celah spesifikasi, bukan bug kode, jadi dicatat di laporan ini dan tida
 
 ## 8. Langkah berikutnya
 
-1. Owner memutuskan A8–A12 (Bab 9.4).
-2. Penulis mencatat keputusan itu di ROADMAP dan memperbaiki spesifikasi, termasuk A13.
+1. Owner memutuskan A14, A15, dan A16 (b) (Bab 10.5). A17 boleh diputuskan terpisah, sebelum P0C-02.
+2. Penulis mencatat keputusan itu di ROADMAP, lalu memperbaiki spesifikasi dan PRD, termasuk A16 (a) dan kasus uji untuk J1 dan J2.
 3. Pemeriksa mengulang R4 dan bagian R1 yang berubah, di sesi yang bukan penulis.
 
 `P0B-06` tetap belum boleh mulai: B-01 belum selesai, dan `P0A-21-A5`, `-A7`, `-A9` masih terbuka.
@@ -234,6 +235,87 @@ Semuanya celah spesifikasi, bukan bug kode. Kalimat di bawah adalah **usulan aud
 - Seberapa sering H1–H5 terjadi di data asli. DB tidak dibuka.
 - Fill dari data H1 tanpa tick. `SAKSI-C02` tidak mengakui fill tanpa bukti quote; itu urusan SAKSI (`OD-15`), bukan spesifikasi ini.
 - Tidak ada titik tebakan lain. Dua putaran audit tidak menjamin daftar ini lengkap.
+
+## 10. Audit ulang di `b93f142` (K-51)
+
+| Field | Nilai |
+|---|---|
+| SHA yang diaudit | `b93f1421fc4f1a51d7180e8aef5dc57972090edf4e7705e62c788154eeacf70e` |
+| Tanggal | 28 Des 2026 WIB |
+| CI | 4 job hijau di SHA itu (run [`52286040361`](https://github.com/DevKuroX/AIGES/actions/runs/52286040361)) |
+| Lingkup | 10 file dokumen. Kode, `config/`, dan `tests/` tidak berubah. Teks baris K-48 s.d. K-50 sama persis |
+| Verdict | R1 `PASS` · R2 `PASS` · R3 `PASS` · **R4 `FAIL`** |
+
+**Batas independensi.** Kalimat urutan quote yang gagal di 10.4 berasal dari prompt yang ditulis auditor ini untuk penulis, bukan dari penulis.
+
+### 10.1 R1 — `PASS`
+
+K-51 dibandingkan dengan dua pesan keputusan owner: A8 s.d. A12 memuat isi yang sama, dan lima revisi atas K-48 s.d. K-50 tercatat dengan alasan serta dampaknya. T1 dan T2 adalah usulan auditor. Persetujuannya dibaca dari prompt yang dijalankan penulis; auditor tidak melihat pesan persetujuan owner sendiri.
+
+Dari 42 baris L dan P, 30 tidak berubah, dan rujukannya di PRD serta ROADMAP juga tidak berubah. Rujukan itu dibaca ulang; hasil Bab 2 tetap berlaku. Yang berubah:
+
+| ID | Rujukan | Hasil |
+|---|---|---|
+| L-12 | K-51 A8, `FR-RISK-16`, `SAKSI-C12` | Cocok |
+| L-14 | K-51 A8 (SL dari sinyal, tidak dihitung ulang) | Cocok |
+| L-16 | K-51 A8, A10, T2; `SAKSI-C01`, `C02` | Cocok |
+| L-17 | `SAKSI-C09` (event exit di atas timeout) | Cocok |
+| L-20 | `SAKSI-C01`, `C02`, `C12`; `FR-SAKSI-05` | Cocok |
+| L-23, L-26 | K-51 A8, A11, A12, T1 | Cocok |
+| P-04 | K-51 A9, A11, A12, T1 | Cocok |
+| P-06 dan Bab 5.1 | K-51 A10, T2; `FR-EVENT-03`, `FR-BOT-29` | Cocok |
+| P-07, P-09 | Hanya istilah "waktu sinyal" | Cocok |
+| P-10 dan Bab 5.2 | K-51 A8, A11, A12, T1; `SAKSI-C08` | Cocok |
+
+PRD v0.23 hanya mengubah `FR-EVENT-03`, `SAKSI-C01`, `C02`, `C09`, dan `C12`, dan isinya sejalan dengan K-51 dan spesifikasi.
+
+Satu rujukan di luar tabel itu melebar: Bab 6 langkah 5 menyebut K-50 A4 untuk memproses **seluruh** urutan quote sebelum keputusan berikutnya, sedangkan K-50 A4 hanya mengatur **order lama**. Akibatnya ada di A15.
+
+### 10.2 R2 — `PASS`
+
+Tiga skrip masih ada utuh di proposal dan dijalankan ulang. Keluarannya sama dengan Bab 3. Bab 7 spesifikasi tidak berubah; dihitung ulang dengan `Decimal`: 0,1969 dan 0,5609.
+
+### 10.3 R3 — `PASS`
+
+Tidak ada parameter strategi yang baru atau berubah. Angka baru di Bab 1 sampai 9 hanya nomor versi, nomor keputusan, dan nomor bab. Asal parameter di Bab 4 tetap berlaku; halaman web sumbernya tidak dibuka lagi pada putaran ini.
+
+### 10.4 R4 — `FAIL`
+
+**H1–H5 selesai.** Implementasi referensi baru ditulis dari Bab 5.1, 5.2, dan 6. Sembilan belas kasus di Bab 10 spesifikasi memberi hasil yang tertulis, dan 43 cek putaran sebelumnya diulang dengan jawaban K-51 dan tetap lulus.
+
+**Masih harus menebak: 2 titik.** Input sama, hasil berbeda:
+
+| # | Baris | Tafsir A | Tafsir B | Hasil A / B | Temuan |
+|---|---|---|---|---|---|
+| J1a | Bab 6 urutan quote butir 1 dan 4; `SAKSI-C12` (d) | Order yang sudah ada terisi di butir 1, sebelum akun dinilai | Order terisi di butir 4, sesudah akun dinilai | `REJECT` / `ALLOW` | A14 |
+| J1b | Sama; satu gap melewati batas entry dan SL | Terisi di butir 1, lalu kena SL di butir 2 pada quote yang sama | SL baru diperiksa pada quote berikutnya | Posisi tertutup / masih terbuka | A14 |
+| J2a | Bab 6 butir 5, L-17, `SAKSI-C11`; latency 0, quote tepat pada waktu sinyal, hari ke-250 | Quote habis diproses sebelum event exit terbit | Event exit berlaku pada quote itu (inklusif) | `timeout` / event exit | A15 |
+| J2b | Sama; `SAKSI-C01`, entry | Order memakai quote berikutnya | Order memakai quote itu | Terisi +1 jam di 1,17055 / terisi langsung di 1,17005 | A15 |
+
+- **J1a bukan kasus langka.** Pada data H1 semua pair punya quote di jam yang sama, jadi order satu pair dan penutupan pair lain biasa jatuh pada waktu yang sama. Kasus ujinya: tiga posisi di pair lain, satu posisi lama yang ditutup, dua order pair lain terisi di jam itu, risiko 1% per trade, batas hard 5%.
+- **J1b:** `tests/saksi_reference/ref_core.py` memeriksa exit mulai quote sesudah fill, jadi suite v1 mengikuti tafsir B.
+- **J2 hanya muncul bila latency 0.** Dengan latency 500 ms hasilnya satu. Latency 0 tetap masukan yang sah, karena kasus uji 4 memakainya.
+- Kesembilan belas kasus uji lulus di semua tafsir itu, jadi kasus yang ada tidak menangkap keduanya.
+
+### 10.5 Temuan baru
+
+Semuanya celah spesifikasi, bukan bug kode. Kalimatnya **usulan auditor dan belum diputuskan owner**.
+
+| ID | Severity | Masalah | Usulan kalimat | Butuh owner |
+|---|---|---|---|---|
+| P0B-04-A14 | High | Kapan order terisi terhadap penilaian akun lain pada waktu yang sama | Bab 6 dan `SAKSI-C12` (d): "Butir 1: order yang dibuat sebelum `t` dicek pembatalan, lalu expiry, lalu dicocokkan fill. Posisi yang terisi di sini sudah dihitung di butir 3; SL, event exit, dan timeout-nya diperiksa mulai quote berikutnya. Butir 4 hanya untuk order dari akun yang dinilai pada `t` itu." | Ya, mengubah `SAKSI-C12` |
+| P0B-04-A15 | Medium | Quote tepat pada waktu sinyal bila latency 0 | Bab 6, `SAKSI-C01`, `C11`: "Quote tepat pada waktu sinyal selesai diproses sebelum sinyal itu terbit. Event exit dan order dari sinyal itu memakai quote sesudahnya, juga bila latency 0." | Ya, pengecualian atas batas inklusif |
+| P0B-04-A16 | Low | Dua catatan yang bisa ditulis berbeda, tanpa mengubah trade | (a) Bab 6 butir 1: "Order yang lewat expiry tetap expired, walau pembatalan baru berlaku sesudahnya" (sudah tersirat di L-16). (b) P-04: "`quote_fallback` dicatat setiap kali quote atau bar yang lebih baru dilewati, apa pun sebabnya." | (a) Tidak. (b) Ya |
+
+Usulan A14 sudah dicoba di simulasi: J1a menjadi `REJECT`, J1b mengikuti suite v1, dan semua cek lain tetap lulus.
+
+**Catatan di luar R4: `P0B-04-A17`, Medium, untuk P0C-02.** `SAKSI-C12` (b) dan `FR-RISK-16` hanya menghitung posisi terbuka, bukan order yang menunggu. Dalam simulasi, akun kosong dengan tujuh pair berbalik bersamaan mendapat tujuh `ALLOW` dan berakhir dengan risiko 7%, di atas batas hard 5%. Simulasi itu tidak memuat batas mata uang, cluster, dan stres, yang mungkin menahan sebagian. Teksnya punya satu arti, jadi bukan alasan `FAIL`, dan masalahnya sudah ada sebelum K-51. Owner perlu memutuskan apakah order menunggu ikut dihitung.
+
+### 10.6 Yang tidak dibuktikan
+
+- Seberapa sering J1 dan J2 terjadi di data asli. DB tidak dibuka.
+- Perilaku broker nyata saat pembatalan gagal; kasus 13 memakai broker tiruan.
+- Bahwa tidak ada titik tebakan lain. Tiga putaran audit masing-masing menemukan titik baru.
 
 ## Lampiran: skrip R4 di `91a34c3`
 
@@ -636,4 +718,278 @@ t = DT(2030, 1, 9)
 dua("H4", "quote terakhir bid >= ask, quote sah 1 menit sebelumnya", lambda taf: quote_terakhir([(t - TD(minutes=1), D("1.1690"), D("1.1692")), (t, D("1.1693"), D("1.1692"))], t, taf))
 dua("H5", "quote akun berumur 3 jam", lambda taf: risk(akun(quote=(3 * H, *q)), 1, *q, atr, taf))
 print(f"\n{lulus} cek pasti lulus; tafsir yang hasilnya berbeda: {beda}")
+```
+
+## Lampiran: skrip R4 di `b93f142`
+
+Taruh ketiga file di folder yang sama dengan `r4c_ref.py` dan `r4c_uji.py`, lalu jalankan `python3 r4d_uji.py` dan `python3 r4d_regresi.py`. Variabel `TAF` memilih tafsir J1 sampai J3, misalnya `TAF=BBB`; `P` di posisi pertama adalah usulan A14. J3 adalah A16 (a).
+
+### Keluaran `r4d_uji.py`
+
+```text
+ok   #1 tanpa posisi lama: dinilai saat sinyal, aktif +500 ms
+ok   #2 tertutup +700 ms: dinilai +700, aktif +1200; batas/SL/expiry dari sinyal
+ok   #3 belum terkonfirmasi 24 jam: hangus
+ok   #4 tepat 24 jam: 500 ms hangus; 0 aktif tepat di expiry
+ok   #5 SL lama kena sebelum event exit: dinilai saat SL
+ok   #6 dua pair tertutup bersamaan: tutup dulu, nilai urut signal_id
+ok   #7 rugi lama dihitung sekali
+ok   #8 LOCKOUT sesudah penilaian, dan tepat saat aktivasi
+ok   #9 order menunggu, quote +499/+500/+501 ms
+ok   #10 LOCKOUT sesudah terisi: posisi tetap
+ok   #11 LOCKOUT saat sinyal, selesai sebelum dinilai: tanpa order, exit jalan
+ok   #12 LOCKOUT mulai dan selesai saat menunggu: normal
+ok   #13 batal belum terkonfirmasi: bukan CANCELLED, fill dicatat
+ok   #15 fallback umur 1 menit, 1 jam, 1 jam 1 detik
+ok   #16 bar STALE dilewati, bar GAP dipakai bila <= 1 jam
+ok   #17 quote akun A rusak, B baik
+ok   #18 quote akun dan kurs rusak: fallback 1 menit, dicatat; kurs > 1 jam = REJECT
+ok   #19 event exit dan timeout pada quote yang sama
+ok   kohor Primary Signal Quality: dinilai pada waktu sinyal
+ok   timeout pada quote tepat waktu sinyal, latency 500 ms: akun dinilai pada waktu sinyal
+ok   LOCKOUT mulai tepat pada waktu penilaian: kesempatan habis
+21 cek pasti lulus (#14 WARM_UP diuji di r4d_regresi.py)
+
+TAFSIR GANDA (input sama)
+J1 pair lain terisi pada quote yang sama dengan penutupan posisi lama
+     A: REJECT:risiko_gabungan
+     B: ALLOW
+     BERBEDA; usulan A14: REJECT:risiko_gabungan
+J1 satu gap melewati batas entry dan SL order yang menunggu
+     A: tertutup SL di quote yang sama
+     B: posisi masih terbuka
+     BERBEDA; usulan A14: posisi masih terbuka
+J2 latency 0, quote tepat pada waktu sinyal, hari ke-250
+     A: timeout
+     B: event_exit
+     BERBEDA
+J2 latency 0, quote tepat pada waktu sinyal, entry
+     A: [('1:00:00', '1.17055')]
+     B: [('0:00:00', '1.17005')]
+     BERBEDA
+J3 order lewat expiry tanpa quote (akhir pekan), LOCKOUT mulai sesudahnya, lalu quote pertama
+     A: CANCELLED
+     B: EXPIRED
+     BERBEDA
+
+CATATAN: tujuh pair berbalik bersamaan, akun kosong, hard 5%: 7 ALLOW, risiko terbuka 7% (order menunggu tidak dihitung, SAKSI-C12 b)
+tafsir yang hasilnya berbeda: ['J1', 'J2', 'J3']
+```
+
+### `r4d_ref.py`
+
+```python
+"""R4 putaran 3: Bab 5.1, 5.2, 6 dari teks ewmac-16-64-v1.md + PRD v0.23 di b93f142. Data buatan.
+Indikator, arah, dan pembulatan dipakai ulang dari r4c_ref.py (teksnya tidak berubah).
+TAF = pilihan di titik yang teksnya tidak menentukan (J1-J3). J1=P adalah usulan A14."""
+import os
+from r4c_ref import D, DT, TD, H, DAY, bulat, maju
+NOL, AKHIR = TD(0), DT.max
+TAF = dict(zip(("J1", "J2", "J3"), os.environ.get("TAF", "AAA")))
+TICK = D("0.00001")
+
+def pilih_quote(deret, t):
+    """P-04. deret = [(waktu, bid, ask, label|None)]; -> (bid, ask, umur, ada_yang_dilewati) atau None."""
+    lewat = False
+    for w, b, a, lab in sorted((x for x in deret if x[0] <= t), key=lambda x: x[0], reverse=True):
+        if lab in (None, "FRESH", "GAP") and b is not None and a is not None and 0 < b < a:
+            return (b, a, t - w, lewat) if t - w <= H else None
+        lewat = True
+    return None
+
+def biaya(sig, q, kurs, akun):
+    """Bab 5.2. q dan kurs = hasil pilih_quote pada waktu penilaian akun; mid = mid sinyal."""
+    if q is None: return None
+    kom = 2 * akun.get("komisi", D(0)) / 100000
+    if kom and akun.get("butuh_kurs"):
+        if kurs is None: return None
+        kom *= kurs[1]                                  # beli mata uang komisi = ask (SAKSI-C08)
+    return (q[1] - q[0]) + 2 * akun.get("bps", D("0.5")) * D("0.0001") * sig["mid"] + kom
+
+def sinyal(inst, t, arah, mid, atr=D("0.0075"), sid=None, libur=()):
+    mid = D(mid)
+    return dict(id=sid or f"{t:%Y%m%d}-{inst}", inst=inst, t=t, arah=arah, mid=mid, atr=atr,
+                batas=bulat(mid + arah * atr / 4, TICK, arah), sl=bulat(mid - arah * 4 * atr, TICK, arah),
+                expiry=t + DAY, horizon=maju(t, 250, libur))
+
+class Sim:
+    """Satu akun, banyak pair. quotes = {inst: [(t, bid, ask)]}; lockout = [(mulai, selesai)]."""
+    def __init__(s, quotes, sinyal=(), lat=TD(milliseconds=500), lockout=(), taf=None, buka=(), risiko=D(1), hard=D(5),
+                 psq=False, broker_gagal_batal=False, quote_akun=None, kurs=None, akun=None):
+        s.q, s.lat, s.lock, s.taf = quotes, lat, sorted(lockout), dict(TAF, **(taf or {}))
+        s.sig = sorted(sinyal, key=lambda x: (x["t"], x["id"])); s.risiko, s.hard, s.psq = risiko, hard, psq
+        s.gagal, s.qa, s.kurs, s.akun = broker_gagal_batal, quote_akun, kurs, akun or {}
+        s.pos = [dict(p) for p in buka]; s.order, s.tunggu, s.log, s.selesai = [], [], [], []
+        s.realisasi = D(0); s.t_max = D(0)
+    def catat(s, t, k, o, **x): s.log.append((t, k, o["id"] if isinstance(o, dict) else o, x))
+    def kunci(s, t): return any(a <= t < b for a, b in s.lock)
+    def kunci_antara(s, a, b): return any(x > a and x <= b for x, _ in s.lock)     # muncul sesudah a s.d. tepat b
+    def loss(s): return s.realisasi + sum((p.get("rugi", D(0)) for p in s.pos), D(0))
+    def forward(s): return sum((p.get("fwd", s.risiko) for p in s.pos), D(0))
+    # --- langkah 7 pada waktu penilaian akun ---
+    def nilai(s, sig, t):
+        if s.kunci(t): return s.catat(t, "HABIS:LOCKOUT", sig)
+        q = pilih_quote(s.qa if s.qa is not None else [x + (None,) for x in s.q[sig["inst"]]], t)
+        b = biaya(sig, q, pilih_quote(s.kurs, t) if s.kurs is not None else None, s.akun)
+        if b is None: return s.catat(t, "REJECT:biaya_tidak_diketahui", sig)
+        if b / sig["atr"] > D("0.2"): return s.catat(t, "REJECT:batas_biaya", sig)
+        if s.forward() + s.risiko > s.hard - s.loss(): return s.catat(t, "REJECT:risiko_gabungan", sig)
+        s.catat(t, "ALLOW", sig, fallback=q[3], umur=q[2]); aktif = t + s.lat
+        if aktif > sig["expiry"]: return s.catat(t, "HANGUS:lewat_expiry", sig)
+        if s.kunci_antara(t, aktif): return s.catat(t, "HABIS:LOCKOUT_sebelum_aktif", sig)
+        batal = min([a + s.lat for a, _ in s.lock if a > aktif], default=AKHIR)
+        s.order.append(dict(sig=sig, aktif=aktif, batal=batal, lihat=False, dinilai=t))
+    def tutup(s, p, t, sebab, harga):
+        s.pos.remove(p); s.realisasi += p.get("rugi", D(0)); s.selesai.append((p["inst"], t, sebab, harga)); s.catat(t, "TUTUP:" + sebab, p["inst"])
+    def isi(s, o, t, bid, ask):
+        g = o["sig"]; h = ask if g["arah"] > 0 else bid
+        if t < o["aktif"]: return
+        if (g["batas"] - h) * g["arah"] >= TICK:
+            s.order.remove(o); harga = g["batas"] if o["lihat"] else h
+            s.pos.append(dict(inst=g["inst"], arah=g["arah"], sl=g["sl"], horizon=g["horizon"], harga=harga, masuk=t, id=g["id"])); s.catat(t, "ISI", g, harga=harga)
+        else: o["lihat"] = True
+    def cek_keluar(s, qs, t, hanya_event=False):
+        for p in list(s.pos):
+            if p["inst"] not in qs: continue
+            bid, ask = qs[p["inst"]]; h = bid if p["arah"] > 0 else ask
+            if s.taf["J1"] != "A" and p.get("masuk") == t: continue
+            if not hanya_event and (p["sl"] - h) * p["arah"] >= 0: s.tutup(p, t, "SL", h)
+            elif t >= p.get("event", AKHIR): s.tutup(p, t, "event_exit", h)
+            elif not hanya_event and t >= p.get("horizon", AKHIR): s.tutup(p, t, "timeout", h)
+    def nilai_tertunda(s, t):
+        for g in sorted(s.tunggu, key=lambda x: x["id"]):
+            if any(p["inst"] == g["inst"] for p in s.pos): continue
+            s.tunggu.remove(g)
+            if t <= g["expiry"]: s.nilai(g, t)
+            else: s.catat(t, "HANGUS:belum_terkonfirmasi", g)
+    def kuotasi(s, t, qs):
+        """Bab 6, urutan pada satu quote bertimestamp t, langkah 1-4."""
+        qs = {i: v for i, v in qs.items() if 0 < v[0] < v[1]}                      # SAKSI-C14
+        for o in list(s.order):                                                    # 1
+            batal, lewat = o["batal"] <= t, t > o["sig"]["expiry"]
+            if s.taf["J3"] == "B" and batal and lewat: batal = o["batal"] <= o["sig"]["expiry"]
+            if batal and not s.gagal: s.order.remove(o); s.catat(t, "CANCELLED", o["sig"]); continue
+            if lewat: s.order.remove(o); s.catat(t, "EXPIRED", o["sig"]); continue
+            if batal and not o.get("minta"): o["minta"] = True; s.catat(t, "CANCEL_REQUESTED", o["sig"])
+            if s.taf["J1"] != "B" and o["sig"]["inst"] in qs: s.isi(o, t, *qs[o["sig"]["inst"]])
+        s.cek_keluar(qs, t)                                                        # 2
+        s.nilai_tertunda(t)                                                        # 3
+        for o in list(s.order):                                                    # 4
+            if o["sig"]["inst"] in qs and (s.taf["J1"] == "B" or o["dinilai"] == t): s.isi(o, t, *qs[o["sig"]["inst"]])
+    def keputusan(s, t, qs):
+        """Langkah 5-7 untuk semua sinyal yang terbit pada t."""
+        baru = [g for g in s.sig if g["t"] == t]
+        for g in baru:
+            for o in [o for o in s.order if o["sig"]["inst"] == g["inst"]]: s.order.remove(o); s.catat(t, "CANCELLED", o["sig"], sebab="reversal")
+            for p in s.pos:
+                if p["inst"] == g["inst"]: p.setdefault("event", t + s.lat)
+            s.catat(t, "SIGNAL_CANDIDATE", g)
+        ulang = s.taf["J2"] == "B" and s.lat == NOL and baru                       # SAKSI-C11/C01: quote t masih memenuhi syarat
+        if ulang: s.cek_keluar(qs, t, hanya_event=True)
+        for g in baru:
+            if s.kunci(t): s.catat(t, "HABIS:LOCKOUT_saat_sinyal", g); continue
+            if not s.psq and any(p["inst"] == g["inst"] for p in s.pos): s.tunggu.append(g)
+            else: s.nilai(g, t)
+        if ulang:
+            for o in list(s.order):
+                if o["dinilai"] == t and o["sig"]["inst"] in qs: s.isi(o, t, *qs[o["sig"]["inst"]])
+    def jalan(s):
+        w = sorted({x[0] for v in s.q.values() for x in v} | {g["t"] for g in s.sig})
+        for t in w:
+            qs = {i: (x[1], x[2]) for i, v in s.q.items() for x in v if x[0] == t}
+            # J2-B: quote pada waktu sinyal tidak memicu timeout sebelum event exit yang berlaku pada quote yang sama (L-17)
+            if s.taf["J2"] == "B" and s.lat == NOL:
+                for g in s.sig:
+                    for p in s.pos:
+                        if g["t"] == t and p["inst"] == g["inst"]: p.setdefault("event", t)
+            if qs: s.kuotasi(t, qs)
+            s.keputusan(t, qs); s.t_max = max(s.t_max, s.forward())
+        return s
+    def jenis(s, sid=None): return [k for _, k, i, _ in s.log if sid is None or i == sid]
+```
+
+### `r4d_uji.py`
+
+```python
+from r4d_ref import *
+import r4c_ref as R
+S = D("0.00005"); T = DT(2030, 1, 8); MS = lambda n: TD(milliseconds=n); L = MS(500); MIN = TD(minutes=1)
+n = 0
+def cek(nama, dapat, harap):
+    global n
+    assert dapat == harap, f"{nama}\n  dapat {dapat}\n  harap {harap}"; n += 1; print(f"ok   {nama}")
+q = lambda t, m: (t, D(m) - S, D(m) + S)
+E = "EURUSD"; M = "1.17"; JAUH = "1.18"           # JAUH: di atas batas beli, order menunggu
+lama = lambda inst=E, arah=-1, sl="1.3", **k: dict(dict(inst=inst, arah=arah, sl=D(sl), horizon=T + 300 * DAY), **k)
+g = sinyal(E, T, 1, M)
+w = lambda s, k: [t - T for t, j, *_ in s.log if j == k]
+def sim(qs, **k): return Sim({E: qs}, k.pop("sig", [g]), **k).jalan()
+
+s = sim([q(T, M), q(T + MS(400), M), q(T + L, M)]); cek("#1 tanpa posisi lama: dinilai saat sinyal, aktif +500 ms", (w(s, "ALLOW"), w(s, "ISI")), ([NOL], [L]))
+s = sim([q(T, M), q(T + MS(700), M), q(T + MS(1100), M), q(T + MS(1200), M)], buka=[lama()])
+cek("#2 tertutup +700 ms: dinilai +700, aktif +1200; batas/SL/expiry dari sinyal", (w(s, "TUTUP:event_exit"), w(s, "ALLOW"), w(s, "ISI"), s.pos[0]["sl"]), ([MS(700)], [MS(700)], [MS(1200)], g["sl"]))
+s = sim([q(T, M), q(T + DAY + MS(1), M), q(T + DAY + H, M)], buka=[lama()]); cek("#3 belum terkonfirmasi 24 jam: hangus", (s.jenis(g["id"])[-1], s.order, s.pos), ("HANGUS:belum_terkonfirmasi", [], []))
+def k4(lat): s = sim([q(T - H, M), q(T + DAY, M)], lat=lat, buka=[lama()]); return s.jenis(g["id"])[-1], w(s, "ISI")
+cek("#4 tepat 24 jam: 500 ms hangus; 0 aktif tepat di expiry", (k4(L), k4(NOL)), (("HANGUS:lewat_expiry", []), ("ISI", [DAY])))
+s = sim([q(T, M), q(T + MS(200), "1.1755"), q(T + MS(700), M)], buka=[lama(sl="1.175")]); cek("#5 SL lama kena sebelum event exit: dinilai saat SL", (w(s, "TUTUP:SL"), w(s, "ALLOW"), w(s, "ISI")), ([MS(200)], [MS(200)], [MS(700)]))
+G = "GBPUSD"; ga, gb = sinyal(E, T, 1, M, sid="b"), sinyal(G, T, 1, M, sid="a"); t1 = T + H
+s = Sim({E: [q(T, M), q(t1, M)], G: [q(T, M), q(t1, M)]}, [ga, gb], buka=[lama(), lama(G)]).jalan()
+cek("#6 dua pair tertutup bersamaan: tutup dulu, nilai urut signal_id", [(k, i) for t, k, i, _ in s.log if t == t1], [("TUTUP:event_exit", E), ("TUTUP:event_exit", G), ("ALLOW", "a"), ("ALLOW", "b")])
+s = Sim({E: [q(T, M), q(t1, M)]}, [g], buka=[lama(rugi=D("0.7"))]); a = s.loss(); s.jalan(); cek("#7 rugi lama dihitung sekali", (a, s.loss(), s.realisasi), (D("0.7"),) * 3)
+def k8(x): s = sim([q(T, M), q(T + L, M)], lockout=[(T + x, T + x + MS(1))]); return s.jenis(g["id"])[-1]
+cek("#8 LOCKOUT sesudah penilaian, dan tepat saat aktivasi", (k8(MS(200)), k8(L)), ("HABIS:LOCKOUT_sebelum_aktif",) * 2)
+def k9(x): s = sim([q(T, M), q(T + H, JAUH), q(T + 2 * H + x, M)], lockout=[(T + 2 * H, T + 2 * H + MS(1))]); return s.jenis(g["id"])[-1]
+cek("#9 order menunggu, quote +499/+500/+501 ms", [k9(MS(x)) for x in (499, 500, 501)], ["ISI", "CANCELLED", "CANCELLED"])
+s = sim([q(T, M), q(T + L, M), q(T + 3 * H, M)], lockout=[(T + 2 * H, T + 4 * H)]); cek("#10 LOCKOUT sesudah terisi: posisi tetap", (len(s.pos), s.selesai), (1, []))
+s = sim([q(T, M), q(T + H, M), q(T + 2 * H, M)], buka=[lama()], lockout=[(T - H, T + MS(1))]); cek("#11 LOCKOUT saat sinyal, selesai sebelum dinilai: tanpa order, exit jalan", (s.jenis(g["id"])[-1], s.selesai[0][2], s.pos), ("HABIS:LOCKOUT_saat_sinyal", "event_exit", []))
+s = sim([q(T, M), q(T + H, M), q(T + 2 * H, M)], buka=[lama()], lockout=[(T + MIN, T + 2 * MIN)]); cek("#12 LOCKOUT mulai dan selesai saat menunggu: normal", s.jenis(g["id"])[1:], ["ALLOW", "ISI"])
+s = sim([q(T, M), q(T + H, JAUH), q(T + 3 * H, M)], lockout=[(T + 2 * H, T + 4 * H)], broker_gagal_batal=True)
+cek("#13 batal belum terkonfirmasi: bukan CANCELLED, fill dicatat", (s.jenis(g["id"])[-2:], len(s.pos)), (["CANCEL_REQUESTED", "ISI"], 1))
+x = lambda u, b="1.1690", a="1.1692", lab=None: (T - u, D(b), D(a), lab); rusak = x(NOL, "1.1693", "1.1692")
+cek("#15 fallback umur 1 menit, 1 jam, 1 jam 1 detik", [(r := pilih_quote([x(u), rusak], T)) and (r[2], r[3]) for u in (MIN, H, H + TD(seconds=1))], [(MIN, True), (H, True), None])
+cek("#16 bar STALE dilewati, bar GAP dipakai bila <= 1 jam", [pilih_quote([x(u, lab="GAP"), x(NOL, lab="STALE")], T) is not None for u in (H, 2 * H)], [True, False])
+def ak(qa, **k): return sim([q(T, M), q(T + L, M)], quote_akun=qa, **k).jenis(g["id"])[1:]
+cek("#17 quote akun A rusak, B baik", (ak([rusak]), ak([x(NOL, "1.16995", "1.17005")])), (["REJECT:biaya_tidak_diketahui"], ["ALLOW", "ISI"]))
+baik = [x(MIN, "1.16995", "1.17005"), rusak]; kom = dict(komisi=D("3.5"), butuh_kurs=True)
+s = sim([q(T, M)], quote_akun=baik, kurs=[x(MIN), rusak], akun=kom); r = [z for *_, k, _i, z in s.log if k == "ALLOW"][0]
+cek("#18 quote akun dan kurs rusak: fallback 1 menit, dicatat; kurs > 1 jam = REJECT", (r, sim([q(T, M)], quote_akun=baik, kurs=[x(2 * H), rusak], akun=kom).jenis(g["id"])[-1]), (dict(fallback=True, umur=MIN), "REJECT:biaya_tidak_diketahui"))
+s = sim([q(T - H, M), q(T + TD(seconds=1), M)], buka=[lama(horizon=T)]); cek("#19 event exit dan timeout pada quote yang sama", s.selesai[0][2], "event_exit")
+s = sim([q(T, M), q(T + H, M)], buka=[lama()], psq=True); cek("kohor Primary Signal Quality: dinilai pada waktu sinyal", w(s, "ALLOW"), [NOL])
+s = sim([q(T - H, M), q(T, M)], buka=[lama(horizon=T)]); cek("timeout pada quote tepat waktu sinyal, latency 500 ms: akun dinilai pada waktu sinyal", (s.selesai[0][2], w(s, "ALLOW")), ("timeout", [NOL]))
+s = sim([q(T, M), q(T + H, M)], buka=[lama()], lockout=[(T + H, T + 2 * H)]); cek("LOCKOUT mulai tepat pada waktu penilaian: kesempatan habis", s.jenis(g["id"])[-1], "HABIS:LOCKOUT")
+print(f"{n} cek pasti lulus (#14 WARM_UP diuji di r4d_regresi.py)\n\nTAFSIR GANDA (input sama)")
+beda = []
+def dua(j, ket, f):
+    a, b = f({j: "A"}), f({j: "B"}); c = f({j: "P"}) if j == "J1" else None; beda.append(j) if a != b and j not in beda else None
+    print(f"{j} {ket}\n     A: {a}\n     B: {b}\n     {'BERBEDA' if a != b else 'sama'}" + (f"; usulan A14: {c}" if c else ""))
+P5 = ["AUDUSD", "USDCAD"]; lain = [lama(i, 1, "0.5") for i in ("USDCHF", "USDJPY", "NZDUSD")]
+def j1a(taf):   # hard 5%, 1% per trade: 3 posisi lain + posisi lama EURUSD; dua pair lain berbalik tanpa posisi lama
+    sg = [sinyal(i, T, 1, M) for i in [E] + P5]
+    s = Sim({i: [q(T, M), q(T + H, M)] for i in [E] + P5}, sg, buka=lain + [lama()], taf=taf).jalan(); return s.jenis(sg[0]["id"])[-1]
+dua("J1", "pair lain terisi pada quote yang sama dengan penutupan posisi lama", j1a)
+def j1b(taf):   # gap melewati batas beli dan SL sekaligus, lalu harga kembali
+    s = sim([q(T, M), q(T + H, JAUH), q(T + 2 * H, "1.13"), q(T + 3 * H, "1.15")], taf=taf); return "tertutup SL di quote yang sama" if s.selesai else "posisi masih terbuka"
+dua("J1", "satu gap melewati batas entry dan SL order yang menunggu", j1b)
+def j2a(taf): s = sim([q(T - H, M), q(T, M), q(T + H, "1.1705")], lat=NOL, buka=[lama(horizon=T)], taf=taf); return s.selesai[0][2]
+dua("J2", "latency 0, quote tepat pada waktu sinyal, hari ke-250", j2a)
+def j2b(taf): s = sim([q(T - H, M), q(T, M), q(T + H, "1.1705")], lat=NOL, taf=taf); return [(str(t - T), str(z["harga"])) for t, k, _, z in s.log if k == "ISI"]
+dua("J2", "latency 0, quote tepat pada waktu sinyal, entry", j2b)
+def j3(taf): s = sim([q(T, M), q(T + H, JAUH), q(T + 3 * DAY, M)], lockout=[(T + 2 * DAY, T + 2 * DAY + H)], taf=taf); return s.jenis(g["id"])[-1]
+dua("J3", "order lewat expiry tanpa quote (akhir pekan), LOCKOUT mulai sesudahnya, lalu quote pertama", j3)
+semua = P5 + [E, G, "USDCHF", "USDJPY", "NZDUSD"]
+s = Sim({i: [q(T, M), q(T + H, M)] for i in semua}, [sinyal(i, T, 1, M) for i in semua]).jalan()
+print(f"\nCATATAN: tujuh pair berbalik bersamaan, akun kosong, hard 5%: {s.jenis().count('ALLOW')} ALLOW, risiko terbuka {s.forward()}% (order menunggu tidak dihitung, SAKSI-C12 b)")
+print("tafsir yang hasilnya berbeda:", beda)
+```
+
+### `r4d_regresi.py`
+
+```python
+"""Ulang 43 cek putaran 2 dengan jawaban K-51: H2=A (WARM_UP seperti P-04), H3=B (batal), H4=B (saring), H5=B (REJECT)."""
+import r4c_ref
+r4c_ref.AWAL.update(H1="B", H2="A", H3="B", H4="B", H5="B")
+import r4c_uji as u
+t = u.DT(2030, 1, 9); K = dict(r4c_ref.AWAL)
+u.cek("#14 WARM_UP saat berganti", u.h2(K), ("ABSTAIN_INSUFFICIENT_DATA", "posisi lama terbuka=1", "besoknya", "SIGNAL_CANDIDATE"))
+print("total cek pasti:", u.lulus)
 ```
