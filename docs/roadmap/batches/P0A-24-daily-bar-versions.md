@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-24 |
-| Status | Review |
+| Status | Selesai |
 | Task | A-06 |
 | Risiko | Critical |
 | Mode | Single |
@@ -167,7 +167,7 @@ Test lama tidak dilonggarkan. Yang boleh berubah hanya argumen kalender, nama ve
 | B — Design | Batas crate dipatuhi; satu fungsi agregasi; aturan append-only P0A-18 | PASS |
 | C — PoC | Delapan skenario terulang di kode lama | PASS |
 | D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
-| E — System | Regresi seluruh suite; CI 4/4 termasuk Windows | NOT RUN |
+| E — System | Regresi seluruh suite; CI 4/4 termasuk Windows | PASS |
 | F — Evidence | Bukti sintetis tidak ditulis sebagai bukti dataset asli; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 **Yang tidak dibuktikan batch ini:** perilaku di dataset asli, dan kebenaran isi kalender. Riwayat versi juga tetap bisa berbeda antara DB yang diisi bertahap dan yang dibangun sekaligus (P0A-21 Bab 4.5). Hal yang sama berlaku untuk generasi kalender baru: H1 yang telat di seri lama ikut di versi pertama seri baru. Jam mundur hanya terdeteksi bila listing itu sudah punya baris H1 dengan waktu terima yang lebih baru.
