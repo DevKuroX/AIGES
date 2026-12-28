@@ -83,15 +83,17 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 ### 3.3 Yang masih dibutuhkan dari owner sebelum coding
 
 1. **Desain penyimpanan (D-3b).** Bahan keputusannya di Bab 4.8. Kriteria 7, 8, 10, 11, dan 12 menguji hasilnya, bukan bentuk tabelnya.
-2. **Penegasan dua akibat K-54.** Keduanya ditulis menurut aturan yang sudah terkunci, tetapi memengaruhi exit atau entry:
-   - **Baris T6 (D-1).** K-54 menetapkan sinyalnya `ABSTAIN_INSUFFICIENT_DATA`, tetapi tidak menyebut nasib arah dan event exit. Spesifikasi Bab 6 langkah 5 menerbitkan event exit begitu arah berganti, tanpa menyebut kasus ini. **Usulan auditor:** cek kalender dilakukan sebelum langkah 5 dan diperlakukan sama dengan ABSTAIN data lain (`K-50 A1`, `K-51 A9`): arah tetap dan tidak ada event exit. Akibatnya:
+2. **Penegasan dua akibat K-54.** Keduanya usulan auditor yang memengaruhi exit atau entry:
+   - **Baris T6 (D-1).** K-54 menetapkan sinyalnya `ABSTAIN_INSUFFICIENT_DATA`, tetapi tidak menyebut nasib arah dan event exit. Spesifikasi Bab 6 langkah 5 menerbitkan event exit begitu arah berganti, dan langkah 4 menyerahkan kasus ini ke sini. **Usulan auditor:** cek kalender dilakukan sebelum langkah 5 dan diperlakukan sama dengan ABSTAIN data lain (`K-50 A1`, `K-51 A9`): arah tetap dan tidak ada event exit. Akibatnya:
      - (a) Pergantian **sebelum** awal jendela kalender baru menjadi sinyal di hari pertama jendela, jadi entry bisa jauh terlambat dari pergantian aslinya.
      - (b) **Sesudah** batas akhir, tidak ada lagi sinyal atau event exit dengan kalender itu. Posisi lama hanya ditutup SL atau timeout.
      - (c) Kalender yang diperluas berarti generasi dan DB baru (K-46, Bab 4.4). Kelanjutan arah, sinyal, dan posisi dari generasi lama **belum diputuskan**; demo sintetis tidak membutuhkannya.
-     - **Alternatif:** event exit untuk sinyal lama tetap terbit walau sinyal barunya `ABSTAIN`, sehingga posisi lama tertutup mengikuti pergantian arah.
+     - **Alternatif:** event exit untuk sinyal lama tetap terbit walau sinyal barunya `ABSTAIN`, sehingga posisi lama tertutup mengikuti pergantian arah. Bila alternatif dipilih, owner juga perlu menetapkan apakah arah tersimpan ikut berubah.
    - **Baris T7 (D-2).** Bila event exit tidak bisa dibuat, sinyal baru tetap terbit. Posisi lama sudah ditutup atau akan ditutup timeout dalam kurang dari 24 jam.
-3. **Profil gap untuk data sintetis.** Tier 1 menolak trade tanpa profil gap yang berlaku. Profil berstatus `synthetic_test_only` ditolak di jalur produksi (`F-75`), dan profil hasil kalibrasi berasal dari histori serta baru berlaku sejak 18 Des 2026. Tanpa keputusan, job demo hanya bisa menghasilkan `REJECT`, sehingga bagian `ALLOW`/`REDUCE` di kriteria 14 tidak tercapai. **Usulan auditor:** job strategi menerima profil sintetis hanya bila seluruh H1 yang dibacanya berasal dari `SyntheticFixture`; satu baris asal lain membuat job gagal, dan keluarannya diberi label sintetis. `F-75` untuk data asli tidak berubah.
+3. **Profil gap untuk data sintetis.** Tier 1 menolak trade tanpa profil gap yang berlaku. Aturan `F-75` melarang profil berstatus `synthetic_test_only` di jalur produksi, dan profil hasil kalibrasi berasal dari histori serta baru berlaku sejak 18 Des 2026. `F-75` saat ini hanya ditegakkan di jalur portofolio; Tier 1 tidak memeriksa status profil. Tanpa keputusan, profil sintetis tidak boleh dipakai job, jadi demo hanya `REJECT`, sehingga bagian `ALLOW`/`REDUCE` di kriteria 14 tidak tercapai. **Usulan auditor:** job strategi menerima profil sintetis hanya bila seluruh H1 yang dibacanya berasal dari `SyntheticFixture`; satu baris asal lain membuat job gagal, dan keluarannya diberi label sintetis. `F-75` untuk data asli tidak berubah. Penjagaan asal data harus dibuat di job ini.
 4. **Izin mulai implementasi.**
+
+Tidak menahan demo sintetis, tetapi wajib ditegaskan owner sebelum strategi berjalan maju di data asli: apakah H1 yang diterima terlambat boleh dipakai sebagai quote (Bab 4.2).
 
 ## 4. Pekerjaan
 
@@ -106,7 +108,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 ### 4.2 Input: quote, tick, dan kalender
 
 - **Quote sinyal (P-04):** bar H1 selesai berlabel `FRESH` atau `GAP`, close bid dan ask dari jam yang sama, waktu quote = akhir bar, umur ≤ 1 jam inklusif. Quote tidak valid dilewati ke quote sebelumnya selama masih ≤ 1 jam. Dibaca lewat `load_intraday_bars_as_of`.
-- **H1 yang diterima belakangan (K-27):** untuk quote, versi pertama yang tersimpan dianggap diketahui sejak bar tutup, sama seperti histori yang diunduh belakangan; koreksi hanya terbaca sesudah diterima. Ini aturan K-27, bukan aturan baru. Bar harian lebih ketat karena P0A-24 bisa membedakan H1 telat dari versi harian pertama. Keputusan yang sudah tersimpan tidak berubah oleh H1 yang datang kemudian (Bab 4.4).
+- **H1 yang diterima belakangan (K-27):** untuk quote, versi pertama yang tersimpan dianggap diketahui sejak bar tutup, sama seperti histori yang diunduh belakangan; koreksi hanya terbaca sesudah diterima. Untuk histori dan data sintetis ini mengikuti K-27. Untuk H1 yang telat saat berjalan maju, ini tafsir auditor dan wajib ditegaskan owner sebelum dipakai di data asli (Bab 3.3). Bar harian lebih ketat karena P0A-24 bisa membedakan H1 telat dari versi harian pertama. Keputusan yang sudah tersimpan tidak berubah oleh H1 yang datang kemudian (Bab 4.4).
 - **Selalu disimpan (`P0B-04-A16`):** bid, ask, waktu, `received_at`, umur, dan `quote_fallback` (benar setiap kali bar atau quote yang lebih baru dilewati). Quote yang diterima sesudah waktu keputusan ditandai, supaya terlihat bahwa ia bergantung pada K-27. Label `STALE` tidak dipakai untuk ini.
 - **Fungsi pemilih quote sama** untuk quote sinyal, quote akun, dan kurs. Waktu rujukannya parameter.
 - **Tick (P-08)** dan ukuran kontrak dari konfigurasi instrumen berversi yang disebut di konfigurasi run. Untuk demo: file sintetis baru, berlabel jelas. Tidak ada nilai bawaan.
