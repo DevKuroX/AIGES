@@ -1,0 +1,26 @@
+# AIGES synthetic instrument specification config for P0B-06 demo (NOT provider metadata).
+#
+# Tick size, contract size, lot bounds, and margin requirement for synthetic demo runs.
+# Fail-closed: no defaults exist in code.
+version = "instrument-specs-demo-synthetic-v0.1"
+status = "synthetic_test_only"
+
+[[instruments]]
+canonical_instrument = "EURUSD"
+base_currency = "EUR"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[instruments]]
+canonical_instrument = "USDJPY"
+base_currency = "USD"
+quote_currency = "JPY"
+contract_size = "100000"
+tick_size = "0.001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
