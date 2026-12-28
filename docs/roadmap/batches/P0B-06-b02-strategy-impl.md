@@ -30,14 +30,14 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 - **Bukan tujuan:** membuktikan edge, profit, atau hasil di data asli.
 - **Dependensi (harus `Selesai`):** B-01, B-06, T0-13, P0A-12, P0A-16, P0A-21, P0A-24.
 - **Prasyarat temuan (owner, K-49):** `P0A-21-A5`, `-A7`, dan `-A9` `RESOLVED` lewat implementasi dan audit P0A-24 (#131, [audit](../../reports/P0A-24-audit.md)). Batch ini tidak mengubah status itu. Bila salah satunya dibuka lagi, batch ini berhenti.
-- **Prasyarat owner (wajib sebelum mulai):** tiga butir Bab 3.3.
+- **Prasyarat owner (wajib sebelum mulai):** empat butir Bab 3.3.
 - **Temuan yang ditutup:** `AUD-P0-RESEARCH-12`, `AUD-P0-RESEARCH-20`, `AUD-P0-RESEARCH-26`, `P0B-04-A16` (bagian pencatatan quote).
 
 **Kriteria terima:**
 
 1. **Hitungan.** EMA, volatilitas, forecast, ATR, batas entry, SL, dan timeout sama dengan hitungan pembanding di luar kode produksi, pada setiap hari keputusan. Contoh Bab 7 spesifikasi cocok persis.
 2. **Data yang dipakai.** Bar harian strategi dibentuk menurut Bab 4.1. Bar yang tidak `FRESH` di bid dan ask, atau punya jam satu sisi, tidak masuk hitungan.
-3. **Point-in-time.** Mengubah, menambah, atau menghapus data yang baru diketahui sesudah waktu keputusan tidak mengubah keputusan itu.
+3. **Point-in-time.** Data yang baru diketahui sesudah waktu keputusan tidak mengubah keputusan itu: bar yang belum tutup, koreksi dengan `received_at` sesudahnya, dan H1 telat pada bar harian (P0A-24 Bab 4.3). Versi pertama H1 untuk quote dianggap diketahui sejak bar tutup (K-27); lihat Bab 4.2.
 4. **Transisi.** Setiap baris tabel Bab 4.4 (T1 sampai T7) punya test, termasuk hari tidak layak di tengah pergantian arah.
 5. **ABSTAIN.** Setiap alasan di Bab 4.5, termasuk kalender yang tidak mencakup timeout (D-1), menghasilkan jenis ABSTAIN yang benar, tanpa entry, SL, atau arah yang dikarang.
 6. **Sinyal.** Satu pergantian menghasilkan tepat satu sinyal dengan `reversal_id` yang tetap. Sinyal tidak membawa asumsi biaya.
@@ -76,7 +76,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 | Keputusan | Status |
 |---|---|
 | **D-1** Kalender beku harus mencakup seluruh rentang sampai timeout hari bursa ke-250. Bila tidak, tidak ada tanggal timeout yang dikarang dan sinyalnya menjadi `ABSTAIN_INSUFFICIENT_DATA`. Perluasan kalender adalah pekerjaan data terpisah | `LOCKED` |
-| **D-2** `valid_until` event exit dihitung eksplisit dan disimpan, mengikuti timeout sinyal lama: tidak kurang dari 24 jam sesudah event dibuat dan tidak melewati timeout itu. Bila keduanya tidak bisa dipenuhi, event tidak dibuat dan statusnya kegagalan yang eksplisit. Perubahan atau pembatalan adalah event baru | `LOCKED` dengan batasan |
+| **D-2** `valid_until` event exit dihitung eksplisit dan disimpan, mengikuti timeout sinyal lama: tidak kurang dari 24 jam sesudah event dibuat dan tidak melewati timeout itu. Bila keduanya tidak bisa dipenuhi, event tidak dibuat dan statusnya kegagalan yang eksplisit. Perubahan atau pembatalan adalah event baru; riwayat tidak dihapus | `LOCKED` dengan batasan |
 | **D-3a** Tipe data EWMAC tanpa TP | `LOCKED` |
 | **D-3b** Tabel baru, jumlahnya, dan migrasinya | **Belum disetujui**; lewat keputusan arsitektur terpisah |
 
@@ -84,9 +84,14 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 1. **Desain penyimpanan (D-3b).** Bahan keputusannya di Bab 4.8. Kriteria 7, 8, 10, 11, dan 12 menguji hasilnya, bukan bentuk tabelnya.
 2. **Penegasan dua akibat K-54.** Keduanya ditulis menurut aturan yang sudah terkunci, tetapi memengaruhi exit atau entry:
-   - **Baris T6 (D-1).** ABSTAIN karena kalender diperlakukan sama dengan ABSTAIN data lain (L-31, `K-50 A1`, `K-51 A9`): arah tetap, posisi lama tidak ditutup, dan pergantian diproses pada keputusan layak berikutnya. Akibatnya, bila kalender lama tidak mencukupi, entry bisa jauh terlambat dari pergantian aslinya, dan posisi lama hanya ditutup SL atau timeout.
+   - **Baris T6 (D-1).** K-54 menetapkan sinyalnya `ABSTAIN_INSUFFICIENT_DATA`, tetapi tidak menyebut nasib arah dan event exit. Spesifikasi Bab 6 langkah 5 menerbitkan event exit begitu arah berganti, tanpa menyebut kasus ini. **Usulan auditor:** cek kalender dilakukan sebelum langkah 5 dan diperlakukan sama dengan ABSTAIN data lain (`K-50 A1`, `K-51 A9`): arah tetap dan tidak ada event exit. Akibatnya:
+     - (a) Pergantian **sebelum** awal jendela kalender baru menjadi sinyal di hari pertama jendela, jadi entry bisa jauh terlambat dari pergantian aslinya.
+     - (b) **Sesudah** batas akhir, tidak ada lagi sinyal atau event exit dengan kalender itu. Posisi lama hanya ditutup SL atau timeout.
+     - (c) Kalender yang diperluas berarti generasi dan DB baru (K-46, Bab 4.4). Kelanjutan arah, sinyal, dan posisi dari generasi lama **belum diputuskan**; demo sintetis tidak membutuhkannya.
+     - **Alternatif:** event exit untuk sinyal lama tetap terbit walau sinyal barunya `ABSTAIN`, sehingga posisi lama tertutup mengikuti pergantian arah.
    - **Baris T7 (D-2).** Bila event exit tidak bisa dibuat, sinyal baru tetap terbit. Posisi lama sudah ditutup atau akan ditutup timeout dalam kurang dari 24 jam.
-3. **Izin mulai implementasi.**
+3. **Profil gap untuk data sintetis.** Tier 1 menolak trade tanpa profil gap yang berlaku. Profil berstatus `synthetic_test_only` ditolak di jalur produksi (`F-75`), dan profil hasil kalibrasi berasal dari histori serta baru berlaku sejak 18 Des 2026. Tanpa keputusan, job demo hanya bisa menghasilkan `REJECT`, sehingga bagian `ALLOW`/`REDUCE` di kriteria 14 tidak tercapai. **Usulan auditor:** job strategi menerima profil sintetis hanya bila seluruh H1 yang dibacanya berasal dari `SyntheticFixture`; satu baris asal lain membuat job gagal, dan keluarannya diberi label sintetis. `F-75` untuk data asli tidak berubah.
+4. **Izin mulai implementasi.**
 
 ## 4. Pekerjaan
 
@@ -101,13 +106,14 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 ### 4.2 Input: quote, tick, dan kalender
 
 - **Quote sinyal (P-04):** bar H1 selesai berlabel `FRESH` atau `GAP`, close bid dan ask dari jam yang sama, waktu quote = akhir bar, umur ≤ 1 jam inklusif. Quote tidak valid dilewati ke quote sebelumnya selama masih ≤ 1 jam. Dibaca lewat `load_intraday_bars_as_of`.
-- **Selalu disimpan (`P0B-04-A16`):** bid, ask, waktu, umur, dan `quote_fallback` (benar setiap kali bar atau quote yang lebih baru dilewati). Label `STALE` tidak dipakai untuk ini.
+- **H1 yang diterima belakangan (K-27):** untuk quote, versi pertama yang tersimpan dianggap diketahui sejak bar tutup, sama seperti histori yang diunduh belakangan; koreksi hanya terbaca sesudah diterima. Ini aturan K-27, bukan aturan baru. Bar harian lebih ketat karena P0A-24 bisa membedakan H1 telat dari versi harian pertama. Keputusan yang sudah tersimpan tidak berubah oleh H1 yang datang kemudian (Bab 4.4).
+- **Selalu disimpan (`P0B-04-A16`):** bid, ask, waktu, `received_at`, umur, dan `quote_fallback` (benar setiap kali bar atau quote yang lebih baru dilewati). Quote yang diterima sesudah waktu keputusan ditandai, supaya terlihat bahwa ia bergantung pada K-27. Label `STALE` tidak dipakai untuk ini.
 - **Fungsi pemilih quote sama** untuk quote sinyal, quote akun, dan kurs. Waktu rujukannya parameter.
 - **Tick (P-08)** dan ukuran kontrak dari konfigurasi instrumen berversi yang disebut di konfigurasi run. Untuk demo: file sintetis baru, berlabel jelas. Tidak ada nilai bawaan.
 - **Hari bursa** = hari Senin sampai Jumat yang dibuka jadwal mingguan kalender dan bukan libur `full_day`. `early_close` tetap hari bursa.
 - **Timeout (P-07, D-1)** hanya dihitung bila setiap tanggal dari hari sinyal sampai hari bursa ke-250 berada di dalam jendela kalender (`VenueHolidayConfig::covers_date`). Bila tidak: T6.
 - **Jadwal keputusan** di luar jendela itu, misalnya pada masa pemanasan, boleh memakai jadwal mingguan. Libur yang tidak tercatat membuat bar hari itu tidak ada, jadi hasilnya T1, bukan sinyal.
-- **Batas saat ini:** loader menerima jendela paling panjang 366 hari, sedangkan 250 hari bursa sekitar 350 hari. Satu kalender penuh hanya menyisakan 9 sampai 12 hari keputusan yang bisa memberi sinyal (dihitung untuk tiga tanggal awal). Kalender repo sekarang tidak menyisakan satu pun. Cukup untuk demo sintetis, belum untuk berjalan terus.
+- **Batas saat ini:** loader menerima jendela paling panjang 366 hari, sedangkan 250 hari bursa sekitar 350 hari. Satu kalender penuh hanya menyisakan 8 sampai 12 hari keputusan yang bisa memberi sinyal, tergantung tanggal awal dan libur (dihitung untuk semua tanggal awal 2020 sampai 2027, dengan dan tanpa libur 25 Des dan 1 Jan). Kalender repo sekarang tidak menyisakan satu pun. Cukup untuk demo sintetis, belum untuk berjalan terus.
 - **`WARM_UP`:** diterima sebagai input. Belum ada sumbernya, jadi job menulis `warm_up_status = not_configured` dan tidak mengklaim sudah diperiksa.
 - Pair tanpa kalender valid: job gagal dengan pesan jelas (K-47).
 
@@ -123,12 +129,12 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 
 | # | Kondisi pada waktu keputusan | Keputusan | Arah sesudahnya | Event exit |
 |---|---|---|---|---|
-| T1 | Data tidak layak: bar hari bursa sebelumnya tidak ada atau tidak layak, `WARM_UP`, tidak ada quote valid, tick tidak valid, volatilitas nol, atau harga entry/SL tidak positif | `ABSTAIN_INSUFFICIENT_DATA` | Tetap | Tidak |
+| T1 | Data tidak layak: bar hari bursa sebelumnya tidak ada atau tidak layak, `WARM_UP`, tidak ada quote valid, tick tidak valid, volatilitas nol, atau harga entry/SL tidak positif (pengaman, bukan filter strategi) | `ABSTAIN_INSUFFICIENT_DATA` | Tetap | Tidak |
 | T2 | Bar layak kurang dari 300 | `ABSTAIN_INSUFFICIENT_DATA` | Tetap `belum ada` | Tidak |
 | T3 | Arah `belum ada`, \|forecast\| ≥ ambang | `ABSTAIN_NO_SETUP`, alasan `initial_direction` | Menurut tanda forecast | Tidak |
 | T4 | \|forecast\| < ambang | `ABSTAIN_NO_SETUP` | Tetap | Tidak |
 | T5 | Arah sama | `ABSTAIN_NO_SETUP` | Tetap | Tidak |
-| T6 | Arah berganti, tetapi kalender tidak mencakup timeout (D-1) | `ABSTAIN_INSUFFICIENT_DATA`, alasan `timeout_calendar_not_covered` | Tetap | Tidak |
+| T6 (usulan, Bab 3.3) | Arah berganti, tetapi kalender tidak mencakup timeout (D-1) | `ABSTAIN_INSUFFICIENT_DATA`, alasan `timeout_calendar_not_covered` | Tetap | Tidak |
 | T7 | Arah berganti, kalender mencakup timeout | `SIGNAL_CANDIDATE` | Arah baru; sinyal terakhir = sinyal ini | Untuk sinyal terakhir sebelumnya, bila ada (Bab 4.6) |
 
 - Pergantian yang terjadi saat T1 atau T6 diproses pada keputusan layak berikutnya (P-04), sekali saja.
@@ -140,7 +146,7 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 - **Setiap keputusan** menyimpan: `signal_id`, waktu sinyal, strategi dan versi, versi engine, instrumen, versi dan SHA kalender, versi dan SHA konfigurasi, jumlah bar layak, EMA, volatilitas, forecast, ATR, arah sebelum dan sesudah, quote (Bab 4.2), sesi, status event, bukti pendukung dan penentang, asal instrumen `user_selected`, dan status promosi `research`. Nilai yang belum bisa dihitung ditulis kosong beserta alasannya.
 - **`SIGNAL_CANDIDATE`** menambah: arah, `reversal_id`, `exit_kind = signal_reversal`, mid sinyal, batas entry (L-16, P-08), batas lain zona (P-09), SL (L-14), expiry = waktu sinyal + 24 jam, waktu timeout beserta versi dan SHA kalendernya (P-07, D-1), kondisi invalidasi, status event exit sinyal lama, dan satu leg berporsi risiko 1. Tidak ada TP, lot, atau biaya.
 - **Tipe data baru tanpa TP (D-3a).** Tipe kandidat lama mewajibkan `take_profit_gross` dan `valid_until` berupa tanggal, dan dibaca SAKSI. Tipe itu tidak diubah. TP tidak diisi nol, harga lain, atau nilai penanda.
-- **`ABSTAIN`** menulis alasan rinci (mis. `bars_below_300`, `previous_bar_not_fresh`, `quote_unavailable`, `warm_up`, `tick_invalid`, `volatility_zero`, `timeout_calendar_not_covered`, `initial_direction`, `direction_unchanged`, `below_threshold`) dan tidak memuat field kandidat (`FR-RESEARCH-09`).
+- **`ABSTAIN`** menulis alasan rinci (mis. `bars_below_300`, `previous_bar_not_fresh`, `quote_unavailable`, `warm_up`, `tick_invalid`, `volatility_zero`, `price_not_positive`, `timeout_calendar_not_covered`, `initial_direction`, `direction_unchanged`, `below_threshold`) dan tidak memuat field kandidat (`FR-RESEARCH-09`).
 - `signal_id` dan `reversal_id` dibentuk dari isi, bukan dari jam komputer.
 - Tidak ada label probabilitas (`FR-RESEARCH-06`).
 
@@ -156,6 +162,7 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 | Timeout kurang dari 24 jam lagi, atau tepat pada waktu sinyal | `failed_timeout_within_24h`, tanpa event |
 | Timeout sudah lewat | `failed_timeout_passed`, tanpa event |
 
+- Waktu sinyal dan timeout sama-sama 00:00 UTC, jadi dari job selisihnya selalu kelipatan 24 jam. Selisih di antaranya diuji di tingkat fungsi.
 - Kedua status gagal dihitung di laporan job. Job tidak berhenti karenanya.
 - **Riwayat:** event yang tersimpan tidak diubah atau dihapus. Batch ini tidak pernah mengubah atau membatalkan event exit; bila kelak dibutuhkan, itu event baru dengan nomor berikutnya dan kontraknya diputuskan tersendiri.
 - **Aturan nomor urut (`AUD-P0-RESEARCH-12`):** nomor berikutnya = nomor terakhir yang **diterapkan** + 1. Event yang hangus tidak menghabiskan nomor.
@@ -169,9 +176,9 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 - **Kurs komisi:** biaya dalam mata uang A dinyatakan dalam mata uang kuotasi B memakai harga beli A: `ask` bila pair-nya A/B, `1 ÷ bid` bila B/A (`SAKSI-C08`).
 - **Swap penuh atau nol** (L-27) dipilih di konfigurasi run dan ikut di-hash sebagai trial. Swap penuh membutuhkan tarif dalam satuan harga per malam beserta bukti satuannya. Tarif `account_currency_per_lot_per_night` di model biaya sekarang adalah asumsi, jadi hasilnya `REJECT`.
 - Fungsi Tier 1 yang ada tetap menolak `signal_reversal` tanpa pemeriksaan biaya. Jalur baru memakai ulang perhitungan sizing-nya, bukan menyalin.
-- **Profil gap** untuk test dan demo memakai file sintetis yang masa berlakunya mencakup tanggal keputusan. Profil hasil kalibrasi histori tidak dipakai.
+- **Profil gap** untuk test dan demo memakai file sintetis yang masa berlaku dan `recorded_at`-nya mencakup tanggal keputusan. Profil hasil kalibrasi histori tidak dipakai. Cara job menerimanya menunggu Bab 3.3 butir 3.
 - **Event:** kalender ekonomi belum ada datanya, jadi `WARNING` dengan `deferred_no_provider` (`FR-EVENT-08`). `LOCKOUT` diterima sebagai input dan diuji: sinyal tetap tersimpan, tidak ada akun yang lolos.
-- Hasilnya `HypotheticalTradeProposal` dan Signal Card dari `build_trade_proposals`, satu per akun. Risiko gabungan ditulis belum dinilai, bukan nol. Kesempatan akun per `reversal_id` (P-06) hanya sekali per trial. Trial baru memakai sinyal yang sudah tersimpan dan hanya menambah keputusan akun, dengan data `as_of` waktu sinyal itu.
+- Hasilnya `HypotheticalTradeProposal` dan Signal Card dari `build_trade_proposals`, satu per akun. Risiko gabungan ditulis belum dinilai, bukan nol. Kesempatan akun per `reversal_id` (P-06) hanya sekali per trial. Dasarnya L-27: swap penuh dan swap nol adalah trial terpisah atas sinyal yang sama; ini evaluasi hipotetis, bukan order. Trial baru memakai sinyal yang sudah tersimpan hanya bila semua konfigurasi yang memengaruhi sinyal sama (parameter, konfigurasi forecast, tick); bila berbeda, job gagal. Keputusan akunnya memakai data `as_of` waktu sinyal itu.
 
 ### 4.8 Kebutuhan penyimpanan (bahan keputusan D-3b)
 
@@ -208,7 +215,7 @@ Hasil audit skema di `adf359b` (migrasi `0001` sampai `0015`). Bagian ini mencat
 - `JobType` baru lewat mesin job yang ada, dengan izin tim `RunResearch`. Job `run_research_baseline` tidak diubah. CLI: perintah baru dengan DB, konfigurasi run, instrumen, dan batas waktu akhir.
 - Bar harian turunan wajib sudah ada; bila tidak ada, job gagal dan menyebut perintah yang harus dijalankan.
 - Laporan job memuat hitungan per keputusan, per alasan ABSTAIN, dan per keputusan akun; versi serta SHA semua konfigurasi; asal data; dan `decisions_digest` tanpa jam komputer.
-- **Kalender demo** adalah file sintetis berjendela 366 hari. Semua pergantian arah yang diharapkan menjadi sinyal jatuh di 9 sampai 12 hari keputusan pertama jendelanya; satu pergantian sesudahnya menunjukkan T6.
+- **Kalender demo** adalah file sintetis berjendela 366 hari. Semua pergantian arah yang diharapkan menjadi sinyal jatuh di 8 hari keputusan pertama jendelanya; satu pergantian sesudahnya menunjukkan T6. Loader hanya menerima teks versi `exness_calendar_v0.3`, jadi kalender demo memakai teks itu dengan isi dan SHA berbeda, dan sumbernya ditulis sintetis; aturan loader tidak diubah. Profil gap demo juga memakai teks versi sintetis yang sudah dikenal loader, dengan isi dan SHA sendiri.
 - **Demo:** `apps/worker/examples/` berisi pembuat H1 sintetis (`DataOriginClass::SyntheticFixture`) dan pemanggil biner asli: `derive-daily-bars`, lalu job strategi untuk swap nol dan swap penuh. Harganya rumus tetap yang ditulis di file, dibuat supaya arah berganti; tidak meniru histori nyata. Semua tanggalnya di masa lalu, karena `derive-daily-bars` menolak waktu di masa depan.
 - Keluaran demo diawali tulisan bahwa datanya sintetis dan hasilnya bukan bukti edge. Tidak menampilkan PnL atau winrate.
 
@@ -223,7 +230,7 @@ Hasil audit skema di `adf359b` (migrasi `0001` sampai `0015`). Bagian ini mencat
 | # | Mutasi | Harus ditangkap oleh |
 |---|---|---|
 | M1 | High/low mid dihitung dari bar harian bid dan ask | kriteria 1 |
-| M2 | H1 dibaca lewat `load_intraday_bars_as_of` | kriteria 3, H1 telat |
+| M2 | H1 untuk **bar harian** dibaca lewat `load_intraday_bars_as_of` | kriteria 3, H1 telat |
 | M3 | Bar `GAP` atau `INVALID` ikut dihitung | kriteria 2 |
 | M4 | Jam satu sisi diterima | kriteria 2 |
 | M5 | Pemanasan 299 atau 301 bar | T2, T3 |
@@ -252,6 +259,7 @@ Hasil audit skema di `adf359b` (migrasi `0001` sampai `0015`). Bagian ini mencat
 | M28 | `valid_until` dipanjangkan ke 24 jam walau melewati timeout | D-2 |
 | M29 | Event exit gagal dibuat tanpa status | D-2 |
 | M30 | TP diisi nilai penanda | D-3a |
+| M31 | Profil gap sintetis diterima walau ada H1 yang bukan sintetis | Bab 3.3 butir 3 |
 
 ## 6. Validation gates
 

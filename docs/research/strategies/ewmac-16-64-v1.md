@@ -33,7 +33,7 @@
 | Konfirmasi | Bar harian sudah selesai dan bar terakhir layak pakai. Tidak ada konfirmasi tambahan | L-04, L-09, P-04 |
 | Invalidasi | SL kena, arah berganti, atau order hangus | L-12, L-14, L-16 |
 | Parameter | Semua nilai di Bab 4 dan 5 | Bab 4, Bab 5 |
-| Kondisi tidak berlaku | Data kurang atau cacat, kalender tidak mencakup instrumen, biaya melewati batas atau tidak diketahui | Bab 4.4, Bab 6 |
+| Kondisi tidak berlaku | Data kurang atau cacat, kalender tidak mencakup instrumen, kalender tidak mencakup timeout (`K-54` D-1), biaya melewati batas atau tidak diketahui | Bab 4.4, Bab 6, P-07 |
 | Horizon | Exit saat arah berganti, paling lama 250 hari bursa | L-12, L-17 |
 | Data | H1 bid/ask, kalender venue, model biaya | L-02, L-03, L-18 |
 
@@ -111,7 +111,7 @@ Trade yang ditolak batas ini tetap `SIGNAL_CANDIDATE` dengan `RiskDecision` `REJ
 | L-31 | ABSTAIN | Tidak menutup posisi yang sudah terbuka. Exit hanya karena arah berganti, SL, atau timeout | K-48 S6e |
 | L-32 | Discovery | Tidak dipakai strategi ini; instrumennya tetap (L-01). Spesifikasi Discovery dikerjakan di P0B-08 | K-48 S7 |
 
-Alasan ABSTAIN: `ABSTAIN_NO_SETUP` bila arah tidak berganti; `ABSTAIN_INSUFFICIENT_DATA` bila bar kurang dari 300, venue berada dalam `WARM_UP` (`FR-EVENT-09`, `K-51 A9`), atau data tidak layak (`P-01`, `P-03`, `P-04`, `P-08`; untuk `P-04`, `P-08`, dan `WARM_UP` arah tersimpan tidak berubah, tidak ada event exit, posisi terbuka tidak ditutup, dan pergantian diproses pada keputusan layak berikutnya).
+Alasan ABSTAIN: `ABSTAIN_NO_SETUP` bila arah tidak berganti; `ABSTAIN_INSUFFICIENT_DATA` bila bar kurang dari 300, venue berada dalam `WARM_UP` (`FR-EVENT-09`, `K-51 A9`), kalender tidak mencakup timeout (`P-07`, `K-54` D-1), atau data tidak layak (`P-01`, `P-03`, `P-04`, `P-08`; untuk `P-04`, `P-08`, dan `WARM_UP` arah tersimpan tidak berubah, tidak ada event exit, posisi terbuka tidak ditutup, dan pergantian diproses pada keputusan layak berikutnya).
 
 **Istilah `LOCKOUT` (`K-51`).** `LOCKOUT` hanya berarti `EventDecision` di PRD (`FR-EVENT-03`) dan tidak menghapus `ResearchSignal` (`FR-RESEARCH-09`). Larangan masuk ulang per `reversal_id` disebut "satu kesempatan per pergantian" (`P-06`), bukan lockout. Aturan `LOCKOUT` untuk order bot (dan pengecualian order manual `FR-BOT-29`) ada di Bab 5.1 dan Bab 6.
 
@@ -168,7 +168,7 @@ Untuk satu instrumen pada satu waktu sinyal:
 1. Pair tanpa kalender venue yang valid tidak punya bar harian (K-47), jadi tidak ada keputusan.
 2. Periksa kelayakan data (`P-04`, termasuk jam H1 satu sisi pada `L-05`/`P-03` dan `WARM_UP` `FR-EVENT-09`/`K-51 A9`), validitas tick dari metadata instrumen (`P-08`), dan jumlah bar (`L-08`). Tick diperiksa di langkah 2. `P-04`, `P-08`, dan `WARM_UP` yang tidak layak diperlakukan sama: arah tersimpan tidak berubah, tidak ada event exit, posisi tidak ditutup, dan pergantian diproses pada keputusan layak berikutnya (`K-50 A1`, `K-51 A9`). Tidak layak atau bar kurang dari 300: `ABSTAIN_INSUFFICIENT_DATA`, selesai.
 3. Hitung EMA, volatilitas, forecast, dan ATR dari bar terpakai (`L-05` s.d. `L-07`, `L-18`, `P-01` s.d. `P-03`).
-4. Tentukan arah (`L-10`, `P-05`). Tidak berganti: `ABSTAIN_NO_SETUP`, selesai. Posisi terbuka dibiarkan (`L-31`).
+4. Tentukan arah (`L-10`, `P-05`). Tidak berganti: `ABSTAIN_NO_SETUP`, selesai. Posisi terbuka dibiarkan (`L-31`). Berganti, tetapi kalender tidak mencakup timeout (`P-07`): `ABSTAIN_INSUFFICIENT_DATA` dan langkah 6 tidak dijalankan (`K-54` D-1). Nasib arah tersimpan dan event exit langkah 5 pada kasus ini menunggu penegasan owner ([`P0B-06`](../../roadmap/batches/P0B-06-b02-strategy-impl.md) Bab 3.3).
 5. Quote yang waktunya sama dengan waktu sinyal berikutnya diproses lebih dulu menurut urutan di bawah (`K-50 A4`). Arah berganti: batalkan order yang belum terisi (`P-06`). Event exit terbit pada waktu sinyal untuk sinyal sebelumnya tanpa melihat posisi akun; tanpa posisi dicatat tidak berlaku (`FR-RESEARCH-22`, `P0B-04-A7`; `L-12`). Masa berlakunya sampai timeout sinyal lama dan tidak kurang dari 24 jam; bila tidak bisa dipenuhi, event tidak dibuat dan statusnya kegagalan yang eksplisit (`K-54` D-2).
 6. Terbitkan `SIGNAL_CANDIDATE` untuk arah baru dengan `reversal_id`, batas entry, SL, expiry (24 jam inklusif sejak waktu sinyal), dan horizon (`L-14`, `L-16`, `L-17`, `P-06` s.d. `P-09`). Batas entry, SL, dan expiry tidak dihitung ulang (`K-51 A8`).
 7. Untuk **setiap akun secara terpisah** (`K-51 A8/A10/A12/T1`, `SAKSI-C01`, `C12`):
