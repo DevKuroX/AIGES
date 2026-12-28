@@ -11,7 +11,8 @@
 | Verdict | R1 `PASS` · R2 `PASS` · R3 `PASS` · **R4 `FAIL`** |
 | Keputusan | **Dikembalikan.** PR tidak di-merge, batch kembali `Berjalan` |
 | Audit ulang | SHA `91a34c3`: R1 baris yang berubah `PASS` · **R4 `FAIL`** (Bab 9) |
-| Audit ulang kedua | SHA `b93f142`: R1–R3 `PASS` · **R4 `FAIL`** (Bab 10) |
+| Audit ulang kedua | SHA `b93f142`: R1–R3 `PASS` · **R4 `FAIL`** menurut aturan lama (Bab 10) |
+| Verdict akhir | R1–R4 **`PASS`** menurut aturan R4 baru dari owner, K-52 (Bab 11) |
 
 Auditor tidak mengubah spesifikasi, PRD, kode, atau config. Histori harga, DB, dan Exness tidak dibuka.
 
@@ -161,11 +162,8 @@ Semuanya celah spesifikasi, bukan bug kode, jadi dicatat di laporan ini dan tida
 
 ## 8. Langkah berikutnya
 
-1. Owner memutuskan A14, A15, dan A16 (b) (Bab 10.5). A17 boleh diputuskan terpisah, sebelum P0C-02.
-2. Penulis mencatat keputusan itu di ROADMAP, lalu memperbaiki spesifikasi dan PRD, termasuk A16 (a) dan kasus uji untuk J1 dan J2.
-3. Pemeriksa mengulang R4 dan bagian R1 yang berubah, di sesi yang bukan penulis.
-
-`P0B-06` tetap belum boleh mulai: B-01 belum selesai, dan `P0A-21-A5`, `-A7`, `-A9` masih terbuka.
+1. Temuan bawaan A14 s.d. A17 diputuskan sebelum P0C-01 dan P0C-02 naik ke `Siap` (Bab 11).
+2. `P0A-21-A5`, `-A7`, dan `-A9` diselesaikan dengan bukti test. `P0B-06` tetap belum boleh mulai sampai ketiganya `RESOLVED`.
 
 ## 9. Audit ulang di `91a34c3`
 
@@ -316,6 +314,22 @@ Usulan A14 sudah dicoba di simulasi: J1a menjadi `REJECT`, J1b mengikuti suite v
 - Seberapa sering J1 dan J2 terjadi di data asli. DB tidak dibuka.
 - Perilaku broker nyata saat pembatalan gagal; kasus 13 memakai broker tiruan.
 - Bahwa tidak ada titik tebakan lain. Tiga putaran audit masing-masing menemukan titik baru.
+
+## 11. Verdict akhir menurut K-52
+
+Owner mengganti kriteria gagal R4 pada 28 Des 2026 (K-52). **Yang berubah kriterianya, bukan hasil uji:** aturan di spesifikasi dan PRD sama dengan `b93f142`, dan verdict `FAIL` di Bab 10.4 tetap berlaku untuk aturan lama. Yang diubah di spesifikasi sesudahnya hanya baris Status.
+
+| Temuan | Klasifikasi | Alasan | Batch pemilik |
+|---|---|---|---|
+| A14, urutan fill dan penilaian (J1a) | Tidak menahan (keputusan owner) | Syarat owner diperiksa: rumus sinyal, batas entry, SL, expiry, dan batas risiko tidak berubah. Untuk keadaan portofolio yang sama, Risk Engine memberi satu jawaban; yang belum pasti adalah keadaan yang disusun simulator pada timestamp sama. **Hasil simulasinya tetap bisa `REJECT` atau `ALLOW`**, jadi wajib diputuskan sebelum P0C-02 | P0C-02 |
+| A14, SL pada quote yang sama (J1b) | Tidak menahan | Suite SAKSI v1 yang terkunci sudah menjawab: exit diperiksa mulai quote sesudah fill | P0C-01 |
+| A15, latency 0 | Tidak menahan | Bukan konfigurasi sah untuk order produksi, didokumentasikan di K-52. Tidak ada parameter latency di `crates/`, `apps/`, atau `config/`; di PRD latency hanya asumsi simulasi | P0C-01 |
+| A16 (a), status expired | Tidak menahan | Jawabannya ada di L-16; tidak mengubah trade | P0C-01 |
+| A16 (b), catatan `quote_fallback` | Tidak menahan | Pengecualian owner diperiksa: `SAKSI-C13` sudah mewajibkan bid/ask dan timestamp sumbernya disimpan, jadi keputusan bisa direkonstruksi tanpa catatan itu. P0B-06 diminta selalu menyimpan waktu dan umur quote | P0B-06 |
+| A17, order menunggu tidak dihitung | Tidak menahan (klasifikasi auditor) | Teksnya punya satu arti dan masalahnya sudah ada sebelum K-51. Ini menyangkut batas risiko, jadi wajib diputuskan owner sebelum P0C-02 | P0C-02 |
+| `AUD-P0-STORAGE-32`, CI Windows | Tidak menahan | Infrastruktur; tidak menyentuh spesifikasi. Penyebab belum diketahui | [`bug_finding.md`](bug_finding.md) |
+
+**R4 `PASS`** menurut K-52: tidak ada temuan tersisa yang menahan. R1, R2, dan R3 tetap `PASS` (Bab 10). Verdict ini tidak menyatakan strategi punya edge, tidak membuka histori harga, dan tidak mengizinkan P0B-06 dimulai.
 
 ## Lampiran: skrip R4 di `91a34c3`
 

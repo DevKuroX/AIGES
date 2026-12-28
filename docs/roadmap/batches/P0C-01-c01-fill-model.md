@@ -38,6 +38,10 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 3. Keputusan owner yang berlaku
 
 - **K-51 (28 Des 2026):** implementasikan `waktu_penilaian_akun + latency` (`SAKSI-C01`), expiry dan pembatalan inklusif `waktu_LOCKOUT + latency` (`T2`, `SAKSI-C02`, `C09`, `C11`) dengan status `CANCELLED` terpisah dari expired serta pembatalan belum terkonfirmasi, prioritas event exit atas timeout (`A13`), `quote_fallback` (`A11`, `T1`), dan kohor Primary Signal Quality dengan waktu penilaian = waktu sinyal (`FR-SAKSI-05`); kasus uji [`ewmac-16-64-v1.md`](../../research/strategies/ewmac-16-64-v1.md) Bab 10: #1, #4, #8–#11, #13, #15–#19.
+- **Bawaan P0B-04 (K-52), diputuskan sebelum batch ini naik ke `Siap`** ([audit](../../reports/P0B-04-audit.md) Bab 10.5 dan 11):
+  - `P0B-04-A15`: latency 0 bukan konfigurasi sah untuk order produksi. Untuk run SAKSI, pilih menolaknya atau menetapkan perilaku quote yang tepat pada waktu sinyal.
+  - `P0B-04-A14` bagian SL: SL posisi yang baru terisi diperiksa mulai quote berikutnya, seperti suite v1 (`ref_core.py`).
+  - `P0B-04-A16` (a): order yang lewat expiry tetap expired, walau pembatalan baru berlaku sesudahnya (L-16).
 
 _Diisi saat batch naik ke Siap._
 

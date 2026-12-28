@@ -8,7 +8,7 @@
 | Dasar keputusan | `K-48`, `K-49`, `K-50`, dan `K-51` ([`ROADMAP.md`](../../roadmap/ROADMAP.md)); `PRD` v0.23; teks lengkap K-48 di [catatan S1–S9](../../dev-notes/2026-12-27-s1-s9-opsi-strategi.md) Bagian E; usulan audit A1–A13 di [`P0B-04-audit.md`](../../reports/P0B-04-audit.md) |
 | Menggantikan | [`ewmac-16-64-proposal.md`](ewmac-16-64-proposal.md) sebagai acuan aturan. Asal angka, estimasi sampel, dan skripnya tetap di sana |
 | Histori harga | Tidak dibuka dan tidak dipakai untuk memilih parameter |
-| Status | **Belum boleh dikoding.** Revisi `K-51` (`P0B-04-A8` s.d. `-A12`, `A13`, `T1`, `T2`) dan penyelarasan `PRD` v0.23 sudah ditulis; menunggu pemeriksaan ulang independen R1–R4. Syarat mulai coding lainnya ada di batch [`P0B-06`](../../roadmap/batches/P0B-06-b02-strategy-impl.md) |
+| Status | **R1–R4 `PASS`** (28 Des 2026, `K-52`; [audit](../../reports/P0B-04-audit.md) Bab 11). **Belum boleh dikoding** sampai syarat lain di batch [`P0B-06`](../../roadmap/batches/P0B-06-b02-strategy-impl.md) terpenuhi. Latency 0 bukan konfigurasi sah untuk order produksi (`K-52`). `P0B-04-A14` s.d. `-A17` dibawa ke P0B-06, P0C-01, dan P0C-02 |
 
 **Batas dokumen ini.** Yang dikunci adalah hipotesis dan cara mengujinya. Dokumen ini tidak menyatakan EWMAC punya edge, bukan Statistical PASS, dan bukan izin live trading. Perubahan aturan sesudah pra-registrasi (B-11) adalah versi dan trial baru.
 
