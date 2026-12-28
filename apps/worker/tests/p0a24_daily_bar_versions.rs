@@ -889,6 +889,62 @@ fn bab1_all_eight_scenarios_and_report_fields_match_diminta() {
     );
 }
 
+/// Audit P0A-24: a new calendar generation takes its first version from every H1 stored so far. The
+/// first-version inputs of another calendar must not turn those H1 bars into late arrivals.
+#[test]
+fn new_calendar_generation_ignores_first_version_inputs_of_other_calendars() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("gen.sqlite");
+    let cal_a_str = cal_2024_str();
+    let cal_b_str = format!("{cal_a_str}\n# second calendar generation\n");
+    let cal_a = write_file(tmp.path(), "a.toml", &cal_a_str);
+    let cal_b = write_file(tmp.path(), "b.toml", &cal_b_str);
+    let sha_a = load_venue_holidays_config_from_str(&cal_a_str)
+        .unwrap()
+        .sha256;
+    let sha_b = load_venue_holidays_config_from_str(&cal_b_str)
+        .unwrap()
+        .sha256;
+    assert_ne!(sha_a, sha_b);
+    let (lid, reg) = fx_reg("EURUSD", "USD");
+    let derive = |cal: &Path| {
+        derive_cli(
+            &db,
+            "EURUSD",
+            "merge_sunday_into_monday",
+            Some(cal),
+            "2024-07-01T00:00:00Z",
+            None,
+        )
+    };
+
+    let base23: Vec<_> = (0..24)
+        .filter(|&h| h != 15)
+        .map(|h| h1_obs(&lid, "2024-06-04", h, dec!(1.2), "2024-06-05T12:00:00Z"))
+        .collect();
+    persist(&db, "r1", &reg, &base23, ts("2024-06-05T12:00:00Z"));
+    derive(&cal_a);
+    let late = ts("2024-06-08T12:00:00Z");
+    let late_h1 = h1_obs(&lid, "2024-06-04", 15, dec!(1.9), "2024-06-08T12:00:00Z");
+    persist(&db, "r2", &reg, &[late_h1], late);
+    derive(&cal_a);
+    let j = derive(&cal_b);
+    assert_eq!(j["versions_inserted"], 1);
+    assert_eq!(j["versions_corrected"], 0);
+
+    let a = daily_as_of(&db, &lid, &sha_a, "2024-06-07T00:00:00Z");
+    assert_eq!(
+        (a.high, a.input_bar_count, a.data_quality),
+        (Some(dec!(1.2)), 23, DataQuality::Gap)
+    );
+    let b = daily_as_of(&db, &lid, &sha_b, "2024-06-07T00:00:00Z");
+    assert_eq!(b.corrects, None);
+    assert_eq!(
+        (b.high, b.input_bar_count, b.data_quality),
+        (Some(dec!(1.9)), 24, DataQuality::Fresh)
+    );
+}
+
 #[test]
 fn criterion4_crypto_uses_not_applicable_sentinel_and_rejects_duplicate_first() {
     let tmp = tempfile::tempdir().unwrap();

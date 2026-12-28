@@ -5691,6 +5691,51 @@ fn p0a24_calendar_and_quality_constraints() {
         "expected append-only rejection: {dup_err}"
     );
 
+    // The table itself enforces the label and calendar rules, not only the Rust writer. Copies of
+    // the stored row differ from it in one field each; the first copy proves the INSERT is valid.
+    let copy = |date: &str, cal: &str, quality: &str, reason: &str| {
+        s.conn.execute(
+            &format!(
+                "INSERT INTO derived_daily_bars
+                 (listing_id, trade_date, period_start, period_end, price_basis,
+                  day_boundary_utc, weekend_rule, algorithm_version,
+                  calendar_version, calendar_sha256, null_reasons_json, data_quality,
+                  quality_reason, input_bar_count, expected_slot_count, missing_hours_json,
+                  input_hash_sha256, received_at, available_at, recorded_at)
+                 SELECT listing_id, '{date}', period_start, period_end, price_basis,
+                        day_boundary_utc, weekend_rule, algorithm_version,
+                        {cal}, calendar_sha256, null_reasons_json, {quality},
+                        {reason}, input_bar_count, expected_slot_count, missing_hours_json,
+                        input_hash_sha256, received_at, available_at, recorded_at
+                 FROM derived_daily_bars WHERE trade_date = '2024-06-04'"
+            ),
+            [],
+        )
+    };
+    let reason = "'received_order_untrusted'";
+    assert_eq!(
+        copy("2024-07-01", "calendar_version", "'INVALID'", reason).unwrap(),
+        1
+    );
+    for (cal, quality, reason) in [
+        ("calendar_version", "'INVALID'", "NULL"),
+        ("calendar_version", "'INVALID'", "' '"),
+        ("calendar_version", "'FRESH'", reason),
+        ("calendar_version", "'GAP'", reason),
+        ("calendar_version", "'STALE'", "NULL"),
+        ("'exness_calendar_v0.3'", "'FRESH'", "NULL"),
+        ("'unknown'", "'FRESH'", "NULL"),
+        ("''", "'FRESH'", "NULL"),
+    ] {
+        let err = copy("2024-07-02", cal, quality, reason)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("CHECK constraint failed"),
+            "{cal} {quality} {reason}: {err}"
+        );
+    }
+
     // Label-only version change (same input_hash_sha256) is persisted as a new version (M17).
     let mut v1 = p0a21_new_bar(
         "2024-06-04",
