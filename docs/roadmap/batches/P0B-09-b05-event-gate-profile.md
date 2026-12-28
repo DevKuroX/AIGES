@@ -40,6 +40,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 K-16, K-25 (kalender per instrumen), K-26 (bar harian 00:00 UTC), K-32 (Critical). `FR-EVENT-08`: provider yang belum ada menghasilkan status eksplisit, bukan `LOCKOUT` otomatis.
 
+- **K-51 (28 Des 2026):** implementasikan `WARM_UP` (`A9`), pemeriksaan `LOCKOUT` pada waktu sinyal/penilaian/aktivasi, dan pembatalan order bot yang dapat diaudit tanpa menutup posisi terbuka dengan pengecualian order manual `FR-BOT-29` (`A10`, `FR-EVENT-03`); kasus uji [`ewmac-16-64-v1.md`](../../research/strategies/ewmac-16-64-v1.md) Bab 10: #8–#14.
+
 ## 4. Pekerjaan
 
 _Diisi saat batch naik ke Siap._ Fakta kode yang harus dijawab saat itu:

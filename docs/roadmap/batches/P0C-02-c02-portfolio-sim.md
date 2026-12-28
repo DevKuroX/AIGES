@@ -38,6 +38,10 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 3. Keputusan owner yang berlaku
 
 - **K-41:** simulasi historis hanya memakai profil risiko yang hash-nya sudah dikunci (P0B-05). Laporan yang memakai profil yang dibuat belakangan membawa label `retrospective simulation using a newly created risk profile`.
+- **K-51 (28 Des 2026):** implementasikan penundaan penilaian akun sampai penutupan terkonfirmasi/SL/timeout (batas 24 jam, `A8`), exposure dan floating ke realized tanpa hitung ganda (`FR-RISK-16`), quote/kurs/swap/`LOCKOUT` pada waktu penilaian akun (`A8`, `A12`, `T1`), dan urutan quote bertimestamp sama (`SAKSI-C12`); kasus uji [`ewmac-16-64-v1.md`](../../research/strategies/ewmac-16-64-v1.md) Bab 10: #1–#12, #17–#18.
+- **Bawaan P0B-04 (K-52), wajib diputuskan owner sebelum batch ini naik ke `Siap`; implementasi tidak menentukannya sendiri (K-53)** ([audit](../../reports/P0B-04-audit.md) Bab 10.5 dan 11):
+  - `P0B-04-A14`: apakah order yang terisi pada waktu `t` sudah dihitung saat sinyal pair lain dinilai pada `t` yang sama. Hasilnya bisa `REJECT` atau `ALLOW`. Usulan auditor: dihitung. Keputusannya mencakup aturan SL di P0C-01.
+  - `P0B-04-A17`: order yang menunggu belum dihitung `SAKSI-C12` (b) dan `FR-RISK-16`, sehingga total risiko bisa melewati batas hard sesudah semuanya terisi. Keputusannya mencakup exposure, margin, risiko gabungan, dan stress risk.
 
 _Sisanya diisi saat batch naik ke Siap._
 

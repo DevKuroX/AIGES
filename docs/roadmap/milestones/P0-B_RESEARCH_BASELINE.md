@@ -22,7 +22,7 @@ Untuk satu waktu keputusan, engine menghasilkan snapshot Discovery tiga kelas, R
 
 ## 4. Keputusan yang harus ditutup
 
-`OD-03` (angka master rules untuk uji, berlabel versi uji), `OD-17` (1–2 strategi awal dan rumus Discovery; arah owner: baseline kandidat EWMAC 16/64), `OD-21` (pengganti net RR untuk exit signal reversal), `OD-22` (rincian kontrak stres), `OD-23` (definisi risiko yang belum lengkap).
+`OD-03` (angka master rules untuk uji, berlabel versi uji), `OD-17` (ditutup untuk spesifikasi strategi EWMAC 16/64, K-48; tersisa rumus Discovery di P0B-08), `OD-21` (ditutup, K-48; pemeriksaan biayanya belum diimplementasikan), `OD-22` (rincian kontrak stres), `OD-23` (definisi risiko yang belum lengkap).
 
 ## 5. Entry criteria
 

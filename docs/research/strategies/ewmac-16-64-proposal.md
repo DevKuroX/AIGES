@@ -1,5 +1,7 @@
 # Proposal baseline: EWMAC 16/64 harian pada forex major
 
+> **Digantikan sebagai acuan aturan oleh [`ewmac-16-64-v1.md`](ewmac-16-64-v1.md)** (27 Des 2026, K-48). Label status di dokumen ini adalah keadaan 25 Des 2026 dan tidak dipakai lagi. Yang masih dirujuk dari sini: asal angka, estimasi sampel, daftar yang belum terbukti, sumber, dan skrip di Lampiran.
+
 | Atribut | Nilai |
 |---|---|
 | Tanggal | 25 Desember 2026 |
