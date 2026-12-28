@@ -35,6 +35,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 ## 3. Keputusan owner yang berlaku
 
 - **K-41:** profil risiko untuk jendela uji dibuat dan dibekukan sebelum pengujian. Dokumen ini mengunci versi, SHA-256, sumber data, `data_cutoff`, dan `recorded_at` profil itu, dengan `data_cutoff` sebelum awal periode uji.
+- **K-56:** histori harga baru boleh dibuka bila pra-registrasi aktif **dan** opsi B penyimpanan sudah selesai, diuji, dan diverifikasi, di samping syarat K-49. Catatan trial dari demo sintetis (opsi A) tidak dihitung.
 
 _Sisanya diisi saat batch naik ke Siap._
 
