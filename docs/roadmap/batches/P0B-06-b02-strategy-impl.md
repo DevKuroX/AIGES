@@ -3,20 +3,18 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-06 |
-| Status | Draft |
+| Status | Siap |
 | Task | B-02 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | Cargo.toml, Cargo.lock, config/, crates/domain/src/, crates/research/, crates/risk-event/src/tier1.rs, crates/risk-event/src/signal_card.rs, crates/risk-event/src/lib.rs, crates/storage/, apps/worker/src/main.rs, apps/worker/src/runner.rs, apps/worker/examples/, apps/worker/tests/, tests/ewmac_reference/, docs/reports/P0B-06.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | Cargo.toml, Cargo.lock, config/, crates/domain/src/, crates/research/, crates/risk-event/src/tier1.rs, crates/risk-event/src/signal_card.rs, crates/risk-event/src/lib.rs, crates/risk-event/src/portfolio.rs, crates/risk-event/src/portfolio/, crates/storage/, apps/worker/src/main.rs, apps/worker/src/runner.rs, apps/worker/src/ewmac_job.rs, apps/worker/examples/, apps/worker/tests/, tests/ewmac_reference/, docs/reports/P0B-06.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0b-06-b02-strategy-impl |
 | Laporan | docs/reports/P0B-06.md |
 
-> **Implementasi belum diizinkan.** Owner (28 Des 2026, K-54) mengizinkan spesifikasi ini ditulis; merge dokumennya bukan izin coding. Status tetap `Draft` sampai owner memberi izin mulai (Bab 3.4). Jangan dikerjakan sebelum itu.
->
-> Batch ini memakai opsi A: tanpa migrasi dan hanya untuk data sintetis (K-56).
+> **Implementasi diizinkan owner (28 Des 2026)** dengan batas K-56: opsi A, tanpa migrasi, dan hanya untuk data sintetis. Izin ini tidak mencakup opsi B, migrasi database, histori harga, atau order.
 
 Prioritas: P0, jalur demo (K-53) · Kesulitan: Tinggi
 
@@ -30,7 +28,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 - **Bukan tujuan:** membuktikan edge, profit, atau hasil di data asli.
 - **Dependensi (harus `Selesai`):** B-01, B-06, T0-13, P0A-12, P0A-16, P0A-21, P0A-24.
 - **Prasyarat temuan (owner, K-49):** `P0A-21-A5`, `-A7`, dan `-A9` `RESOLVED` lewat implementasi dan audit P0A-24 (#131, [audit](../../reports/P0A-24-audit.md)). Batch ini tidak mengubah status itu. Bila salah satunya dibuka lagi, batch ini berhenti.
-- **Prasyarat owner (wajib sebelum mulai):** izin mulai (Bab 3.4).
+- **Prasyarat owner:** izin mulai sudah diberikan (28 Des 2026, Bab 3.4).
 - **Temuan yang ditutup:** `AUD-P0-RESEARCH-12`, `AUD-P0-RESEARCH-20`, `AUD-P0-RESEARCH-26` (hanya penggabungan forecast; pemakaian `record_exit_event` menunggu opsi B), `AUD-P0-RISK-17`, `P0B-04-A16` (bagian pencatatan quote).
 
 **Kriteria terima:**
@@ -92,7 +90,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5.
 
 Perluasan kalender tetap pekerjaan tersendiri. Demo sintetis tidak membuktikan Research Engine siap berjalan terus-menerus.
 
-### 3.4 K-56 (owner, 28 Des 2026) dan yang masih dibutuhkan
+### 3.4 K-56 dan izin mulai (owner, 28 Des 2026)
 
 | Keputusan | Status |
 |---|---|
@@ -102,7 +100,7 @@ Perluasan kalender tetap pekerjaan tersendiri. Demo sintetis tidak membuktikan R
 | **4. Catatan trial A** hanya untuk data sintetis, ditegakkan kode | Disetujui |
 | **5. Laporan IDX** hanya menghitung data IDX, menurut identitas dataset atau jenis instrumen, bukan nama job | Disetujui |
 
-**Yang masih dibutuhkan sebelum coding:** izin mulai implementasi.
+**Izin mulai implementasi:** diberikan owner pada 28 Des 2026. Tidak ada keputusan lain yang menahan coding.
 
 Tidak menahan demo sintetis, tetapi wajib ditegaskan owner sebelum strategi berjalan maju di data asli: apakah H1 yang diterima terlambat boleh dipakai sebagai quote (Bab 4.2).
 
@@ -191,7 +189,7 @@ State per strategi, versi, instrumen, dan `calendar_sha256`: **arah** (`belum ad
 - **Swap penuh atau nol** (L-27) dipilih di konfigurasi run dan ikut di-hash sebagai trial. Swap penuh membutuhkan tarif dalam satuan harga per malam beserta bukti satuannya. Tarif `account_currency_per_lot_per_night` di model biaya sekarang adalah asumsi, jadi hasilnya `REJECT`.
 - Fungsi Tier 1 yang ada tetap menolak `signal_reversal` tanpa pemeriksaan biaya. Jalur baru memakai ulang perhitungan sizing-nya, bukan menyalin.
 - **Profil gap** untuk test dan demo memakai file sintetis yang masa berlaku dan `recorded_at`-nya mencakup tanggal keputusan. Profil hasil kalibrasi histori tidak dipakai.
-- **`F-75` di Tier 1 (K-55, `AUD-P0-RISK-17`):** semua jalur Tier 1 menolak profil `synthetic_test_only`, kecuali pemanggil membawa bukti bahwa seluruh H1 yang dibaca job berasal dari `SyntheticFixture`. Bukti itu hanya bisa dibentuk oleh pemeriksaan asal data, bukan oleh konfigurasi atau argumen CLI. Test Tier 1 yang ada tetap memakai mode test.
+- **`F-75` di Tier 1 (K-55, `AUD-P0-RISK-17`):** semua jalur Tier 1 menolak profil `synthetic_test_only`, kecuali pemanggil membawa bukti bahwa seluruh H1 yang dibaca job berasal dari `SyntheticFixture`. Bukti itu hanya bisa dibentuk oleh pemeriksaan asal data, bukan oleh konfigurasi atau argumen CLI. Test Tier 1 yang ada tetap memakai mode test. `portfolio.rs` hanya diubah sejauh pemanggilan Tier 1 membutuhkannya; aturan risiko gabungannya tidak berubah.
 - **Asal data:** diperiksa dari `raw_artifacts.origin_class` setiap H1 yang dibaca, sebelum keputusan pertama. H1 tanpa asal yang jelas dianggap bukan sintetis. Asalnya ditulis di keputusan, keputusan akun, kartu, dan laporan job.
 - **Pengaman eksekusi (K-55):** keputusan akun atas sinyal yang menggantikan sinyal lama memuat `requires_closed_signal_id` = sinyal lama, baik event exit-nya berhasil dibuat maupun tidak. Batch ini tidak punya posisi atau order; yang menegakkannya adalah P0C-02 di simulasi dan jalur eksekusi di P2, sesuai aturan penutupan terkonfirmasi K-51 A8.
 - **Event:** kalender ekonomi belum ada datanya, jadi `WARNING` dengan `deferred_no_provider` (`FR-EVENT-08`). `LOCKOUT` diterima sebagai input dan diuji: sinyal tetap tersimpan, tidak ada akun yang lolos.
