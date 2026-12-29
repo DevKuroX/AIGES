@@ -516,10 +516,14 @@ pub(super) fn run_ewmac_strategy(
     if params.trial_identity.forecast_config_sha256 != fc_cfg.sha256
         || params.trial_identity.cost_model_sha256 != cm_cfg.sha256
         || params.trial_identity.instrument_config_sha256 != inst_cfg.sha256
+        || params.trial_identity.forecast_config_version != fc_cfg.version
+        || params.trial_identity.cost_model_version != cm_cfg.version
+        || params.trial_identity.instrument_config_version != inst_cfg.version
         || params.trial_identity.swap_mode != run_cfg.swap_mode
     {
         return Err(ExecError::Failed(
-            "loaded config SHA or swap_mode does not match job trial_identity".to_string(),
+            "loaded config SHA, version, or swap_mode does not match job trial_identity"
+                .to_string(),
         ));
     }
 

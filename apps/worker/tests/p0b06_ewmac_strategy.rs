@@ -3073,14 +3073,26 @@ fn audit_a1_a4_rejects_skipping_start_and_false_trial_parameters() {
     let skip = run_ewmac_with_clock(&db, end, "2026-02-10T00:00:00Z", |p| {
         p.start_time_utc = Some("2025-01-10T00:00:00Z".into());
     });
-    let false_params = run_ewmac_with_clock(&db, end, "2026-02-11T00:00:00Z", |p| {
-        p.trial_identity
-            .parameters
-            .insert("ema_fast".into(), "8".into());
-        p.trial_hash_sha256 = p.trial_identity.trial_hash_sha256().unwrap();
-    });
     assert!(skip.unwrap_err().contains("start_time_utc"));
-    assert!(false_params.unwrap_err().contains("parameters"));
+    type Edit = fn(&mut aiges_domain::EwmacTrialIdentity);
+    let false_identities: [(&str, Edit); 6] = [
+        ("parameters", |t| {
+            t.parameters.insert("ema_fast".into(), "8".into());
+        }),
+        ("strategy_id", |t| t.strategy_id = "other".into()),
+        ("strategy_version", |t| t.strategy_version = "v9".into()),
+        ("forecast label", |t| t.forecast_config_version = "x".into()),
+        ("cost label", |t| t.cost_model_version = "x".into()),
+        ("spec label", |t| t.instrument_config_version = "x".into()),
+    ];
+    for (name, edit) in false_identities {
+        let refused = run_ewmac_with_clock(&db, end, "2026-02-11T00:00:00Z", |p| {
+            edit(&mut p.trial_identity);
+            p.trial_hash_sha256 = p.trial_identity.trial_hash_sha256().unwrap();
+        });
+        let err = refused.expect_err(name);
+        assert!(err.contains("trial_identity"), "{name}: {err}");
+    }
     assert!(SqliteMarketStore::open(&db)
         .unwrap()
         .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
