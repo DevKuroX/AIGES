@@ -583,12 +583,16 @@ fn assert_offline_source_zero_requests(
         &fx_condition(),
     )
     .expect_err("offline backfill must reject invalid explicit calendar config");
-    let msg = format!("{err:?}");
-    assert!(msg.contains("Permanent"), "must be permanent: {msg}");
-    assert!(
-        msg.contains(expected_msg),
-        "message must contain {expected_msg:?}: {msg}"
-    );
+    match err {
+        JobExecutionError::Failed { class, message } => {
+            assert_eq!(class, ErrorClass::Permanent, "must be permanent: {message}");
+            assert!(
+                message.contains(expected_msg),
+                "message must contain {expected_msg:?}: {message}"
+            );
+        }
+        other => panic!("expected permanent failure, got {other:?}"),
+    }
     assert_eq!(src.calls.load(Ordering::SeqCst), 0, "zero candle requests");
     assert_no_stored_data(&store, &job.job_id, key);
 }
