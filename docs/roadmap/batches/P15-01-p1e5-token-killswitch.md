@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P15-01 |
-| Status | Review |
+| Status | Selesai |
 | Task | P1-E5 |
 | Risiko | Critical |
 | Mode | Single |
