@@ -6,6 +6,7 @@ use aiges_data::{
 };
 use aiges_domain::DomainResult;
 
+pub mod api;
 pub mod clock;
 pub mod daemon;
 pub mod exness_credentials;

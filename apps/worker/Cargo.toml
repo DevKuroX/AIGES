@@ -12,6 +12,7 @@ name = "aiges_worker"
 path = "src/lib.rs"
 
 [dependencies]
+axum.workspace = true
 rust_decimal.workspace = true
 rust_decimal_macros.workspace = true
 aiges-data.workspace = true
@@ -36,7 +37,10 @@ windows-service = "0.8"
 
 [dev-dependencies]
 aiges-data = { path = "../../crates/data", features = ["test-tls-extra-root"] }
+hex.workspace = true
+rusqlite.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 tokio-rustls.workspace = true

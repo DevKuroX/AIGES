@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0B-16, dan P14-08 = **78 = 29 `Selesai` + 1 `Review` + 1 `Siap` + 0 `Berjalan` + 47 `Draft`**. Per fase: P0 47, P1 20, P2 11. Sisa P0: 19 (12 Critical, 7 bukan Critical). P1 dan P2: 31, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0B-16, P14-08, dan P14-07 = **79 = 30 `Selesai` + 1 `Review` + 1 `Siap` + 0 `Berjalan` + 47 `Draft`**. Per fase: P0 47, P1 20, P2 11. Sisa P0: 19 (12 Critical, 7 bukan Critical). P1 dan P2: 31, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -217,6 +217,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 |---|---|---|---|---|---|
 | [P14-01](batches/P14-01-poc04-tauri-android.md) | PoC-04 client Tauri Android ke engine + notifikasi | PoC-04 | High | Draft | — |
 | [P14-02](batches/P14-02-p1e4-engine-api.md) | P1.4 Engine API berversi, pairing token, profil koneksi, penilaian tiket manual | P1-E4 | High | Draft | M-P0-D; keputusan: TO-01 (ADR-029), TO-05 |
+| [P14-07](batches/P14-07-readonly-api.md) | Engine API baca-saja untuk demo: serve-api loopback, /v1/status + /v1/signals, read-only DB (ADR-029) | P1-E4 | High | Selesai | PR #139 ([`P14-07.md`](../reports/P14-07.md)); audit lead lulus |
 | [P14-03](batches/P14-03-p1e4-client-ui.md) | P1.4 client Tauri: kerangka, chart, tiket order, status engine | P1-E4 | High | Draft | P14-01, P14-02; keputusan: OD-07 (framework frontend) |
 | [P14-05](batches/P14-05-p1e4-bots-ui.md) | P1.4 layar Bots, Bot activity, dan alert operator | P1-E4 | High | Draft | P14-03; keputusan: prototipe pengaturan alert disetujui (K-20) |
 | [P14-06](batches/P14-06-p1e4-insight-ui.md) | P1.4 layar Signals, SAKSI, Events, dan Risk | P1-E4 | High | Draft | P14-05; keputusan: OD-12 (scorecard), prototipe akun dan isi Signal Card lengkap disetujui (K-20) |
@@ -399,7 +400,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | P1-E1 | P1.1 Adapter coverage | High · Paralel · B | Belum mulai | P11-01, P11-02 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builde… | High · Single · A | Belum mulai | P12-01, P12-02, P12-03, P12-04 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | High · Paralel · B | Belum mulai | P13-01, P13-02, P13-03 | — | Belum bisa mulai: menunggu M-P0-D |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-08 | `docs/reports/P14-08.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review) selesai dan teruji; sisa P1.4 belum mulai, menunggu M-P0-D |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-07, P14-08 | `docs/reports/P14-07.md`; `docs/reports/P14-08.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review) selesai dan teruji; sisa P1.4 belum mulai, menunggu M-P0-D |
 | P1-E5 | P1.5 Dry-run safety | Critical · Single · A | Belum mulai | P15-01, P15-02, P15-03 | — | Belum bisa mulai: menunggu M-P0-D |
 
 ### P2 — Execution

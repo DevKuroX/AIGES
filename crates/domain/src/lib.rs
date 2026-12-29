@@ -1,3 +1,4 @@
+pub mod api;
 pub mod calendar;
 pub mod config;
 pub mod decision;
