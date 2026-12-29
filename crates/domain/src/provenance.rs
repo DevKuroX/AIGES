@@ -1,6 +1,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{DomainError, DomainResult};
 
@@ -27,6 +28,146 @@ impl DataOriginClass {
             Self::ForwardRecorded => "forward_recorded",
             Self::SyntheticFixture => "synthetic_fixture",
         }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "official_schema_sample" => Some(Self::OfficialSchemaSample),
+            "reconstructed_historical" => Some(Self::ReconstructedHistorical),
+            "forward_recorded" => Some(Self::ForwardRecorded),
+            "synthetic_fixture" => Some(Self::SyntheticFixture),
+            _ => None,
+        }
+    }
+}
+
+/// Fail-closed reason prefix required whenever non-synthetic inputs are rejected (`K-56`).
+pub const REASON_NON_SYNTHETIC_INPUT: &str = "non_synthetic_input";
+
+/// Inspected DB provenance rows fed into [`SyntheticOriginProof::from_verified_db_audit`].
+/// Every entry's `origin_class` is `Option<DataOriginClass>` so missing/unparseable origins
+/// fail closed instead of defaulting to synthetic (`M33`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntheticProvenanceAuditInput {
+    /// `(run_id, artifact_id, parsed_origin_class)` for ALL rows in `raw_artifacts`.
+    pub raw_artifacts: Vec<(String, String, Option<DataOriginClass>)>,
+    /// `(page_id, parsed_origin_class)` for ALL rows in `raw_payload_pages`.
+    pub raw_payload_pages: Vec<(i64, Option<DataOriginClass>)>,
+    /// `(observation_id, raw_run_id, raw_artifact_id, joined_origin_class)` for ALL H1 bars read.
+    pub read_h1_bars: Vec<(i64, String, String, Option<DataOriginClass>)>,
+}
+
+/// Unforgeable-by-CLI proof token that an entire DB (`raw_artifacts`, `raw_payload_pages`)
+/// and every read H1 bar originated exclusively from `DataOriginClass::SyntheticFixture` (`K-56`).
+///
+/// Fields are private so configuration, CLI flags, or environment variables cannot fabricate one.
+/// On production/worker paths this must ONLY be built by
+/// `aiges_storage::SqliteMarketStore::verify_synthetic_only_db_and_h1_bars`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntheticOriginProof {
+    verified_artifact_count: usize,
+    verified_raw_page_count: usize,
+    verified_h1_bar_count: usize,
+    provenance_digest_sha256: [u8; 32],
+}
+
+impl SyntheticOriginProof {
+    /// Verifies that every `raw_artifacts` row, every `raw_payload_pages` row (even unread),
+    /// and every read H1 bar has explicit `DataOriginClass::SyntheticFixture` and links to a
+    /// verified artifact. Fails closed with `non_synthetic_input` otherwise (`M31`, `M33`, `M36`).
+    pub fn from_verified_db_audit(input: &SyntheticProvenanceAuditInput) -> DomainResult<Self> {
+        if input.raw_artifacts.is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "{REASON_NON_SYNTHETIC_INPUT}: raw_artifacts table is empty; synthetic origin cannot be proven"
+            )));
+        }
+        let mut artifact_keys = BTreeSet::new();
+        let mut artifact_lines = Vec::with_capacity(input.raw_artifacts.len());
+        for (run_id, artifact_id, origin) in &input.raw_artifacts {
+            if *origin != Some(DataOriginClass::SyntheticFixture) {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_NON_SYNTHETIC_INPUT}: raw_artifact ({run_id}, {artifact_id}) has origin {:?}, expected synthetic_fixture",
+                    origin.map(|o| o.as_str())
+                )));
+            }
+            artifact_keys.insert((run_id.as_str(), artifact_id.as_str()));
+            artifact_lines.push(format!("A|{run_id}|{artifact_id}|synthetic_fixture\n"));
+        }
+
+        let mut page_lines = Vec::with_capacity(input.raw_payload_pages.len());
+        for (page_id, origin) in &input.raw_payload_pages {
+            if *origin != Some(DataOriginClass::SyntheticFixture) {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_NON_SYNTHETIC_INPUT}: raw_payload_pages row {page_id} has origin {:?}, expected synthetic_fixture",
+                    origin.map(|o| o.as_str())
+                )));
+            }
+            page_lines.push(format!("P|{page_id}|synthetic_fixture\n"));
+        }
+
+        if input.read_h1_bars.is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "{REASON_NON_SYNTHETIC_INPUT}: no H1 bars provided for synthetic provenance verification"
+            )));
+        }
+        let mut h1_lines = Vec::with_capacity(input.read_h1_bars.len());
+        for (obs_id, run_id, artifact_id, origin) in &input.read_h1_bars {
+            if *origin != Some(DataOriginClass::SyntheticFixture) {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_NON_SYNTHETIC_INPUT}: H1 observation_id={obs_id} ({run_id}, {artifact_id}) has origin {:?}, expected synthetic_fixture",
+                    origin.map(|o| o.as_str())
+                )));
+            }
+            if !artifact_keys.contains(&(run_id.as_str(), artifact_id.as_str())) {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_NON_SYNTHETIC_INPUT}: H1 observation_id={obs_id} references unverified artifact ({run_id}, {artifact_id})"
+                )));
+            }
+            h1_lines.push(format!(
+                "H|{obs_id}|{run_id}|{artifact_id}|synthetic_fixture\n"
+            ));
+        }
+
+        artifact_lines.sort();
+        page_lines.sort();
+        h1_lines.sort();
+        let mut hasher = Sha256::new();
+        hasher.update(b"aiges-synthetic-origin-proof-v1\0");
+        for l in artifact_lines {
+            hasher.update(l.as_bytes());
+        }
+        for l in page_lines {
+            hasher.update(l.as_bytes());
+        }
+        for l in h1_lines {
+            hasher.update(l.as_bytes());
+        }
+        let digest_bytes = hasher.finalize();
+        let mut provenance_digest_sha256 = [0u8; 32];
+        provenance_digest_sha256.copy_from_slice(&digest_bytes);
+
+        Ok(Self {
+            verified_artifact_count: input.raw_artifacts.len(),
+            verified_raw_page_count: input.raw_payload_pages.len(),
+            verified_h1_bar_count: input.read_h1_bars.len(),
+            provenance_digest_sha256,
+        })
+    }
+
+    pub fn verified_artifact_count(&self) -> usize {
+        self.verified_artifact_count
+    }
+
+    pub fn verified_raw_page_count(&self) -> usize {
+        self.verified_raw_page_count
+    }
+
+    pub fn verified_h1_bar_count(&self) -> usize {
+        self.verified_h1_bar_count
+    }
+
+    pub fn digest_hex(&self) -> String {
+        hex::encode(self.provenance_digest_sha256)
     }
 }
 

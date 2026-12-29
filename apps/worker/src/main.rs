@@ -2,7 +2,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aiges_data::BEI_VENUE;
 use aiges_domain::{
     decimal_to_canonical_text, Clock, Decimal, InvocationMode, JobId, JobScope, JobType,
     MarketClass, NewJob, TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
@@ -137,6 +136,8 @@ enum Commands {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
+    /// Runs EWMAC 16/64 daily v1 on derived daily mid-H1 bars (synthetic-only Option A, K-56).
+    RunEwmac(Box<RunEwmacArgs>),
     /// Stops and removes the engine Windows Service (Windows only; requires Administrator).
     ServiceUninstall,
     /// Registers a research team/worker in the engine database (FR-BOT-01, B-07).
@@ -152,6 +153,34 @@ enum Commands {
     TeamStop(Box<TeamStopArgs>),
     /// Updates a team's maximum concurrent jobs limit (B-07).
     TeamLimit(Box<TeamLimitArgs>),
+}
+
+#[derive(Debug, Args)]
+struct RunEwmacArgs {
+    /// Existing SQLite database with synthetic H1 and derived daily bars
+    #[arg(long)]
+    db: PathBuf,
+    /// Versioned EWMAC run config TOML path
+    #[arg(long)]
+    config: PathBuf,
+    /// Instrument symbol (e.g. EURUSD)
+    #[arg(long)]
+    instrument: String,
+    /// Inclusive UTC upper bound timestamp (RFC 3339)
+    #[arg(long)]
+    end_utc: String,
+    /// Optional UTC lower bound timestamp (RFC 3339)
+    #[arg(long)]
+    start_utc: Option<String>,
+    /// Registered active research team id (required, FR-BOT-04)
+    #[arg(long)]
+    team: Option<String>,
+    /// Optional warm_up flag input (K-51 A9 test/simulation)
+    #[arg(long, default_value_t = false)]
+    warm_up: bool,
+    /// Optional event_lockout flag input (test/simulation)
+    #[arg(long, default_value_t = false)]
+    event_lockout: bool,
 }
 
 #[derive(Debug, Args)]
@@ -556,6 +585,41 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 input_refs,
                 None,
                 None,
+                None,
+                &clock,
+            )
+        }
+        Commands::RunEwmac(args) => {
+            let RunEwmacArgs {
+                db,
+                config,
+                instrument,
+                end_utc,
+                start_utc,
+                team,
+                warm_up,
+                event_lockout,
+            } = *args;
+            let params = runner::build_ewmac_job_params(
+                &config,
+                &instrument,
+                &end_utc,
+                start_utc,
+                Some(warm_up),
+                Some(event_lockout),
+            )
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let input_refs = vec![
+                format!("config:{}", params.run_config_path),
+                format!("trial:{}", params.trial_hash_sha256),
+            ];
+            let payload = serde_json::to_value(&params)?;
+            run_cli_job_command(
+                JobType::RunEwmacStrategy,
+                payload,
+                input_refs,
+                team.as_deref(),
+                Some(&db),
                 None,
                 &clock,
             )
@@ -984,6 +1048,9 @@ fn run_submit_job(
         JobType::RunResearchBaseline => serde_json::to_value(serde_json::from_value::<
             RunResearchBaselineParams,
         >(raw_payload)?)?,
+        JobType::RunEwmacStrategy => serde_json::to_value(serde_json::from_value::<
+            runner::RunEwmacStrategyParams,
+        >(raw_payload)?)?,
         JobType::RunSaksiShadow => {
             serde_json::to_value(serde_json::from_value::<RunSaksiShadowParams>(raw_payload)?)?
         }
@@ -1032,7 +1099,7 @@ fn run_submit_job(
             &new_job,
             &team_id,
             market_class,
-            BEI_VENUE,
+            runner::resolve_research_venue(job_type),
             InvocationMode::DirectUser,
             clock.now(),
         )? {

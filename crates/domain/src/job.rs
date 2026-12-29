@@ -111,6 +111,7 @@ pub enum JobType {
     IngestBei,
     VerifyReproducibility,
     RunResearchBaseline,
+    RunEwmacStrategy,
     RunSaksiShadow,
     BackfillProviderBars,
 }
@@ -121,6 +122,7 @@ impl JobType {
             Self::IngestBei => "ingest_bei",
             Self::VerifyReproducibility => "verify_reproducibility",
             Self::RunResearchBaseline => "run_research_baseline",
+            Self::RunEwmacStrategy => "run_ewmac_strategy",
             Self::RunSaksiShadow => "run_saksi_shadow",
             Self::BackfillProviderBars => "backfill_provider_bars",
         }
@@ -131,6 +133,7 @@ impl JobType {
             "ingest_bei" => Ok(Self::IngestBei),
             "verify_reproducibility" => Ok(Self::VerifyReproducibility),
             "run_research_baseline" => Ok(Self::RunResearchBaseline),
+            "run_ewmac_strategy" => Ok(Self::RunEwmacStrategy),
             "run_saksi_shadow" => Ok(Self::RunSaksiShadow),
             "backfill_provider_bars" => Ok(Self::BackfillProviderBars),
             _ => Err(DomainError::ValidationError(format!(
@@ -144,7 +147,7 @@ impl JobType {
     /// Exhaustive match (no wildcard) so any new `JobType` must explicitly declare its gate.
     pub fn required_permission(&self) -> Option<TeamPermission> {
         match self {
-            Self::RunResearchBaseline => Some(TeamPermission::RunResearch),
+            Self::RunResearchBaseline | Self::RunEwmacStrategy => Some(TeamPermission::RunResearch),
             Self::RunSaksiShadow => Some(TeamPermission::EvaluateSaksi),
             Self::IngestBei | Self::VerifyReproducibility | Self::BackfillProviderBars => None,
         }

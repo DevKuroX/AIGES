@@ -1,4 +1,5 @@
 use super::*;
+use crate::evaluate_tier1_risk;
 use aiges_domain::config::{
     load_gap_profile_v2_from_str, load_tier1_master_rules_v2_from_str, GapProfileAccessMode,
     GapProfileConfigV2, GapProfileInstrumentV2, GapQuantiles, Tier1MasterRulesV2,
@@ -115,7 +116,7 @@ fn long_proposal_at(inst_name: &str, at: DateTime<Utc>) -> Tier1Proposal {
         entry_worst: dec!(1.1000),
         stop_loss: dec!(1.0970),
         take_profit: Some(dec!(1.1060)),
-        exit_kind: ExitKind::FixedTarget,
+        exit_kind: ExitKind::TpSl,
         bid: Some(dec!(1.0999)),
         ask: Some(dec!(1.1001)),
         decision_time: at,

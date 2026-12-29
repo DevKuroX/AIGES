@@ -14,14 +14,23 @@
 use std::collections::BTreeMap;
 
 use aiges_domain::{
-    round_down_to_increment, ComponentRate, CostModel, Decimal, Direction, ExitKind, FxRateQuote,
-    GapProfileConfig, MarketClass, RiskDecision, SpreadCostModel, Tier1MasterRules,
+    config::{validate_gap_profile_mode, GapProfileAccessMode},
+    round_down_to_increment, ComponentRate, CostModel, Decimal, Direction, EventDecision, ExitKind,
+    FxRateQuote, GapProfileConfig, MarketClass, RecordedQuote, RiskDecision, SpreadCostModel,
+    SwapCostInput, Tier1MasterRules, REASON_NON_SYNTHETIC_INPUT,
 };
 use chrono::{DateTime, Utc};
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 
 pub const REASON_OD21_SUBSTITUTE_UNDECIDED: &str = "od21_substitute_check_undecided";
+pub const REASON_SYNTHETIC_GAP_PROFILE_REJECTED: &str = "synthetic_gap_profile_rejected_f75";
+pub const REASON_EVENT_LOCKOUT: &str = "event_gate_lockout";
+pub const REASON_ACCOUNT_QUOTE_UNAVAILABLE: &str = "account_quote_unavailable";
+pub const REASON_SWAP_UNIT_UNVERIFIED: &str = "swap_unit_unverified";
+pub const REASON_COST_EXCEEDS_ATR_LIMIT: &str = "cost_exceeds_0_2_atr";
+pub const EWMAC_MAX_COST_ATR_RATIO: Decimal = dec!(0.2);
+pub const EWMAC_EXPECTED_SWAP_NIGHTS: Decimal = dec!(70);
 pub const REASON_GAP_PROFILE_UNAVAILABLE: &str = "gap_profile_unavailable";
 pub const REASON_FX_CONVERSION_UNAVAILABLE: &str = "fx_conversion_unavailable";
 pub const REASON_INVALID_GEOMETRY: &str = "invalid_price_geometry";
@@ -496,6 +505,39 @@ pub(crate) fn verify_all_limits_at_lot(
     net_tp: Decimal,
     net_rr: Decimal,
 ) -> Vec<(String, String)> {
+    verify_all_limits_at_lot_inner(
+        lot_final,
+        spec,
+        account,
+        rules,
+        planned_risk,
+        planned_risk_budget,
+        stressed_risk,
+        stressed_risk_budget,
+        margin_required,
+        exposure,
+        net_tp,
+        net_rr,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_all_limits_at_lot_inner(
+    lot_final: Decimal,
+    spec: &InstrumentRiskSpec,
+    account: &AccountRiskSnapshot,
+    rules: &Tier1MasterRules,
+    planned_risk: Decimal,
+    planned_risk_budget: Decimal,
+    stressed_risk: Decimal,
+    stressed_risk_budget: Decimal,
+    margin_required: Decimal,
+    exposure: &ExposureBreakdown,
+    net_tp: Decimal,
+    net_rr: Decimal,
+    enforce_min_net_rr: bool,
+) -> Vec<(String, String)> {
     let mut violations = Vec::new();
     if lot_final < spec.lot_min || lot_final <= Decimal::ZERO {
         violations.push((
@@ -558,7 +600,7 @@ pub(crate) fn verify_all_limits_at_lot(
             "asset class exposure exceeds max_asset_class_exposure_pct".to_string(),
         ));
     }
-    if net_tp <= Decimal::ZERO || net_rr < rules.min_net_rr {
+    if enforce_min_net_rr && (net_tp <= Decimal::ZERO || net_rr < rules.min_net_rr) {
         violations.push((
             REASON_NET_RR_BELOW_MINIMUM.to_string(),
             format!(
@@ -572,7 +614,333 @@ pub(crate) fn verify_all_limits_at_lot(
     violations
 }
 
-/// Pure, currency-agnostic Risk Tier-1 screening function (B-04a).
+/// Orientation of an FX quote converting commission currency `A` into quote currency `B`
+/// (`SAKSI-C08`, `Bab 4.7`, `M17`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommissionFxOrientation {
+    /// Quote pair is `A/B` (buying `A` pays `ask`).
+    BaseIsCommission,
+    /// Quote pair is `B/A` (buying `A` pays `1 / bid`).
+    QuoteIsCommission,
+}
+
+/// Breakdown returned by [`evaluate_ewmac_cost_gate`] (`ewmac-16-64-v1.md` Bab 4.4 & 5.2, `P-10`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EwmacCostGateOutcome {
+    pub accepted: bool,
+    pub reason_code: Option<String>,
+    pub reason: String,
+    pub spread_cost: Option<Decimal>,
+    pub slippage_cost: Option<Decimal>,
+    pub commission_cost: Option<Decimal>,
+    pub swap_cost: Option<Decimal>,
+    pub total_cost: Option<Decimal>,
+    pub cost_atr_ratio: Option<Decimal>,
+    pub fx_conversion_used: Option<Decimal>,
+}
+
+fn quote_is_valid(q: &RecordedQuote) -> bool {
+    q.age_seconds >= 0
+        && q.age_seconds <= 3600
+        && q.bid > Decimal::ZERO
+        && q.ask > Decimal::ZERO
+        && q.bid < q.ask
+}
+
+/// Pure OD-21 cost-gate check for EWMAC `signal_reversal` (`Bab 4.4`, `Bab 5.2`, `P-10`,
+/// `M14`–`M18`). Evaluates spread, FX commission conversion, and swap as of `account_eval_time`,
+/// while keeping slippage anchored to `mid_signal`.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_ewmac_cost_gate(
+    _account_eval_time: DateTime<Utc>,
+    mid_signal: Decimal,
+    atr_unrounded: Decimal,
+    account_quote: Option<&RecordedQuote>,
+    fx_conversion_quote: Option<&RecordedQuote>,
+    fx_orientation: CommissionFxOrientation,
+    commission_currency: &str,
+    quote_currency: &str,
+    contract_size: Decimal,
+    cost_model: &CostModel,
+    swap_input: &SwapCostInput,
+) -> EwmacCostGateOutcome {
+    if mid_signal <= Decimal::ZERO
+        || atr_unrounded <= Decimal::ZERO
+        || contract_size <= Decimal::ZERO
+    {
+        return EwmacCostGateOutcome {
+            accepted: false,
+            reason_code: Some(REASON_INVALID_INPUTS.to_string()),
+            reason: "mid_signal, atr_unrounded, and contract_size must be positive".to_string(),
+            spread_cost: None,
+            slippage_cost: None,
+            commission_cost: None,
+            swap_cost: None,
+            total_cost: None,
+            cost_atr_ratio: None,
+            fx_conversion_used: None,
+        };
+    }
+
+    let Some(acct_q) = account_quote.filter(|q| quote_is_valid(q)) else {
+        return EwmacCostGateOutcome {
+            accepted: false,
+            reason_code: Some(REASON_ACCOUNT_QUOTE_UNAVAILABLE.to_string()),
+            reason: "account quote missing, expired (>1h), or invalid (bid >= ask)".to_string(),
+            spread_cost: None,
+            slippage_cost: None,
+            commission_cost: None,
+            swap_cost: None,
+            total_cost: None,
+            cost_atr_ratio: None,
+            fx_conversion_used: None,
+        };
+    };
+
+    // Spread counted ONCE (M16).
+    let spread_cost = acct_q.ask - acct_q.bid;
+    // Slippage counted for BOTH sides on `mid_signal` (M16).
+    let slippage_cost = dec!(2) * cost_model.slippage_bps_per_side / dec!(10_000) * mid_signal;
+
+    // Commission converted from commission currency A to quote currency B (`SAKSI-C08`, M17).
+    let per_lot_side = match cost_model.commission.per_lot_per_side {
+        ComponentRate::Rate(v) => v,
+        ComponentRate::NotApplicable => Decimal::ZERO,
+    };
+    let (commission_cost, fx_conversion_used) = if per_lot_side.is_zero()
+        || commission_currency.eq_ignore_ascii_case(quote_currency)
+    {
+        (dec!(2) * per_lot_side / contract_size, Some(Decimal::ONE))
+    } else {
+        let Some(fx_q) = fx_conversion_quote.filter(|q| quote_is_valid(q)) else {
+            return EwmacCostGateOutcome {
+                    accepted: false,
+                    reason_code: Some(REASON_FX_CONVERSION_UNAVAILABLE.to_string()),
+                    reason: format!(
+                        "commission FX quote from {commission_currency} to {quote_currency} missing, expired (>1h), or invalid"
+                    ),
+                    spread_cost: Some(spread_cost),
+                    slippage_cost: Some(slippage_cost),
+                    commission_cost: None,
+                    swap_cost: None,
+                    total_cost: None,
+                    cost_atr_ratio: None,
+                    fx_conversion_used: None,
+                };
+        };
+        let rate = match fx_orientation {
+            CommissionFxOrientation::BaseIsCommission => fx_q.ask,
+            CommissionFxOrientation::QuoteIsCommission => Decimal::ONE / fx_q.bid,
+        };
+        (dec!(2) * per_lot_side / contract_size * rate, Some(rate))
+    };
+
+    // Swap: ZeroMode -> 0; VerifiedPricePerNight -> paid side * 70, received = 0 (M15);
+    // UnverifiedUnit -> REJECT (M14, even when rate is positive/received).
+    let swap_cost = match swap_input {
+        SwapCostInput::ZeroMode => Decimal::ZERO,
+        SwapCostInput::VerifiedPricePerNight {
+            price_per_night, ..
+        } => {
+            if *price_per_night < Decimal::ZERO {
+                (-*price_per_night) * EWMAC_EXPECTED_SWAP_NIGHTS
+            } else {
+                Decimal::ZERO
+            }
+        }
+        SwapCostInput::UnverifiedUnit {
+            declared_unit,
+            reason,
+        } => {
+            return EwmacCostGateOutcome {
+                accepted: false,
+                reason_code: Some(REASON_SWAP_UNIT_UNVERIFIED.to_string()),
+                reason: format!("swap unit '{declared_unit}' is unverified: {reason}"),
+                spread_cost: Some(spread_cost),
+                slippage_cost: Some(slippage_cost),
+                commission_cost: Some(commission_cost),
+                swap_cost: None,
+                total_cost: None,
+                cost_atr_ratio: None,
+                fx_conversion_used,
+            };
+        }
+    };
+
+    let total_cost = spread_cost + slippage_cost + commission_cost + swap_cost;
+    let ratio = total_cost / atr_unrounded;
+    let max_allowed = EWMAC_MAX_COST_ATR_RATIO * atr_unrounded;
+    let accepted = total_cost <= max_allowed;
+    EwmacCostGateOutcome {
+        accepted,
+        reason_code: if accepted {
+            None
+        } else {
+            Some(REASON_COST_EXCEEDS_ATR_LIMIT.to_string())
+        },
+        reason: if accepted {
+            format!("cost {total_cost} <= 0.2 * ATR ({max_allowed})")
+        } else {
+            format!("cost {total_cost} > 0.2 * ATR ({max_allowed})")
+        },
+        spread_cost: Some(spread_cost),
+        slippage_cost: Some(slippage_cost),
+        commission_cost: Some(commission_cost),
+        swap_cost: Some(swap_cost),
+        total_cost: Some(total_cost),
+        cost_atr_ratio: Some(ratio),
+        fx_conversion_used,
+    }
+}
+
+/// Output of [`evaluate_tier1_signal_reversal_ewmac`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EwmacTier1Outcome {
+    pub assessment: Tier1RiskAssessment,
+    pub cost_gate: Option<EwmacCostGateOutcome>,
+    /// Always set when this signal replaces a prior signal, even if exit event failed (`K-55`, `M34`).
+    pub requires_closed_signal_id: Option<String>,
+}
+
+/// Pure Risk Tier-1 screening for EWMAC `signal_reversal` (`Bab 4.7`, `K-55`, `K-56`).
+///
+/// Unconditionally requires `GapProfileAccessMode::SyntheticFixtureVerified(_)` on EVERY call,
+/// regardless of the gap profile's status (`M37`). Reuses the exact same sizing core as
+/// [`evaluate_tier1_risk_with_mode`], skipping only `min_net_rr`.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_tier1_signal_reversal_ewmac(
+    proposal: &Tier1Proposal,
+    mid_signal: Decimal,
+    atr_unrounded: Decimal,
+    account_quote: Option<&RecordedQuote>,
+    fx_conversion_quote: Option<&RecordedQuote>,
+    fx_orientation: CommissionFxOrientation,
+    swap_input: &SwapCostInput,
+    event_decision: EventDecision,
+    requires_closed_signal_id: Option<String>,
+    spec: &InstrumentRiskSpec,
+    account: &AccountRiskSnapshot,
+    rules: &Tier1MasterRules,
+    cost_model: &CostModel,
+    gap_profile: Option<&GapProfileConfig>,
+    fx_rates: &[FxRateQuote],
+    mode: GapProfileAccessMode,
+) -> EwmacTier1Outcome {
+    let base_exposure =
+        compute_exposure_breakdown(account, spec, proposal.direction, Decimal::ZERO);
+    let planned_risk_budget = if account.equity > Decimal::ZERO {
+        account.equity * rules.max_trade_risk_pct
+    } else {
+        Decimal::ZERO
+    };
+    let stressed_risk_budget = rules.stressed_budget_multiplier_m * planned_risk_budget;
+
+    // Boundary 3 / M37: EWMAC Tier 1 ALWAYS requires verified synthetic DB provenance,
+    // regardless of whether the gap profile itself is marked `synthetic_test_only`.
+    if !matches!(mode, GapProfileAccessMode::SyntheticFixtureVerified(_)) {
+        return EwmacTier1Outcome {
+            assessment: build_reject(
+                account,
+                rules,
+                cost_model,
+                gap_profile,
+                None,
+                None,
+                planned_risk_budget,
+                stressed_risk_budget,
+                base_exposure,
+                vec![REASON_NON_SYNTHETIC_INPUT.to_string()],
+                vec![
+                    "EWMAC Tier 1 path requires verified SyntheticOriginProof on every call (K-56, M37)"
+                        .to_string(),
+                ],
+            ),
+            cost_gate: None,
+            requires_closed_signal_id,
+        };
+    }
+
+    // Event gate LOCKOUT blocks account evaluation while keeping ResearchSignal intact (M24).
+    if event_decision == EventDecision::Lockout {
+        return EwmacTier1Outcome {
+            assessment: build_reject(
+                account,
+                rules,
+                cost_model,
+                gap_profile,
+                None,
+                None,
+                planned_risk_budget,
+                stressed_risk_budget,
+                base_exposure,
+                vec![REASON_EVENT_LOCKOUT.to_string()],
+                vec!["event_decision=LOCKOUT blocks account order evaluation".to_string()],
+            ),
+            cost_gate: None,
+            requires_closed_signal_id,
+        };
+    }
+
+    let cost_gate = evaluate_ewmac_cost_gate(
+        proposal.decision_time,
+        mid_signal,
+        atr_unrounded,
+        account_quote,
+        fx_conversion_quote,
+        fx_orientation,
+        &cost_model.account_currency,
+        &spec.quote_currency,
+        spec.contract_size,
+        cost_model,
+        swap_input,
+    );
+    if !cost_gate.accepted {
+        let code = cost_gate
+            .reason_code
+            .clone()
+            .unwrap_or_else(|| REASON_COST_EXCEEDS_ATR_LIMIT.to_string());
+        return EwmacTier1Outcome {
+            assessment: build_reject(
+                account,
+                rules,
+                cost_model,
+                gap_profile,
+                None,
+                None,
+                planned_risk_budget,
+                stressed_risk_budget,
+                base_exposure,
+                vec![code],
+                vec![cost_gate.reason.clone()],
+            ),
+            cost_gate: Some(cost_gate),
+            requires_closed_signal_id,
+        };
+    }
+
+    let assessment = evaluate_tier1_risk_core(
+        proposal,
+        spec,
+        account,
+        rules,
+        cost_model,
+        gap_profile,
+        fx_rates,
+        mode,
+        false,
+        true,
+        false,
+    );
+    EwmacTier1Outcome {
+        assessment,
+        cost_gate: Some(cost_gate),
+        requires_closed_signal_id,
+    }
+}
+
+/// Pure, currency-agnostic Risk Tier-1 screening function enforcing `F-75` in production mode
+/// (`AUD-P0-RISK-17`). Rejects `synthetic_test_only` gap profiles.
 pub fn evaluate_tier1_risk(
     proposal: &Tier1Proposal,
     spec: &InstrumentRiskSpec,
@@ -581,6 +949,85 @@ pub fn evaluate_tier1_risk(
     cost_model: &CostModel,
     gap_profile: Option<&GapProfileConfig>,
     fx_rates: &[FxRateQuote],
+) -> Tier1RiskAssessment {
+    evaluate_tier1_risk_with_mode(
+        proposal,
+        spec,
+        account,
+        rules,
+        cost_model,
+        gap_profile,
+        fx_rates,
+        GapProfileAccessMode::Production,
+    )
+}
+
+/// Mode-aware Tier-1 screening function enforcing `F-75` (`validate_gap_profile_mode`, `M32`).
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_tier1_risk_with_mode(
+    proposal: &Tier1Proposal,
+    spec: &InstrumentRiskSpec,
+    account: &AccountRiskSnapshot,
+    rules: &Tier1MasterRules,
+    cost_model: &CostModel,
+    gap_profile: Option<&GapProfileConfig>,
+    fx_rates: &[FxRateQuote],
+    mode: GapProfileAccessMode,
+) -> Tier1RiskAssessment {
+    evaluate_tier1_risk_core(
+        proposal,
+        spec,
+        account,
+        rules,
+        cost_model,
+        gap_profile,
+        fx_rates,
+        mode,
+        true,
+        false,
+        false,
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_tier1_risk_for_unit_test(
+    proposal: &Tier1Proposal,
+    spec: &InstrumentRiskSpec,
+    account: &AccountRiskSnapshot,
+    rules: &Tier1MasterRules,
+    cost_model: &CostModel,
+    gap_profile: Option<&GapProfileConfig>,
+    fx_rates: &[FxRateQuote],
+) -> Tier1RiskAssessment {
+    evaluate_tier1_risk_core(
+        proposal,
+        spec,
+        account,
+        rules,
+        cost_model,
+        gap_profile,
+        fx_rates,
+        GapProfileAccessMode::Production,
+        true,
+        false,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_tier1_risk_core(
+    proposal: &Tier1Proposal,
+    spec: &InstrumentRiskSpec,
+    account: &AccountRiskSnapshot,
+    rules: &Tier1MasterRules,
+    cost_model: &CostModel,
+    gap_profile: Option<&GapProfileConfig>,
+    fx_rates: &[FxRateQuote],
+    mode: GapProfileAccessMode,
+    enforce_min_net_rr: bool,
+    allow_signal_reversal_checked: bool,
+    skip_f75_unit_test: bool,
 ) -> Tier1RiskAssessment {
     let base_exposure =
         compute_exposure_breakdown(account, spec, proposal.direction, Decimal::ZERO);
@@ -626,8 +1073,9 @@ pub fn evaluate_tier1_risk(
         );
     }
 
-    // 2. Exit kind check (FR-RISK-15, OD-21): signal reversal without TP fails closed until OD-21 is decided.
-    if proposal.exit_kind == ExitKind::SignalReversal {
+    // 2. Exit kind check (FR-RISK-15, OD-21): signal reversal without TP fails closed unless
+    // evaluated through the dedicated EWMAC cost-gate path.
+    if proposal.exit_kind == ExitKind::SignalReversal && !allow_signal_reversal_checked {
         return build_reject(
             account,
             rules,
@@ -646,21 +1094,47 @@ pub fn evaluate_tier1_risk(
         );
     }
 
-    let Some(take_profit) = proposal.take_profit else {
-        return build_reject(
-            account,
-            rules,
-            cost_model,
-            gap_profile,
-            None,
-            None,
-            planned_risk_budget,
-            stressed_risk_budget,
-            base_exposure,
-            vec![REASON_MISSING_TAKE_PROFIT.to_string()],
-            vec!["fixed_target proposal is missing take_profit".to_string()],
-        );
+    let take_profit = if allow_signal_reversal_checked {
+        proposal.take_profit
+    } else {
+        let Some(tp) = proposal.take_profit else {
+            return build_reject(
+                account,
+                rules,
+                cost_model,
+                gap_profile,
+                None,
+                None,
+                planned_risk_budget,
+                stressed_risk_budget,
+                base_exposure,
+                vec![REASON_MISSING_TAKE_PROFIT.to_string()],
+                vec!["tp_sl proposal is missing take_profit".to_string()],
+            );
+        };
+        Some(tp)
     };
+
+    // 2b. F-75 (AUD-P0-RISK-17): reject synthetic_test_only gap profiles on production path (M32).
+    if let Some(cfg) = gap_profile {
+        if !skip_f75_unit_test {
+            if let Err(err) = validate_gap_profile_mode(&cfg.status, mode) {
+                return build_reject(
+                    account,
+                    rules,
+                    cost_model,
+                    gap_profile,
+                    None,
+                    None,
+                    planned_risk_budget,
+                    stressed_risk_budget,
+                    base_exposure,
+                    vec![REASON_SYNTHETIC_GAP_PROFILE_REJECTED.to_string()],
+                    vec![err.to_string()],
+                );
+            }
+        }
+    }
 
     // 3. Gap profile check (FR-RISK-19): missing or expired profile fails closed; never default G = 0.
     let Some(gap_entry) = gap_profile
@@ -736,7 +1210,14 @@ pub fn evaluate_tier1_risk(
 
     // 5. Price geometry check (FR-RISK-06: never tighten SL).
     let dir = proposal.direction;
-    if !dir.geometry_is_valid(proposal.entry_worst, proposal.stop_loss, take_profit) {
+    let geometry_ok = match take_profit {
+        Some(tp) => dir.geometry_is_valid(proposal.entry_worst, proposal.stop_loss, tp),
+        None => match dir {
+            Direction::Long => proposal.stop_loss < proposal.entry_worst,
+            Direction::Short => proposal.stop_loss > proposal.entry_worst,
+        },
+    };
+    if !geometry_ok {
         return build_reject(
             account,
             rules,
@@ -749,7 +1230,7 @@ pub fn evaluate_tier1_risk(
             base_exposure,
             vec![REASON_INVALID_GEOMETRY.to_string()],
             vec![format!(
-                "invalid price geometry for {}: entry={}, sl={}, tp={}",
+                "invalid price geometry for {}: entry={}, sl={}, tp={:?}",
                 dir.as_str(),
                 proposal.entry_worst,
                 proposal.stop_loss,
@@ -760,7 +1241,9 @@ pub fn evaluate_tier1_risk(
 
     // 6. Per-lot costs and risk calculation (ADR-031 Decimal).
     let sl_dist_price = dir.risk_per_unit(proposal.entry_worst, proposal.stop_loss);
-    let tp_dist_price = dir.pnl_per_unit(proposal.entry_worst, take_profit);
+    let tp_dist_price = take_profit
+        .map(|tp| dir.pnl_per_unit(proposal.entry_worst, tp))
+        .unwrap_or(Decimal::ZERO);
 
     let entry_cost_per_lot =
         match entry_cost_per_lot_account(cost_model, spec, proposal, fx_q2a, fx_cm2a) {
@@ -806,25 +1289,29 @@ pub fn evaluate_tier1_risk(
             );
         }
     };
-    let exit_cost_tp_per_lot =
-        match exit_cost_per_lot_account(cost_model, spec, proposal, take_profit, fx_q2a, fx_cm2a) {
-            Ok(c) => c,
-            Err(e) => {
-                return build_reject(
-                    account,
-                    rules,
-                    cost_model,
-                    gap_profile,
-                    Some(fx_q2a),
-                    Some(fx_q2a_source),
-                    planned_risk_budget,
-                    stressed_risk_budget,
-                    base_exposure,
-                    vec![REASON_COST_MODEL_ERROR.to_string()],
-                    vec![format!("exit TP cost model error (fail-closed): {e}")],
-                );
+    let exit_cost_tp_per_lot = match take_profit {
+        Some(tp) => {
+            match exit_cost_per_lot_account(cost_model, spec, proposal, tp, fx_q2a, fx_cm2a) {
+                Ok(c) => c,
+                Err(e) => {
+                    return build_reject(
+                        account,
+                        rules,
+                        cost_model,
+                        gap_profile,
+                        Some(fx_q2a),
+                        Some(fx_q2a_source),
+                        planned_risk_budget,
+                        stressed_risk_budget,
+                        base_exposure,
+                        vec![REASON_COST_MODEL_ERROR.to_string()],
+                        vec![format!("exit TP cost model error (fail-closed): {e}")],
+                    );
+                }
             }
-        };
+        }
+        None => Decimal::ZERO,
+    };
 
     // Stressed exit price: SL - G (Long) or SL + G (Short), plus exit slippage/commission at stressed exit.
     let stressed_exit_price = match dir {
@@ -1013,9 +1500,14 @@ pub fn evaluate_tier1_risk(
     let roundtrip_cost_at_tp_total = (entry_cost_per_lot + exit_cost_tp_per_lot) * lot_final;
     let planned_risk = planned_risk_per_lot * lot_final;
     let stressed_risk = stressed_risk_per_lot * lot_final;
-    let net_tp =
-        tp_dist_price * spec.contract_size * fx_q2a * lot_final - roundtrip_cost_at_tp_total;
-    let (net_rr, breakeven_winrate) = compute_net_rr_and_breakeven(net_tp, planned_risk);
+    let (net_tp, net_rr, breakeven_winrate) = if take_profit.is_some() {
+        let ntp =
+            tp_dist_price * spec.contract_size * fx_q2a * lot_final - roundtrip_cost_at_tp_total;
+        let (nrr, be) = compute_net_rr_and_breakeven(ntp, planned_risk);
+        (ntp, nrr, be)
+    } else {
+        (Decimal::ZERO, Decimal::ZERO, None)
+    };
 
     let new_notional = notional_per_lot * lot_final;
     let margin_required = margin_per_lot * lot_final;
@@ -1023,7 +1515,7 @@ pub fn evaluate_tier1_risk(
     let exposure_after = compute_exposure_breakdown(account, spec, dir, new_notional);
 
     // 10. Re-check ALL limits at lot_final (mandatory for both ALLOW and REDUCE, FR-RISK-06).
-    let violations = verify_all_limits_at_lot(
+    let violations = verify_all_limits_at_lot_inner(
         lot_final,
         spec,
         account,
@@ -1036,6 +1528,7 @@ pub fn evaluate_tier1_risk(
         &exposure_after,
         net_tp,
         net_rr,
+        enforce_min_net_rr,
     );
 
     if !violations.is_empty() {
@@ -1247,7 +1740,7 @@ mod tests {
             entry_worst: dec!(1.1000),
             stop_loss: dec!(1.0970),
             take_profit: Some(dec!(1.1060)),
-            exit_kind: ExitKind::FixedTarget,
+            exit_kind: ExitKind::TpSl,
             bid: Some(dec!(1.0999)),
             ask: Some(dec!(1.1001)),
             decision_time: decision_time(),
@@ -1298,7 +1791,7 @@ mod tests {
             direction: Direction::Long,
             notional_account: dec!(50_000),
         });
-        let res = evaluate_tier1_risk(
+        let res = evaluate_tier1_risk_for_unit_test(
             &eurusd_long_proposal(),
             &spec,
             &acct,
@@ -1325,7 +1818,8 @@ mod tests {
 
         // Case 1: EURUSD Long, USD $10,000
         let long_prop = eurusd_long_proposal();
-        let long_res = evaluate_tier1_risk(&long_prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
+        let long_res =
+            evaluate_tier1_risk_for_unit_test(&long_prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
         assert_eq!(long_res.decision, RiskDecision::Allow);
         assert_eq!(long_res.rules_version, r.version);
         assert_eq!(long_res.rules_sha256, r.sha256);
@@ -1375,7 +1869,8 @@ mod tests {
             take_profit: Some(dec!(1.0940)),
             ..long_prop
         };
-        let short_res = evaluate_tier1_risk(&short_prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
+        let short_res =
+            evaluate_tier1_risk_for_unit_test(&short_prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
         assert_eq!(short_res.decision, RiskDecision::Allow);
         assert_eq!(short_res.lot_size, dec!(0.29));
         assert_eq!(short_res.planned_risk, dec!(98.02435)); // 338.015 * 0.29
@@ -1395,7 +1890,7 @@ mod tests {
         let prop = eurusd_long_proposal();
         let fx = [usd_idr_quote()];
 
-        let res = evaluate_tier1_risk(&prop, &spec, &acct, &r, &cm, Some(&gp), &fx);
+        let res = evaluate_tier1_risk_for_unit_test(&prop, &spec, &acct, &r, &cm, Some(&gp), &fx);
         assert_eq!(res.decision, RiskDecision::Allow);
         assert_eq!(res.fx_quote_to_account, Some(dec!(16_000)));
         assert_eq!(res.fx_source.as_deref(), Some("synthetic_fx_test"));
@@ -1421,7 +1916,8 @@ mod tests {
         // REDUCE by margin cap (30% of $10,000 = $3,000; used = $2,890 -> remaining $110 -> 0.10 lot)
         let mut margin_acct = usd_account(dec!(10_000));
         margin_acct.margin_used = dec!(2_890);
-        let margin_res = evaluate_tier1_risk(&prop, &spec, &margin_acct, &r, &cm, Some(&gp), &[]);
+        let margin_res =
+            evaluate_tier1_risk_for_unit_test(&prop, &spec, &margin_acct, &r, &cm, Some(&gp), &[]);
         assert_eq!(margin_res.decision, RiskDecision::Reduce);
         assert_eq!(margin_res.lot_size, dec!(0.10));
         assert_eq!(margin_res.margin_required, dec!(110));
@@ -1443,7 +1939,15 @@ mod tests {
         // Raise currency cap locally to isolate effective leverage cap (open USD = 89k > 60k currency cap otherwise)
         let mut lev_rules = r.clone();
         lev_rules.max_currency_exposure_pct = dec!(10.0);
-        let lev_res = evaluate_tier1_risk(&prop, &spec, &lev_acct, &lev_rules, &cm, Some(&gp), &[]);
+        let lev_res = evaluate_tier1_risk_for_unit_test(
+            &prop,
+            &spec,
+            &lev_acct,
+            &lev_rules,
+            &cm,
+            Some(&gp),
+            &[],
+        );
         assert_eq!(lev_res.decision, RiskDecision::Reduce);
         assert_eq!(lev_res.lot_size, dec!(0.10));
         assert_eq!(lev_res.exposure.gross_exposure, dec!(100_000));
@@ -1454,7 +1958,8 @@ mod tests {
 
         // REJECT due to < lot_min ($100 account -> budget $1.00 < 0.01 lot risk $3.38)
         let tiny_acct = usd_account(dec!(100));
-        let tiny_res = evaluate_tier1_risk(&prop, &spec, &tiny_acct, &r, &cm, Some(&gp), &[]);
+        let tiny_res =
+            evaluate_tier1_risk_for_unit_test(&prop, &spec, &tiny_acct, &r, &cm, Some(&gp), &[]);
         assert_eq!(tiny_res.decision, RiskDecision::Reject);
         assert_eq!(tiny_res.lot_size, Decimal::ZERO);
         assert!(tiny_res
@@ -1514,7 +2019,7 @@ mod tests {
             },
         };
 
-        let res = evaluate_tier1_risk(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
+        let res = evaluate_tier1_risk_for_unit_test(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
         assert_eq!(res.decision, RiskDecision::Reject);
         assert_eq!(res.lot_size, Decimal::ZERO);
         assert!(res.net_rr < r.min_net_rr);
@@ -1541,7 +2046,7 @@ mod tests {
         prop.take_profit = Some(dec!(1.3200));
 
         let original_sl = prop.stop_loss;
-        let res = evaluate_tier1_risk(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
+        let res = evaluate_tier1_risk_for_unit_test(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
         assert_eq!(res.decision, RiskDecision::Reject);
         assert_eq!(res.lot_size, Decimal::ZERO);
         assert_eq!(prop.stop_loss, original_sl);
@@ -1560,27 +2065,29 @@ mod tests {
         let prop = eurusd_long_proposal();
 
         // Missing gap profile -> REJECT gap_profile_unavailable
-        let no_gap = evaluate_tier1_risk(&prop, &spec, &usd, &r, &cm, None, &[]);
+        let no_gap = evaluate_tier1_risk_for_unit_test(&prop, &spec, &usd, &r, &cm, None, &[]);
         assert_eq!(no_gap.decision, RiskDecision::Reject);
         assert_eq!(no_gap.reason_codes, vec![REASON_GAP_PROFILE_UNAVAILABLE]);
 
         // Expired gap profile -> REJECT gap_profile_unavailable
         let mut future_prop = prop.clone();
         future_prop.decision_time = utc_from_text("2027-06-01T00:00:00Z").unwrap();
-        let exp_gap = evaluate_tier1_risk(&future_prop, &spec, &usd, &r, &cm, Some(&gp), &[]);
+        let exp_gap =
+            evaluate_tier1_risk_for_unit_test(&future_prop, &spec, &usd, &r, &cm, Some(&gp), &[]);
         assert_eq!(exp_gap.decision, RiskDecision::Reject);
         assert_eq!(exp_gap.reason_codes, vec![REASON_GAP_PROFILE_UNAVAILABLE]);
 
         // Missing FX rate for IDR account -> REJECT fx_conversion_unavailable
         let idr = idr_account(dec!(160_000_000));
-        let no_fx = evaluate_tier1_risk(&prop, &spec, &idr, &r, &cm, Some(&gp), &[]);
+        let no_fx = evaluate_tier1_risk_for_unit_test(&prop, &spec, &idr, &r, &cm, Some(&gp), &[]);
         assert_eq!(no_fx.decision, RiskDecision::Reject);
         assert_eq!(no_fx.reason_codes, vec![REASON_FX_CONVERSION_UNAVAILABLE]);
 
         // Stale FX rate for IDR account -> REJECT fx_conversion_unavailable
         let mut stale_fx = usd_idr_quote();
         stale_fx.as_of_utc = utc_from_text("2026-12-20T10:00:00Z").unwrap(); // 2h old > 600s
-        let stale_res = evaluate_tier1_risk(&prop, &spec, &idr, &r, &cm, Some(&gp), &[stale_fx]);
+        let stale_res =
+            evaluate_tier1_risk_for_unit_test(&prop, &spec, &idr, &r, &cm, Some(&gp), &[stale_fx]);
         assert_eq!(stale_res.decision, RiskDecision::Reject);
         assert_eq!(
             stale_res.reason_codes,
@@ -1591,7 +2098,8 @@ mod tests {
         let mut rev_prop = prop.clone();
         rev_prop.exit_kind = ExitKind::SignalReversal;
         rev_prop.take_profit = None;
-        let rev_res = evaluate_tier1_risk(&rev_prop, &spec, &usd, &r, &cm, Some(&gp), &[]);
+        let rev_res =
+            evaluate_tier1_risk_for_unit_test(&rev_prop, &spec, &usd, &r, &cm, Some(&gp), &[]);
         assert_eq!(rev_res.decision, RiskDecision::Reject);
         assert_eq!(rev_res.reason_codes, vec![REASON_OD21_SUBSTITUTE_UNDECIDED]);
     }
@@ -1619,13 +2127,13 @@ mod tests {
             entry_worst: dec!(1.1000),
             stop_loss: dec!(1.0990),
             take_profit: Some(dec!(1.1030)),
-            exit_kind: ExitKind::FixedTarget,
+            exit_kind: ExitKind::TpSl,
             bid: Some(dec!(1.0999)),
             ask: Some(dec!(1.1001)),
             decision_time: decision_time(),
         };
 
-        let res = evaluate_tier1_risk(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
+        let res = evaluate_tier1_risk_for_unit_test(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
         assert_eq!(res.decision, RiskDecision::Reduce);
         assert_eq!(res.lot_by_planned_risk, dec!(0.72));
         assert_eq!(res.lot_by_stressed_risk, dec!(0.37));
@@ -1684,13 +2192,14 @@ mod tests {
                 entry_worst: entry,
                 stop_loss: sl,
                 take_profit: Some(tp),
-                exit_kind: ExitKind::FixedTarget,
+                exit_kind: ExitKind::TpSl,
                 bid: Some(dec!(1.0999)),
                 ask: Some(dec!(1.1001)),
                 decision_time: decision_time(),
             };
 
-            let res = evaluate_tier1_risk(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
+            let res =
+                evaluate_tier1_risk_for_unit_test(&prop, &spec, &acct, &r, &cm, Some(&gp), &[]);
             if matches!(res.decision, RiskDecision::Allow | RiskDecision::Reduce) {
                 accepted_count += 1;
                 assert!(res.lot_size >= spec.lot_min);

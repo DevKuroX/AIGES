@@ -10,13 +10,25 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal_macros::dec;
 use sha2::{Digest, Sha256};
 
+pub mod ewmac;
 pub mod forecast;
 pub mod strategy;
 
+pub use ewmac::{
+    build_eligible_mid_daily_bars, compute_ewmac_indicators, compute_reversal_id,
+    compute_signal_id, compute_timeout_utc, emit_reversal_exit_event, evaluate_ewmac_decision,
+    is_trading_day, previous_trading_day, select_quote_from_h1, validate_ewmac_calendar_instrument,
+    DerivedDailyBarInput, EligibleMidDailyBar, EwmacDecisionInput, EwmacDecisionStepOutcome,
+    EwmacIndicatorSnapshot, ExitEventEmissionOutcome, H1BarInput, EWMAC_ENTRY_ATR_MULT,
+    EWMAC_EXPIRY_HOURS, EWMAC_FORECAST_SCALAR, EWMAC_MAX_QUOTE_AGE_SECONDS,
+    EWMAC_MIN_EXIT_EVENT_VALIDITY_SECONDS, EWMAC_SIGNAL_FAMILY, EWMAC_SL_ATR_MULT, EWMAC_SOURCE_ID,
+    EWMAC_TIMEOUT_TRADING_DAYS, EWMAC_WARMUP_BARS,
+};
 pub use forecast::{combine_forecasts_and_gates, validate_source_declarations};
 pub use strategy::{
-    evaluate_strategy, find_strategy, registry, require_strategy, DataRequirement, ExitKind,
-    IdxPullbackLimitV1, ResearchContext, SignalFamily, Strategy, StrategySpec,
+    evaluate_strategy, find_strategy, registry, require_strategy, DataRequirement,
+    Ewmac1664DailyV1, ExitKind, IdxPullbackLimitV1, ResearchContext, SignalFamily, Strategy,
+    StrategySpec,
 };
 
 pub const ENGINE_VERSION: &str = "aiges-research-v0.2.0";
@@ -1512,7 +1524,11 @@ mod tests {
 
     #[test]
     fn registry_exposes_pullback_strategy_spec_and_rejects_unknown_ids() {
-        assert_eq!(registry().len(), 1);
+        assert_eq!(registry().len(), 2);
+        let ewmac = require_strategy("ewmac-16-64").unwrap();
+        assert_eq!(ewmac.spec().version, "v1");
+        assert_eq!(ewmac.spec().exit_kind, ExitKind::SignalReversal);
+        assert_eq!(ewmac.spec().signal_family, SignalFamily::TrendFollowing);
         let strategy = require_strategy(BASELINE_PATTERN_ID).unwrap();
         let spec = strategy.spec();
         assert_eq!(spec.id, "IDX_PULLBACK_LIMIT_V1");

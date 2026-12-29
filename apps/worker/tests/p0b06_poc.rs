@@ -322,7 +322,8 @@ fn poc_c_demo_calendar_derive_daily_bars_signals_and_exit() {
         .unwrap();
     let mut by_date: BTreeMap<NaiveDate, (Option<DataQuality>, Option<DataQuality>)> =
         BTreeMap::new();
-    let mut close_by_date: BTreeMap<NaiveDate, (Option<Decimal>, Option<Decimal>)> = BTreeMap::new();
+    let mut close_by_date: BTreeMap<NaiveDate, (Option<Decimal>, Option<Decimal>)> =
+        BTreeMap::new();
     for b in &derived {
         let entry = by_date.entry(b.trade_date).or_default();
         let c_entry = close_by_date.entry(b.trade_date).or_default();

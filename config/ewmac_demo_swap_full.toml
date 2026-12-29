@@ -1,0 +1,23 @@
+# SYNTHETIC DEMO RUN CONFIG FOR P0B-06 (swap_mode = full -> REJECT because swap unit unverified).
+# NOT FOR LIVE TRADING. Synthetic data only; zero edge claim.
+version = "ewmac-run-config-v1"
+status = "synthetic_test_only"
+swap_mode = "full"
+calendar_path = "config/venue_calendar.exness_demo_synthetic_v0_3.toml"
+forecast_config_path = "config/forecast_combination.ewmac_v1.toml"
+cost_model_path = "config/cost_model.fx_exploratory_v0_1.toml"
+master_rules_path = "config/master_rules.tier1_exploratory_v0_2.toml"
+gap_profile_path = "config/gap_profile.ewmac_demo_synthetic_v0_1.toml"
+instrument_config_path = "config/instrument_specs.demo_synthetic_v0_1.toml"
+
+[[accounts]]
+account_id = "synth-usd-01"
+account_currency = "USD"
+equity = "100000"
+margin_used = "0"
+
+[[accounts]]
+account_id = "synth-usd-02"
+account_currency = "USD"
+equity = "25000"
+margin_used = "0"

@@ -1355,15 +1355,17 @@ impl TestOnlyGapProfileToken {
     }
 }
 
-/// Evaluation mode passed to the production risk path (F-75): production rejects
-/// `synthetic_test_only` gap profiles; test mode is only constructible from `#[cfg(test)]`.
+/// Evaluation mode passed to the production risk path (F-75, K-55, K-56): production rejects
+/// `synthetic_test_only` gap profiles; `TestOnly` is only constructible from `#[cfg(test)]`;
+/// `SyntheticFixtureVerified` carries proof that the DB and all read H1 bars are synthetic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GapProfileAccessMode {
     Production,
     TestOnly(TestOnlyGapProfileToken),
+    SyntheticFixtureVerified(crate::provenance::SyntheticOriginProof),
 }
 
-/// Fail-closed mode check for a gap profile status (F-75).
+/// Fail-closed mode check for a gap profile status (F-75, AUD-P0-RISK-17).
 pub fn validate_gap_profile_mode(
     profile_status: &str,
     mode: GapProfileAccessMode,

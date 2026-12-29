@@ -62,6 +62,18 @@ use crate::fetch_for_research_saksi;
 
 #[path = "binance_job.rs"]
 pub mod binance_job;
+#[path = "ewmac_job.rs"]
+pub mod ewmac_job;
+
+pub use ewmac_job::{build_ewmac_job_params, RunEwmacStrategyParams};
+pub const EXNESS_VENUE: &str = "EXNESS";
+
+pub fn resolve_research_venue(job_type: JobType) -> &'static str {
+    match job_type {
+        JobType::RunEwmacStrategy => EXNESS_VENUE,
+        _ => BEI_VENUE,
+    }
+}
 
 pub const DEFAULT_JOB_TIMEOUT_SECONDS: u32 = 3600;
 
@@ -142,6 +154,10 @@ pub struct JobRunOutput {
     pub output_json: String,
     pub report: ReportContract,
     pub result_ref: String,
+    pub ewmac_commit: Option<(
+        aiges_domain::EwmacJobReportPayload,
+        aiges_domain::SyntheticOriginProof,
+    )>,
 }
 
 #[derive(Debug, Clone)]
@@ -262,6 +278,10 @@ fn execute_job_inner(
             let params: RunResearchBaselineParams = serde_json::from_value(payload.parameters)?;
             run_research_baseline(&mut rt, params)
         }
+        JobType::RunEwmacStrategy => {
+            let params: RunEwmacStrategyParams = serde_json::from_value(payload.parameters)?;
+            ewmac_job::run_ewmac_strategy(&mut rt, params)
+        }
         JobType::RunSaksiShadow => {
             let params: RunSaksiShadowParams = serde_json::from_value(payload.parameters)?;
             run_saksi_shadow(&mut rt, params)
@@ -373,6 +393,7 @@ fn output_for(report: ReportContract, output_json: String) -> JobRunOutput {
         output_json,
         report,
         result_ref,
+        ewmac_commit: None,
     }
 }
 
@@ -2171,6 +2192,23 @@ pub fn finish_job_result(
     let now = clock.now();
     let attempt_number = job.attempt_count;
     let outcome = match result {
+        Ok(output) if job.job_type == JobType::RunEwmacStrategy => {
+            let Some((payload, proof)) = output.ewmac_commit.as_ref() else {
+                return Err(format!(
+                    "{}: EWMAC job finished without EwmacJobReportPayload / SyntheticOriginProof",
+                    aiges_domain::REASON_NON_SYNTHETIC_INPUT
+                ));
+            };
+            store.finish_ewmac_job_attempt(
+                &job.job_id,
+                attempt_number,
+                Some(output.result_ref),
+                payload,
+                &output.report,
+                Some(proof),
+                now,
+            )
+        }
         Ok(output) => store.finish_attempt(
             &job.job_id,
             attempt_number,
@@ -2336,6 +2374,11 @@ pub fn derive_job_scope_market_and_instruments(
         JobType::RunResearchBaseline | JobType::RunSaksiShadow => {
             Ok(("idx_equity".to_string(), vec!["*".to_string()]))
         }
+        JobType::RunEwmacStrategy => {
+            let _params: RunEwmacStrategyParams = serde_json::from_value(payload.clone())
+                .map_err(|e| format!("invalid run_ewmac_strategy payload: {e}"))?;
+            Ok(("forex".to_string(), vec!["*".to_string()]))
+        }
         JobType::BackfillProviderBars => {
             let params: BackfillProviderBarsParams = serde_json::from_value(payload.clone())
                 .map_err(|e| format!("invalid backfill_provider_bars payload: {e}"))?;
@@ -2366,6 +2409,9 @@ pub fn resolve_research_market_class(
     job_type: JobType,
     payload: &serde_json::Value,
 ) -> Result<MarketClass, String> {
+    if job_type == JobType::RunEwmacStrategy {
+        return Ok(MarketClass::Forex);
+    }
     let config_path = match job_type {
         JobType::RunResearchBaseline => {
             let params: RunResearchBaselineParams = serde_json::from_value(payload.clone())
@@ -2399,6 +2445,7 @@ fn cli_scope(
         JobType::IngestBei => "ingest-bei",
         JobType::VerifyReproducibility => "verify-reproducibility",
         JobType::RunResearchBaseline => "research-baseline",
+        JobType::RunEwmacStrategy => "run-ewmac",
         JobType::RunSaksiShadow => "saksi-shadow",
         JobType::BackfillProviderBars => "backfill-provider-bars",
     };
@@ -2542,7 +2589,7 @@ pub fn run_cli_research_job(
             &new_job,
             team_id,
             market_class,
-            BEI_VENUE,
+            resolve_research_venue(job_type),
             InvocationMode::DirectUser,
             clock.now(),
         )
