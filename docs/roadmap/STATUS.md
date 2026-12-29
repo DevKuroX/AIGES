@@ -244,7 +244,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Draft | P21-01; keputusan: OD-10 |
 | [P21-03](batches/P21-03-p2e1-execution-report.md) | P2-E1 rapor kualitas eksekusi vs SAKSI | P2-E1 | Critical | Draft | P21-02 |
 | [P21-04](batches/P21-04-p2e1-manual-order.md) | P2-E1 pengiriman order manual dari UI | P2-E1 | Critical | Draft | P21-02, P14-03 |
-| [P21-05](batches/P21-05-manual-order-assessment.md) | P2-E1 penilaian order manual: peringatan batas risiko dan penolakan kondisi tidak aman | P2-E1 | Critical | Review | PR terbuka ([`P21-05.md`](../reports/P21-05.md)); menunggu audit independen dan merge lead |
+| [P21-05](batches/P21-05-manual-order-assessment.md) | P2-E1 penilaian order manual: peringatan batas risiko dan penolakan kondisi tidak aman | P2-E1 | Critical | Review | PR #147 ([`P21-05.md`](../reports/P21-05.md)); menunggu audit independen dan merge lead |
 
 **P2-E2 Bridge MT5**
 
