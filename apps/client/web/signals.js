@@ -93,7 +93,35 @@ function reasonText(reason) {
 function originText(value) {
   if (value === null || value === undefined || value === '') return 'tidak ada';
   const raw = String(value);
-  return raw === 'synthetic_fixture' ? 'DATA SINTETIS' : raw;
+  if (raw === 'synthetic_fixture') return 'DATA SINTETIS';
+  if (raw === 'reconstructed_historical') return 'RIWAYAT PROVIDER';
+  if (raw === 'forward_recorded') return 'DIREKAM LANGSUNG';
+  return raw;
+}
+
+function activationRoleLabel(role) {
+  if (role === null || role === undefined || role === '') return null;
+  const raw = String(role);
+  if (raw === 'pre_activation_replay') return 'PUTAR ULANG';
+  if (raw === 'forward') return 'RESMI';
+  return raw;
+}
+
+// Replay decisions are never assessed per account (P0B-05); say so instead of a bare "tidak ada".
+function noAssessmentText(decision, fallback) {
+  return decision && decision.activation_role === 'pre_activation_replay' ? 'tidak dinilai: putar ulang' : fallback;
+}
+
+function sortSignals(signals) {
+  return signals.slice().sort((a, b) => {
+    const ta = a && a.decision && a.decision.decision_time ? a.decision.decision_time : '';
+    const tb = b && b.decision && b.decision.decision_time ? b.decision.decision_time : '';
+    if (tb > ta) return 1;
+    if (tb < ta) return -1;
+    const ia = a && a.decision && a.decision.instrument ? String(a.decision.instrument) : '';
+    const ib = b && b.decision && b.decision.instrument ? String(b.decision.instrument) : '';
+    return ia.localeCompare(ib, 'en', {sensitivity: 'base'});
+  });
 }
 
 function originTextForData(data) {
@@ -494,15 +522,26 @@ function buildCard(signal, trials) {
 
   sig.appendChild(h('h2', {class: 'sec', text: 'Research'}));
   const researchSummary = makeSummary();
+  // Label peran di kartu
+  const cardRoleLabel = activationRoleLabel(decision.activation_role);
+  if (cardRoleLabel !== null) {
+    researchSummary.addText('Peran', cardRoleLabel);
+  }
   researchSummary.addPlain('Keputusan riset', decision.decision);
   if (decision.decision && String(decision.decision).startsWith('ABSTAIN')) {
-    if (decision.reason) researchSummary.addText('Alasan', reasonText(decision.reason));
-    else {
+    if (decision.reason) {
+      researchSummary.addText('Alasan', reasonText(decision.reason));
+    } else {
       researchSummary.addText('Alasan', 'tidak ada');
       researchSummary.notes.push({label: 'Alasan', reason: 'alasan abstain tidak dikirim engine'});
     }
+    // Kode alasan mentah selalu ada di kartu detail
+    if (decision.reason) {
+      researchSummary.addText('Kode alasan', String(decision.reason));
+    }
   } else if (decision.reason) {
     researchSummary.addText('Alasan', reasonText(decision.reason));
+    researchSummary.addText('Kode alasan', String(decision.reason));
   }
   researchSummary.addPlain('Arah sebelum', decision.direction_before);
   researchSummary.addPlain('Arah sesudah', decision.direction_after);
@@ -547,7 +586,7 @@ function buildCard(signal, trials) {
 
   sig.appendChild(h('h2', {class: 'sec', text: 'Risk per akun'}));
   if (!accounts.length) {
-    sig.appendChild(h('p', {class: 'ai-note', text: 'tidak ada: keputusan ini tidak memiliki penilaian akun.'}));
+    sig.appendChild(h('p', {class: 'ai-note', text: noAssessmentText(decision, 'tidak ada: keputusan ini tidak memiliki penilaian akun.')}));
   } else {
     for (const group of groupAccountsByTrial(accounts, trials)) {
       const groupWrap = h('div', {dataset: trialDataset(group)});
@@ -609,6 +648,11 @@ function signalKey(signal, index) {
   if (signal && signal.decision && signal.decision.signal_id !== null && signal.decision.signal_id !== undefined && signal.decision.signal_id !== '') {
     return String(signal.decision.signal_id);
   }
+  // Fallback stabil: decision_time + instrument (tidak bergantung urutan array)
+  const dec = signal && signal.decision ? signal.decision : {};
+  const t = dec.decision_time ? String(dec.decision_time) : '';
+  const instr = dec.instrument ? String(dec.instrument) : '';
+  if (t || instr) return `row-${t}-${instr}`;
   return `row-${index}`;
 }
 
@@ -620,6 +664,19 @@ function defaultSelection(signals) {
 
 function buildList(signals, currentKey, trials) {
   const box = h('section', {class: 'box tw'});
+
+  // Urutan: waktu terbaru dulu, lalu simbol A–Z
+  const sorted = sortSignals(signals);
+
+  // Peringatan putar ulang: satu baris di atas tabel bila ada baris pre_activation_replay
+  const hasReplay = sorted.some((s) => s && s.decision && s.decision.activation_role === 'pre_activation_replay');
+  if (hasReplay) {
+    box.appendChild(h('p', {
+      class: 'ai-note replay-notice',
+      text: 'Keputusan putar ulang dihitung sesudah kejadian dan bukan hasil resmi.',
+    }));
+  }
+
   const table = h('table', {class: 'tbl'});
   const head = h('thead', {}, h('tr', {},
     h('th', {scope: 'col', class: 'hm', text: '#'}),
@@ -630,7 +687,7 @@ function buildList(signals, currentKey, trials) {
     h('th', {scope: 'col', text: 'Risk per akun'})
   ));
   const body = h('tbody');
-  signals.forEach((signal, index) => {
+  sorted.forEach((signal, index) => {
     const decision = signal && signal.decision ? signal.decision : {};
     const accounts = signal && Array.isArray(signal.accounts) ? signal.accounts : [];
     const candidate = decision.candidate && typeof decision.candidate === 'object' ? decision.candidate : null;
@@ -638,11 +695,41 @@ function buildList(signals, currentKey, trials) {
     const direction = decisionLabel(decision, candidate);
     const dateText = decision.decision_time ? formatTime(decision.decision_time) : 'tidak ada';
     const instrument = decision.instrument ? String(decision.instrument) : 'tidak ada';
+    const roleLabel = activationRoleLabel(decision.activation_role);
 
-    const decisionCell = h('td', {class: 'txt'});
-    decisionCell.appendChild(h('b', {class: decisionClass(direction), text: direction}));
+    // Tren dari direction_after (bukan direction label keputusan)
+    const trendDir = decision.direction_after ? String(decision.direction_after) : null;
+    const fcVal = decision.forecast && (decision.forecast.status === 'known' || decision.forecast.status === 'available') && decision.forecast.value !== null && decision.forecast.value !== undefined
+      ? String(decision.forecast.value)
+      : null;
+    const fcNum = fcVal !== null ? parseFloat(fcVal) : null;
+    const fcFormatted = fcNum !== null && !Number.isNaN(fcNum)
+      ? fcNum.toLocaleString('id-ID', {minimumFractionDigits: 1, maximumFractionDigits: 1})
+      : fcVal;
+    let trendText;
+    if (trendDir) {
+      const trendWord = trendDir === 'LONG' ? 'naik' : trendDir === 'SHORT' ? 'turun' : trendDir.toLowerCase();
+      trendText = fcFormatted !== null ? `Tren: ${trendWord} · forecast ${fcFormatted}` : `Tren: ${trendWord}`;
+    } else {
+      trendText = fcFormatted !== null ? `Tren: tidak ada · forecast ${fcFormatted}` : 'Tren: tidak ada';
+    }
+
+    const decisionCell = h('td', {class: 'txt dec'});
+    // ABSTAIN tidak boleh pakai kelas up/down — class selalu 'muted'
+    const isAbstain = direction === 'ABSTAIN';
+    decisionCell.appendChild(h('b', {class: isAbstain ? 'muted' : decisionClass(direction), text: direction}));
+    // Tren di bawah label keputusan, kelas terpisah dari sinyal
+    decisionCell.appendChild(h('div', {class: 'tren muted', text: trendText}));
     if (decision.reason) {
-      decisionCell.appendChild(h('div', {class: 'muted', text: reasonText(decision.reason)}));
+      const code = String(decision.reason);
+      const text = REASON_TEXT[code];
+      const line = h('div', {class: 'muted', text: text || code});
+      if (text) line.appendChild(h('span', {class: 'reason-code', text: ` (${code})`}));
+      decisionCell.appendChild(line);
+    }
+    // Label peran (PUTAR ULANG / RESMI)
+    if (roleLabel) {
+      decisionCell.appendChild(h('div', {class: 'role-badge', text: roleLabel}));
     }
 
     const instrumentButton = h('button', {
@@ -670,7 +757,8 @@ function buildList(signals, currentKey, trials) {
         riskCell.appendChild(groupWrap);
       }
     } else {
-      riskCell.appendChild(h('span', {class: 'muted', text: 'tidak ada · tidak ada penilaian akun'}));
+      riskCell.classList.add('none');
+      riskCell.appendChild(h('span', {class: 'muted', text: noAssessmentText(decision, 'tidak ada · tidak ada penilaian akun')}));
     }
 
     const symbolCell = h('td', {}, instrumentButton, h('div', {class: 'sm muted', text: dateText}));
@@ -727,8 +815,9 @@ function updateHeader(data, opts = {}) {
   const signals = data && Array.isArray(data.signals) ? data.signals : [];
   let selected = null;
   if (signals.length) {
-    const index = signals.findIndex((signal, i) => signalKey(signal, i) === selectedKey);
-    selected = index >= 0 ? signals[index] : signals[0];
+    const sorted = sortSignals(signals);
+    const index = sorted.findIndex((signal, i) => signalKey(signal, i) === selectedKey);
+    selected = index >= 0 ? sorted[index] : sorted[0];
   }
   symName.textContent = selected && selected.decision && selected.decision.instrument ? String(selected.decision.instrument) : '-';
 }
@@ -739,10 +828,11 @@ function paintContent(data, opts = {}) {
     renderEmpty(data, opts);
     return;
   }
-  const keys = signals.map(signalKey);
-  if (!selectedKey || !keys.includes(selectedKey)) selectedKey = defaultSelection(signals);
+  const sorted = sortSignals(signals);
+  const keys = sorted.map(signalKey);
+  if (!selectedKey || !keys.includes(selectedKey)) selectedKey = defaultSelection(sorted);
   const selectedIndex = keys.indexOf(selectedKey);
-  const selected = selectedIndex >= 0 ? signals[selectedIndex] : signals[0];
+  const selected = selectedIndex >= 0 ? sorted[selectedIndex] : sorted[0];
 
   const body = h('div', {class: 'ov-b'});
   if (opts.disconnected) body.appendChild(disconnectedBlock(true));
@@ -878,7 +968,8 @@ async function load() {
 
 function selectSignal(key) {
   if (!lastData || !Array.isArray(lastData.signals)) return;
-  const keys = lastData.signals.map(signalKey);
+  const sorted = sortSignals(lastData.signals);
+  const keys = sorted.map(signalKey);
   const index = keys.indexOf(key);
   if (index < 0) return;
   selectedKey = key;
@@ -886,7 +977,7 @@ function selectSignal(key) {
     row.classList.toggle('on', row.dataset.pick === key);
   }
   const host = ovBody.querySelector('#sigCard');
-  if (host) host.replaceWith(buildCard(lastData.signals[index], lastData.trials));
+  if (host) host.replaceWith(buildCard(sorted[index], lastData.trials));
   updateHeader(lastData, {disconnected: state === 'disconnected'});
 }
 

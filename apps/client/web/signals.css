@@ -1,4 +1,4 @@
-/* Pembungkusan teks API panjang di kartu Signals. Bentuk, warna, dan komponen tetap dari opentick.css dan aiges.css. */
+/* Pembungkusan teks API panjang di kartu Signals; label peran dan tren. Bentuk, warna, dan komponen tetap dari opentick.css dan aiges.css. */
 .sig{min-width:0}
 .sig>*{min-width:0}
 .sig .summary{min-width:0}
@@ -11,6 +11,10 @@
 [data-trial-group]+[data-trial-group]{margin-top:6px}
 .sig [data-trial-group]+[data-trial-group]{margin-top:0}
 [data-trial-group]>.lbl{margin-bottom:0;overflow-wrap:anywhere}
+/* Tren, label peran, dan peringatan putar ulang di daftar */
+.tren{font-size:11px;line-height:1.35}
+.role-badge{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.03em;line-height:1.35}
+.replay-notice{padding:10px 10px 4px}
 @media (max-width:900px){
   .ai-ov .tbl .txt{min-width:0;overflow-wrap:anywhere}
   .ai-ov .tbl td.txt:last-child{min-width:112px}
@@ -19,4 +23,12 @@
 }
 @media (max-width:360px){
   .ai-ov .tbl :is(td,th){padding-inline:6px}
+}
+@media (max-width:480px){
+  .ai-ov .tbl .reason-code{display:none}
+  .ai-ov .tbl td{padding-block:4px;line-height:1.35}
+  .ai-ov .tbl td.txt{overflow-wrap:break-word}
+  .ai-ov .tbl td.dec{width:52%}
+  .ai-ov .tbl :is(td,th){padding-inline:6px}
+  .ai-ov .tbl td.txt.none:last-child{min-width:0}
 }
