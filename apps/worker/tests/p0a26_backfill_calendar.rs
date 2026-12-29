@@ -330,7 +330,8 @@ fn criterion2_explicit_v04_is_used_and_reported_vs_v03() {
     let v4_cfg = load_venue_holidays_config_from_str(CAL_V4_TOML).unwrap();
     assert_eq!(v4_cfg.version, VENUE_CALENDAR_EXNESS_V4_VERSION);
 
-    // v0.4 explicit: Friday 21:00 is outside the summer session -> explained, Monday bar FRESH.
+    // v0.4 explicit: Friday summer 2026-04-10 missing 21:00 is outside the summer
+    // session (close 20:58:59) -> explained, COMPLETE/FRESH.
     let dir4 = tempfile::tempdir().unwrap();
     let db4 = dir4.path().join("v04.sqlite");
     let out4 = run_v04_backfill(&db4, &clock);
@@ -350,7 +351,9 @@ fn criterion2_explicit_v04_is_used_and_reported_vs_v03() {
     assert_eq!(out_json4["coverage_status"], "COMPLETE");
     assert_eq!(out_json4["trailing_gap"], false);
 
-    // v0.3 explicit on the same fixture: slot 21:00 is inside the Friday session -> GAP.
+    // v0.3 explicit on the same fixture: shown as-is; its ±1h shift tolerance also
+    // explains the missing 21:00 slot, so it is COMPLETE too. The version/SHA and the
+    // winter-Friday contrast below prove that the explicit calendar is actually used.
     let v3_cfg = load_venue_holidays_config_from_str(CAL_V3_TOML).unwrap();
     assert_eq!(v3_cfg.version, VENUE_CALENDAR_EXNESS_VERSION);
     assert_ne!(v4_cfg.sha256, v3_cfg.sha256);

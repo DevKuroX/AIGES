@@ -10,13 +10,15 @@
 | Kelas agen | B |
 | Touches | apps/worker/src/runner.rs, apps/worker/src/main.rs, apps/worker/src/binance_job.rs, apps/worker/tests/, docs/roadmap/batches/P0A-26-backfill-calendar.md, docs/reports/P0A-26.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | P0B-05 (baris runner.rs/main.rs dijaga sesempit mungkin) |
+| Paralel dengan | — |
 | Branch | feat/p0a-26-backfill-calendar |
 | Laporan | docs/reports/P0A-26.md |
 
 Prioritas: P0 · Kesulitan: Sedang · Model kelas B: ditentukan owner
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5.
+
+> Catatan jadwal: dikerjakan paralel dengan P0B-05 di sesi lain; baris `runner.rs`/`main.rs` dijaga sesempit mungkin. Header `Paralel dengan` diisi `—` karena batch P0B-05 masih `Draft` dan belum mencantumkan pasangan maupun `runner.rs`/`main.rs` di `Touches`.
 
 ## 1. MVP
 
@@ -85,12 +87,12 @@ Ganti trik cwd `backfill-runtime` di `tools/demo/ewmac-forward.sh` langkah `ambi
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Setiap kriteria terima dipetakan ke test | NOT RUN |
-| B — Design | Perubahan minimal di runner.rs/main.rs/binance_job.rs; kontrak beku | NOT RUN |
-| C — PoC | PoC di Bab 5 | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test terkait + suite penuh, mutasi | NOT RUN |
-| E — System | Regresi seluruh suite; CI 4/4 | NOT RUN |
-| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Setiap kriteria terima dipetakan ke test | PASS (kriteria 1–5; kriteria 6 diuji bagian B) |
+| B — Design | Perubahan minimal di runner.rs/main.rs/binance_job.rs; kontrak beku | PASS |
+| C — PoC | PoC di Bab 5 | PASS — v0.4 + derive v0.4 `Fresh`; kontras Jumat musim dingin membuktikan pemilihan kalender |
+| D — Implementation | fmt, clippy `-D warnings`, test terkait + suite penuh, mutasi | PASS — fmt bersih, clippy exit 0, suite penuh 810 passed/0 failed/1 ignored, M1–M5 `KILLED` |
+| E — System | Regresi seluruh suite; CI 4/4 | PASS lokal (suite penuh exit 0); CI menunggu |
+| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 
@@ -100,3 +102,5 @@ Ganti trik cwd `backfill-runtime` di `tools/demo/ewmac-forward.sh` langkah `ambi
 - Bagian B di-commit lokal di worktree demo tanpa push; `P0B-19-F3` menjadi `FIXED_PENDING_VERIFICATION`.
 
 ## 8. Laporan (Task Report 10 bagian, ke `docs/reports/P0A-26.md`)
+
+Laporan 10 bagian sesuai [`_TEMPLATE.md`](_TEMPLATE.md) ada di [`docs/reports/P0A-26.md`](../../reports/P0A-26.md).
