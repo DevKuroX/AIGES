@@ -241,7 +241,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
 | [P21-01](batches/P21-01-p2e1-exness-adapter.md) | P2-E1 adapter eksekusi Exness Trader API + contract test | P2-E1 | Critical | Review | PR #145 ([`P21-01.md`](../reports/P21-01.md), [audit](../reports/P21-01-audit.md) lulus). Menunggu contract test di akun demo (`FR-BOT-22`) |
-| [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Review | Di atas `49ddf1b` ([`P21-02.md`](../reports/P21-02.md)). Menutup `P15-01-A5`/`A6`/`A7` dan `P21-01-A5`; menunggu audit independen lead |
+| [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Review | PR #148 ([`P21-02.md`](../reports/P21-02.md), [audit](../reports/P21-02-audit.md) lulus). Menunggu contract test di akun demo (`FR-BOT-22`) |
 | [P21-03](batches/P21-03-p2e1-execution-report.md) | P2-E1 rapor kualitas eksekusi vs SAKSI | P2-E1 | Critical | Draft | P21-02 |
 | [P21-04](batches/P21-04-p2e1-manual-order.md) | P2-E1 pengiriman order manual dari UI | P2-E1 | Critical | Draft | P21-02, P14-03 |
 | [P21-05](batches/P21-05-manual-order-assessment.md) | P2-E1 penilaian order manual: peringatan batas risiko dan penolakan kondisi tidak aman | P2-E1 | Critical | Selesai | PR #147 ([`P21-05.md`](../reports/P21-05.md), [audit](../reports/P21-05-audit.md)) |
