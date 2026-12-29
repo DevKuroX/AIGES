@@ -4,6 +4,7 @@ pub mod config;
 pub mod decision;
 pub mod error;
 pub mod ewmac;
+pub mod execution_safety;
 pub mod exit_event;
 pub mod forecast;
 pub mod identity;
@@ -62,6 +63,28 @@ pub use ewmac::{
     EWMAC_STATUS_PREREGISTERED_FORWARD_V1, EWMAC_STATUS_SYNTHETIC_TEST_ONLY, EWMAC_STRATEGY_ID,
     EWMAC_STRATEGY_VERSION, INSTRUMENT_SPECS_DEMO_VERSION, INSTRUMENT_SPECS_EXNESS_MAJOR_VERSION,
     STRATEGY_STORAGE_PROFILE_V1,
+};
+pub use execution_safety::{
+    audit_proof_mint_boundaries, validate_non_empty_text, validate_order_transition,
+    validate_origin_for_p1501, validate_safe_id, validate_sha256_hex,
+    verify_order_matches_consumption, verify_token_consumption_bounds, AuthorizationOrigin,
+    AuthorizationTokenConsumptionRecord, AuthorizationTokenEventKind,
+    AuthorizationTokenEventRecord, ConsumeAuthorizationTokenRequest,
+    IssueAuthorizationTokenRequest, IssuedAuthorizationToken, KillSwitchEventRecord,
+    KillSwitchReadSource, KillSwitchScope, KillSwitchState, KillSwitchStatusReport,
+    KillSwitchTriggerSource, NewOrderRequest, OrderAuthorizationProof, OrderDirection,
+    OrderEventKind, OrderEventRecord, OrderLifecycleState, TokenRejection,
+    GLOBAL_KILL_SWITCH_SCOPE_KEY, REASON_ACCOUNT_MISMATCH, REASON_CLOCK_ROLLBACK,
+    REASON_DIRECTION_MISMATCH, REASON_DRAWDOWN_LIMIT, REASON_FORBIDDEN_ORIGIN,
+    REASON_KILL_SWITCH_ACTIVE, REASON_KILL_SWITCH_REVOKED, REASON_MANUAL_ACTIVATION,
+    REASON_MANUAL_DEACTIVATION, REASON_ORDER_MISMATCH, REASON_PRICE_WORSE_THAN_BOUND,
+    REASON_REQUEST_HASH_MISMATCH, REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN,
+    REASON_STOP_LOSS_MISMATCH, REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT, REASON_SYMBOL_MISMATCH,
+    REASON_TOKEN_ALREADY_BOUND_TO_ORDER, REASON_TOKEN_ALREADY_CONSUMED, REASON_TOKEN_CONSUMED,
+    REASON_TOKEN_EXPIRED, REASON_TOKEN_ISSUED, REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH,
+    REASON_TOKEN_NOT_CONSUMED, REASON_TOKEN_NOT_FOUND, REASON_TOKEN_REVOKED,
+    REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT, REASON_VERDICT_HASH_MISMATCH, REASON_VOLUME_EXCEEDS_BOUND,
+    REASON_WARNINGS_HASH_MISMATCH,
 };
 pub use exit_event::{
     validate_exit_event, ExitEvent, ExitEventDisposition, ExitEventRejection,

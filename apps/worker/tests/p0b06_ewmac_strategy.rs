@@ -545,12 +545,12 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
         .reason_codes
         .contains(&REASON_SWAP_UNIT_UNVERIFIED.to_string())));
 
-    // Criterion 13 / M39: zero rows written to legacy tables, schema version is 16 (Option B).
+    // Criterion 13 / M39: zero rows written to legacy tables, schema version is >= 16 (Option B).
     let legacy = store1.ewmac_legacy_table_counts().unwrap();
     for (table, count) in legacy {
         assert_eq!(count, 0, "EWMAC must never write to {table}");
     }
-    assert_eq!(store1.current_schema_version().unwrap(), 16);
+    assert_eq!(store1.current_schema_version().unwrap(), 17);
 
     // Criterion 1: Compare EVERY decision date's indicator values, direction, levels & timeout
     // against independent Python reference oracle (`tests/ewmac_reference/ewmac_ref.py`).

@@ -8,6 +8,9 @@ default = []
 # Test-only preregistration helper while P0A-25 calendar v0.4 hash is pending merge.
 # NEVER enabled in normal dependencies of production binaries.
 test-support = []
+# Internal feature enabled ONLY by aiges-storage so crates/execution and other
+# callers cannot forge an OrderAuthorizationProof without a committed SQLite row.
+storage-mint = []
 
 [dependencies]
 rust_decimal.workspace = true
