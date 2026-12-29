@@ -21,13 +21,13 @@ use aiges_domain::{
     PositionCloseState, ProtectionStatus, TokenRejection, GLOBAL_KILL_SWITCH_SCOPE_KEY,
     REASON_BLOCKING_CLOSE_FOR_POSITION, REASON_CLOCK_ROLLBACK, REASON_CLOSE_SUBMITTED,
     REASON_DRAWDOWN_LIMIT, REASON_KILL_SWITCH_ACTIVE, REASON_KILL_SWITCH_REVOKED,
-    REASON_MANUAL_DEACTIVATION, REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN,
-    REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN, REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
-    REASON_TOKEN_ALREADY_BOUND_TO_ORDER, REASON_TOKEN_ALREADY_CONSUMED, REASON_TOKEN_CONSUMED,
-    REASON_TOKEN_EXPIRED, REASON_TOKEN_ISSUED, REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH,
-    REASON_TOKEN_NOT_CONSUMED, REASON_TOKEN_NOT_FOUND, REASON_TOKEN_REVOKED,
-    REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT, REASON_UNPROTECTED_POSITION_MISSING_SL,
-    REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
+    REASON_MANUAL_DEACTIVATION, REASON_STALE_POSITION_SNAPSHOT,
+    REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN, REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN,
+    REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT, REASON_TOKEN_ALREADY_BOUND_TO_ORDER,
+    REASON_TOKEN_ALREADY_CONSUMED, REASON_TOKEN_CONSUMED, REASON_TOKEN_EXPIRED,
+    REASON_TOKEN_ISSUED, REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH, REASON_TOKEN_NOT_CONSUMED,
+    REASON_TOKEN_NOT_FOUND, REASON_TOKEN_REVOKED, REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT,
+    REASON_UNPROTECTED_POSITION_MISSING_SL, REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rusqlite::{
@@ -457,6 +457,23 @@ fn check_blocking_close_for_account_in_tx(
             err,
         )),
     }
+}
+
+fn latest_close_event_seq_for_position_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+    broker_position_id: &str,
+) -> DomainResult<i64> {
+    tx.query_row(
+        "SELECT COALESCE(MAX(e.event_seq), 0)
+         FROM position_close_events e
+         JOIN position_close_requests r ON r.close_id = e.close_id
+         WHERE r.account_id = ?1
+           AND r.broker_position_id = ?2",
+        params![account_id, broker_position_id],
+        |r| r.get::<_, i64>(0),
+    )
+    .map_err(map_storage_err)
 }
 
 fn check_blocking_close_for_position_in_tx(
@@ -3112,14 +3129,111 @@ impl SqliteMarketStore {
         Ok(None)
     }
 
-    /// Starts an explicit position close request (`FR-BOT-29` c, `P21-02-A2`).
+    /// Reads the latest `position_close_events.event_seq` for `(account_id, broker_position_id)`
+    /// (`P21-02-A7`). Returns `0` when no close events exist for that position.
+    pub fn latest_close_event_seq_for_position(
+        &self,
+        account_id: &str,
+        broker_position_id: &str,
+    ) -> DomainResult<i64> {
+        let tx = self.conn.unchecked_transaction().map_err(map_storage_err)?;
+        latest_close_event_seq_for_position_in_tx(&tx, account_id, broker_position_id)
+    }
+
+    /// Atomically checks whether a close is blocked inside ONE `BEGIN IMMEDIATE` transaction
+    /// (`P21-02-A8`). If unblocked (for example, the blocker finished before acquiring the write
+    /// lock), writes NOTHING and returns `Ok(None)` so this fast path can never leave `SUBMITTED`.
+    pub fn record_position_close_rejection_if_blocked(
+        &mut self,
+        req: &PositionCloseRequest,
+        clock: &dyn Clock,
+    ) -> DomainResult<Option<PositionCloseGateOutcome>> {
+        req.validate()?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let idempotency_key = derive_close_idempotency_key(&req.close_id);
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+
+        let block_res = check_blocking_orders_only_for_account_in_tx(&tx, &req.account_id)
+            .and_then(|()| {
+                check_blocking_close_for_position_in_tx(
+                    &tx,
+                    &req.account_id,
+                    &req.broker_position_id,
+                )
+            });
+        let Err(rejection) = block_res else {
+            return Ok(None);
+        };
+
+        tx.execute(
+            "INSERT INTO position_close_requests
+             (close_id, account_id, broker_position_id, requested_volume,
+              baseline_position_volume, idempotency_key, actor, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                req.close_id,
+                req.account_id,
+                req.broker_position_id,
+                req.requested_volume.as_ref().map(decimal_to_canonical_text),
+                decimal_to_canonical_text(&Decimal::ZERO),
+                idempotency_key,
+                req.actor,
+                now_text,
+            ],
+        )
+        .map_err(map_storage_err)?;
+
+        tx.execute(
+            "INSERT INTO position_close_events
+             (close_id, from_state, to_state, event_kind, operation_id,
+              reason_code, reason_detail, actor, recorded_at)
+             VALUES (?1, NULL, 'REJECTED', 'CREATED', NULL, ?2, ?3, ?4, ?5)",
+            params![
+                req.close_id,
+                rejection.reason_code,
+                rejection.detail,
+                req.actor,
+                now_text,
+            ],
+        )
+        .map_err(map_storage_err)?;
+        let event_seq = tx.last_insert_rowid();
+        tx.commit().map_err(map_storage_err)?;
+        Ok(Some(PositionCloseGateOutcome::RejectedBeforeSend {
+            reason_code: rejection.reason_code.to_string(),
+            reason_detail: rejection.detail.clone(),
+            event: PositionCloseEventRecord {
+                event_seq,
+                close_id: req.close_id.clone(),
+                from_state: None,
+                to_state: PositionCloseState::Rejected,
+                event_kind: OrderEventKind::Created,
+                operation_id: None,
+                reason_code: rejection.reason_code.to_string(),
+                reason_detail: rejection.detail,
+                actor: req.actor.clone(),
+                recorded_at: now,
+            },
+        }))
+    }
+
+    /// Starts an explicit position close request (`FR-BOT-29` c, `P21-02-A2`, `P21-02-A7`).
     /// Intentionally does **NOT** check the kill switch: closing risk must succeed while
-    /// kill switch is active. Rejects when the account has blocking `SUBMITTED`/`ACKNOWLEDGED`/
-    /// `UNKNOWN` orders OR the exact same `broker_position_id` has an unresolved close.
+    /// kill switch is active. Rejects when:
+    /// 1. the account has blocking `SUBMITTED`/`ACKNOWLEDGED`/`UNKNOWN` orders, OR
+    /// 2. the exact same `broker_position_id` has an unresolved close, OR
+    /// 3. `latest_close_event_seq_for_position` changed from `expected_close_event_seq`
+    ///    between the pre-snapshot check and this `BEGIN IMMEDIATE` gate (`stale_position_snapshot`).
     pub fn begin_position_close(
         &mut self,
         req: &PositionCloseRequest,
         baseline_position_volume: Decimal,
+        expected_close_event_seq: i64,
         clock: &dyn Clock,
     ) -> DomainResult<PositionCloseGateOutcome> {
         req.validate()?;
@@ -3131,6 +3245,12 @@ impl SqliteMarketStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_storage_err)?;
+
+        let current_close_seq = latest_close_event_seq_for_position_in_tx(
+            &tx,
+            &req.account_id,
+            &req.broker_position_id,
+        )?;
 
         tx.execute(
             "INSERT INTO position_close_requests
@@ -3157,6 +3277,19 @@ impl SqliteMarketStore {
                     &req.account_id,
                     &req.broker_position_id,
                 )
+            })
+            .and_then(|()| {
+                if current_close_seq != expected_close_event_seq {
+                    Err(TokenRejection::new(
+                        REASON_STALE_POSITION_SNAPSHOT,
+                        format!(
+                            "position '{}' on account '{}' close event_seq changed from {expected_close_event_seq} to {current_close_seq} between snapshot and gate",
+                            req.broker_position_id, req.account_id
+                        ),
+                    ))
+                } else {
+                    Ok(())
+                }
             });
         if let Err(rejection) = block_res {
             tx.execute(

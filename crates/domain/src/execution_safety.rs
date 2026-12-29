@@ -36,6 +36,7 @@ pub const REASON_CLOSE_UNKNOWN: &str = "close_outcome_unknown";
 pub const REASON_PRE_SEND_SNAPSHOT_FAILED: &str = "pre_send_snapshot_failed";
 pub const REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT: &str = "unresolved_close_blocks_account";
 pub const REASON_BLOCKING_CLOSE_FOR_POSITION: &str = "blocking_close_for_position";
+pub const REASON_STALE_POSITION_SNAPSHOT: &str = "stale_position_snapshot";
 pub const REASON_POSITION_NOT_FOUND_IN_SNAPSHOT: &str = "position_not_found_in_snapshot";
 pub const REASON_CLOSE_VOLUME_EXCEEDS_POSITION: &str = "close_volume_exceeds_position";
 pub const REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN: &str = "startup_recovery_close_to_unknown";

@@ -12,7 +12,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
 
@@ -29,10 +29,10 @@ use aiges_domain::{
     REASON_REAL_ACCOUNT_REJECTED, REASON_RECONCILE_AMBIGUOUS_MATCHES,
     REASON_RECONCILE_CLOSE_AMBIGUOUS, REASON_RECONCILE_CLOSE_POSITION_GONE,
     REASON_RECONCILE_CLOSE_VOLUME_REDUCED, REASON_RECONCILE_UNPROTECTED_NO_OP_ID,
-    REASON_RECONCILE_ZERO_MATCHES, REASON_SNAPSHOT_CONTRADICTS_CHOICE, REASON_STALE_SNAPSHOT,
-    REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT, REASON_TOKEN_EXPIRED,
-    REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH, REASON_UNPROTECTED_POSITION_MISSING_SL,
-    REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
+    REASON_RECONCILE_ZERO_MATCHES, REASON_SNAPSHOT_CONTRADICTS_CHOICE,
+    REASON_STALE_POSITION_SNAPSHOT, REASON_STALE_SNAPSHOT, REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
+    REASON_TOKEN_EXPIRED, REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH,
+    REASON_UNPROTECTED_POSITION_MISSING_SL, REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
 };
 use aiges_execution::{
     AccountStateSnapshot, ExecutionAdapter, ExecutionError, ExnessExecutionAdapter,
@@ -204,6 +204,56 @@ struct MockState {
     next_op: u64,
     delay_ms_on_open: u64,
     snapshot_delay_ms: u64,
+    close_gate: Option<Arc<CloseGate>>,
+}
+
+#[derive(Default)]
+struct CloseGate {
+    state: Mutex<(bool, bool)>, // (first_close_arrived, release_first_close)
+    cvar: Condvar,
+}
+
+impl CloseGate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn arrive_and_wait_release(&self) {
+        let mut st = self.state.lock().unwrap();
+        if st.0 {
+            return;
+        }
+        st.0 = true;
+        self.cvar.notify_all();
+        let deadline = Instant::now() + StdDuration::from_secs(15);
+        while !st.1 {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                panic!("CloseGate wait_release timed out");
+            }
+            let (next, _) = self.cvar.wait_timeout(st, rem).unwrap();
+            st = next;
+        }
+    }
+
+    fn wait_first_close_arrived(&self) {
+        let mut st = self.state.lock().unwrap();
+        let deadline = Instant::now() + StdDuration::from_secs(15);
+        while !st.0 {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                panic!("CloseGate wait_first_close_arrived timed out");
+            }
+            let (next, _) = self.cvar.wait_timeout(st, rem).unwrap();
+            st = next;
+        }
+    }
+
+    fn release_first_close(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.1 = true;
+        self.cvar.notify_all();
+    }
 }
 
 #[allow(dead_code)]
@@ -625,7 +675,7 @@ fn handle_conn(
                 .find_map(|kv| kv.strip_prefix("volume="))
                 .and_then(|v| v.parse::<Decimal>().ok())
         });
-        let (behavior, op_id) = {
+        let (behavior, op_id, maybe_gate) = {
             let mut st = state.lock().unwrap();
             st.post_close_count += 1;
             let op_id = st.next_op.to_string();
@@ -663,8 +713,11 @@ fn handle_conn(
                 }
                 st.closed_volume += closed_delta;
             }
-            (st.open_behavior.clone(), op_id)
+            (st.open_behavior.clone(), op_id, st.close_gate.clone())
         };
+        if let Some(gate) = maybe_gate {
+            gate.arrive_and_wait_release();
+        }
         match behavior {
             OpenBehavior::Accept => {
                 let b = json!({
@@ -845,6 +898,46 @@ fn poc_p2102_child() {
                     println!("RESULT:REJECTED:{reason_code}")
                 }
                 Ok(OrderSubmissionOutcome::Unknown { reason_code, .. }) => {
+                    println!("RESULT:UNKNOWN:{reason_code}")
+                }
+                Err(e) => println!("RESULT:ERR:{e}"),
+            }
+        }
+        "concurrent_close_sync" => {
+            let pos_id = std::env::var("AIGES_P2102_POS_ID").unwrap();
+            let sync_adapter = ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+                TEST_INTERNAL_ACC,
+                test_creds(&base_url),
+                &cert_pem,
+                StdDuration::from_secs(15),
+            )
+            .unwrap();
+            println!("CHILD_READY:{order_id}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let mut trigger = String::new();
+            let _ = std::io::stdin().read_line(&mut trigger);
+            let out = close_manual_position(
+                &mut store,
+                &sync_adapter,
+                &PositionCloseRequest {
+                    close_id: order_id,
+                    account_id: TEST_INTERNAL_ACC.into(),
+                    broker_position_id: pos_id,
+                    requested_volume: Some(dec!(0.50)),
+                    actor: "owner".into(),
+                },
+                default_cfg(),
+                &clock,
+            );
+            match out {
+                Ok(PositionCloseOutcome::Closed { .. }) => println!("RESULT:CLOSED"),
+                Ok(PositionCloseOutcome::RejectedBeforeSend { reason_code, .. }) => {
+                    println!("RESULT:REJECTED_BEFORE_SEND:{reason_code}")
+                }
+                Ok(PositionCloseOutcome::Rejected { reason_code, .. }) => {
+                    println!("RESULT:REJECTED:{reason_code}")
+                }
+                Ok(PositionCloseOutcome::Unknown { reason_code, .. }) => {
                     println!("RESULT:UNKNOWN:{reason_code}")
                 }
                 Err(e) => println!("RESULT:ERR:{e}"),
@@ -2924,12 +3017,15 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
     }
 }
 
-/// P21-02-FIX Criterion 3: two concurrent OS processes closing 0.50 of 1.00 on the SAME
-/// position send EXACTLY 1 close request (`closed_volume == 0.50`).
+/// P21-02-FIX Criterion 3 & P21-02-A9: two overlapping OS processes closing 0.50 of 1.00
+/// on the SAME position with deterministic synchronization (`CloseGate` + stdin trigger,
+/// zero `sleep`) send EXACTLY 1 close request (`closed_volume == 0.50`).
 #[test]
 fn fix_c3_two_concurrent_closes_same_position_one_request() {
     let dir = TempDir::new().unwrap();
+    let gate = CloseGate::new();
     let mut st = MockState::new();
+    st.close_gate = Some(gate.clone());
     st.positions.push(MockPosition {
         position_id: "5555".into(),
         instrument: "EURUSD".into(),
@@ -2942,23 +3038,20 @@ fn fix_c3_two_concurrent_closes_same_position_one_request() {
     let server = MockExnessServer::start(st);
     let cert = server.write_cert_file(dir.path());
     let db = dir.path().join("fix-c3-close.sqlite");
-    let go_file = dir.path().join("go-close.signal");
     let _ = SqliteMarketStore::open(&db).unwrap();
 
     let exe = std::env::current_exe().unwrap();
-    let mut children = Vec::new();
-    let mut readers = Vec::new();
-    for i in ["1", "2"] {
+    let spawn_child = |cid: &str| {
         let mut child = Command::new(&exe)
             .args(["--exact", "poc_p2102_child", "--nocapture"])
-            .env("AIGES_P2102_CHILD_MODE", "concurrent_close")
+            .env("AIGES_P2102_CHILD_MODE", "concurrent_close_sync")
             .env("AIGES_P2102_DB", &db)
             .env("AIGES_P2102_URL", &server.base_url)
             .env("AIGES_P2102_CERT", &cert)
-            .env("AIGES_P2102_ORDER_ID", format!("cls-c{i}"))
+            .env("AIGES_P2102_ORDER_ID", cid)
             .env("AIGES_P2102_TOKEN_ID", "unused")
             .env("AIGES_P2102_POS_ID", "5555")
-            .env("AIGES_P2102_GO_FILE", &go_file)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -2971,49 +3064,60 @@ fn fix_c3_two_concurrent_closes_same_position_one_request() {
             }
             line.clear();
         }
-        readers.push(reader);
-        children.push(child);
-    }
+        (child, reader)
+    };
 
-    std::fs::write(&go_file, b"go").unwrap();
-    let mut results = Vec::new();
-    for (mut child, mut reader) in children.into_iter().zip(readers) {
-        let mut out = String::new();
-        reader.read_to_string(&mut out).unwrap();
-        let _ = child.wait().unwrap();
-        let line = out
-            .lines()
-            .find(|l| l.starts_with("RESULT:"))
-            .unwrap_or("")
-            .to_string();
-        results.push(line);
-    }
+    let (mut c1, mut r1) = spawn_child("cls-c1");
+    let (mut c2, mut r2) = spawn_child("cls-c2");
+
+    // 1. Trigger cls-c1 and wait until it is durably SUBMITTED and inside DELETE /positions/5555.
+    c1.stdin.as_mut().unwrap().write_all(b"go\n").unwrap();
+    c1.stdin.as_mut().unwrap().flush().unwrap();
+    gate.wait_first_close_arrived();
+
+    // 2. While cls-c1 is guaranteed in-flight, trigger cls-c2 and wait for it to finish.
+    c2.stdin.as_mut().unwrap().write_all(b"go\n").unwrap();
+    c2.stdin.as_mut().unwrap().flush().unwrap();
+    let mut out2 = String::new();
+    r2.read_to_string(&mut out2).unwrap();
+    let status2 = c2.wait().unwrap();
+    assert!(status2.success(), "cls-c2 exit={status2}, out={out2}");
+    let res2 = out2
+        .lines()
+        .find(|l| l.starts_with("RESULT:"))
+        .unwrap_or("")
+        .to_string();
+
+    // 3. Release cls-c1 so its DELETE /positions/5555 completes.
+    gate.release_first_close();
+    let mut out1 = String::new();
+    r1.read_to_string(&mut out1).unwrap();
+    let status1 = c1.wait().unwrap();
+    assert!(status1.success(), "cls-c1 exit={status1}, out={out1}");
+    let res1 = out1
+        .lines()
+        .find(|l| l.starts_with("RESULT:"))
+        .unwrap_or("")
+        .to_string();
 
     let (close_count, closed_vol) = {
         let st = server.state.lock().unwrap();
         (st.post_close_count, st.closed_volume)
     };
     assert_eq!(
+        res2,
+        format!("RESULT:REJECTED_BEFORE_SEND:{REASON_BLOCKING_CLOSE_FOR_POSITION}"),
+        "cls-c2 must be deterministically rejected while cls-c1 is in-flight; got {res2} (c1={res1})"
+    );
+    assert_eq!(res1, "RESULT:CLOSED", "cls-c1 must succeed; got {res1}");
+    assert_eq!(
         close_count, 1,
-        "expected exact 1 close request, got {close_count} ({results:?})"
+        "expected exact 1 close request, got {close_count} (c1={res1}, c2={res2})"
     );
     assert_eq!(
         closed_vol,
         dec!(0.50),
         "expected total closed volume 0.50, got {closed_vol}"
-    );
-    assert_eq!(
-        results.iter().filter(|r| *r == "RESULT:CLOSED").count(),
-        1,
-        "{results:?}"
-    );
-    assert_eq!(
-        results
-            .iter()
-            .filter(|r| r.contains(REASON_BLOCKING_CLOSE_FOR_POSITION))
-            .count(),
-        1,
-        "{results:?}"
     );
 }
 
@@ -3318,6 +3422,7 @@ fn fix_c4_resolve_unknown_by_user_rules_and_unblock() {
                 actor: "owner".into(),
             },
             dec!(1.00),
+            0,
             &c0,
         )
         .unwrap();
@@ -3633,4 +3738,850 @@ fn fix2_c2_b3_baseline_position_never_matched_any_create_time() {
             "baseline position must NOT trip kill switch (skew_secs={skew_secs})"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// P21-02-FIX3: close sequence guard (A7), atomic fast-path reject (A8),
+// order-opening race safety check, and cross-position isolation
+// ---------------------------------------------------------------------------
+
+struct Fix3FakeAdapter {
+    snap: std::cell::RefCell<TradingSnapshot>,
+    closes: std::cell::RefCell<Vec<Option<Decimal>>>,
+    opens: std::cell::RefCell<usize>,
+    open_unknown: bool,
+    close_unknown: bool,
+    on_snapshot: std::cell::RefCell<Option<Box<dyn FnMut()>>>,
+}
+
+impl Fix3FakeAdapter {
+    fn new(positions: Vec<(&str, &str)>) -> Self {
+        Self {
+            snap: std::cell::RefCell::new(fix3_snap(positions)),
+            closes: std::cell::RefCell::new(Vec::new()),
+            opens: std::cell::RefCell::new(0),
+            open_unknown: false,
+            close_unknown: false,
+            on_snapshot: std::cell::RefCell::new(None),
+        }
+    }
+}
+
+fn fix3_snap(ps: Vec<(&str, &str)>) -> TradingSnapshot {
+    TradingSnapshot {
+        orders: vec![],
+        positions: ps
+            .into_iter()
+            .map(|(id, v)| PositionSnapshot {
+                position_id: id.into(),
+                direction: Side::Buy,
+                instrument: "EURUSD".into(),
+                initial_volume: None,
+                volume: v.parse().unwrap(),
+                open_price: None,
+                state: PositionState::Open,
+                margin_rate: None,
+                create_time: base_time(),
+                commission: None,
+                swap: None,
+                rollover_time: None,
+            })
+            .collect(),
+        account_state: AccountStateSnapshot {
+            balance: dec!(10000),
+            equity: dec!(10000),
+            used_margin: dec!(10),
+        },
+    }
+}
+
+impl ExecutionAdapter for Fix3FakeAdapter {
+    fn internal_account_id(&self) -> &str {
+        TEST_INTERNAL_ACC
+    }
+    fn open_position(
+        &self,
+        _: OpenPositionRequest,
+        _: aiges_domain::OrderAuthorizationProof,
+        key: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        *self.opens.borrow_mut() += 1;
+        if self.open_unknown {
+            Ok(aiges_execution::MutationOutcome::Unknown {
+                reason: "timeout".into(),
+            })
+        } else {
+            Ok(aiges_execution::MutationOutcome::Accepted {
+                operation_id: "op-open-77".into(),
+                client_request_id: key.into(),
+            })
+        }
+    }
+    fn tighten_stop_loss(
+        &self,
+        _: &str,
+        _: Decimal,
+        _: Side,
+        _: Decimal,
+        _: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        unreachable!()
+    }
+    fn close_position(
+        &self,
+        _: &str,
+        vol: Option<Decimal>,
+        key: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        self.closes.borrow_mut().push(vol);
+        if self.close_unknown {
+            Ok(aiges_execution::MutationOutcome::Unknown {
+                reason: "timeout".into(),
+            })
+        } else {
+            Ok(aiges_execution::MutationOutcome::Accepted {
+                operation_id: "op-close-88".into(),
+                client_request_id: key.into(),
+            })
+        }
+    }
+    fn snapshot(&self) -> Result<TradingSnapshot, ExecutionError> {
+        let out = self.snap.borrow().clone();
+        if let Some(mut cb) = self.on_snapshot.borrow_mut().take() {
+            cb();
+        }
+        Ok(out)
+    }
+    fn operation_status(
+        &self,
+        op_id: &str,
+    ) -> Result<aiges_execution::OperationStatus, ExecutionError> {
+        Ok(aiges_execution::OperationStatus {
+            operation_id: op_id.into(),
+            status: aiges_execution::OperationState::Confirmed,
+            request_type: None,
+            client_request_id: None,
+            error_code: None,
+            error_message: None,
+            description: None,
+            created_at: base_time(),
+            updated_at: base_time(),
+        })
+    }
+}
+
+fn fix3_close_req(close_id: &str, pos_id: &str, vol: Option<Decimal>) -> PositionCloseRequest {
+    PositionCloseRequest {
+        close_id: close_id.into(),
+        account_id: TEST_INTERNAL_ACC.into(),
+        broker_position_id: pos_id.into(),
+        requested_volume: vol,
+        actor: "owner".into(),
+    }
+}
+
+/// P21-02-FIX3 Criterion 1 (converted from audit_p2102_b7.rs):
+/// When close A completes between B's snapshot and B's gate, B is rejected with
+/// `stale_position_snapshot`, sends 0 broker requests, and is NEVER `Closed`.
+/// A subsequent manual retry with a new `close_id` uses the fresh `0.50` baseline.
+#[test]
+fn fix3_c1_b7_stale_snapshot_when_close_completes_before_gate() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("fix3-c1.sqlite");
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    let clock = FixedClock::new(base_time());
+
+    let db_inner = db.clone();
+    // Update snapshot only after A completes, inside B's snapshot hook.
+    let snap_ref = std::rc::Rc::new(std::cell::RefCell::new(fix3_snap(vec![("p1", "1.00")])));
+    let snap_for_cb = snap_ref.clone();
+    struct B7HookAdapter {
+        snap: std::rc::Rc<std::cell::RefCell<TradingSnapshot>>,
+        closes: std::cell::RefCell<Vec<Option<Decimal>>>,
+        db: PathBuf,
+        once: std::cell::Cell<bool>,
+    }
+    impl ExecutionAdapter for B7HookAdapter {
+        fn internal_account_id(&self) -> &str {
+            TEST_INTERNAL_ACC
+        }
+        fn open_position(
+            &self,
+            _: OpenPositionRequest,
+            _: aiges_domain::OrderAuthorizationProof,
+            _: &str,
+        ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+            unreachable!()
+        }
+        fn tighten_stop_loss(
+            &self,
+            _: &str,
+            _: Decimal,
+            _: Side,
+            _: Decimal,
+            _: &str,
+        ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+            unreachable!()
+        }
+        fn close_position(
+            &self,
+            _: &str,
+            v: Option<Decimal>,
+            _: &str,
+        ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+            self.closes.borrow_mut().push(v);
+            Ok(aiges_execution::MutationOutcome::Unknown {
+                reason: "timeout".into(),
+            })
+        }
+        fn snapshot(&self) -> Result<TradingSnapshot, ExecutionError> {
+            let s = self.snap.borrow().clone();
+            if !self.once.replace(true) {
+                let mut other = SqliteMarketStore::open(&self.db).unwrap();
+                let a_adapter = Fix3FakeAdapter::new(vec![("p1", "1.00")]);
+                let out_a = close_manual_position(
+                    &mut other,
+                    &a_adapter,
+                    &fix3_close_req("A", "p1", Some(dec!(0.50))),
+                    default_cfg(),
+                    &FixedClock::new(base_time()),
+                )
+                .unwrap();
+                assert!(matches!(out_a, PositionCloseOutcome::Closed { .. }));
+                assert_eq!(a_adapter.closes.borrow().len(), 1);
+                *self.snap.borrow_mut() = fix3_snap(vec![("p1", "0.50")]);
+            }
+            Ok(s)
+        }
+        fn operation_status(
+            &self,
+            op_id: &str,
+        ) -> Result<aiges_execution::OperationStatus, ExecutionError> {
+            Ok(aiges_execution::OperationStatus {
+                operation_id: op_id.into(),
+                status: aiges_execution::OperationState::Confirmed,
+                request_type: None,
+                client_request_id: None,
+                error_code: None,
+                error_message: None,
+                description: None,
+                created_at: base_time(),
+                updated_at: base_time(),
+            })
+        }
+    }
+
+    let b_adapter = B7HookAdapter {
+        snap: snap_for_cb,
+        closes: std::cell::RefCell::new(Vec::new()),
+        db: db_inner,
+        once: std::cell::Cell::new(false),
+    };
+    let out_b = close_manual_position(
+        &mut store,
+        &b_adapter,
+        &fix3_close_req("B", "p1", Some(dec!(0.50))),
+        default_cfg(),
+        &clock,
+    )
+    .unwrap();
+    match out_b {
+        PositionCloseOutcome::RejectedBeforeSend { reason_code, .. } => {
+            assert_eq!(reason_code, REASON_STALE_POSITION_SNAPSHOT);
+        }
+        other => panic!("expected RejectedBeforeSend(stale_position_snapshot), got {other:?}"),
+    }
+    assert_eq!(b_adapter.closes.borrow().len(), 0);
+    assert_eq!(
+        store.current_position_close_state("B").unwrap(),
+        Some(PositionCloseState::Rejected)
+    );
+
+    // Reconciliation 5 minutes later must keep B Rejected (never Closed).
+    let later = FixedClock::new(base_time() + chrono::Duration::minutes(5));
+    let rec = recover_and_reconcile_orders(&mut store, &b_adapter, "rec", &later).unwrap();
+    assert!(
+        rec.is_empty(),
+        "expected no reconciliation for Rejected B, got {rec:?}"
+    );
+    assert_eq!(
+        store.current_position_close_state("B").unwrap(),
+        Some(PositionCloseState::Rejected)
+    );
+
+    // Manual retry with a NEW close_id succeeds using the fresh 0.50 baseline.
+    let retry_adapter = Fix3FakeAdapter::new(vec![("p1", "0.50")]);
+    let out_retry = close_manual_position(
+        &mut store,
+        &retry_adapter,
+        &fix3_close_req("B-retry", "p1", Some(dec!(0.50))),
+        default_cfg(),
+        &later,
+    )
+    .unwrap();
+    assert!(matches!(out_retry, PositionCloseOutcome::Closed { .. }));
+    assert_eq!(
+        store
+            .get_position_close_request("B-retry")
+            .unwrap()
+            .unwrap()
+            .baseline_position_volume,
+        dec!(0.50)
+    );
+    assert_eq!(retry_adapter.closes.borrow().len(), 1);
+    drop(snap_ref);
+}
+
+/// P21-02-FIX3 Criterion 2: when close A starts after B's snapshot and is still in-flight
+/// at B's gate, B is rejected with `blocking_close_for_position` (not `stale_position_snapshot`)
+/// and sends 0 broker requests.
+#[test]
+fn fix3_c2_blocking_close_in_flight_after_snapshot_rejects_with_blocking_reason() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("fix3-c2.sqlite");
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    let clock = FixedClock::new(base_time());
+
+    let adapter = Fix3FakeAdapter::new(vec![("p1", "1.00")]);
+    let db_cb = db.clone();
+    *adapter.on_snapshot.borrow_mut() = Some(Box::new(move || {
+        let mut other = SqliteMarketStore::open(&db_cb).unwrap();
+        let seq_a = other
+            .latest_close_event_seq_for_position(TEST_INTERNAL_ACC, "p1")
+            .unwrap();
+        let gate_a = other
+            .begin_position_close(
+                &fix3_close_req("A-inflight", "p1", Some(dec!(0.50))),
+                dec!(1.00),
+                seq_a,
+                &FixedClock::new(base_time()),
+            )
+            .unwrap();
+        assert!(matches!(
+            gate_a,
+            aiges_storage::PositionCloseGateOutcome::ReadyToSend { .. }
+        ));
+    }));
+
+    let out_b = close_manual_position(
+        &mut store,
+        &adapter,
+        &fix3_close_req("B", "p1", Some(dec!(0.50))),
+        default_cfg(),
+        &clock,
+    )
+    .unwrap();
+    match out_b {
+        PositionCloseOutcome::RejectedBeforeSend { reason_code, .. } => {
+            assert_eq!(reason_code, REASON_BLOCKING_CLOSE_FOR_POSITION);
+        }
+        other => {
+            panic!("expected RejectedBeforeSend(blocking_close_for_position), got {other:?}")
+        }
+    }
+    assert_eq!(adapter.closes.borrow().len(), 0);
+}
+
+/// P21-02-FIX3 Criterion 3: when close A finishes BEFORE B's snapshot, B runs with fresh
+/// baseline `0.50`; if B's outcome is `Unknown` and broker stays at `0.50`, reconciliation
+/// keeps B `Unknown` (`reconcile_close_ambiguous_requires_user`) and NEVER `Closed`.
+#[test]
+fn fix3_c3_sequential_close_after_a_uses_fresh_baseline_and_unknown_not_closed() {
+    for (label, vol_b) in [("full_rem", dec!(0.50)), ("partial_rem", dec!(0.25))] {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join(format!("fix3-c3-{label}.sqlite"));
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        let clock = FixedClock::new(base_time());
+
+        let a_adapter = Fix3FakeAdapter::new(vec![("p1", "1.00")]);
+        let out_a = close_manual_position(
+            &mut store,
+            &a_adapter,
+            &fix3_close_req("A", "p1", Some(dec!(0.50))),
+            default_cfg(),
+            &clock,
+        )
+        .unwrap();
+        assert!(matches!(out_a, PositionCloseOutcome::Closed { .. }));
+
+        let mut b_adapter = Fix3FakeAdapter::new(vec![("p1", "0.50")]);
+        b_adapter.close_unknown = true;
+        let out_b = close_manual_position(
+            &mut store,
+            &b_adapter,
+            &fix3_close_req("B", "p1", Some(vol_b)),
+            default_cfg(),
+            &clock,
+        )
+        .unwrap();
+        assert!(matches!(out_b, PositionCloseOutcome::Unknown { .. }));
+        assert_eq!(
+            store
+                .get_position_close_request("B")
+                .unwrap()
+                .unwrap()
+                .baseline_position_volume,
+            dec!(0.50),
+            "{label}"
+        );
+        assert_eq!(b_adapter.closes.borrow().len(), 1, "{label}");
+
+        let later = FixedClock::new(base_time() + chrono::Duration::minutes(5));
+        let rec = recover_and_reconcile_orders(&mut store, &b_adapter, "rec", &later).unwrap();
+        assert_eq!(rec.len(), 1, "{label}");
+        assert_eq!(
+            rec[0].close_state,
+            Some(PositionCloseState::Unknown),
+            "{label}"
+        );
+        assert_eq!(
+            rec[0].reason_code, REASON_RECONCILE_CLOSE_AMBIGUOUS,
+            "{label}"
+        );
+        assert_eq!(
+            store.current_position_close_state("B").unwrap(),
+            Some(PositionCloseState::Unknown),
+            "{label}"
+        );
+    }
+}
+
+/// P21-02-FIX3 Criterion 4 (`P21-02-A8`): fast-path rejection check runs inside ONE
+/// `BEGIN IMMEDIATE` transaction and NEVER leaves an unsent `SUBMITTED` row with baseline 0,
+/// whether the blocker was a close OR an order.
+#[test]
+fn fix3_c4_a8_fast_path_race_never_leaves_unsent_submitted() {
+    let clock = FixedClock::new(base_time());
+
+    // 4a: unblocked fast path writes zero rows and returns Ok(None).
+    {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("fix3-c4a.sqlite");
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        let res = store
+            .record_position_close_rejection_if_blocked(
+                &fix3_close_req("B-none", "p1", Some(dec!(0.50))),
+                &clock,
+            )
+            .unwrap();
+        assert!(res.is_none());
+        assert!(store
+            .get_position_close_request("B-none")
+            .unwrap()
+            .is_none());
+        assert!(store
+            .current_position_close_state("B-none")
+            .unwrap()
+            .is_none());
+    }
+
+    // 4b: close blocker finishes inside uncommitted BEGIN IMMEDIATE while B enters close.
+    {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("fix3-c4b.sqlite");
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        let _ = s
+            .begin_position_close(
+                &fix3_close_req("A", "p1", Some(dec!(0.50))),
+                dec!(1.00),
+                0,
+                &clock,
+            )
+            .unwrap();
+        let mut sb = SqliteMarketStore::open(&db).unwrap();
+
+        let holder = rusqlite::Connection::open(&db).unwrap();
+        holder
+            .execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;")
+            .unwrap();
+        holder
+            .execute(
+                "INSERT INTO position_close_events
+                 (close_id, from_state, to_state, event_kind, operation_id,
+                  reason_code, reason_detail, actor, recorded_at)
+                 VALUES ('A', 'SUBMITTED', 'CLOSED', 'TRANSITION', 'op-a',
+                         'close_confirmed', 'done', 'owner', '2027-01-12T03:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let b_bar = barrier.clone();
+        let close_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let close_calls_b = close_calls.clone();
+        let handle = thread::spawn(move || {
+            let adapter = Fix3AtomicCloseAdapter {
+                vol: dec!(0.50),
+                closes: close_calls_b,
+            };
+            b_bar.wait();
+            close_manual_position(
+                &mut sb,
+                &adapter,
+                &fix3_close_req("B", "p1", Some(dec!(0.50))),
+                default_cfg(),
+                &FixedClock::new(base_time()),
+            )
+        });
+        barrier.wait();
+        thread::sleep(StdDuration::from_millis(80));
+        holder.execute_batch("COMMIT;").unwrap();
+
+        let out = handle
+            .join()
+            .unwrap()
+            .expect("must never error with append-only");
+        assert_ne!(
+            s.current_position_close_state("B").unwrap(),
+            Some(PositionCloseState::Submitted)
+        );
+        match out {
+            PositionCloseOutcome::RejectedBeforeSend { reason_code, .. } => {
+                assert_eq!(reason_code, REASON_STALE_POSITION_SNAPSHOT);
+                assert_eq!(close_calls.load(Ordering::SeqCst), 0);
+            }
+            PositionCloseOutcome::Closed { .. } => {
+                // Allowed only if B entered completely after COMMIT with fresh baseline 0.50.
+                assert_eq!(
+                    s.get_position_close_request("B")
+                        .unwrap()
+                        .unwrap()
+                        .baseline_position_volume,
+                    dec!(0.50)
+                );
+                assert_eq!(close_calls.load(Ordering::SeqCst), 1);
+            }
+            other => panic!("unexpected outcome in 4b: {other:?}"),
+        }
+    }
+
+    // 4c: order blocker finishes inside uncommitted BEGIN IMMEDIATE while B enters close.
+    {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("fix3-c4c.sqlite");
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
+            .unwrap();
+        s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
+            .unwrap();
+        s.consume_authorization_token_and_authorize_order(
+            &make_consume_req("t1", "c1", TEST_INTERNAL_ACC),
+            "o1",
+            "auth",
+            "authorize",
+            &clock,
+        )
+        .unwrap();
+        s.begin_order_submission_with_baseline("o1", &[], "e", &clock)
+            .unwrap();
+        let mut sb = SqliteMarketStore::open(&db).unwrap();
+
+        let holder = rusqlite::Connection::open(&db).unwrap();
+        holder
+            .execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;")
+            .unwrap();
+        holder
+            .execute(
+                "INSERT INTO order_events
+                 (order_id, from_state, to_state, event_kind, token_id,
+                  reason_code, reason_detail, actor, recorded_at)
+                 VALUES ('o1', 'SUBMITTED', 'REJECTED', 'TRANSITION', NULL,
+                         'broker_rejected', 'nope', 'owner', '2027-01-12T03:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let b_bar = barrier.clone();
+        let close_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let close_calls_b = close_calls.clone();
+        let handle = thread::spawn(move || {
+            let adapter = Fix3AtomicCloseAdapter {
+                vol: dec!(1.00),
+                closes: close_calls_b,
+            };
+            b_bar.wait();
+            close_manual_position(
+                &mut sb,
+                &adapter,
+                &fix3_close_req("B-ord", "p1", Some(dec!(0.50))),
+                default_cfg(),
+                &FixedClock::new(base_time()),
+            )
+        });
+        barrier.wait();
+        thread::sleep(StdDuration::from_millis(80));
+        holder.execute_batch("COMMIT;").unwrap();
+
+        let out = handle
+            .join()
+            .unwrap()
+            .expect("must never error with append-only");
+        assert!(
+            matches!(out, PositionCloseOutcome::Closed { .. }),
+            "{out:?}"
+        );
+        assert_eq!(
+            s.get_position_close_request("B-ord")
+                .unwrap()
+                .unwrap()
+                .baseline_position_volume,
+            dec!(1.00)
+        );
+        assert_eq!(close_calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+struct Fix3AtomicCloseAdapter {
+    vol: Decimal,
+    closes: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ExecutionAdapter for Fix3AtomicCloseAdapter {
+    fn internal_account_id(&self) -> &str {
+        TEST_INTERNAL_ACC
+    }
+    fn open_position(
+        &self,
+        _: OpenPositionRequest,
+        _: aiges_domain::OrderAuthorizationProof,
+        _: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        unreachable!()
+    }
+    fn tighten_stop_loss(
+        &self,
+        _: &str,
+        _: Decimal,
+        _: Side,
+        _: Decimal,
+        _: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        unreachable!()
+    }
+    fn close_position(
+        &self,
+        _: &str,
+        _: Option<Decimal>,
+        key: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        self.closes.fetch_add(1, Ordering::SeqCst);
+        Ok(aiges_execution::MutationOutcome::Accepted {
+            operation_id: "op-c4".into(),
+            client_request_id: key.into(),
+        })
+    }
+    fn snapshot(&self) -> Result<TradingSnapshot, ExecutionError> {
+        Ok(fix3_snap(vec![("p1", &self.vol.to_string())]))
+    }
+    fn operation_status(
+        &self,
+        op_id: &str,
+    ) -> Result<aiges_execution::OperationStatus, ExecutionError> {
+        Ok(aiges_execution::OperationStatus {
+            operation_id: op_id.into(),
+            status: aiges_execution::OperationState::Confirmed,
+            request_type: None,
+            client_request_id: None,
+            error_code: None,
+            error_message: None,
+            description: None,
+            created_at: base_time(),
+            updated_at: base_time(),
+        })
+    }
+}
+
+/// P21-02-FIX3 Criterion 5 (`FR-BOT-29` c): closing a DIFFERENT position on the same account
+/// between B's snapshot and gate must NOT invalidate B's sequence check.
+#[test]
+fn fix3_c5_other_position_close_does_not_invalidate_sequence() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("fix3-c5.sqlite");
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    let clock = FixedClock::new(base_time());
+
+    let adapter = Fix3FakeAdapter::new(vec![("p1", "1.00"), ("p2", "1.00")]);
+    let db_cb = db.clone();
+    *adapter.on_snapshot.borrow_mut() = Some(Box::new(move || {
+        let mut other = SqliteMarketStore::open(&db_cb).unwrap();
+        let c_adapter = Fix3FakeAdapter::new(vec![("p1", "1.00"), ("p2", "1.00")]);
+        let out_c = close_manual_position(
+            &mut other,
+            &c_adapter,
+            &fix3_close_req("C-p2", "p2", Some(dec!(0.50))),
+            default_cfg(),
+            &FixedClock::new(base_time()),
+        )
+        .unwrap();
+        assert!(matches!(out_c, PositionCloseOutcome::Closed { .. }));
+    }));
+
+    let out_b = close_manual_position(
+        &mut store,
+        &adapter,
+        &fix3_close_req("B-p1", "p1", Some(dec!(0.50))),
+        default_cfg(),
+        &clock,
+    )
+    .unwrap();
+    assert!(
+        matches!(out_b, PositionCloseOutcome::Closed { .. }),
+        "{out_b:?}"
+    );
+    assert_eq!(adapter.closes.borrow().len(), 1);
+}
+
+/// P21-02-FIX3 Prompt item 4: verifies order-opening `baseline_position_ids` is safe when
+/// another AIGES order fills between B's snapshot and B's gate, because reconciliation always
+/// excludes `claimed_broker_position_ids_excluding_order(&order_id)`.
+#[test]
+fn fix3_c6_open_order_safe_when_other_aiges_order_fills_between_snapshot_and_gate() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("fix3-c6.sqlite");
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    let clock = FixedClock::new(base_time());
+
+    store
+        .issue_authorization_token(&make_issue_req("t-a", TEST_INTERNAL_ACC, 60), &clock)
+        .unwrap();
+    store
+        .create_order_request(&make_order_req("o-a", TEST_INTERNAL_ACC), &clock)
+        .unwrap();
+    store
+        .issue_authorization_token(&make_issue_req("t-b", TEST_INTERNAL_ACC, 60), &clock)
+        .unwrap();
+    store
+        .create_order_request(&make_order_req("o-b", TEST_INTERNAL_ACC), &clock)
+        .unwrap();
+
+    let mut st_a = MockState::new();
+    st_a.positions.clear();
+    let server_a = MockExnessServer::start(st_a);
+    let url_a = server_a.base_url.clone();
+    let cert_a = server_a.cert_pem.clone();
+    let db_cb = db.clone();
+
+    struct OpenOrderRaceAdapter {
+        url_a: String,
+        cert_a: Vec<u8>,
+        db: PathBuf,
+        a_filled_pos: Arc<Mutex<Option<String>>>,
+        once: std::cell::Cell<bool>,
+    }
+    impl ExecutionAdapter for OpenOrderRaceAdapter {
+        fn internal_account_id(&self) -> &str {
+            TEST_INTERNAL_ACC
+        }
+        fn open_position(
+            &self,
+            _: OpenPositionRequest,
+            _: aiges_domain::OrderAuthorizationProof,
+            _: &str,
+        ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+            // Broker never executed order B.
+            Ok(aiges_execution::MutationOutcome::Unknown {
+                reason: "timeout".into(),
+            })
+        }
+        fn tighten_stop_loss(
+            &self,
+            _: &str,
+            _: Decimal,
+            _: Side,
+            _: Decimal,
+            _: &str,
+        ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+            unreachable!()
+        }
+        fn close_position(
+            &self,
+            _: &str,
+            _: Option<Decimal>,
+            _: &str,
+        ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+            unreachable!()
+        }
+        fn snapshot(&self) -> Result<TradingSnapshot, ExecutionError> {
+            if !self.once.replace(true) {
+                // Before B's gate, snapshot is empty, then order A submits and fills `pos-a`.
+                let adapter_a = ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+                    TEST_INTERNAL_ACC,
+                    test_creds(&self.url_a),
+                    &self.cert_a,
+                    StdDuration::from_secs(5),
+                )
+                .unwrap();
+                let mut s_a = SqliteMarketStore::open(&self.db).unwrap();
+                let out_a = submit_manual_order(
+                    &mut s_a,
+                    &adapter_a,
+                    "o-a",
+                    &make_consume_req("t-a", "c-a", TEST_INTERNAL_ACC),
+                    make_open_req(),
+                    default_cfg(),
+                    "owner",
+                    &FixedClock::new(base_time()),
+                )
+                .unwrap();
+                match out_a {
+                    OrderSubmissionOutcome::Filled {
+                        broker_position_id,
+                        protection: ProtectionStatus::Protected,
+                        ..
+                    } => {
+                        *self.a_filled_pos.lock().unwrap() = Some(broker_position_id);
+                    }
+                    other => panic!("expected order A Filled(Protected), got {other:?}"),
+                }
+                return Ok(empty_snapshot_with(Vec::new()));
+            }
+            // During reconciliation, only order A's filled position exists.
+            let adapter_a = ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+                TEST_INTERNAL_ACC,
+                test_creds(&self.url_a),
+                &self.cert_a,
+                StdDuration::from_secs(5),
+            )
+            .unwrap();
+            adapter_a.snapshot()
+        }
+        fn operation_status(
+            &self,
+            _: &str,
+        ) -> Result<aiges_execution::OperationStatus, ExecutionError> {
+            unreachable!()
+        }
+    }
+
+    let a_filled_pos = Arc::new(Mutex::new(None));
+    let b_adapter = OpenOrderRaceAdapter {
+        url_a,
+        cert_a,
+        db: db_cb,
+        a_filled_pos: a_filled_pos.clone(),
+        once: std::cell::Cell::new(false),
+    };
+    let out_b = submit_manual_order(
+        &mut store,
+        &b_adapter,
+        "o-b",
+        &make_consume_req("t-b", "c-b", TEST_INTERNAL_ACC),
+        make_open_req(),
+        default_cfg(),
+        "owner",
+        &clock,
+    )
+    .unwrap();
+    assert!(matches!(out_b, OrderSubmissionOutcome::Unknown { .. }));
+    assert!(a_filled_pos.lock().unwrap().is_some());
+
+    let rec = recover_and_reconcile_orders(&mut store, &b_adapter, "rec", &clock).unwrap();
+    let entry_b = rec.iter().find(|e| e.order_id == "o-b").unwrap();
+    assert_eq!(entry_b.final_state, OrderLifecycleState::Unknown);
+    assert_eq!(entry_b.reason_code, REASON_RECONCILE_ZERO_MATCHES);
+    assert_eq!(
+        store.current_order_state("o-b").unwrap(),
+        Some(OrderLifecycleState::Unknown)
+    );
 }

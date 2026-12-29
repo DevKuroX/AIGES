@@ -1434,23 +1434,23 @@ fn close_manual_position_inner(
 ) -> DomainResult<PositionCloseOutcome> {
     req.validate()?;
 
-    // Fast path: if already blocked, record audit rejection without calling broker snapshot.
-    if store
-        .has_blocking_state_for_close(&req.account_id, &req.broker_position_id)?
-        .is_some()
+    // P21-02-A7: read latest close event_seq for (account, position) BEFORE checking
+    // blockers and BEFORE snapshot(), never using wall-clock comparison.
+    let expected_close_event_seq =
+        store.latest_close_event_seq_for_position(&req.account_id, &req.broker_position_id)?;
+
+    // P21-02-A8: atomic check-and-reject in ONE IMMEDIATE tx; never writes SUBMITTED.
+    if let Some(PositionCloseGateOutcome::RejectedBeforeSend {
+        reason_code,
+        reason_detail,
+        ..
+    }) = store.record_position_close_rejection_if_blocked(req, clock)?
     {
-        if let PositionCloseGateOutcome::RejectedBeforeSend {
+        return Ok(PositionCloseOutcome::RejectedBeforeSend {
+            close_id: req.close_id.clone(),
             reason_code,
             reason_detail,
-            ..
-        } = store.begin_position_close(req, Decimal::ZERO, clock)?
-        {
-            return Ok(PositionCloseOutcome::RejectedBeforeSend {
-                close_id: req.close_id.clone(),
-                reason_code,
-                reason_detail,
-            });
-        }
+        });
     }
 
     // P21-02-A2: capture baseline_position_volume from snapshot BEFORE committing/sending.
@@ -1491,22 +1491,23 @@ fn close_manual_position_inner(
         }
     };
 
-    let idempotency_key = match store.begin_position_close(req, baseline_volume, clock)? {
-        PositionCloseGateOutcome::RejectedBeforeSend {
-            reason_code,
-            reason_detail,
-            ..
-        } => {
-            return Ok(PositionCloseOutcome::RejectedBeforeSend {
-                close_id: req.close_id.clone(),
+    let idempotency_key =
+        match store.begin_position_close(req, baseline_volume, expected_close_event_seq, clock)? {
+            PositionCloseGateOutcome::RejectedBeforeSend {
                 reason_code,
                 reason_detail,
-            });
-        }
-        PositionCloseGateOutcome::ReadyToSend {
-            idempotency_key, ..
-        } => idempotency_key,
-    };
+                ..
+            } => {
+                return Ok(PositionCloseOutcome::RejectedBeforeSend {
+                    close_id: req.close_id.clone(),
+                    reason_code,
+                    reason_detail,
+                });
+            }
+            PositionCloseGateOutcome::ReadyToSend {
+                idempotency_key, ..
+            } => idempotency_key,
+        };
 
     #[cfg(any(test, feature = "test-support"))]
     hook.on_point(CrashHookPoint::AfterCloseSubmittedBeforeSend, store);
