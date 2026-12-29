@@ -983,7 +983,7 @@ fn criterion2_missing_gap_profile_is_cannot_compute() {
 }
 
 #[test]
-fn criterion2_missing_fx_rate_is_cannot_compute() {
+fn criterion2_missing_fx_rate_is_margin_unknown_and_cannot_compute() {
     let spec = spec_for("USDJPY");
     let market = market_context(
         spec,
@@ -1003,7 +1003,22 @@ fn criterion2_missing_fx_rate_is_cannot_compute() {
         Some(dec!(150.901)),
     );
     let a = assess_manual_order(&ticket, &account, &market);
-    assert!(a.is_allowed(), "{:?}", a.rejections);
+    assert!(!a.is_allowed());
+    assert!(
+        a.has_rejection(RejectionCode::MarginUnknown),
+        "{:?}",
+        a.rejections
+    );
+    let rejection = a
+        .rejections
+        .iter()
+        .find(|r| r.code == RejectionCode::MarginUnknown)
+        .unwrap();
+    assert!(
+        rejection.message.contains("margin tidak diketahui"),
+        "{}",
+        rejection.message
+    );
     for limit in [
         LimitCode::PositionRisk,
         LimitCode::StressedRisk,
@@ -1344,15 +1359,23 @@ fn criterion5_widen_and_remove_sl_warn_and_kill_switch_rejects_long_and_short() 
         &market,
     );
     assert!(long_widen.is_allowed());
-    assert_eq!(long_widen.warnings.len(), 1);
-    assert_eq!(long_widen.warnings[0].limit, LimitCode::SlWidened);
-    assert_eq!(long_widen.warnings[0].current_value, Some(dec!(1.0900)));
-    assert_eq!(long_widen.warnings[0].limit_value, Some(dec!(1.0950)));
+    let widened = long_widen
+        .warning(LimitCode::SlWidened, WarningKind::Breached)
+        .expect("widen must carry SlWidened warning");
+    assert_eq!(widened.current_value, Some(dec!(1.0900)));
+    assert_eq!(widened.limit_value, Some(dec!(1.0950)));
 
     // Long remove.
     let long_remove = assess_manual_order(&sl_change_ticket("long", None), &account, &market);
     assert!(long_remove.is_allowed());
-    assert_eq!(long_remove.warnings[0].limit, LimitCode::SlRemoved);
+    let removed = long_remove
+        .warning(LimitCode::SlRemoved, WarningKind::Breached)
+        .expect("remove must carry SlRemoved warning");
+    assert!(
+        removed.message.contains("tidak terbatas oleh SL"),
+        "{}",
+        removed.message
+    );
 
     // Short: old SL 1.1050, current ask 1.1000 (distance 0.0050); new 1.1100 widens.
     let short_widen = assess_manual_order(
@@ -1361,7 +1384,11 @@ fn criterion5_widen_and_remove_sl_warn_and_kill_switch_rejects_long_and_short() 
         &market,
     );
     assert!(short_widen.is_allowed());
-    assert_eq!(short_widen.warnings[0].limit, LimitCode::SlWidened);
+    let widened = short_widen
+        .warning(LimitCode::SlWidened, WarningKind::Breached)
+        .expect("short widen must carry SlWidened warning");
+    assert_eq!(widened.current_value, Some(dec!(1.1100)));
+    assert_eq!(widened.limit_value, Some(dec!(1.1050)));
 
     // Short tightening: new 1.1020 (distance 0.0020 < 0.0050) -> allowed, no warning.
     let short_tighten = assess_manual_order(
@@ -1664,4 +1691,754 @@ fn criterion8_result_carries_exploratory_status_and_add_is_assessed() {
     assert_eq!(add.cost_model_status, "exploratory_assumption_od03_open");
     assert!(add.planned_risk.is_some());
     assert!(add.sl_loss_money.is_some());
+}
+
+// ---------------------------------------------------------------------------
+// P21-05-FIX: audit findings A1-A4 become explicit assertions.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fix_audit_proof_lines_become_assertions() {
+    let m = default_eurusd_market();
+    let a = usd_account(dec!(10_000));
+    let (bid, ask) = (m.quote.as_ref().unwrap().bid, m.quote.as_ref().unwrap().ask);
+    let t = |entry: Decimal, sl: Decimal| ManualOrderTicket {
+        kind: ManualOrderKind::Open {
+            canonical_instrument: "EURUSD".to_string(),
+            direction: Direction::Long,
+            volume_lots: dec!(0.10),
+            entry_worst: entry,
+            stop_loss: sl,
+            take_profit: None,
+        },
+        decision_time: decision_time(),
+    };
+    let sl = ask - dec!(0.0100);
+
+    // 1b: entry 90 pips below ask is invalid, not a smaller loss.
+    let one_b = assess_manual_order(&t(ask - dec!(0.0090), sl), &a, &m);
+    assert!(!one_b.is_allowed());
+    assert!(one_b.has_rejection(RejectionCode::InvalidParameter));
+    assert_eq!(one_b.sl_loss_money, None);
+
+    // 1c: SL already crossed by current exit price is rejected.
+    let one_c = assess_manual_order(&t(ask + dec!(0.0020), ask + dec!(0.0010)), &a, &m);
+    assert!(!one_c.is_allowed());
+    assert!(one_c.has_rejection(RejectionCode::InvalidParameter));
+    assert_eq!(one_c.sl_loss_money, None);
+
+    // 2: six-hour-old account state is rejected as equity/exposure invalid.
+    let mut old = a.clone();
+    old.as_of_utc = decision_time() - chrono::Duration::hours(6);
+    let two = assess_manual_order(&t(ask, sl), &old, &m);
+    assert!(!two.is_allowed());
+    assert!(
+        two.has_rejection(RejectionCode::EquityInvalid),
+        "{:?}",
+        two.rejections
+    );
+    assert!(
+        two.has_rejection(RejectionCode::ExposureInvalid),
+        "{:?}",
+        two.rejections
+    );
+
+    // 3b: 200 lots with cost model missing still fails margin sufficiency.
+    let mut nc = m.clone();
+    nc.cost_models = CostModels::new();
+    let mut big = t(ask, sl);
+    if let ManualOrderKind::Open { volume_lots, .. } = &mut big.kind {
+        *volume_lots = dec!(200);
+    }
+    let three_b = assess_manual_order(&big, &a, &nc);
+    assert!(!three_b.is_allowed());
+    assert!(
+        three_b.has_rejection(RejectionCode::MarginInsufficient),
+        "{:?}",
+        three_b.rejections
+    );
+    assert!(three_b
+        .warning(LimitCode::Margin, WarningKind::CannotCompute)
+        .is_some());
+
+    // 4a: widening a 5-lot position's SL from 20 pips to 500 pips shows the loss.
+    let mut p = a.clone();
+    p.open_positions.push(ManualPosition {
+        position_id: "p1".to_string(),
+        risk: position(
+            "p1",
+            "EURUSD",
+            Direction::Long,
+            dec!(5),
+            ask,
+            bid,
+            ask,
+            Some(ask - dec!(0.0020)),
+        )
+        .risk,
+    });
+    let four_a = assess_manual_order(
+        &ManualOrderTicket {
+            kind: ManualOrderKind::ChangeStopLoss {
+                position_id: "p1".to_string(),
+                new_stop_loss: Some(ask - dec!(0.0500)),
+            },
+            decision_time: decision_time(),
+        },
+        &p,
+        &m,
+    );
+    assert!(four_a.is_allowed(), "{:?}", four_a.rejections);
+    assert_eq!(four_a.sl_loss_money, Some(dec!(24993.7525)));
+    assert_eq!(four_a.sl_loss_pct_equity, Some(dec!(2.49937525)));
+    assert_eq!(
+        four_a
+            .warning(LimitCode::PositionRisk, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(24993.7525))
+    );
+    assert_eq!(
+        four_a
+            .warning(LimitCode::StressedRisk, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(26151.2025))
+    );
+    assert_eq!(
+        four_a
+            .warning(LimitCode::AggregateRisk, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(24993.7525))
+    );
+    assert_eq!(
+        four_a
+            .warning(LimitCode::AggregateStress, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(26151.2025))
+    );
+
+    // 4b: removing SL states unlimited loss and uses the missing-SL exposure rule.
+    let four_b = assess_manual_order(
+        &ManualOrderTicket {
+            kind: ManualOrderKind::ChangeStopLoss {
+                position_id: "p1".to_string(),
+                new_stop_loss: None,
+            },
+            decision_time: decision_time(),
+        },
+        &p,
+        &m,
+    );
+    assert!(four_b.is_allowed(), "{:?}", four_b.rejections);
+    assert_eq!(four_b.sl_loss_money, None);
+    let removed = four_b
+        .warning(LimitCode::SlRemoved, WarningKind::Breached)
+        .expect("remove must warn");
+    assert!(
+        removed.message.contains("tidak terbatas oleh SL"),
+        "{}",
+        removed.message
+    );
+    assert!(four_b
+        .warning(LimitCode::OpenPositionSlMissing, WarningKind::Breached)
+        .is_some());
+    assert_eq!(
+        four_b
+            .warning(LimitCode::PositionRisk, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(549950))
+    );
+    assert_eq!(
+        four_b
+            .warning(LimitCode::AggregateRisk, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(549950))
+    );
+    assert_eq!(
+        four_b
+            .warning(LimitCode::StressedRisk, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(550107.5))
+    );
+    assert_eq!(
+        four_b
+            .warning(LimitCode::AggregateStress, WarningKind::Breached)
+            .and_then(|w| w.current_value),
+        Some(dec!(550107.5))
+    );
+}
+
+#[test]
+fn fix_a1_entry_and_sl_boundary_long_and_short() {
+    let market = default_eurusd_market();
+    let account = usd_account(dec!(10_000));
+    let tick = market.instrument_spec.tick_size;
+    let bid = dec!(1.0999);
+    let ask = dec!(1.1001);
+    let lots = dec!(0.01);
+
+    // Long: entry exactly at ask is valid; one tick below ask is rejected.
+    let long_ok = open_ticket(
+        "EURUSD",
+        Direction::Long,
+        lots,
+        ask,
+        ask - dec!(0.0100),
+        None,
+    );
+    assert!(assess_manual_order(&long_ok, &account, &market).is_allowed());
+    let long_entry_bad = open_ticket(
+        "EURUSD",
+        Direction::Long,
+        lots,
+        ask - tick,
+        ask - dec!(0.0100),
+        None,
+    );
+    let a = assess_manual_order(&long_entry_bad, &account, &market);
+    assert!(!a.is_allowed());
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+
+    // Long SL exactly at bid (already crossed) is rejected; one tick below bid is valid.
+    let long_sl_crossed = open_ticket("EURUSD", Direction::Long, lots, ask, bid, None);
+    let a = assess_manual_order(&long_sl_crossed, &account, &market);
+    assert!(!a.is_allowed());
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+    let long_sl_ok = open_ticket("EURUSD", Direction::Long, lots, ask, bid - tick, None);
+    assert!(assess_manual_order(&long_sl_ok, &account, &market).is_allowed());
+
+    // Short: entry exactly at bid is valid; one tick above bid is rejected.
+    let short_ok = open_ticket(
+        "EURUSD",
+        Direction::Short,
+        lots,
+        bid,
+        ask + dec!(0.0100),
+        None,
+    );
+    assert!(assess_manual_order(&short_ok, &account, &market).is_allowed());
+    let short_entry_bad = open_ticket(
+        "EURUSD",
+        Direction::Short,
+        lots,
+        bid + tick,
+        ask + dec!(0.0100),
+        None,
+    );
+    let a = assess_manual_order(&short_entry_bad, &account, &market);
+    assert!(!a.is_allowed());
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+
+    // Short SL exactly at ask (already crossed) is rejected; one tick above ask is valid.
+    let short_sl_crossed = open_ticket("EURUSD", Direction::Short, lots, bid, ask, None);
+    let a = assess_manual_order(&short_sl_crossed, &account, &market);
+    assert!(!a.is_allowed());
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+    let short_sl_ok = open_ticket("EURUSD", Direction::Short, lots, bid, ask + tick, None);
+    assert!(assess_manual_order(&short_sl_ok, &account, &market).is_allowed());
+}
+
+#[test]
+fn fix_a2_stale_account_and_position_quote_reject_entries_but_not_close_or_tighten() {
+    let market = default_eurusd_market();
+    let fresh_account = account_with_long_position();
+
+    for (label, as_of, max_age) in [
+        ("stale", decision_time() - chrono::Duration::hours(6), 60),
+        ("future", decision_time() + chrono::Duration::seconds(1), 60),
+        ("negative_max_age", decision_time(), -1),
+    ] {
+        let mut account = fresh_account.clone();
+        account.as_of_utc = as_of;
+        account.max_age_seconds = max_age;
+        for ticket in [
+            eurusd_long_ticket(dec!(0.01), dec!(1.0971), Some(dec!(1.1060))),
+            add_ticket(
+                "p1",
+                "EURUSD",
+                Direction::Long,
+                dec!(0.01),
+                dec!(1.1001),
+                dec!(1.0971),
+                Some(dec!(1.1060)),
+            ),
+        ] {
+            let a = assess_manual_order(&ticket, &account, &market);
+            assert!(!a.is_allowed(), "{label}");
+            assert!(
+                a.has_rejection(RejectionCode::EquityInvalid),
+                "{label}: {:?}",
+                a.rejections
+            );
+            assert!(
+                a.has_rejection(RejectionCode::ExposureInvalid),
+                "{label}: {:?}",
+                a.rejections
+            );
+        }
+        for ticket in [close_full_ticket(), tighten_ticket()] {
+            let a = assess_manual_order(&ticket, &account, &market);
+            assert!(
+                a.is_allowed(),
+                "{label}: close/tighten must stay allowed: {:?}",
+                a.rejections
+            );
+        }
+    }
+
+    let mut stale_position = fresh_account.clone();
+    stale_position.open_positions[0].risk.quote_as_of_utc =
+        decision_time() - chrono::Duration::hours(1);
+    for ticket in [
+        eurusd_long_ticket(dec!(0.01), dec!(1.0971), Some(dec!(1.1060))),
+        add_ticket(
+            "p1",
+            "EURUSD",
+            Direction::Long,
+            dec!(0.01),
+            dec!(1.1001),
+            dec!(1.0971),
+            Some(dec!(1.1060)),
+        ),
+    ] {
+        let a = assess_manual_order(&ticket, &stale_position, &market);
+        assert!(!a.is_allowed());
+        assert!(
+            a.has_rejection(RejectionCode::ExposureInvalid),
+            "{:?}",
+            a.rejections
+        );
+    }
+    for ticket in [close_full_ticket(), tighten_ticket()] {
+        let a = assess_manual_order(&ticket, &stale_position, &market);
+        assert!(a.is_allowed(), "{:?}", a.rejections);
+    }
+}
+
+#[test]
+fn fix_a3_margin_sufficiency_without_cost_model_and_missing_fx() {
+    let market = default_eurusd_market();
+    let account = usd_account(dec!(10_000));
+    let mut no_cost = market.clone();
+    no_cost.cost_models = CostModels::new();
+
+    // Cost model missing + margin sufficient: allowed, margin reported as cannot compute.
+    let small = open_ticket(
+        "EURUSD",
+        Direction::Long,
+        dec!(0.01),
+        dec!(1.1001),
+        dec!(1.0971),
+        None,
+    );
+    let ok = assess_manual_order(&small, &account, &no_cost);
+    assert!(ok.is_allowed(), "{:?}", ok.rejections);
+    let w = ok
+        .warning(LimitCode::Margin, WarningKind::CannotCompute)
+        .expect("margin limit stays cannot_compute when cost model is missing");
+    assert!(w.message.contains("tidak bisa dihitung"), "{}", w.message);
+
+    // Cost model missing + margin insufficient: rejected.
+    let big = open_ticket(
+        "EURUSD",
+        Direction::Long,
+        dec!(200),
+        dec!(1.1001),
+        dec!(1.0971),
+        None,
+    );
+    let rejected = assess_manual_order(&big, &account, &no_cost);
+    assert!(!rejected.is_allowed());
+    assert!(
+        rejected.has_rejection(RejectionCode::MarginInsufficient),
+        "{:?}",
+        rejected.rejections
+    );
+
+    // FX missing: margin cannot be computed -> rejected as margin unknown.
+    let jpy_market = market_context(
+        spec_for("USDJPY"),
+        Some(quote_for("USDJPY", dec!(149.999), dec!(150.001))),
+        rules(),
+        vec![default_profile()],
+        Vec::new(),
+        &["USDJPY"],
+    );
+    let jpy_ticket = open_ticket(
+        "USDJPY",
+        Direction::Long,
+        dec!(0.10),
+        dec!(150.001),
+        dec!(149.701),
+        Some(dec!(150.901)),
+    );
+    let unknown = assess_manual_order(&jpy_ticket, &account, &jpy_market);
+    assert!(!unknown.is_allowed());
+    assert!(
+        unknown.has_rejection(RejectionCode::MarginUnknown),
+        "{:?}",
+        unknown.rejections
+    );
+    assert!(unknown
+        .warning(LimitCode::Margin, WarningKind::CannotCompute)
+        .is_some());
+}
+
+#[test]
+fn fix_a4_widen_sl_matches_hand_calculation_eurusd_long_and_usdjpy_short() {
+    // EURUSD long, USD account, 0.10 lot, current bid 1.0999 / ask 1.1001.
+    // Old SL 1.0979 (20 pips) -> new SL 1.0949 (50 pips).
+    // Price loss = 0.0050 * 100000 * 0.10 = 50.00.
+    // Exit cost per lot = slip (1.0949*100000*0.5/10000 = 5.4745) + commission 3.50
+    //   + half-spread ((1.1001-1.0999)/2*100000 = 10.00) = 18.9745; x 0.10 = 1.89745.
+    // Total SL loss = 51.89745 USD = 0.005189745 of 10,000.
+    let eur_market = default_eurusd_market();
+    let eur_account = usd_account(dec!(10_000));
+    let mut eur = eur_account.clone();
+    eur.open_positions.push(position(
+        "eur",
+        "EURUSD",
+        Direction::Long,
+        dec!(0.10),
+        dec!(1.1000),
+        dec!(1.0999),
+        dec!(1.1001),
+        Some(dec!(1.0979)),
+    ));
+    let eur_widen = assess_manual_order(
+        &sl_change_ticket("eur", Some(dec!(1.0949))),
+        &eur,
+        &eur_market,
+    );
+    assert!(eur_widen.is_allowed(), "{:?}", eur_widen.rejections);
+    assert_eq!(eur_widen.sl_loss_money, Some(dec!(51.89745)));
+    assert_eq!(eur_widen.sl_loss_pct_equity, Some(dec!(0.005189745)));
+    assert!(eur_widen
+        .warning(LimitCode::SlWidened, WarningKind::Breached)
+        .is_some());
+
+    // USDJPY short, USD account, 0.10 lot, current bid 149.999 / ask 150.001,
+    // JPY->USD 0.0067. Old SL 150.201 (20 pips) -> new SL 150.501 (50 pips).
+    // Price loss = 0.500 * 100000 * 0.10 * 0.0067 = 33.50 USD.
+    // Exit cost per lot = slip (150.501*100000*0.5/10000*0.0067 = 5.0417835)
+    //   + commission 3.50 + half-spread ((150.001-149.999)/2*100000*0.0067 = 0.67)
+    //   = 9.2117835; x 0.10 = 0.92117835.
+    // Total SL loss = 34.42117835 USD = 0.003442117835 of 10,000.
+    let jpy_market = market_context(
+        spec_for("USDJPY"),
+        Some(quote_for("USDJPY", dec!(149.999), dec!(150.001))),
+        rules(),
+        vec![default_profile()],
+        fx_rates(),
+        &["USDJPY"],
+    );
+    let mut jpy = eur_account.clone();
+    jpy.open_positions.push(position(
+        "jpy",
+        "USDJPY",
+        Direction::Short,
+        dec!(0.10),
+        dec!(150.000),
+        dec!(149.999),
+        dec!(150.001),
+        Some(dec!(150.201)),
+    ));
+    let jpy_widen = assess_manual_order(
+        &sl_change_ticket("jpy", Some(dec!(150.501))),
+        &jpy,
+        &jpy_market,
+    );
+    assert!(jpy_widen.is_allowed(), "{:?}", jpy_widen.rejections);
+    assert_eq!(jpy_widen.sl_loss_money, Some(dec!(34.42117835)));
+    assert_eq!(jpy_widen.sl_loss_pct_equity, Some(dec!(0.003442117835)));
+    assert!(jpy_widen
+        .warning(LimitCode::SlWidened, WarningKind::Breached)
+        .is_some());
+}
+
+#[test]
+fn fix_monotonic_random_1000_cases() {
+    let mut rng = Lcg::new(0x0210_5F17);
+    let mut checked = 0usize;
+
+    for case in 0..1_000 {
+        let instrument = poc_instruments()[rng.range(0, 4) as usize];
+        let scale = poc_price_scale(instrument);
+        let spec = spec_for(instrument);
+        let direction = if rng.range(0, 1) == 0 {
+            Direction::Long
+        } else {
+            Direction::Short
+        };
+        let base_units = poc_base_price_units(instrument);
+        let mid_units = base_units + rng.range(-100, 100);
+        let half_spread = rng.range(1, 5);
+        let bid = Decimal::new(mid_units - half_spread, scale);
+        let ask = Decimal::new(mid_units + half_spread, scale);
+        let entry_worst = match direction {
+            Direction::Long => ask,
+            Direction::Short => bid,
+        };
+        let dist_units = rng.range(50, 1_000);
+        let sl = match direction {
+            Direction::Long => entry_worst - Decimal::new(dist_units, scale),
+            Direction::Short => entry_worst + Decimal::new(dist_units, scale),
+        };
+        let tp = if rng.range(0, 1) == 0 {
+            let mult = rng.range(100, 300);
+            let tp_units = dist_units * mult / 100;
+            Some(match direction {
+                Direction::Long => entry_worst + Decimal::new(tp_units, scale),
+                Direction::Short => entry_worst - Decimal::new(tp_units, scale),
+            })
+        } else {
+            None
+        };
+        let lot = Decimal::new(rng.range(1, 300), 2);
+        let equity = Decimal::from(5_000 + rng.range(0, 450) * 100);
+        let mut account = usd_account(equity);
+        account.margin_used = Decimal::from(rng.range(0, 10) * 100);
+        let market = market_context(
+            spec.clone(),
+            Some(quote_for(instrument, bid, ask)),
+            rules(),
+            vec![default_profile()],
+            fx_rates(),
+            &poc_instruments(),
+        );
+        let ticket = open_ticket(instrument, direction, lot, entry_worst, sl, tp);
+        let base = assess_manual_order(&ticket, &account, &market);
+        assert!(
+            base.sl_loss_money.is_some(),
+            "case {case}: base order must have a computable SL loss"
+        );
+
+        let check = |label: &str,
+                     base: &ManualOrderAssessment,
+                     worsened: &ManualOrderAssessment| {
+            if base.decision == ManualOrderDecision::Rejected {
+                assert_eq!(
+                    worsened.decision,
+                    ManualOrderDecision::Rejected,
+                    "case {case} {label}: Rejected became Allowed"
+                );
+            }
+            match (base.sl_loss_money, worsened.sl_loss_money) {
+                (Some(b), Some(w)) => assert!(
+                    w >= b,
+                    "case {case} {label}: SL loss decreased from {b} to {w}"
+                ),
+                (Some(_), None) => assert_eq!(
+                    worsened.decision,
+                    ManualOrderDecision::Rejected,
+                    "case {case} {label}: SL loss disappeared without rejection"
+                ),
+                _ => {}
+            }
+            if worsened.decision == ManualOrderDecision::Allowed {
+                for bw in base
+                    .warnings
+                    .iter()
+                    .filter(|w| w.kind == WarningKind::Breached)
+                {
+                    assert!(
+                        worsened
+                            .warnings
+                            .iter()
+                            .any(|w| w.kind == WarningKind::Breached && w.limit == bw.limit),
+                        "case {case} {label}: breached warning {:?} disappeared without rejection (base {:?}, worsened {:?})",
+                        bw.limit,
+                        base.warnings,
+                        worsened.warnings
+                    );
+                }
+            }
+        };
+
+        // 1. Worse entry price.
+        let entry_delta = Decimal::new(rng.range(1, 10), scale);
+        let worse_entry = match direction {
+            Direction::Long => entry_worst + entry_delta,
+            Direction::Short => entry_worst - entry_delta,
+        };
+        let worse_entry_ticket = open_ticket(instrument, direction, lot, worse_entry, sl, tp);
+        let worsened = assess_manual_order(&worse_entry_ticket, &account, &market);
+        check("entry", &base, &worsened);
+        checked += 1;
+
+        // 2. Wider SL distance.
+        let sl_delta = Decimal::new(rng.range(1, 50), scale);
+        let worse_sl = match direction {
+            Direction::Long => sl - sl_delta,
+            Direction::Short => sl + sl_delta,
+        };
+        let worse_sl_ticket = open_ticket(instrument, direction, lot, entry_worst, worse_sl, tp);
+        let worsened = assess_manual_order(&worse_sl_ticket, &account, &market);
+        check("sl_distance", &base, &worsened);
+        checked += 1;
+
+        // 3. Larger lot.
+        let worse_lot_ticket = open_ticket(
+            instrument,
+            direction,
+            lot + spec.lot_step,
+            entry_worst,
+            sl,
+            tp,
+        );
+        let worsened = assess_manual_order(&worse_lot_ticket, &account, &market);
+        check("lot", &base, &worsened);
+        checked += 1;
+
+        // 4. Smaller equity (day-start anchor unchanged, so daily loss also worsens).
+        let mut smaller_account = account.clone();
+        smaller_account.equity_now = equity * dec!(9) / dec!(10);
+        let worsened = assess_manual_order(&ticket, &smaller_account, &market);
+        check("equity", &base, &worsened);
+        checked += 1;
+
+        // 5. Older quote/account data.
+        let age = rng.range(1, 120);
+        let mut older_account = account.clone();
+        older_account.as_of_utc = decision_time() - chrono::Duration::seconds(age);
+        let mut older_market = market.clone();
+        if let Some(q) = older_market.quote.as_mut() {
+            q.as_of_utc = decision_time() - chrono::Duration::seconds(age);
+        }
+        let worsened = assess_manual_order(&ticket, &older_account, &older_market);
+        check("older_data", &base, &worsened);
+        checked += 1;
+    }
+
+    assert_eq!(checked, 5_000);
+    println!("monotonic_cases=1000 comparisons={checked}");
+}
+
+#[test]
+fn fix_own_input_checks_off_tick_future_fx_and_day_anchor() {
+    let market = default_eurusd_market();
+    let account = usd_account(dec!(10_000));
+
+    // Off-tick entry, SL, TP and new SL are invalid parameters.
+    let off_entry = open_ticket(
+        "EURUSD",
+        Direction::Long,
+        dec!(0.01),
+        dec!(1.100105),
+        dec!(1.0971),
+        None,
+    );
+    let a = assess_manual_order(&off_entry, &account, &market);
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+
+    let off_sl = open_ticket(
+        "EURUSD",
+        Direction::Long,
+        dec!(0.01),
+        dec!(1.1001),
+        dec!(1.097105),
+        None,
+    );
+    let a = assess_manual_order(&off_sl, &account, &market);
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+
+    let off_tp = open_ticket(
+        "EURUSD",
+        Direction::Long,
+        dec!(0.01),
+        dec!(1.1001),
+        dec!(1.0971),
+        Some(dec!(1.106105)),
+    );
+    let a = assess_manual_order(&off_tp, &account, &market);
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+
+    let mut sl_account = account.clone();
+    sl_account.open_positions.push(position(
+        "p1",
+        "EURUSD",
+        Direction::Long,
+        dec!(0.10),
+        dec!(1.1000),
+        dec!(1.0999),
+        dec!(1.1001),
+        Some(dec!(1.0979)),
+    ));
+    let a = assess_manual_order(
+        &sl_change_ticket("p1", Some(dec!(1.094955))),
+        &sl_account,
+        &market,
+    );
+    assert!(
+        a.has_rejection(RejectionCode::InvalidParameter),
+        "{:?}",
+        a.rejections
+    );
+
+    // A future FX quote is ignored, so margin is unknown and the order is rejected.
+    let mut future_fx = fx_rates();
+    for q in &mut future_fx {
+        q.as_of_utc = decision_time() + chrono::Duration::hours(1);
+    }
+    let jpy_market = market_context(
+        spec_for("USDJPY"),
+        Some(quote_for("USDJPY", dec!(149.999), dec!(150.001))),
+        rules(),
+        vec![default_profile()],
+        future_fx,
+        &["USDJPY"],
+    );
+    let jpy_ticket = open_ticket(
+        "USDJPY",
+        Direction::Long,
+        dec!(0.10),
+        dec!(150.001),
+        dec!(149.701),
+        Some(dec!(150.901)),
+    );
+    let a = assess_manual_order(&jpy_ticket, &account, &jpy_market);
+    assert!(
+        a.has_rejection(RejectionCode::MarginUnknown),
+        "{:?}",
+        a.rejections
+    );
+
+    // Non-positive day-start equity is already a visible daily hard-stop warning.
+    let mut bad_anchor = usd_account(dec!(10_000));
+    bad_anchor.equity_day_start = Decimal::ZERO;
+    let a = assess_manual_order(
+        &eurusd_long_ticket(dec!(0.01), dec!(1.0971), Some(dec!(1.1060))),
+        &bad_anchor,
+        &market,
+    );
+    assert!(a
+        .warning(LimitCode::DailyHardStop, WarningKind::Breached)
+        .is_some());
 }

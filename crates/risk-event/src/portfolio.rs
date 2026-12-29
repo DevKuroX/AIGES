@@ -439,7 +439,7 @@ pub struct PortfolioRiskAssessment {
 }
 
 /// True when `as_of` is not in the future and at most `max_age_seconds` old.
-fn is_fresh(as_of: DateTime<Utc>, max_age_seconds: i64, now: DateTime<Utc>) -> bool {
+pub(crate) fn is_fresh(as_of: DateTime<Utc>, max_age_seconds: i64, now: DateTime<Utc>) -> bool {
     max_age_seconds >= 0
         && as_of <= now
         && now - as_of <= Duration::try_seconds(max_age_seconds).unwrap_or(Duration::MAX)
@@ -1089,8 +1089,9 @@ pub(crate) fn compute_proposal_per_lot(
         fx_cm2a,
     );
     let stressed_risk_per_lot_total = stressed_risk_per_lot_no_swap + swap_stress_proposal_per_lot;
-    let notional_per_lot = proposal.entry_worst * spec.contract_size * fx_q2a;
-    let margin_per_lot = notional_per_lot * spec.margin_requirement_rate;
+    let notional_per_lot =
+        proposal_notional_per_lot(proposal.entry_worst, spec.contract_size, fx_q2a);
+    let margin_per_lot = margin_for_notional(notional_per_lot, spec.margin_requirement_rate);
     let roundtrip_cost_tp_per_lot = entry_cost_per_lot + exit_cost_tp_per_lot;
 
     Ok(ProposalPerLot {
@@ -1108,6 +1109,23 @@ pub(crate) fn compute_proposal_per_lot(
         notional_per_lot,
         margin_per_lot,
     })
+}
+
+/// Notional of one lot in account currency (shared formula for proposals and margin sufficiency).
+pub(crate) fn proposal_notional_per_lot(
+    entry_worst: Decimal,
+    contract_size: Decimal,
+    fx_q2a: Decimal,
+) -> Decimal {
+    entry_worst * contract_size * fx_q2a
+}
+
+/// Margin required for a notional in account currency (shared formula).
+pub(crate) fn margin_for_notional(
+    notional_account: Decimal,
+    margin_requirement_rate: Decimal,
+) -> Decimal {
+    notional_account * margin_requirement_rate
 }
 
 /// Exact totals and limits of a proposal at a concrete lot. Shared by

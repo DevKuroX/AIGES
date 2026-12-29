@@ -21,8 +21,9 @@ use sha2::{Digest, Sha256};
 
 use crate::portfolio::{
     cluster_keys_for, compute_proposal_at_lot, compute_proposal_per_lot, cost_model_for,
-    evaluate_daily_loss, evaluate_open_position, select_effective_gap, AccountPortfolioSnapshot,
-    CostModels, DailyLossStatus, DailyStopState, OpenPositionRisk, PositionRiskBreakdown,
+    evaluate_daily_loss, evaluate_open_position, is_fresh, margin_for_notional,
+    proposal_notional_per_lot, select_effective_gap, AccountPortfolioSnapshot, CostModels,
+    DailyLossStatus, DailyStopState, OpenPositionRisk, PositionRiskBreakdown,
     REASON_COST_MODEL_UNAVAILABLE, REASON_INVALID_OPEN_POSITION_INPUTS,
     REASON_OPEN_POSITION_SL_MISSING,
 };
@@ -185,6 +186,7 @@ pub enum RejectionCode {
     OrderStatusUnknown,
     InvalidParameter,
     MarginInsufficient,
+    MarginUnknown,
     PositionNotFound,
 }
 
@@ -203,6 +205,7 @@ impl RejectionCode {
             Self::OrderStatusUnknown => "order_status_unknown",
             Self::InvalidParameter => "invalid_parameter",
             Self::MarginInsufficient => "margin_insufficient",
+            Self::MarginUnknown => "margin_unknown",
             Self::PositionNotFound => "position_not_found",
         }
     }
@@ -596,6 +599,18 @@ fn validate_lot_size(volume: Decimal, spec: &InstrumentRiskSpec) -> Result<(), S
     Ok(())
 }
 
+fn validate_price_on_tick(price: Decimal, tick_size: Decimal, label: &str) -> Result<(), String> {
+    if tick_size <= Decimal::ZERO {
+        return Err("tick_size tidak positif".to_string());
+    }
+    if price % tick_size != Decimal::ZERO {
+        return Err(format!(
+            "harga {label} {price} bukan kelipatan tick {tick_size}"
+        ));
+    }
+    Ok(())
+}
+
 fn quote_is_usable(quote: &ManualQuote, decision_time: DateTime<Utc>) -> bool {
     if quote.bid <= Decimal::ZERO || quote.ask < quote.bid {
         return false;
@@ -681,6 +696,69 @@ fn aggregate_open_positions(
         out.breakdowns.push(bd);
     }
     out
+}
+
+fn push_open_aggregate_warnings(
+    open_aggregate: &OpenAggregate,
+    uncomputable: &mut Vec<(LimitCode, String)>,
+    warnings: &mut Vec<ManualOrderWarning>,
+) {
+    if open_aggregate.evaluation_error.is_some() {
+        let detail = open_aggregate.evaluation_error.clone().unwrap_or_default();
+        for limit in [
+            LimitCode::AggregateRisk,
+            LimitCode::AggregateStress,
+            LimitCode::GrossExposure,
+            LimitCode::InstrumentExposure,
+            LimitCode::CurrencyExposure,
+            LimitCode::AssetClassExposure,
+            LimitCode::Leverage,
+        ] {
+            push_uncomputable(
+                uncomputable,
+                limit,
+                format!("posisi terbuka tidak dapat dinilai: {detail}"),
+            );
+        }
+    }
+    if open_aggregate.invalid_inputs
+        || open_aggregate.cost_model_missing
+        || open_aggregate.fx_missing
+    {
+        for limit in [
+            LimitCode::AggregateRisk,
+            LimitCode::AggregateStress,
+            LimitCode::GrossExposure,
+            LimitCode::InstrumentExposure,
+            LimitCode::CurrencyExposure,
+            LimitCode::AssetClassExposure,
+            LimitCode::Leverage,
+            LimitCode::ClusterExposure,
+        ] {
+            push_uncomputable(
+                uncomputable,
+                limit,
+                "posisi terbuka memiliki input/biaya/kurs yang tidak valid",
+            );
+        }
+    }
+    if open_aggregate.profile_missing {
+        push_uncomputable(
+            uncomputable,
+            LimitCode::AggregateStress,
+            "profil gap posisi terbuka tidak tersedia atau kedaluwarsa",
+        );
+    }
+    if open_aggregate.sl_missing {
+        warnings.push(ManualOrderWarning {
+            limit: LimitCode::OpenPositionSlMissing,
+            kind: WarningKind::Breached,
+            current_value: None,
+            limit_value: None,
+            message: "SL posisi terbuka tidak terkonfirmasi; exposure memakai faktor stres"
+                .to_string(),
+        });
+    }
 }
 
 fn build_account_snapshot(
@@ -985,62 +1063,323 @@ pub fn assess_manual_order(
                     RejectionCode::PositionNotFound,
                     format!("posisi {position_id} tidak ditemukan"),
                 ),
-                Some(pos) => match classify_sl_change(&pos.risk, *new_stop_loss) {
-                    Err(err) => {
-                        push_rejection(&mut rejections, RejectionCode::InvalidParameter, err)
-                    }
-                    Ok(SlChangeClass::Tighten | SlChangeClass::Unchanged) => {}
-                    Ok(SlChangeClass::Widen) => {
-                        if market.conditions.kill_switch.is_blocking() {
-                            push_rejection(
-                                &mut rejections,
-                                RejectionCode::KillSwitch,
-                                format!(
-                                    "ditolak: melebarkan SL saat kill switch {}",
-                                    market.conditions.kill_switch.description()
-                                ),
-                            );
-                        } else {
-                            let old = pos.risk.stop_loss;
-                            let new = *new_stop_loss;
-                            warnings.push(ManualOrderWarning {
-                                limit: LimitCode::SlWidened,
-                                kind: WarningKind::Breached,
-                                current_value: new,
-                                limit_value: old,
-                                message: format!(
-                                    "melebarkan SL: nilai sekarang {} melewati batas SL sebelumnya {}",
-                                    opt_dec_text(new),
-                                    opt_dec_text(old)
-                                ),
-                            });
+                Some(pos) => {
+                    let mut sl_params_ok = true;
+                    if let Some(new_sl) = new_stop_loss {
+                        if let Err(err) = validate_price_on_tick(
+                            *new_sl,
+                            market.instrument_spec.tick_size,
+                            "stop loss baru",
+                        ) {
+                            push_rejection(&mut rejections, RejectionCode::InvalidParameter, err);
+                            sl_params_ok = false;
                         }
                     }
-                    Ok(SlChangeClass::Remove) => {
-                        if market.conditions.kill_switch.is_blocking() {
-                            push_rejection(
+                    if sl_params_ok {
+                        match classify_sl_change(&pos.risk, *new_stop_loss) {
+                            Err(err) => push_rejection(
                                 &mut rejections,
-                                RejectionCode::KillSwitch,
-                                format!(
-                                    "ditolak: menghapus SL saat kill switch {}",
-                                    market.conditions.kill_switch.description()
-                                ),
-                            );
-                        } else {
-                            let old = pos.risk.stop_loss;
-                            warnings.push(ManualOrderWarning {
-                                limit: LimitCode::SlRemoved,
-                                kind: WarningKind::Breached,
-                                current_value: None,
-                                limit_value: old,
-                                message: format!(
-                                    "menghapus SL: SL sebelumnya {} dihapus",
-                                    opt_dec_text(old)
-                                ),
-                            });
+                                RejectionCode::InvalidParameter,
+                                err,
+                            ),
+                            Ok(SlChangeClass::Tighten | SlChangeClass::Unchanged) => {}
+                            Ok(change @ (SlChangeClass::Widen | SlChangeClass::Remove)) => {
+                                if market.conditions.kill_switch.is_blocking() {
+                                    let action = if change == SlChangeClass::Widen {
+                                        "melebarkan SL"
+                                    } else {
+                                        "menghapus SL"
+                                    };
+                                    push_rejection(
+                                        &mut rejections,
+                                        RejectionCode::KillSwitch,
+                                        format!(
+                                            "ditolak: {action} saat kill switch {}",
+                                            market.conditions.kill_switch.description()
+                                        ),
+                                    );
+                                } else {
+                                    let old = pos.risk.stop_loss;
+                                    if change == SlChangeClass::Widen {
+                                        let new = *new_stop_loss;
+                                        warnings.push(ManualOrderWarning {
+                                            limit: LimitCode::SlWidened,
+                                            kind: WarningKind::Breached,
+                                            current_value: new,
+                                            limit_value: old,
+                                            message: format!(
+                                                "melebarkan SL: nilai sekarang {} melewati batas SL sebelumnya {}",
+                                                opt_dec_text(new),
+                                                opt_dec_text(old)
+                                            ),
+                                        });
+                                    } else {
+                                        warnings.push(ManualOrderWarning {
+                                            limit: LimitCode::SlRemoved,
+                                            kind: WarningKind::Breached,
+                                            current_value: None,
+                                            limit_value: old,
+                                            message: format!(
+                                                "menghapus SL: SL sebelumnya {} dihapus; rugi tidak terbatas oleh SL",
+                                                opt_dec_text(old)
+                                            ),
+                                        });
+                                    }
+
+                                    let mut modified_account = account.clone();
+                                    if let Some(target) = modified_account
+                                        .open_positions
+                                        .iter_mut()
+                                        .find(|p| p.position_id == *position_id)
+                                    {
+                                        target.risk.stop_loss = *new_stop_loss;
+                                    }
+                                    let target_risk = modified_account
+                                        .open_positions
+                                        .iter()
+                                        .find(|p| p.position_id == *position_id)
+                                        .expect("position was found above")
+                                        .risk
+                                        .clone();
+                                    let positions = sorted_positions(&modified_account);
+                                    let open_aggregate = aggregate_open_positions(
+                                        &positions,
+                                        &account.account_currency,
+                                        ticket.decision_time,
+                                        &market.rules,
+                                        market,
+                                    );
+                                    push_open_aggregate_warnings(
+                                        &open_aggregate,
+                                        &mut uncomputable,
+                                        &mut warnings,
+                                    );
+
+                                    let account_fresh = is_fresh(
+                                        account.as_of_utc,
+                                        account.max_age_seconds,
+                                        ticket.decision_time,
+                                    );
+                                    let mut aggregate_risk_limit: Option<Decimal> = None;
+                                    if account_fresh {
+                                        let daily_loss = evaluate_daily_loss(
+                                            account.trading_day,
+                                            account.equity_day_start,
+                                            ticket.decision_time,
+                                            account.equity_now,
+                                            &market.rules,
+                                            account.daily_stop,
+                                        );
+                                        match daily_loss.status {
+                                            DailyLossStatus::Unknown => {
+                                                push_uncomputable(
+                                                    &mut uncomputable,
+                                                    LimitCode::DailySoftStop,
+                                                    "anchor harian tidak cocok dengan hari perdagangan; status tidak diketahui",
+                                                );
+                                                push_uncomputable(
+                                                    &mut uncomputable,
+                                                    LimitCode::DailyHardStop,
+                                                    "anchor harian tidak cocok dengan hari perdagangan; status tidak diketahui",
+                                                );
+                                                push_uncomputable(
+                                                    &mut uncomputable,
+                                                    LimitCode::AggregateRisk,
+                                                    "batas rugi harian tidak diketahui",
+                                                );
+                                            }
+                                            DailyLossStatus::SoftStop => {
+                                                warnings.push(ManualOrderWarning {
+                                                    limit: LimitCode::DailySoftStop,
+                                                    kind: WarningKind::Breached,
+                                                    current_value: Some(daily_loss.current_loss),
+                                                    limit_value: Some(daily_loss.soft_limit_amount),
+                                                    message: format!(
+                                                        "soft stop harian: rugi sekarang {} melewati batas {}",
+                                                        dec_text(daily_loss.current_loss),
+                                                        dec_text(daily_loss.soft_limit_amount)
+                                                    ),
+                                                });
+                                                aggregate_risk_limit = Some(
+                                                    daily_loss.hard_limit_amount
+                                                        - daily_loss.current_loss,
+                                                );
+                                            }
+                                            DailyLossStatus::HardStop => {
+                                                warnings.push(ManualOrderWarning {
+                                                    limit: LimitCode::DailyHardStop,
+                                                    kind: WarningKind::Breached,
+                                                    current_value: Some(daily_loss.current_loss),
+                                                    limit_value: Some(daily_loss.hard_limit_amount),
+                                                    message: format!(
+                                                        "hard stop harian: rugi sekarang {} melewati batas {}",
+                                                        dec_text(daily_loss.current_loss),
+                                                        dec_text(daily_loss.hard_limit_amount)
+                                                    ),
+                                                });
+                                                aggregate_risk_limit = Some(
+                                                    daily_loss.hard_limit_amount
+                                                        - daily_loss.current_loss,
+                                                );
+                                            }
+                                            DailyLossStatus::Normal => {
+                                                aggregate_risk_limit = Some(
+                                                    daily_loss.hard_limit_amount
+                                                        - daily_loss.current_loss,
+                                                );
+                                            }
+                                        }
+                                    } else {
+                                        for limit in [
+                                            LimitCode::DailySoftStop,
+                                            LimitCode::DailyHardStop,
+                                            LimitCode::AggregateRisk,
+                                        ] {
+                                            push_uncomputable(
+                                                &mut uncomputable,
+                                                limit,
+                                                "keadaan akun basi, dari masa depan, atau umur maksimum negatif",
+                                            );
+                                        }
+                                    }
+
+                                    if market.event.decision == EventDecision::Lockout {
+                                        warnings.push(ManualOrderWarning {
+                                            limit: LimitCode::EventLockout,
+                                            kind: WarningKind::Breached,
+                                            current_value: None,
+                                            limit_value: None,
+                                            message: "LOCKOUT: Event Gate sedang LOCKOUT"
+                                                .to_string(),
+                                        });
+                                    }
+
+                                    cost_model_used = cost_model_for(
+                                        &market.cost_models,
+                                        &target_risk.canonical_instrument,
+                                        target_risk.contract_size,
+                                    );
+
+                                    let target_eval = evaluate_open_position(
+                                        &target_risk,
+                                        &account.account_currency,
+                                        ticket.decision_time,
+                                        &market.rules,
+                                        &market.cost_models,
+                                        &market.gap_profiles,
+                                        &market.calendars,
+                                        &market.fx_rates,
+                                        market.mode,
+                                    );
+                                    let equity = account.equity_now;
+                                    let planned_budget = if equity > Decimal::ZERO {
+                                        equity * market.rules.max_trade_risk_pct
+                                    } else {
+                                        Decimal::ZERO
+                                    };
+                                    let stressed_budget =
+                                        market.rules.stressed_budget_multiplier_m * planned_budget;
+                                    let stress_portfolio_budget = if equity > Decimal::ZERO {
+                                        equity * market.rules.portfolio_stress_budget_pct
+                                    } else {
+                                        Decimal::ZERO
+                                    };
+
+                                    match target_eval {
+                                        Err(err) => {
+                                            for limit in
+                                                [LimitCode::PositionRisk, LimitCode::StressedRisk]
+                                            {
+                                                push_uncomputable(
+                                                    &mut uncomputable,
+                                                    limit,
+                                                    format!(
+                                                        "posisi target tidak dapat dinilai: {err}"
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                        Ok(bd) => {
+                                            let has = |code: &str| {
+                                                bd.reason_codes.iter().any(|c| c == code)
+                                            };
+                                            let target_computable =
+                                                !(has(REASON_INVALID_OPEN_POSITION_INPUTS)
+                                                    || has(REASON_COST_MODEL_UNAVAILABLE)
+                                                    || has(REASON_FX_CONVERSION_UNAVAILABLE));
+                                            let stressed_computable = target_computable
+                                                && (bd.sl_missing || bd.effective_gap.is_some());
+                                            if !target_computable {
+                                                for limit in [
+                                                    LimitCode::PositionRisk,
+                                                    LimitCode::StressedRisk,
+                                                ] {
+                                                    push_uncomputable(
+                                                        &mut uncomputable,
+                                                        limit,
+                                                        "posisi target memiliki input/biaya/kurs yang tidak valid",
+                                                    );
+                                                }
+                                            } else {
+                                                if new_stop_loss.is_some() {
+                                                    sl_loss_money = Some(bd.forward_exposure);
+                                                    planned_risk = Some(bd.forward_exposure);
+                                                    if account_fresh && equity > Decimal::ZERO {
+                                                        sl_loss_pct_equity =
+                                                            Some(bd.forward_exposure / equity);
+                                                    }
+                                                }
+                                                if stressed_computable {
+                                                    stressed_risk = Some(bd.stressed_exposure);
+                                                } else {
+                                                    push_uncomputable(
+                                                        &mut uncomputable,
+                                                        LimitCode::StressedRisk,
+                                                        "profil gap posisi target tidak tersedia atau kedaluwarsa",
+                                                    );
+                                                }
+                                                if account_fresh {
+                                                    push_breach(
+                                                        &mut warnings,
+                                                        &uncomputable,
+                                                        LimitCode::PositionRisk,
+                                                        bd.forward_exposure,
+                                                        planned_budget,
+                                                    );
+                                                    if stressed_computable {
+                                                        push_breach(
+                                                            &mut warnings,
+                                                            &uncomputable,
+                                                            LimitCode::StressedRisk,
+                                                            bd.stressed_exposure,
+                                                            stressed_budget,
+                                                        );
+                                                    }
+                                                    push_breach(
+                                                        &mut warnings,
+                                                        &uncomputable,
+                                                        LimitCode::AggregateStress,
+                                                        open_aggregate.stressed_total,
+                                                        stress_portfolio_budget,
+                                                    );
+                                                    if let Some(limit) = aggregate_risk_limit {
+                                                        push_breach(
+                                                            &mut warnings,
+                                                            &uncomputable,
+                                                            LimitCode::AggregateRisk,
+                                                            open_aggregate.forward_total,
+                                                            limit,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                },
+                }
             }
         }
         ManualOrderKind::Open {
@@ -1066,6 +1405,24 @@ pub fn assess_manual_order(
                     &mut rejections,
                     RejectionCode::EquityInvalid,
                     "ditolak: equity tidak positif atau margin used negatif".to_string(),
+                );
+            }
+            if !is_fresh(
+                account.as_of_utc,
+                account.max_age_seconds,
+                ticket.decision_time,
+            ) {
+                push_rejection(
+                    &mut rejections,
+                    RejectionCode::EquityInvalid,
+                    "ditolak: keadaan akun basi, dari masa depan, atau umur maksimum negatif"
+                        .to_string(),
+                );
+                push_rejection(
+                    &mut rejections,
+                    RejectionCode::ExposureInvalid,
+                    "ditolak: exposure tidak valid karena keadaan akun basi, dari masa depan, atau umur maksimum negatif"
+                        .to_string(),
                 );
             }
             if let ManualOrderKind::Add { position_id, .. } = &ticket.kind {
@@ -1115,6 +1472,25 @@ pub fn assess_manual_order(
                 );
                 params_valid = false;
             } else {
+                let tick = market.instrument_spec.tick_size;
+                let mut tick_ok = true;
+                if let Err(err) = validate_price_on_tick(*entry_worst, tick, "entry") {
+                    push_rejection(&mut rejections, RejectionCode::InvalidParameter, err);
+                    tick_ok = false;
+                }
+                if let Err(err) = validate_price_on_tick(*stop_loss, tick, "stop loss") {
+                    push_rejection(&mut rejections, RejectionCode::InvalidParameter, err);
+                    tick_ok = false;
+                }
+                if let Some(tp) = take_profit {
+                    if let Err(err) = validate_price_on_tick(*tp, tick, "take profit") {
+                        push_rejection(&mut rejections, RejectionCode::InvalidParameter, err);
+                        tick_ok = false;
+                    }
+                }
+                if !tick_ok {
+                    params_valid = false;
+                }
                 let geometry_ok = match take_profit {
                     Some(tp) => {
                         *tp > Decimal::ZERO
@@ -1161,6 +1537,53 @@ pub fn assess_manual_order(
                     false
                 }
             };
+            if quote_ok {
+                let q = quote.expect("quote_ok implies quote");
+                match direction {
+                    Direction::Long => {
+                        if *entry_worst < q.ask {
+                            push_rejection(
+                                &mut rejections,
+                                RejectionCode::InvalidParameter,
+                                format!("entry_worst {} long di bawah ask {}", entry_worst, q.ask),
+                            );
+                            params_valid = false;
+                        }
+                        if *stop_loss >= q.bid {
+                            push_rejection(
+                                &mut rejections,
+                                RejectionCode::InvalidParameter,
+                                format!(
+                                    "stop loss {} long sudah terlewati harga keluar sekarang (bid {})",
+                                    stop_loss, q.bid
+                                ),
+                            );
+                            params_valid = false;
+                        }
+                    }
+                    Direction::Short => {
+                        if *entry_worst > q.bid {
+                            push_rejection(
+                                &mut rejections,
+                                RejectionCode::InvalidParameter,
+                                format!("entry_worst {} short di atas bid {}", entry_worst, q.bid),
+                            );
+                            params_valid = false;
+                        }
+                        if *stop_loss <= q.ask {
+                            push_rejection(
+                                &mut rejections,
+                                RejectionCode::InvalidParameter,
+                                format!(
+                                    "stop loss {} short sudah terlewati harga keluar sekarang (ask {})",
+                                    stop_loss, q.ask
+                                ),
+                            );
+                            params_valid = false;
+                        }
+                    }
+                }
+            }
 
             let daily_loss = evaluate_daily_loss(
                 account.trading_day,
@@ -1234,62 +1657,13 @@ pub fn assess_manual_order(
                     &market.rules,
                     market,
                 );
-                if open_aggregate.evaluation_error.is_some() {
-                    let detail = open_aggregate.evaluation_error.clone().unwrap_or_default();
-                    for limit in [
-                        LimitCode::AggregateRisk,
-                        LimitCode::AggregateStress,
-                        LimitCode::GrossExposure,
-                        LimitCode::InstrumentExposure,
-                        LimitCode::CurrencyExposure,
-                        LimitCode::AssetClassExposure,
-                        LimitCode::Leverage,
-                    ] {
-                        push_uncomputable(
-                            &mut uncomputable,
-                            limit,
-                            format!("posisi terbuka tidak dapat dinilai: {detail}"),
-                        );
-                    }
-                }
-                if open_aggregate.invalid_inputs
-                    || open_aggregate.cost_model_missing
-                    || open_aggregate.fx_missing
-                {
-                    for limit in [
-                        LimitCode::AggregateRisk,
-                        LimitCode::AggregateStress,
-                        LimitCode::GrossExposure,
-                        LimitCode::InstrumentExposure,
-                        LimitCode::CurrencyExposure,
-                        LimitCode::AssetClassExposure,
-                        LimitCode::Leverage,
-                        LimitCode::ClusterExposure,
-                    ] {
-                        push_uncomputable(
-                            &mut uncomputable,
-                            limit,
-                            "posisi terbuka memiliki input/biaya/kurs yang tidak valid",
-                        );
-                    }
-                }
-                if open_aggregate.profile_missing {
-                    push_uncomputable(
-                        &mut uncomputable,
-                        LimitCode::AggregateStress,
-                        "profil gap posisi terbuka tidak tersedia atau kedaluwarsa",
+                push_open_aggregate_warnings(&open_aggregate, &mut uncomputable, &mut warnings);
+                if open_aggregate.invalid_inputs {
+                    push_rejection(
+                        &mut rejections,
+                        RejectionCode::ExposureInvalid,
+                        "ditolak: exposure tidak valid karena posisi terbuka memiliki kutipan basi/tidak valid atau input tidak valid".to_string(),
                     );
-                }
-                if open_aggregate.sl_missing {
-                    warnings.push(ManualOrderWarning {
-                        limit: LimitCode::OpenPositionSlMissing,
-                        kind: WarningKind::Breached,
-                        current_value: None,
-                        limit_value: None,
-                        message:
-                            "SL posisi terbuka tidak terkonfirmasi; exposure memakai faktor stres"
-                                .to_string(),
-                    });
                 }
 
                 let proposal = Tier1Proposal {
@@ -1363,6 +1737,40 @@ pub fn assess_manual_order(
                         &market.fx_rates,
                     )
                 });
+
+                match fx_q2a {
+                    Some((fx_q, _)) => {
+                        let notional_per_lot = proposal_notional_per_lot(
+                            *entry_worst,
+                            market.instrument_spec.contract_size,
+                            fx_q,
+                        );
+                        let margin_per_lot = margin_for_notional(
+                            notional_per_lot,
+                            market.instrument_spec.margin_requirement_rate,
+                        );
+                        let margin_after = account.margin_used + margin_per_lot * *volume_lots;
+                        if margin_after > account.equity_now {
+                            push_rejection(
+                                &mut rejections,
+                                RejectionCode::MarginInsufficient,
+                                format!(
+                                    "ditolak: margin setelah order {} melebihi equity {}",
+                                    dec_text(margin_after),
+                                    dec_text(account.equity_now)
+                                ),
+                            );
+                        }
+                    }
+                    None => {
+                        push_rejection(
+                            &mut rejections,
+                            RejectionCode::MarginUnknown,
+                            "ditolak: margin tidak diketahui karena kurs konversi quote ke mata uang akun tidak tersedia"
+                                .to_string(),
+                        );
+                    }
+                }
 
                 if cost_model.is_none() {
                     for limit in [
@@ -1653,17 +2061,6 @@ pub fn assess_manual_order(
                                             dec_text(market.rules.min_net_rr)
                                         ),
                                     });
-                                }
-                                if margin_after > equity {
-                                    push_rejection(
-                                        &mut rejections,
-                                        RejectionCode::MarginInsufficient,
-                                        format!(
-                                            "ditolak: margin setelah order {} melebihi equity {}",
-                                            dec_text(margin_after),
-                                            dec_text(equity)
-                                        ),
-                                    );
                                 }
                             }
                         }
