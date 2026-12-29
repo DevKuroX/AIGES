@@ -166,6 +166,65 @@ test('content: 65 decision rows, 4 candidate cards with exact prices, 16 account
       const assessments = card.locator('[data-assessment="true"]');
       const count = await assessments.count();
       assert.equal(count, 4, 'four account assessments per candidate');
+      const groups = card.locator('[data-trial-group]');
+      assert.equal(await groups.count(), 2, 'two trial groups in card');
+      assert.deepEqual(
+        await groups.locator(':scope > .lbl').allTextContents(),
+        ['Swap penuh (konfigurasi utama)', 'Swap nol (eksploratif)'],
+        'card trial titles in full-first order',
+      );
+      assert.deepEqual(
+        await groups.evaluateAll((elements) => elements.map((element) => element.dataset.trialGroup)),
+        ['full', 'zero'],
+        'card trial kinds in full-first order',
+      );
+      const groupHashes = await groups.evaluateAll((elements) => elements.map((element) => element.dataset.trialHash));
+      for (let groupIndex = 0; groupIndex < 2; groupIndex += 1) {
+        const group = groups.nth(groupIndex);
+        const groupAssessments = group.locator('[data-assessment="true"]');
+        assert.equal(await groupAssessments.count(), 2, 'two account assessments per trial group');
+        for (let index = 0; index < 2; index += 1) {
+          const assessment = groupAssessments.nth(index);
+          assert.equal(await assessment.getAttribute('data-trial-hash'), groupHashes[groupIndex]);
+          assert.equal(await assessment.getAttribute('data-trial-kind'), groupIndex === 0 ? 'full' : 'zero');
+        }
+        const groupText = await group.textContent();
+        if (groupIndex === 0) {
+          assert.match(groupText, /REJECT/);
+          assert.match(groupText, /swap unit 'account_currency_per_lot_per_night' is unverified/);
+        } else {
+          assert.match(groupText, /ALLOW/);
+          assert.match(groupText, /passed all Tier-1 limits/);
+        }
+      }
+      assert.ok(await assessments.evaluateAll((elements) => elements.every((element) => element.closest('[data-trial-group]'))), 'every assessment sits under a trial heading');
+      assert.deepEqual(
+        await card.locator('[data-trial-group]').evaluateAll((elements) => elements.map((element) => element.dataset.trialHash)),
+        [Object.keys(sample.trials).find((hash) => sample.trials[hash].swap_mode === 'full'), Object.keys(sample.trials).find((hash) => sample.trials[hash].swap_mode === 'zero')],
+        'card group hashes follow trial metadata',
+      );
+
+      const listGroups = page.locator(`tr[data-pick="${id}"] [data-trial-group]`);
+      assert.equal(await listGroups.count(), 2, 'two trial groups in list row');
+      assert.deepEqual(
+        await listGroups.evaluateAll((elements) => elements.map((element) => element.dataset.trialGroup)),
+        ['full', 'zero'],
+        'list trial kinds in full-first order',
+      );
+      assert.deepEqual(
+        await listGroups.locator(':scope > .lbl').allTextContents(),
+        ['Swap penuh (konfigurasi utama)', 'Swap nol (eksploratif)'],
+        'list trial titles in full-first order',
+      );
+      for (let groupIndex = 0; groupIndex < 2; groupIndex += 1) {
+        const lines = await listGroups.nth(groupIndex).evaluate((element) => Array.from(element.children)
+          .filter((child) => !child.classList.contains('lbl'))
+          .map((child) => child.textContent));
+        assert.equal(lines.length, 2, 'two account lines per trial group in list');
+        assert.match(lines[0], groupIndex === 0 ? /REJECT/ : /ALLOW/);
+        assert.match(lines[1], groupIndex === 0 ? /REJECT/ : /ALLOW/);
+      }
+
       for (let index = 0; index < count; index += 1) {
         const assessment = assessments.nth(index);
         const decision = await assessment.getAttribute('data-risk-decision');
@@ -307,12 +366,113 @@ test('states: loading, empty, failed, disconnected, content', async () => {
   }
 });
 
+test('trials: unknown hash, missing trials, and unknown swap_mode never guess', async () => {
+  const candidateOf = (data) => data.signals.find((signal) => signal.decision.decision === 'SIGNAL_CANDIDATE');
+  const openAltered = async (altered) => {
+    const opened = await openPage((route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify(altered),
+    }));
+    await opened.page.goto(`${baseUrl}/`, {waitUntil: 'domcontentloaded'});
+    await opened.page.waitForSelector('#ov[data-state="content"]');
+    const candidate = candidateOf(altered);
+    await opened.page.locator(`tr[data-pick="${candidate.decision.signal_id}"] button.lnk`).click();
+    await opened.page.waitForFunction((signalId) => document.querySelector('#sigCard')?.dataset.signalId === signalId, candidate.decision.signal_id);
+    return opened;
+  };
+
+  // 1. Hash not present in trials.
+  {
+    const altered = structuredClone(sample);
+    const candidate = candidateOf(altered);
+    const unknownHash = 'deadbeef' + '0'.repeat(56);
+    candidate.accounts[0].trial_hash_sha256 = unknownHash;
+    const {context, page} = await openAltered(altered);
+    try {
+      const groups = page.locator('#sigCard [data-trial-group]');
+      assert.equal(await groups.count(), 3, 'full, zero, and unknown groups');
+      assert.deepEqual(
+        await groups.evaluateAll((elements) => elements.map((element) => element.dataset.trialGroup)),
+        ['full', 'zero', 'unknown'],
+      );
+      const unknown = groups.nth(2);
+      assert.equal((await unknown.locator(':scope > .lbl').textContent()).trim(), 'Trial tidak dikenal · deadbeef');
+      assert.equal(await unknown.getAttribute('data-trial-known'), 'false');
+      assert.equal(await unknown.locator('[data-assessment="true"]').count(), 1);
+      assert.equal(await unknown.locator('[data-assessment="true"]').getAttribute('data-trial-hash'), unknownHash);
+      assert.ok(await page.locator('#sigCard [data-assessment="true"]').evaluateAll((elements) => elements.every((element) => element.closest('[data-trial-group]'))));
+    } finally {
+      await context.close();
+    }
+  }
+
+  // 2. trials field missing entirely.
+  {
+    const altered = structuredClone(sample);
+    delete altered.trials;
+    const {context, page} = await openAltered(altered);
+    try {
+      const groups = page.locator('#sigCard [data-trial-group]');
+      assert.equal(await groups.count(), 2, 'two unknown trial groups from two hashes');
+      assert.deepEqual(
+        await groups.evaluateAll((elements) => elements.map((element) => element.dataset.trialGroup)),
+        ['unknown', 'unknown'],
+      );
+      assert.deepEqual(
+        await groups.locator(':scope > .lbl').allTextContents(),
+        ['Trial tidak dikenal · dff97e75', 'Trial tidak dikenal · 1f8b6aad'],
+      );
+      assert.ok(await groups.evaluateAll((elements) => elements.every((element) => element.dataset.trialKnown === 'false')));
+      const cardText = await page.locator('#sigCard').textContent();
+      assert.ok(!cardText.includes('Swap penuh (konfigurasi utama)'));
+      assert.ok(!cardText.includes('Swap nol (eksploratif)'));
+      assert.equal(await page.locator('#sigCard [data-assessment="true"]').count(), 4);
+      assert.ok(await page.locator('#sigCard [data-assessment="true"]').evaluateAll((elements) => elements.every((element) => element.closest('[data-trial-group]'))));
+    } finally {
+      await context.close();
+    }
+  }
+
+  // 3. swap_mode unknown.
+  {
+    const altered = structuredClone(sample);
+    const zeroHash = Object.keys(altered.trials).find((hash) => altered.trials[hash].swap_mode === 'zero');
+    altered.trials[zeroHash].swap_mode = 'partial';
+    const {context, page} = await openAltered(altered);
+    try {
+      const groups = page.locator('#sigCard [data-trial-group]');
+      assert.equal(await groups.count(), 2, 'full plus unknown swap_mode group');
+      assert.deepEqual(
+        await groups.evaluateAll((elements) => elements.map((element) => element.dataset.trialGroup)),
+        ['full', 'unknown'],
+      );
+      const unknown = groups.nth(1);
+      assert.equal((await unknown.locator(':scope > .lbl').textContent()).trim(), 'Trial tidak dikenal · dff97e75');
+      assert.equal(await unknown.locator('[data-assessment="true"]').count(), 2);
+      const cardText = await page.locator('#sigCard').textContent();
+      assert.ok(!cardText.includes('Swap nol (eksploratif)'), 'unknown swap_mode is not guessed as zero');
+      assert.match(cardText, /Swap penuh \(konfigurasi utama\)/);
+      const listGroups = page.locator(`tr[data-pick="${candidateOf(altered).decision.signal_id}"] [data-trial-group]`);
+      assert.deepEqual(
+        await listGroups.evaluateAll((elements) => elements.map((element) => element.dataset.trialGroup)),
+        ['full', 'unknown'],
+      );
+    } finally {
+      await context.close();
+    }
+  }
+});
+
 test('security: <img onerror> in reason fields is inserted as text and not executed', async () => {
   const payload = '<img src=x onerror="window.__xss=1">';
   const altered = structuredClone(sample);
   altered.signals[0].decision.reason = payload;
   const candidate = altered.signals.find((signal) => signal.decision.decision === 'SIGNAL_CANDIDATE');
   candidate.accounts[0].reasons = [payload];
+  const zeroHash = Object.keys(altered.trials).find((hash) => altered.trials[hash].swap_mode === 'zero');
+  altered.trials[zeroHash].swap_mode = payload;
+  candidate.accounts[1].trial_hash_sha256 = payload;
   const card = JSON.parse(candidate.accounts[0].signal_card_json);
   card.exit.take_profit.reason = payload;
   candidate.accounts[0].signal_card_json = JSON.stringify(card);
@@ -336,6 +496,7 @@ test('security: <img onerror> in reason fields is inserted as text and not execu
     assert.equal(state.xss, undefined, 'payload did not execute');
     assert.equal(state.images, 0, 'no img element was created');
     assert.ok(state.text.includes(payload), 'payload is displayed as text');
+    assert.ok(state.text.includes('<img src'), 'hash payload is displayed only as truncated text');
   } finally {
     await context.close();
   }

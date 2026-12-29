@@ -272,6 +272,66 @@ function parseCard(account) {
   }
 }
 
+const TRIAL_TITLES = {
+  full: 'Swap penuh (konfigurasi utama)',
+  zero: 'Swap nol (eksploratif)',
+};
+const TRIAL_ORDER = {full: 0, zero: 1, unknown: 2};
+
+function trialMeta(account, trials) {
+  const hash = account && account.trial_hash_sha256 !== null && account.trial_hash_sha256 !== undefined
+    ? String(account.trial_hash_sha256)
+    : '';
+  const map = trials && typeof trials === 'object' && !Array.isArray(trials) ? trials : null;
+  const entry = map && hash && Object.prototype.hasOwnProperty.call(map, hash) ? map[hash] : null;
+  const mode = entry && typeof entry === 'object' && typeof entry.swap_mode === 'string' ? entry.swap_mode : null;
+  if (mode === 'full' || mode === 'zero') {
+    return {
+      key: `known:${hash}`,
+      kind: mode,
+      title: TRIAL_TITLES[mode],
+      hash,
+      costModel: typeof entry.cost_model_version === 'string' ? entry.cost_model_version : '',
+      known: true,
+    };
+  }
+  const short = hash ? hash.slice(0, 8) : 'tidak ada';
+  return {
+    key: `unknown:${hash}`,
+    kind: 'unknown',
+    title: `Trial tidak dikenal · ${short}`,
+    hash,
+    costModel: '',
+    known: false,
+  };
+}
+
+function groupAccountsByTrial(accounts, trials) {
+  const groups = [];
+  const byKey = new Map();
+  for (const account of accounts) {
+    const meta = trialMeta(account, trials);
+    let group = byKey.get(meta.key);
+    if (!group) {
+      group = {...meta, accounts: []};
+      byKey.set(meta.key, group);
+      groups.push(group);
+    }
+    group.accounts.push(account);
+  }
+  return groups.sort((a, b) => TRIAL_ORDER[a.kind] - TRIAL_ORDER[b.kind]);
+}
+
+function trialDataset(group) {
+  return {
+    trialGroup: group.kind,
+    trialHash: group.hash,
+    trialKnown: group.known ? 'true' : 'false',
+    trialTitle: group.title,
+    ...(group.costModel ? {costModelVersion: group.costModel} : {}),
+  };
+}
+
 function evidenceBlock(title, items, emptyReason, opposing) {
   const wrap = h('div', {});
   wrap.appendChild(h('p', {class: 'lbl', text: title}));
@@ -296,7 +356,7 @@ function evidenceBlock(title, items, emptyReason, opposing) {
   return wrap;
 }
 
-function buildCard(signal) {
+function buildCard(signal, trials) {
   const decision = signal && signal.decision ? signal.decision : {};
   const accounts = signal && Array.isArray(signal.accounts) ? signal.accounts : [];
   const candidate = decision.candidate && typeof decision.candidate === 'object' ? decision.candidate : null;
@@ -489,44 +549,52 @@ function buildCard(signal) {
   if (!accounts.length) {
     sig.appendChild(h('p', {class: 'ai-note', text: 'tidak ada: keputusan ini tidak memiliki penilaian akun.'}));
   } else {
-    for (const account of accounts) {
-      const accountCard = parseCard(account);
-      const riskSummary = makeSummary();
-      riskSummary.summary.dataset.assessment = 'true';
-      riskSummary.summary.dataset.accountId = account.account_id !== null && account.account_id !== undefined ? String(account.account_id) : '';
-      riskSummary.summary.dataset.riskDecision = account.decision !== null && account.decision !== undefined ? String(account.decision) : '';
-      riskSummary.addPlain('Akun', account.account_id);
-      riskSummary.addPlain('Mata uang akun', account.account_currency);
-      if (account.decision) riskSummary.addNode('Keputusan risiko', statusTag(account.decision));
-      else {
-        riskSummary.addText('Keputusan risiko', 'tidak ada');
-        riskSummary.notes.push({label: 'Keputusan risiko', reason: 'decision tidak dikirim engine'});
-      }
-      riskSummary.addField('Lot', account.lot_size, {fallback: cardFallback});
-      riskSummary.addField('Margin', account.margin_required, {fallback: cardFallback});
-      riskSummary.addField('Risiko rencana', account.planned_risk, {fallback: cardFallback});
-      riskSummary.addField('Risiko stres', account.stressed_risk, {fallback: cardFallback});
-      riskSummary.addField('Spread', account.spread_cost, {fallback: cardFallback});
-      riskSummary.addField('Komisi', account.commission_cost, {fallback: cardFallback});
-      riskSummary.addField('Swap', account.swap_cost, {fallback: cardFallback});
-      riskSummary.addField('Slippage', account.slippage_cost, {fallback: cardFallback});
-      riskSummary.addField('Total biaya', account.total_cost, {fallback: cardFallback});
-      riskSummary.addField('Biaya entry', accountCard && accountCard.risk_and_cost ? accountCard.risk_and_cost.entry_cost_total : null, {fallback: cardFallback});
-      riskSummary.addField('Biaya exit saat SL', accountCard && accountCard.risk_and_cost ? accountCard.risk_and_cost.exit_cost_at_sl_total : null, {fallback: cardFallback});
-      sig.appendChild(riskSummary.summary);
-      appendNotes(sig, riskSummary.notes);
-
-      const reasons = Array.isArray(account.reasons) ? account.reasons : [];
-      if (reasons.length) {
-        for (const reason of reasons) {
-          sig.appendChild(h('p', {
-            class: account.decision === 'REJECT' ? 'ai-warn' : 'ai-note',
-            text: reason === null || reason === undefined ? 'tidak ada' : String(reason),
-          }));
+    for (const group of groupAccountsByTrial(accounts, trials)) {
+      const groupWrap = h('div', {dataset: trialDataset(group)});
+      groupWrap.appendChild(h('h3', {class: 'lbl', text: group.title}));
+      for (const account of group.accounts) {
+        const accountCard = parseCard(account);
+        const riskSummary = makeSummary();
+        riskSummary.summary.dataset.assessment = 'true';
+        riskSummary.summary.dataset.accountId = account.account_id !== null && account.account_id !== undefined ? String(account.account_id) : '';
+        riskSummary.summary.dataset.riskDecision = account.decision !== null && account.decision !== undefined ? String(account.decision) : '';
+        riskSummary.summary.dataset.trialKind = group.kind;
+        riskSummary.summary.dataset.trialHash = group.hash;
+        riskSummary.summary.dataset.trialKnown = group.known ? 'true' : 'false';
+        riskSummary.addPlain('Akun', account.account_id);
+        riskSummary.addPlain('Mata uang akun', account.account_currency);
+        if (account.decision) riskSummary.addNode('Keputusan risiko', statusTag(account.decision));
+        else {
+          riskSummary.addText('Keputusan risiko', 'tidak ada');
+          riskSummary.notes.push({label: 'Keputusan risiko', reason: 'decision tidak dikirim engine'});
         }
-      } else {
-        sig.appendChild(h('p', {class: 'ai-note', text: 'tidak ada: alasan risiko tidak disertakan.'}));
+        riskSummary.addField('Lot', account.lot_size, {fallback: cardFallback});
+        riskSummary.addField('Margin', account.margin_required, {fallback: cardFallback});
+        riskSummary.addField('Risiko rencana', account.planned_risk, {fallback: cardFallback});
+        riskSummary.addField('Risiko stres', account.stressed_risk, {fallback: cardFallback});
+        riskSummary.addField('Spread', account.spread_cost, {fallback: cardFallback});
+        riskSummary.addField('Komisi', account.commission_cost, {fallback: cardFallback});
+        riskSummary.addField('Swap', account.swap_cost, {fallback: cardFallback});
+        riskSummary.addField('Slippage', account.slippage_cost, {fallback: cardFallback});
+        riskSummary.addField('Total biaya', account.total_cost, {fallback: cardFallback});
+        riskSummary.addField('Biaya entry', accountCard && accountCard.risk_and_cost ? accountCard.risk_and_cost.entry_cost_total : null, {fallback: cardFallback});
+        riskSummary.addField('Biaya exit saat SL', accountCard && accountCard.risk_and_cost ? accountCard.risk_and_cost.exit_cost_at_sl_total : null, {fallback: cardFallback});
+        groupWrap.appendChild(riskSummary.summary);
+        appendNotes(groupWrap, riskSummary.notes);
+
+        const reasons = Array.isArray(account.reasons) ? account.reasons : [];
+        if (reasons.length) {
+          for (const reason of reasons) {
+            groupWrap.appendChild(h('p', {
+              class: account.decision === 'REJECT' ? 'ai-warn' : 'ai-note',
+              text: reason === null || reason === undefined ? 'tidak ada' : String(reason),
+            }));
+          }
+        } else {
+          groupWrap.appendChild(h('p', {class: 'ai-note', text: 'tidak ada: alasan risiko tidak disertakan.'}));
+        }
       }
+      sig.appendChild(groupWrap);
     }
   }
 
@@ -550,7 +618,7 @@ function defaultSelection(signals) {
   return signals.length ? signalKey(signals[index], index) : null;
 }
 
-function buildList(signals, currentKey) {
+function buildList(signals, currentKey, trials) {
   const box = h('section', {class: 'box tw'});
   const table = h('table', {class: 'tbl'});
   const head = h('thead', {}, h('tr', {},
@@ -589,12 +657,17 @@ function buildList(signals, currentKey) {
 
     const riskCell = h('td', {class: 'txt'});
     if (accounts.length) {
-      for (const account of accounts) {
-        const line = h('div', {});
-        line.appendChild(h('span', {class: 'muted', text: account && account.account_id ? String(account.account_id) : 'akun tidak ada'}));
-        line.appendChild(document.createTextNode(' '));
-        line.appendChild(account && account.decision ? statusTag(account.decision) : h('span', {class: 'muted', text: 'tidak ada'}));
-        riskCell.appendChild(line);
+      for (const group of groupAccountsByTrial(accounts, trials)) {
+        const groupWrap = h('div', {dataset: trialDataset(group)});
+        groupWrap.appendChild(h('div', {class: 'lbl', text: group.title}));
+        for (const account of group.accounts) {
+          const line = h('div', {});
+          line.appendChild(h('span', {class: 'muted', text: account && account.account_id ? String(account.account_id) : 'akun tidak ada'}));
+          line.appendChild(document.createTextNode(' '));
+          line.appendChild(account && account.decision ? statusTag(account.decision) : h('span', {class: 'muted', text: 'tidak ada'}));
+          groupWrap.appendChild(line);
+        }
+        riskCell.appendChild(groupWrap);
       }
     } else {
       riskCell.appendChild(h('span', {class: 'muted', text: 'tidak ada · tidak ada penilaian akun'}));
@@ -674,8 +747,8 @@ function paintContent(data, opts = {}) {
   const body = h('div', {class: 'ov-b'});
   if (opts.disconnected) body.appendChild(disconnectedBlock(true));
   const cols = h('div', {class: 'cols'});
-  cols.appendChild(buildList(signals, selectedKey));
-  cols.appendChild(buildCard(selected));
+  cols.appendChild(buildList(signals, selectedKey, data.trials));
+  cols.appendChild(buildCard(selected, data.trials));
   body.appendChild(cols);
   ovBody.replaceChildren(body);
   ov.dataset.state = opts.disconnected ? 'disconnected' : 'content';
@@ -813,7 +886,7 @@ function selectSignal(key) {
     row.classList.toggle('on', row.dataset.pick === key);
   }
   const host = ovBody.querySelector('#sigCard');
-  if (host) host.replaceWith(buildCard(lastData.signals[index]));
+  if (host) host.replaceWith(buildCard(lastData.signals[index], lastData.trials));
   updateHeader(lastData, {disconnected: state === 'disconnected'});
 }
 

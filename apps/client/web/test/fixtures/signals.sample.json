@@ -1,6 +1,16 @@
 {
  "api_version": "v1",
  "generated_at": "2025-01-18T00:00:00Z",
+ "trials": {
+  "dff97e75bd22ab4a6d27ed4033b7b8274ae559e943ed7dd20bc95608cbbffbbf": {
+   "swap_mode": "zero",
+   "cost_model_version": "fx-cost-synthetic-v0.1"
+  },
+  "1f8b6aad8b2166fd4188e39ba2e177842692c65e930a81468d22ce84ec009418": {
+   "swap_mode": "full",
+   "cost_model_version": "fx-cost-synthetic-v0.1"
+  }
+ },
  "signals": [
   {
    "decision": {
