@@ -1261,6 +1261,7 @@ fn run_backfill_binance(
             from: from_norm.clone(),
             to: to_norm.clone(),
             count_per_page: 1000,
+            calendar_config_path: None,
         };
         let payload = serde_json::to_value(&params)?;
         let input_refs = vec![

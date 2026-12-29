@@ -448,6 +448,7 @@ fn c1_c2_provider_currencies_and_iso_forex_guard_leave_no_bad_listings() {
             from: "2026-12-14T00:00:00Z".to_string(),
             to: "2026-12-14T00:00:00Z".to_string(),
             count_per_page: 10,
+            calendar_config_path: None,
         };
         let job = submit_and_claim(&mut store, &format!("noniso-{sym}"), &p, &clock);
         let src = ScriptedExness::single(vec![candle("2026-12-14T00:00:00Z", "1.05", "1.06")]);
@@ -544,6 +545,7 @@ fn c3_spread_units_bps_for_crypto_pips_for_forex_and_cli_intraday_summary() {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T02:00:00Z".to_string(),
         count_per_page: 100,
+        calendar_config_path: None,
     };
     let fx_job = submit_and_claim(&mut store, "spread-eurusd", &fx_params, &clock);
     let fx_src = ScriptedExness {
@@ -618,6 +620,7 @@ fn c3_spread_units_bps_for_crypto_pips_for_forex_and_cli_intraday_summary() {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T00:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let btc_job = submit_and_claim(&mut store, "spread-btcusd", &btc_params, &clock);
     let btc_src =
@@ -671,6 +674,7 @@ fn c3_spread_units_bps_for_crypto_pips_for_forex_and_cli_intraday_summary() {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T00:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let btcjpy_job = submit_and_claim(&mut store, "spread-btcjpy", &btcjpy_params, &clock);
     let btcjpy_src = ScriptedExness::single(vec![candle(
@@ -715,6 +719,7 @@ fn c3_spread_units_bps_for_crypto_pips_for_forex_and_cli_intraday_summary() {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T00:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let bn_job = submit_and_claim(&mut store, "spread-bn-btcusdt", &bn_params, &clock);
     let bn_src = ScriptedBinance {
@@ -902,6 +907,7 @@ fn c8_legacy_rebuild_and_new_page_guard_and_listing_currency_upsert() {
             from: "2026-12-14T00:00:00Z".into(),
             to: "2026-12-14T02:00:00Z".into(),
             count_per_page: 100,
+            calendar_config_path: None,
         },
         &clock,
     );
@@ -1034,6 +1040,7 @@ fn c8_legacy_rebuild_and_new_page_guard_and_listing_currency_upsert() {
             from: "2026-12-14T00:00:00Z".into(),
             to: "2026-12-14T01:00:00Z".into(),
             count_per_page: 100,
+            calendar_config_path: None,
         },
         &clock,
     );
@@ -1171,6 +1178,7 @@ fn c8_legacy_rebuild_and_new_page_guard_and_listing_currency_upsert() {
                 from: "2026-12-14T00:00:00Z".into(),
                 to: "2026-12-14T01:00:00Z".into(),
                 count_per_page: 100,
+                calendar_config_path: None,
             },
             &clock,
         );
@@ -1237,6 +1245,7 @@ fn c8_legacy_rebuild_and_new_page_guard_and_listing_currency_upsert() {
                 from: "2026-12-14T00:00:00Z".into(),
                 to: "2026-12-14T02:00:00Z".into(),
                 count_per_page: 100,
+                calendar_config_path: None,
             },
             &clock,
         );
@@ -1299,6 +1308,7 @@ fn c8_legacy_rebuild_and_new_page_guard_and_listing_currency_upsert() {
             from: "2026-12-14T00:00:00Z".into(),
             to: "2026-12-14T00:00:00Z".into(),
             count_per_page: 10,
+            calendar_config_path: None,
         };
         let j1 = submit_and_claim(&mut s, "upsert-1", &p, &clock);
         let cond_ok = json!({
@@ -1340,6 +1350,7 @@ fn c8_legacy_rebuild_and_new_page_guard_and_listing_currency_upsert() {
             from: "2026-12-14T00:00:00Z".into(),
             to: "2026-12-14T00:00:00Z".into(),
             count_per_page: 10,
+            calendar_config_path: None,
         };
         let j2 = submit_and_claim(&mut s, "upsert-2", &p, &clock);
         let cond_ok = json!({
@@ -1843,6 +1854,7 @@ fn c7_crypto_backfill_persists_calendar_resumes_after_crash_and_ignores_fx_holid
         from: "2026-12-14T00:00:00Z".into(),
         to: "2026-12-14T00:00:00Z".into(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let j_bad = submit_and_claim(&mut store, "crypto-no-ts", &p_bad, &clock);
     assert!(run_backfill_with_source_and_calendar(
@@ -1868,6 +1880,7 @@ fn c7_crypto_backfill_persists_calendar_resumes_after_crash_and_ignores_fx_holid
         from: "2026-12-14T00:00:00Z".into(),
         to: "2026-12-14T01:00:00Z".into(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let j_btc = submit_and_claim(&mut store, "crypto-crash-resume", &p_btc, &clock);
     let btc_cond = json!({
@@ -1988,6 +2001,7 @@ fn c7_crypto_backfill_persists_calendar_resumes_after_crash_and_ignores_fx_holid
         from: "2026-12-14T00:00:00Z".into(),
         to: "2026-12-14T00:00:00Z".into(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let j_fx = submit_and_claim(&mut store, "fx-no-cal-persist", &p_fx, &clock);
     run_backfill_with_source_and_calendar(
@@ -2045,6 +2059,7 @@ fn c10_c11_c12_historical_gap_calendar_k25_and_rebuild_uses_saved_context() {
             from: "2026-12-11T10:00:00Z".into(),
             to: "2026-12-11T12:00:00Z".into(),
             count_per_page: 10,
+            calendar_config_path: None,
         };
         let j = submit_and_claim(&mut store, "c10-job", &p, &clock);
         let src = ScriptedExness::single(vec![
@@ -2226,6 +2241,7 @@ fn c10_c11_c12_historical_gap_calendar_k25_and_rebuild_uses_saved_context() {
             from: "2027-02-14T23:00:00Z".into(),
             to: "2027-02-16T00:00:00Z".into(),
             count_per_page: 10,
+            calendar_config_path: None,
         };
         let j = submit_and_claim(&mut s, "m21-custom-closure", &p, &c);
         run_backfill_with_source_and_calendar(

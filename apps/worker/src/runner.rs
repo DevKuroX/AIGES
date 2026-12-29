@@ -135,6 +135,10 @@ pub struct BackfillProviderBarsParams {
     pub to: String,
     #[serde(default = "default_backfill_count_per_page")]
     pub count_per_page: u32,
+    /// Optional explicit venue calendar config path for provider `exness`. Relative paths
+    /// resolve against the working directory; `..` components are rejected; omitted when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar_config_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1551,6 +1555,78 @@ fn load_default_exness_calendar_config() -> Result<DefaultExnessCalendar, String
     }))
 }
 
+/// Loads an explicit Exness venue calendar config named by a backfill job parameter.
+/// Relative paths resolve against the working directory, `..` components are rejected, and
+/// there is no fallback to the default calendar (`P0A-26`).
+fn load_explicit_exness_calendar_config(raw_path: &str) -> Result<VenueHolidayConfig, String> {
+    if raw_path.trim().is_empty() {
+        return Err("explicit calendar_config_path must not be empty".to_string());
+    }
+    let path = Path::new(raw_path);
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "explicit calendar_config_path '{}' must not contain '..' components",
+            raw_path
+        ));
+    }
+    let resolved = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| {
+                format!(
+                    "failed to resolve explicit calendar_config_path '{}': {e}",
+                    raw_path
+                )
+            })?
+            .join(path)
+    };
+    load_venue_holidays_config(&resolved).map_err(|e| {
+        format!(
+            "failed to load explicit venue calendar config '{}' (path '{}'): {e}",
+            raw_path,
+            resolved.display()
+        )
+    })
+}
+
+/// Loads and validates an explicit calendar for the requested instrument and date range.
+/// Used before any credentials/network call so bad paths fail permanently with zero requests.
+fn load_and_validate_explicit_exness_calendar(
+    params: &BackfillProviderBarsParams,
+) -> Result<VenueHolidayConfig, String> {
+    let raw_path = params
+        .calendar_config_path
+        .as_deref()
+        .ok_or_else(|| "missing explicit calendar_config_path".to_string())?;
+    let cfg = load_explicit_exness_calendar_config(raw_path)?;
+    let symbol = params.instrument.trim().to_ascii_uppercase();
+    let Ok(from_utc) = utc_from_text(&params.from) else {
+        return Ok(cfg);
+    };
+    let Ok(to_utc) = utc_from_text(&params.to) else {
+        return Ok(cfg);
+    };
+    if to_utc < from_utc {
+        return Ok(cfg);
+    }
+    let cal = HistoricalGapCalendar::from_venue_calendar_config(&symbol, &cfg);
+    cal.validate_date_range(from_utc.date_naive(), to_utc.date_naive())
+        .map_err(|e| {
+            format!(
+                "explicit venue calendar config '{}' does not cover instrument '{}' and range {}..={}: {e}",
+                raw_path,
+                symbol,
+                from_utc.date_naive(),
+                to_utc.date_naive()
+            )
+        })?;
+    Ok(cfg)
+}
+
 /// Executes a paginated Exness H1 backfill against any [`ExnessCandleSource`] (live HTTP
 /// client or offline synthetic test fixture) with per-page atomic SQLite persistence and
 /// crash-resume checkpointing. `provider_condition` is the instrument's `getInstrumentCondition`
@@ -1566,6 +1642,24 @@ pub fn run_backfill_with_source(
     account_id_masked: &str,
     provider_condition: &serde_json::Value,
 ) -> Result<JobRunOutput, JobExecutionError> {
+    if params.calendar_config_path.is_some() {
+        let cfg = match load_and_validate_explicit_exness_calendar(params) {
+            Ok(cfg) => cfg,
+            Err(msg) => return Err(classify_failure(msg)),
+        };
+        return run_backfill_with_source_impl(
+            job,
+            store,
+            clock,
+            params,
+            source,
+            origin_class,
+            account_id_masked,
+            provider_condition,
+            Some(&cfg),
+            None,
+        );
+    }
     let lookup = match load_default_exness_calendar_config() {
         Ok(lookup) => lookup,
         Err(msg) => return Err(classify_failure(msg)),
@@ -1612,6 +1706,24 @@ pub fn run_backfill_with_source_and_calendar(
     provider_condition: &serde_json::Value,
     calendar_cfg: Option<&VenueHolidayConfig>,
 ) -> Result<JobRunOutput, JobExecutionError> {
+    if params.calendar_config_path.is_some() {
+        let cfg = match load_and_validate_explicit_exness_calendar(params) {
+            Ok(cfg) => cfg,
+            Err(msg) => return Err(classify_failure(msg)),
+        };
+        return run_backfill_with_source_impl(
+            job,
+            store,
+            clock,
+            params,
+            source,
+            origin_class,
+            account_id_masked,
+            provider_condition,
+            Some(&cfg),
+            None,
+        );
+    }
     run_backfill_with_source_impl(
         job,
         store,
@@ -2121,6 +2233,11 @@ fn run_backfill_provider_bars(
 ) -> Result<JobRunOutput, ExecError> {
     let provider = params.provider.trim().to_ascii_lowercase();
     if provider == "binance" {
+        if params.calendar_config_path.is_some() {
+            return Err(ExecError::Failed(
+                "calendar_config_path is only supported for provider 'exness'; provider 'binance' does not use a venue calendar".to_string(),
+            ));
+        }
         return binance_job::run_binance_backfill_live(rt, &params);
     }
     if provider != "exness" {
@@ -2129,6 +2246,14 @@ fn run_backfill_provider_bars(
             params.provider
         )));
     }
+    // P0A-26: an explicit calendar path must fail permanently before any credentials or
+    // network request (no fallback to the default calendar).
+    let explicit_calendar = match params.calendar_config_path.as_deref() {
+        Some(_) => {
+            Some(load_and_validate_explicit_exness_calendar(&params).map_err(ExecError::Failed)?)
+        }
+        None => None,
+    };
     let creds =
         crate::exness_credentials::load_exness_demo_credentials().map_err(ExecError::Failed)?;
     let account_masked = creds.masked_account_id();
@@ -2152,6 +2277,19 @@ fn run_backfill_provider_bars(
             "provider condition for '{}' has no category (fail-closed)",
             params.instrument
         )));
+    }
+
+    if let Some(cfg) = explicit_calendar.as_ref() {
+        return run_backfill_with_source_inner(
+            rt,
+            &params,
+            &client,
+            DataOriginClass::ReconstructedHistorical,
+            &account_masked,
+            &condition,
+            Some(cfg),
+            None,
+        );
     }
 
     let calendar_lookup = load_default_exness_calendar_config().map_err(ExecError::Failed)?;
@@ -3255,6 +3393,7 @@ mod tests {
                 from: "2026-12-01T00:00:00Z".to_string(),
                 to: "2026-12-02T00:00:00Z".to_string(),
                 count_per_page: 100,
+                calendar_config_path: None,
             })
             .unwrap()
         };

@@ -188,6 +188,7 @@ fn fx_params() -> BackfillProviderBarsParams {
         from: "2026-12-11T21:00:00Z".to_string(),
         to: "2026-12-14T01:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     }
 }
 
@@ -419,6 +420,7 @@ fn criterion2_crypto_succeeds_without_calendar_file_and_reports_not_applicable()
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T01:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let job = submit_and_claim(&mut store, "p0a22-crypto-no-cal", &params, &clock);
     let src = CountingSource::new(vec![json!({ "candles": [

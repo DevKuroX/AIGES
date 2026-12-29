@@ -108,6 +108,7 @@ fn make_backfill_params() -> BackfillProviderBarsParams {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T02:00:00Z".to_string(),
         count_per_page: 2,
+        calendar_config_path: None,
     }
 }
 
