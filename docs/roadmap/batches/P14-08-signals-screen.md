@@ -56,7 +56,7 @@ K-19, K-20, K-22. OD-07 per lead: plain HTML/CSS/ES module tanpa framework/build
 
 ## 5. Test dan uji mutasi
 
-- Playwright Chromium headless, lima test: isi (65 baris, 4 kartu, 16 penilaian, harga persis, alasan), lima keadaan, keamanan `<img onerror>`, zona waktu dan keyboard, tanpa overflow horizontal di 320/390/768/1024/1440.
+- Playwright Chromium headless, lima test: isi (65 baris, 4 kartu, 16 penilaian, harga persis, alasan), lima keadaan, keamanan `<img onerror>`, zona waktu dan keyboard, tanpa overflow horizontal di 320/390/768/1024/1440. Tiga mutasi UI (`M1` label asal data, `M2` keadaan terputus, `M3` opsi UTC) `KILLED`.
 - Screenshot 1440×860 dan 390×844 (daftar, kartu, risiko) dibandingkan dengan `desktop-08-signals.webp` dan `android-08-signals.webp`.
 - `impeccable detect --json --no-config` untuk `index.html` dan `signals.js`; Delivery Gate `antislop` per butir.
 - Tidak ada perubahan Rust, jadi tidak ada mutasi Rust untuk batch ini. Test Rust penuh dijalankan sekali di akhir sebagai regresi.
