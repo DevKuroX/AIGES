@@ -252,7 +252,7 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 | P1-E1 | P1.1 Adapter coverage | High | XL | M-P0-D | Belum mulai |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builder, router | High | XL | M-P0-D | Belum mulai |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | Medium | XL | M-P0-D | Belum mulai |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara pakai, profil koneksi (`FR-PLAT-06`); PoC-04 lebih dulu | High | XL | M-P0-D, PoC-04 | Belum mulai |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara pakai, profil koneksi (`FR-PLAT-06`); PoC-04 lebih dulu | High | XL | M-P0-D, PoC-04 | Sebagian — demo layar Signals baca-saja (P14-08, Review); sisa P1.4 belum mulai |
 | P1-E5 | P1.5 Dry-run safety | Critical | XL | P1-E4 | Belum mulai |
 
 ### 4.7 P2 — Execution dan produksi
