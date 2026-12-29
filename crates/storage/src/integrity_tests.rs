@@ -6887,7 +6887,10 @@ fn p1501_c9_migration_0017_upgrades_populated_v16_and_rolls_back_on_failure() {
         }
     }
     let store = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(store.current_schema_version().unwrap(), 19);
+    assert_eq!(
+        store.current_schema_version().unwrap(),
+        migrations::MIGRATIONS.len() as i64
+    );
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 
@@ -6910,7 +6913,10 @@ fn p1501_c9_migration_0017_upgrades_populated_v16_and_rolls_back_on_failure() {
     // Re-opening is a no-op and preserves exact snapshots.
     drop(store);
     let reopened = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(reopened.current_schema_version().unwrap(), 19);
+    assert_eq!(
+        reopened.current_schema_version().unwrap(),
+        migrations::MIGRATIONS.len() as i64
+    );
     assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
 }
 
@@ -7159,4 +7165,161 @@ fn p1501_fix_a4_atomic_mid_tx_abort_leaves_no_orphan_consumption() {
         store.current_order_state("ord-abort").unwrap(),
         Some(OrderLifecycleState::Proposed)
     );
+}
+
+/// P15-02 Criterion 8: upgrading a schema-v18 DB containing populated execution tables
+/// (`order_requests`, `order_events`, `kill_switch_events`, `position_close_requests`) to v19
+/// (`0020_account_safety.sql`) preserves every existing row byte-for-byte, and all 6 new tables
+/// enforce append-only (no UPDATE, DELETE, or INSERT OR REPLACE).
+#[test]
+fn p1502_c8_upgrade_v18_to_v19_preserves_rows_and_enforces_append_only() {
+    let dir = TempDir::new("p1502-c8-upgrade");
+    let db = dir.db();
+    let t0 = "2027-01-12T03:00:00Z";
+    let h_a = "a".repeat(64);
+    let h_b = "b".repeat(64);
+    let h_c = "c".repeat(64);
+
+    let before_snap = {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+        let applied = migrations::migrate(&mut conn, &migrations::MIGRATIONS[..18]).unwrap();
+        assert_eq!(applied.last().copied(), Some(18));
+
+        conn.execute(
+            "INSERT INTO kill_switch_events
+             (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('account', 'acc-up', 'inactive', 'manual', 'manual_deactivation', 'init', 'owner', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO order_requests
+             (order_id, request_hash_sha256, account_id, symbol, direction, requested_volume,
+              worst_price, stop_loss, origin, verdict_hash_sha256, warnings_hash_sha256, actor, created_at)
+             VALUES ('ord-up', ?1, 'acc-up', 'EURUSD', 'long', '0.10',
+                     '1.1000', '1.0900', 'MANUAL', ?2, ?3, 'owner', ?4)",
+            rusqlite::params![h_a, h_b, h_c, t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO order_events
+             (order_id, from_state, to_state, event_kind, token_id, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('ord-up', NULL, 'PROPOSED', 'CREATED', NULL, 'order_proposed', 'seed', 'owner', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO position_close_requests
+             (close_id, account_id, broker_position_id, requested_volume, baseline_position_volume,
+              idempotency_key, actor, created_at)
+             VALUES ('cls-up', 'acc-up', 'pos-1', '0.50', '1.00', 'close_key_0001', 'owner', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        snapshot_all_user_tables(&conn)
+    };
+
+    let new_tables = [
+        "engine_runs",
+        "entry_activation_events",
+        "reconciliation_runs",
+        "reconciliation_findings",
+        "position_reconciliation_events",
+        "equity_observations",
+    ];
+    let store = SqliteMarketStore::open(&db).unwrap();
+    assert_eq!(store.current_schema_version().unwrap(), 19);
+    assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+    assert!(store.foreign_key_check().unwrap().is_empty());
+
+    let after_snap = snapshot_all_user_tables(&store.conn);
+    for (tbl, before_val) in &before_snap {
+        assert_eq!(
+            after_snap.get(tbl),
+            Some(before_val),
+            "existing table '{tbl}' changed during v18 -> v19 upgrade"
+        );
+    }
+    for tbl in new_tables {
+        assert_eq!(
+            after_snap.get(tbl).map(|(c, _)| *c),
+            Some(0),
+            "new table '{tbl}' must exist with 0 rows after upgrade"
+        );
+    }
+
+    // Seed one row in each new table and verify UPDATE, DELETE, and INSERT OR REPLACE fail.
+    store.conn.execute(
+        "INSERT INTO engine_runs (run_id, pid, actor, started_at) VALUES ('run-1', 123, 'engine', ?1)",
+        rusqlite::params![t0],
+    ).unwrap();
+    store.conn.execute(
+        "INSERT INTO entry_activation_events (account_id, engine_run_id, action, origin, reason_code, reason_detail, actor, recorded_at)
+         VALUES ('acc-up', 'run-1', 'ACTIVATED', 'MANUAL', 'entry_activated', 'ok', 'owner', ?1)",
+        rusqlite::params![t0],
+    ).unwrap();
+    store.conn.execute(
+        "INSERT INTO reconciliation_runs (reconcile_id, account_id, engine_run_id, status, drawdown_limits_configured, findings_count, broker_positions_count, summary, observed_at, recorded_at)
+         VALUES ('rec-1', 'acc-up', 'run-1', 'CLEAN', 1, 0, 0, 'clean', ?1, ?1)",
+        rusqlite::params![t0],
+    ).unwrap();
+    store.conn.execute(
+        "INSERT INTO reconciliation_findings (reconcile_id, account_id, finding_kind, broker_position_id, order_id, severity, detail, recorded_at)
+         VALUES ('rec-1', 'acc-up', 'UNKNOWN_BROKER_POSITION', 'p9', NULL, 'MISMATCH', 'd', ?1)",
+        rusqlite::params![t0],
+    ).unwrap();
+    store.conn.execute(
+        "INSERT INTO position_reconciliation_events (account_id, broker_position_id, event_kind, direction, volume, stop_loss, reconcile_id, origin, reason_code, reason_detail, actor, recorded_at)
+         VALUES ('acc-up', 'p9', 'ACK_EXTERNAL', 'long', '0.10', NULL, 'rec-1', 'MANUAL', 'position_ack_external', 'ok', 'owner', ?1)",
+        rusqlite::params![t0],
+    ).unwrap();
+    store.conn.execute(
+        "INSERT INTO equity_observations (account_id, reconcile_id, equity, balance, used_margin, observed_at, trading_day, trading_week, recorded_at)
+         VALUES ('acc-up', 'rec-1', '10000', '10000', '0', ?1, '2027-01-12', '2027-01-11', ?1)",
+        rusqlite::params![t0],
+    ).unwrap();
+
+    for (tbl, upd_sql, del_sql, rep_sql) in [
+        (
+            "engine_runs",
+            "UPDATE engine_runs SET actor = 'x'",
+            "DELETE FROM engine_runs",
+            "INSERT OR REPLACE INTO engine_runs (run_seq, run_id, pid, actor, started_at) VALUES (1, 'run-1', 123, 'x', '2027-01-12T03:00:00Z')",
+        ),
+        (
+            "entry_activation_events",
+            "UPDATE entry_activation_events SET actor = 'x'",
+            "DELETE FROM entry_activation_events",
+            "INSERT OR REPLACE INTO entry_activation_events (event_seq, account_id, engine_run_id, action, origin, reason_code, reason_detail, actor, recorded_at) VALUES (1, 'acc-up', 'run-1', 'ACTIVATED', 'MANUAL', 'r', 'd', 'x', '2027-01-12T03:00:00Z')",
+        ),
+        (
+            "reconciliation_runs",
+            "UPDATE reconciliation_runs SET summary = 'x'",
+            "DELETE FROM reconciliation_runs",
+            "INSERT OR REPLACE INTO reconciliation_runs (reconcile_seq, reconcile_id, account_id, engine_run_id, status, drawdown_limits_configured, findings_count, broker_positions_count, summary, observed_at, recorded_at) VALUES (1, 'rec-1', 'acc-up', 'run-1', 'CLEAN', 1, 0, 0, 'x', '2027-01-12T03:00:00Z', '2027-01-12T03:00:00Z')",
+        ),
+        (
+            "reconciliation_findings",
+            "UPDATE reconciliation_findings SET detail = 'x'",
+            "DELETE FROM reconciliation_findings",
+            "INSERT OR REPLACE INTO reconciliation_findings (finding_seq, reconcile_id, account_id, finding_kind, broker_position_id, order_id, severity, detail, recorded_at) VALUES (1, 'rec-1', 'acc-up', 'UNKNOWN_BROKER_POSITION', 'p9', NULL, 'MISMATCH', 'x', '2027-01-12T03:00:00Z')",
+        ),
+        (
+            "position_reconciliation_events",
+            "UPDATE position_reconciliation_events SET actor = 'x'",
+            "DELETE FROM position_reconciliation_events",
+            "INSERT OR REPLACE INTO position_reconciliation_events (event_seq, account_id, broker_position_id, event_kind, direction, volume, stop_loss, reconcile_id, origin, reason_code, reason_detail, actor, recorded_at) VALUES (1, 'acc-up', 'p9', 'ACK_EXTERNAL', 'long', '0.10', NULL, 'rec-1', 'MANUAL', 'r', 'd', 'x', '2027-01-12T03:00:00Z')",
+        ),
+        (
+            "equity_observations",
+            "UPDATE equity_observations SET equity = '0'",
+            "DELETE FROM equity_observations",
+            "INSERT OR REPLACE INTO equity_observations (obs_seq, account_id, reconcile_id, equity, balance, used_margin, observed_at, trading_day, trading_week, recorded_at) VALUES (1, 'acc-up', 'rec-1', '0', '0', '0', '2027-01-12T03:00:00Z', '2027-01-12', '2027-01-11', '2027-01-12T03:00:00Z')",
+        ),
+    ] {
+        assert!(store.conn.execute(upd_sql, []).is_err(), "{tbl} must reject UPDATE");
+        assert!(store.conn.execute(del_sql, []).is_err(), "{tbl} must reject DELETE");
+        assert!(store.conn.execute(rep_sql, []).is_err(), "{tbl} must reject INSERT OR REPLACE");
+    }
 }

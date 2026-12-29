@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Datelike, Duration, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -53,6 +53,26 @@ pub const REASON_STALE_SNAPSHOT: &str = "stale_snapshot";
 pub const REASON_SNAPSHOT_CONTRADICTS_CHOICE: &str = "snapshot_contradicts_choice";
 pub const REASON_MIN_ELAPSED_NOT_MET: &str = "min_elapsed_since_submit_not_met";
 pub const MAX_USER_RESOLUTION_SNAPSHOT_AGE_SECS: i64 = 30;
+/// Proposed default reconciliation loop interval (seconds). Pending owner decision (`P15-02`).
+pub const PROPOSED_RECONCILE_INTERVAL_SECS: u64 = 15;
+/// Proposed maximum age of a `CLEAN` reconciliation snapshot before entries block (`P15-02`).
+/// Pending owner decision.
+pub const PROPOSED_RECONCILE_MAX_AGE_SECS: i64 = 60;
+
+// Canonical reason codes for startup lock, periodic reconciliation, and drawdown (`P15-02`).
+pub const REASON_NO_ENGINE_RUN: &str = "no_engine_run";
+pub const REASON_ENTRY_NOT_ACTIVE: &str = "entry_not_active";
+pub const REASON_ENTRY_NOT_ACTIVE_FOR_CURRENT_RUN: &str = "entry_not_active_for_current_run";
+pub const REASON_NO_CLEAN_RECONCILIATION_FOR_RUN: &str = "no_clean_reconciliation_for_run";
+pub const REASON_RECONCILIATION_MISMATCH: &str = "reconciliation_mismatch";
+pub const REASON_RECONCILIATION_FAILED: &str = "reconciliation_failed";
+pub const REASON_RECONCILIATION_STALE: &str = "reconciliation_stale";
+pub const REASON_DRAWDOWN_LIMITS_NOT_CONFIGURED: &str = "drawdown_limits_not_configured";
+pub const REASON_ENTRY_ACTIVATED: &str = "entry_activated";
+pub const REASON_ENTRY_DEACTIVATED: &str = "entry_deactivated";
+pub const REASON_POSITION_ACK_EXTERNAL: &str = "position_ack_external";
+pub const REASON_POSITION_ACK_DIVERGENCE: &str = "position_ack_divergence";
+pub const REASON_POSITION_CLOSED_AT_BROKER: &str = "position_closed_at_broker";
 pub const REASON_TOKEN_ALREADY_CONSUMED: &str = "token_already_consumed";
 pub const REASON_TOKEN_REVOKED: &str = "token_revoked";
 pub const REASON_CLOCK_ROLLBACK: &str = "clock_rollback";
@@ -1600,6 +1620,377 @@ pub fn validate_human_resolution_actor(
     Ok(trimmed)
 }
 
+// ---------------------------------------------------------------------------
+// P15-02: startup fail-closed lock, periodic reconciliation, and drawdown
+// ---------------------------------------------------------------------------
+
+/// Recorded engine process run (`FR-BOT-09`, `P15-02`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineRunRecord {
+    pub run_seq: i64,
+    pub run_id: String,
+    pub pid: u32,
+    pub actor: String,
+    pub started_at: DateTime<Utc>,
+}
+
+/// Action recorded in append-only `entry_activation_events` (`FR-BOT-09`, `P15-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EntryActivationAction {
+    Activated,
+    Deactivated,
+    ActivateRejected,
+    DeactivateRejected,
+}
+
+impl EntryActivationAction {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Activated => "ACTIVATED",
+            Self::Deactivated => "DEACTIVATED",
+            Self::ActivateRejected => "ACTIVATE_REJECTED",
+            Self::DeactivateRejected => "DEACTIVATE_REJECTED",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "ACTIVATED" => Some(Self::Activated),
+            "DEACTIVATED" => Some(Self::Deactivated),
+            "ACTIVATE_REJECTED" => Some(Self::ActivateRejected),
+            "DEACTIVATE_REJECTED" => Some(Self::DeactivateRejected),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryActivationEventRecord {
+    pub event_seq: i64,
+    pub account_id: String,
+    pub engine_run_id: Option<String>,
+    pub action: EntryActivationAction,
+    pub origin: String,
+    pub reason_code: String,
+    pub reason_detail: String,
+    pub actor: String,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Outcome status of one periodic reconciliation cycle (`FR-RISK-14`, `P15-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReconciliationStatus {
+    Clean,
+    Mismatch,
+    Failed,
+}
+
+impl ReconciliationStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Clean => "CLEAN",
+            Self::Mismatch => "MISMATCH",
+            Self::Failed => "FAILED",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "CLEAN" => Some(Self::Clean),
+            "MISMATCH" => Some(Self::Mismatch),
+            "FAILED" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// Severity of a finding within a reconciliation run (`P15-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FindingSeverity {
+    Info,
+    Mismatch,
+    Critical,
+}
+
+impl FindingSeverity {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Info => "INFO",
+            Self::Mismatch => "MISMATCH",
+            Self::Critical => "CRITICAL",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "INFO" => Some(Self::Info),
+            "MISMATCH" => Some(Self::Mismatch),
+            "CRITICAL" => Some(Self::Critical),
+            _ => None,
+        }
+    }
+
+    pub fn blocks_entry(&self) -> bool {
+        matches!(self, Self::Mismatch | Self::Critical)
+    }
+}
+
+/// Category of reconciliation finding (`FR-RISK-14`, `P15-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReconciliationFindingKind {
+    UnknownBrokerPosition,
+    LocalPositionMissingOnce,
+    LocalPositionClosedAtBroker,
+    VolumeOrSlMismatch,
+    UnprotectedAigesPosition,
+    UnknownOrderUnresolved,
+    BrokerReadFailed,
+    DrawdownLimitsNotConfigured,
+}
+
+impl ReconciliationFindingKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::UnknownBrokerPosition => "UNKNOWN_BROKER_POSITION",
+            Self::LocalPositionMissingOnce => "LOCAL_POSITION_MISSING_ONCE",
+            Self::LocalPositionClosedAtBroker => "LOCAL_POSITION_CLOSED_AT_BROKER",
+            Self::VolumeOrSlMismatch => "VOLUME_OR_SL_MISMATCH",
+            Self::UnprotectedAigesPosition => "UNPROTECTED_AIGES_POSITION",
+            Self::UnknownOrderUnresolved => "UNKNOWN_ORDER_UNRESOLVED",
+            Self::BrokerReadFailed => "BROKER_READ_FAILED",
+            Self::DrawdownLimitsNotConfigured => "DRAWDOWN_LIMITS_NOT_CONFIGURED",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "UNKNOWN_BROKER_POSITION" => Some(Self::UnknownBrokerPosition),
+            "LOCAL_POSITION_MISSING_ONCE" => Some(Self::LocalPositionMissingOnce),
+            "LOCAL_POSITION_CLOSED_AT_BROKER" => Some(Self::LocalPositionClosedAtBroker),
+            "VOLUME_OR_SL_MISMATCH" => Some(Self::VolumeOrSlMismatch),
+            "UNPROTECTED_AIGES_POSITION" => Some(Self::UnprotectedAigesPosition),
+            "UNKNOWN_ORDER_UNRESOLVED" => Some(Self::UnknownOrderUnresolved),
+            "BROKER_READ_FAILED" => Some(Self::BrokerReadFailed),
+            "DRAWDOWN_LIMITS_NOT_CONFIGURED" => Some(Self::DrawdownLimitsNotConfigured),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconciliationRunRecord {
+    pub reconcile_seq: i64,
+    pub reconcile_id: String,
+    pub account_id: String,
+    pub engine_run_id: String,
+    pub status: ReconciliationStatus,
+    pub drawdown_limits_configured: bool,
+    pub findings_count: usize,
+    pub broker_positions_count: usize,
+    pub summary: String,
+    pub observed_at: DateTime<Utc>,
+    pub recorded_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconciliationFindingRecord {
+    pub finding_seq: i64,
+    pub reconcile_id: String,
+    pub account_id: String,
+    pub finding_kind: ReconciliationFindingKind,
+    pub broker_position_id: Option<String>,
+    pub order_id: Option<String>,
+    pub severity: FindingSeverity,
+    pub detail: String,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Kind of event in `position_reconciliation_events` (`P15-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PositionReconciliationEventKind {
+    AckExternal,
+    AckDivergence,
+    AckRejected,
+    ClosedAtBroker,
+}
+
+impl PositionReconciliationEventKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AckExternal => "ACK_EXTERNAL",
+            Self::AckDivergence => "ACK_DIVERGENCE",
+            Self::AckRejected => "ACK_REJECTED",
+            Self::ClosedAtBroker => "CLOSED_AT_BROKER",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "ACK_EXTERNAL" => Some(Self::AckExternal),
+            "ACK_DIVERGENCE" => Some(Self::AckDivergence),
+            "ACK_REJECTED" => Some(Self::AckRejected),
+            "CLOSED_AT_BROKER" => Some(Self::ClosedAtBroker),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PositionReconciliationEventRecord {
+    pub event_seq: i64,
+    pub account_id: String,
+    pub broker_position_id: String,
+    pub event_kind: PositionReconciliationEventKind,
+    pub direction: Option<OrderDirection>,
+    pub volume: Option<Decimal>,
+    pub stop_loss: Option<Decimal>,
+    pub reconcile_id: Option<String>,
+    pub origin: String,
+    pub reason_code: String,
+    pub reason_detail: String,
+    pub actor: String,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Mandatory runtime drawdown limits (`FR-RISK-18`, `OD-03`, `P15-02`).
+///
+/// Intentionally does **not** implement `Default`: production callers must supply explicit
+/// owner-approved limits via config. Missing limits block entries fail-closed with
+/// `REASON_DRAWDOWN_LIMITS_NOT_CONFIGURED`.
+///
+/// Each value is a fraction in `(0, 1]` (for example `0.03` = 3% drawdown).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrawdownLimits {
+    pub max_daily_drawdown_pct: Decimal,
+    pub max_weekly_drawdown_pct: Decimal,
+    pub max_peak_drawdown_pct: Decimal,
+}
+
+impl DrawdownLimits {
+    pub fn validate(&self) -> DomainResult<()> {
+        for (name, val) in [
+            ("max_daily_drawdown_pct", self.max_daily_drawdown_pct),
+            ("max_weekly_drawdown_pct", self.max_weekly_drawdown_pct),
+            ("max_peak_drawdown_pct", self.max_peak_drawdown_pct),
+        ] {
+            if val <= Decimal::ZERO || val > Decimal::ONE {
+                return Err(DomainError::ValidationError(format!(
+                    "{name} must be strictly > 0 and <= 1 (got {val})"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn from_toml_str(raw: &str) -> DomainResult<Self> {
+        let parsed: Self = toml::from_str(raw).map_err(|e| {
+            DomainError::ValidationError(format!("invalid drawdown config TOML: {e}"))
+        })?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
+}
+
+/// Three mandatory drawdown horizons (`FR-RISK-18`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawdownHorizon {
+    Daily,
+    Weekly,
+    Peak,
+}
+
+impl DrawdownHorizon {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
+            Self::Peak => "peak",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawdownEvaluation {
+    pub horizon: DrawdownHorizon,
+    pub reference_equity: Decimal,
+    pub current_equity: Decimal,
+    pub drawdown_amount: Decimal,
+    pub limit_pct: Decimal,
+    pub limit_amount: Decimal,
+    pub breached: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EquityObservationRecord {
+    pub obs_seq: i64,
+    pub account_id: String,
+    pub reconcile_id: Option<String>,
+    pub equity: Decimal,
+    pub balance: Decimal,
+    pub used_margin: Decimal,
+    pub observed_at: DateTime<Utc>,
+    pub trading_day: String,
+    pub trading_week: String,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Combined status snapshot for `aiges-worker account-safety status` (`P15-02`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSafetyStatusReport {
+    pub account_id: String,
+    pub latest_engine_run_id: Option<String>,
+    pub entry_active_for_current_run: bool,
+    pub latest_activation_action: Option<EntryActivationAction>,
+    pub latest_activation_run_id: Option<String>,
+    pub latest_reconciliation_id: Option<String>,
+    pub latest_reconciliation_run_id: Option<String>,
+    pub latest_reconciliation_status: Option<ReconciliationStatus>,
+    pub latest_reconciliation_observed_at: Option<DateTime<Utc>>,
+    pub drawdown_limits_configured: bool,
+    pub kill_switch: KillSwitchStatusReport,
+    pub entry_allowed: bool,
+    pub entry_block_reason: Option<String>,
+    pub entry_block_detail: Option<String>,
+    pub max_reconcile_age_secs: i64,
+    pub evaluated_at: DateTime<Utc>,
+}
+
+/// K-11 trading day key in UTC (`00:00 UTC` boundary, formatted `YYYY-MM-DD`).
+pub fn trading_day_utc(ts: DateTime<Utc>) -> String {
+    ts.date_naive().format("%Y-%m-%d").to_string()
+}
+
+/// K-11 trading week key in UTC (Monday `00:00 UTC` boundary, formatted `YYYY-MM-DD`).
+pub fn trading_week_utc(ts: DateTime<Utc>) -> String {
+    let date = ts.date_naive();
+    let days_from_monday = i64::from(date.weekday().num_days_from_monday());
+    let monday = date - Duration::days(days_from_monday);
+    monday.format("%Y-%m-%d").to_string()
+}
+
+/// Exact `Decimal` drawdown check (`FR-RISK-18`, `>=` triggers at exact boundary).
+/// Zero or negative equity fails closed as breached.
+pub fn is_drawdown_breached(
+    ref_equity: Decimal,
+    current_equity: Decimal,
+    limit_pct: Decimal,
+) -> bool {
+    if ref_equity <= Decimal::ZERO || current_equity <= Decimal::ZERO {
+        return true;
+    }
+    if current_equity >= ref_equity {
+        return false;
+    }
+    (ref_equity - current_equity) >= ref_equity * limit_pct
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1800,5 +2191,52 @@ mod tests {
         assert_eq!(KillSwitchState::parse("ACTIVE"), None);
         assert_eq!(KillSwitchState::parse("off"), None);
         assert_eq!(KillSwitchState::parse("mystery"), None);
+    }
+
+    #[test]
+    fn drawdown_limits_validation_and_exact_boundary() {
+        let parsed = DrawdownLimits::from_toml_str(
+            "max_daily_drawdown_pct = \"0.03\"\nmax_weekly_drawdown_pct = \"0.06\"\nmax_peak_drawdown_pct = \"0.10\"\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.max_daily_drawdown_pct, dec!(0.03));
+
+        // Zero, negative, > 1, or unknown fields must be rejected.
+        for bad in [
+            "max_daily_drawdown_pct = \"0\"\nmax_weekly_drawdown_pct = \"0.06\"\nmax_peak_drawdown_pct = \"0.10\"\n",
+            "max_daily_drawdown_pct = \"-0.01\"\nmax_weekly_drawdown_pct = \"0.06\"\nmax_peak_drawdown_pct = \"0.10\"\n",
+            "max_daily_drawdown_pct = \"1.01\"\nmax_weekly_drawdown_pct = \"0.06\"\nmax_peak_drawdown_pct = \"0.10\"\n",
+            "max_daily_drawdown_pct = \"0.03\"\nmax_weekly_drawdown_pct = \"0.06\"\n",
+            "max_daily_drawdown_pct = \"0.03\"\nmax_weekly_drawdown_pct = \"0.06\"\nmax_peak_drawdown_pct = \"0.10\"\nextra = 1\n",
+        ] {
+            assert!(DrawdownLimits::from_toml_str(bad).is_err(), "expected err for:\n{bad}");
+        }
+
+        // Exact boundary triggers (`>=`); 0.01 below boundary does not.
+        assert!(is_drawdown_breached(dec!(10000), dec!(9700), dec!(0.03)));
+        assert!(is_drawdown_breached(dec!(10000), dec!(9699.99), dec!(0.03)));
+        assert!(!is_drawdown_breached(
+            dec!(10000),
+            dec!(9700.01),
+            dec!(0.03)
+        ));
+        assert!(!is_drawdown_breached(dec!(10000), dec!(10500), dec!(0.03)));
+        // Zero/negative equity fails closed.
+        assert!(is_drawdown_breached(dec!(10000), dec!(0), dec!(0.03)));
+        assert!(is_drawdown_breached(dec!(0), dec!(100), dec!(0.03)));
+    }
+
+    #[test]
+    fn k11_utc_day_and_week_boundaries() {
+        let sun_end = DateTime::parse_from_rfc3339("2027-01-10T23:59:59Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mon_start = DateTime::parse_from_rfc3339("2027-01-11T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(trading_day_utc(sun_end), "2027-01-10");
+        assert_eq!(trading_week_utc(sun_end), "2027-01-04");
+        assert_eq!(trading_day_utc(mon_start), "2027-01-11");
+        assert_eq!(trading_week_utc(mon_start), "2027-01-11");
     }
 }
