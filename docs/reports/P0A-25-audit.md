@@ -41,4 +41,4 @@ Sembilan temuan, `P0A-25-A1` s.d. `-A9`, di [`bug_finding.md`](bug_finding.md). 
 
 ## 4. Pengecualian pemindai (`P0B-16-A2`)
 
-Bukan bagian kalender, dititipkan di PR ini karena tanpa itu CI semua PR merah. Pesan squash #136 memuat SHA commit yang terbaca sebagai kunci. Pengecualiannya hanya berlaku untuk commit `72b5cc608688` dan nilai itu; aturan pemindai tidak berubah. Diverifikasi sesi lain sebelum merge (AUDIT Bab 1): @VER@
+Bukan bagian kalender, dititipkan di PR ini karena tanpa itu CI semua PR merah. Pesan squash #136 memuat SHA commit yang terbaca sebagai kunci. Pengecualiannya hanya berlaku untuk commit `72b5cc608688` dan nilai itu; aturan pemindai tidak berubah. Diverifikasi sesi lain sebelum merge (AUDIT Bab 1): PASS oleh sesi `cb` (DeepSeek) pada 29 Des 2026. Dengan pengecualian: 0 temuan. Tanpa pengecualian: tepat satu temuan, di commit itu. Commit lain, nilai lain, dan berkas biasa tetap terdeteksi; melonggarkan jalurnya menggagalkan test. Sisa risiko hanya teoretis: nilai dicocokkan lewat 24 karakter awal.
