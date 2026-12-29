@@ -102,7 +102,7 @@ Keluaran asli M1–M9: `/home/ubuntu/aiges/lead/ws/cb/mutasi-p2101.log` (9/9 `KI
 | B — Design | Batas crate, ADR terkait, kontrak data | PASS |
 | C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu | PASS |
 | D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
-| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | PASS (lokal 893 passed, 0 failed, 1 ignored; CI PR #145 4/4 hijau pada kepala lama, dijalankan ulang pada kepala fix) |
+| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | PASS (lokal 893 passed, 0 failed, 1 ignored; CI PR #145 4/4 hijau pada kepala fix `e30e930`: ubuntu, windows, SAKSI, secret) |
 | F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
