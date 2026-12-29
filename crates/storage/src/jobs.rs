@@ -1226,7 +1226,7 @@ impl SqliteMarketStore {
             && effective_outcome == AttemptOutcome::Succeeded
         {
             return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: RunEwmacStrategy jobs cannot succeed via generic finish_attempt; must use commit_strategy_run_and_succeed_job with verified SyntheticOriginProof (K-56, P0B-06-A10)"
+                "{REASON_NON_SYNTHETIC_INPUT}: RunEwmacStrategy jobs cannot succeed via generic finish_attempt; must use commit_strategy_run_and_succeed_job with verified SyntheticOriginProof or PreregisteredForwardOriginProof (K-56, P0B-06-A10, P0B-05)"
             )));
         }
 

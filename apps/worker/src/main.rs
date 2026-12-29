@@ -136,7 +136,8 @@ enum Commands {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
-    /// Runs EWMAC 16/64 daily v1 on derived daily mid-H1 bars (synthetic-only Option A, K-56).
+    /// Runs EWMAC 16/64 daily v1 on derived daily mid-H1 bars (Option B append-only strategy
+    /// tables, K-56, P0B-05 forward-only preregistration gate).
     RunEwmac(Box<RunEwmacArgs>),
     /// Stops and removes the engine Windows Service (Windows only; requires Administrator).
     ServiceUninstall,
@@ -172,6 +173,10 @@ struct RunEwmacArgs {
     /// Optional UTC lower bound timestamp (RFC 3339)
     #[arg(long)]
     start_utc: Option<String>,
+    /// Data purpose: synthetic (default), forward (locked preregistration), or
+    /// historical_evaluation (always rejected: historical_evaluation_locked).
+    #[arg(long, default_value = "synthetic")]
+    data_purpose: String,
     /// Registered active research team id (required, FR-BOT-04)
     #[arg(long)]
     team: Option<String>,
@@ -596,17 +601,27 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 instrument,
                 end_utc,
                 start_utc,
+                data_purpose,
                 team,
                 warm_up,
                 event_lockout,
             } = *args;
-            let params = runner::build_ewmac_job_params(
+            let parsed_purpose = aiges_domain::EwmacDataPurpose::parse(&data_purpose).ok_or_else(
+                || -> Box<dyn std::error::Error> {
+                    format!(
+                        "unsupported --data-purpose '{data_purpose}' (expected synthetic|forward|historical_evaluation)"
+                    )
+                    .into()
+                },
+            )?;
+            let params = runner::build_ewmac_job_params_with_purpose(
                 &config,
                 &instrument,
                 &end_utc,
                 start_utc,
                 Some(warm_up),
                 Some(event_lockout),
+                Some(parsed_purpose),
             )
             .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             let input_refs = vec![
