@@ -216,6 +216,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 |---|---|---|---|---|---|
 | [P14-01](batches/P14-01-poc04-tauri-android.md) | PoC-04 client Tauri Android ke engine + notifikasi | PoC-04 | High | Draft | — |
 | [P14-02](batches/P14-02-p1e4-engine-api.md) | P1.4 Engine API berversi, pairing token, profil koneksi, penilaian tiket manual | P1-E4 | High | Draft | M-P0-D; keputusan: TO-01 (ADR-029), TO-05 |
+| [P14-07](batches/P14-07-readonly-api.md) | Engine API baca-saja untuk demo: serve-api loopback, /v1/status + /v1/signals, read-only DB (ADR-029) | P1-E4 | High | Review | PR #139 `6a43615`. 14 test PASS, full suite exit 0. Menunggu audit lead |
 | [P14-03](batches/P14-03-p1e4-client-ui.md) | P1.4 client Tauri: kerangka, chart, tiket order, status engine | P1-E4 | High | Draft | P14-01, P14-02; keputusan: OD-07 (framework frontend) |
 | [P14-05](batches/P14-05-p1e4-bots-ui.md) | P1.4 layar Bots, Bot activity, dan alert operator | P1-E4 | High | Draft | P14-03; keputusan: prototipe pengaturan alert disetujui (K-20) |
 | [P14-06](batches/P14-06-p1e4-insight-ui.md) | P1.4 layar Signals, SAKSI, Events, dan Risk | P1-E4 | High | Draft | P14-05; keputusan: OD-12 (scorecard), prototipe akun dan isi Signal Card lengkap disetujui (K-20) |
