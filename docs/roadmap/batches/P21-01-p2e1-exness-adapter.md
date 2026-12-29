@@ -97,7 +97,7 @@ Keluaran asli M1–M6: `/home/ubuntu/aiges/lead/ws/cb/mutasi-p2101.log` (6/6 `KI
 | B — Design | Batas crate, ADR terkait, kontrak data | PASS |
 | C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu | PASS |
 | D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
-| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | PASS lokal; CI Windows menunggu PR |
+| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | PASS (lokal 882 passed; CI PR #145 4/4 hijau termasuk Windows) |
 | F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
