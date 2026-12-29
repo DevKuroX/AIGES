@@ -8,19 +8,21 @@ use std::time::Duration;
 use aiges_domain::{
     decimal_from_canonical_text, decimal_to_canonical_text, utc_from_text, utc_to_text,
     validate_non_empty_text, validate_order_transition, validate_origin_for_p1501,
-    validate_safe_id, verify_token_consumption_bounds, AuthorizationOrigin,
-    AuthorizationTokenConsumptionRecord, AuthorizationTokenEventKind,
+    validate_safe_id, verify_order_matches_consumption, verify_token_consumption_bounds,
+    AuthorizationOrigin, AuthorizationTokenConsumptionRecord, AuthorizationTokenEventKind,
     AuthorizationTokenEventRecord, Clock, ConsumeAuthorizationTokenRequest, DomainError,
     DomainResult, IssueAuthorizationTokenRequest, IssuedAuthorizationToken, KillSwitchEventRecord,
     KillSwitchReadSource, KillSwitchScope, KillSwitchState, KillSwitchStatusReport,
     KillSwitchTriggerSource, NewOrderRequest, OrderAuthorizationProof, OrderDirection,
     OrderEventKind, OrderEventRecord, OrderLifecycleState, TokenRejection,
     GLOBAL_KILL_SWITCH_SCOPE_KEY, REASON_DRAWDOWN_LIMIT, REASON_KILL_SWITCH_ACTIVE,
-    REASON_KILL_SWITCH_REVOKED, REASON_MANUAL_DEACTIVATION, REASON_TOKEN_ALREADY_CONSUMED,
-    REASON_TOKEN_CONSUMED, REASON_TOKEN_ISSUED, REASON_TOKEN_NOT_FOUND, REASON_TOKEN_REVOKED,
-    REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT,
+    REASON_KILL_SWITCH_REVOKED, REASON_MANUAL_DEACTIVATION,
+    REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN, REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
+    REASON_TOKEN_ALREADY_BOUND_TO_ORDER, REASON_TOKEN_ALREADY_CONSUMED, REASON_TOKEN_CONSUMED,
+    REASON_TOKEN_ISSUED, REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH, REASON_TOKEN_NOT_CONSUMED,
+    REASON_TOKEN_NOT_FOUND, REASON_TOKEN_REVOKED, REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT,
 };
-use chrono::Duration as ChronoDuration;
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
 };
@@ -208,27 +210,346 @@ pub fn inspect_kill_switch_status_from_path(
     read_kill_switch_status_in_conn(&conn, scope)
 }
 
-fn count_unknown_orders_for_account_in_tx(
+fn count_blocking_orders_for_account_in_tx(
     tx: &Transaction<'_>,
     account_id: &str,
-) -> Result<i64, String> {
-    let count: i64 = tx
+) -> Result<(i64, i64), String> {
+    tx.query_row(
+        "SELECT
+             COALESCE(SUM(CASE WHEN e.to_state = 'SUBMITTED' THEN 1 ELSE 0 END), 0),
+             COALESCE(SUM(CASE WHEN e.to_state = 'UNKNOWN' THEN 1 ELSE 0 END), 0)
+         FROM order_requests r
+         JOIN order_events e ON e.order_id = r.order_id
+         WHERE r.account_id = ?1
+           AND e.event_seq = (
+               SELECT MAX(e2.event_seq)
+               FROM order_events e2
+               WHERE e2.order_id = r.order_id
+           )
+           AND e.to_state IN ('SUBMITTED', 'UNKNOWN')",
+        params![account_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .map_err(|e| format!("failed to count blocking orders for account '{account_id}': {e}"))
+}
+
+fn check_blocking_orders_for_account_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+) -> Result<(), TokenRejection> {
+    match count_blocking_orders_for_account_in_tx(tx, account_id) {
+        Ok((0, 0)) => Ok(()),
+        Ok((_, unknown)) if unknown > 0 => Err(TokenRejection::new(
+            REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT,
+            format!(
+                "account '{account_id}' has {unknown} unresolved UNKNOWN order(s); reconciliation required"
+            ),
+        )),
+        Ok((submitted, _)) => Err(TokenRejection::new(
+            REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
+            format!(
+                "account '{account_id}' has {submitted} in-flight SUBMITTED order(s) without broker answer"
+            ),
+        )),
+        Err(err) => Err(TokenRejection::new(REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT, err)),
+    }
+}
+
+fn latest_kill_switch_activation_for_account_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+) -> Result<Option<(i64, DateTime<Utc>)>, String> {
+    let row_opt = tx
         .query_row(
-            "SELECT COUNT(*)
-             FROM order_requests r
-             JOIN order_events e ON e.order_id = r.order_id
-             WHERE r.account_id = ?1
-               AND e.event_seq = (
-                   SELECT MAX(e2.event_seq)
-                   FROM order_events e2
-                   WHERE e2.order_id = r.order_id
-               )
-               AND e.to_state = 'UNKNOWN'",
+            "SELECT event_seq, recorded_at
+             FROM kill_switch_events
+             WHERE state = 'active'
+               AND ((scope_type = 'global' AND scope_key = 'global')
+                 OR (scope_type = 'account' AND scope_key = ?1))
+             ORDER BY event_seq DESC
+             LIMIT 1",
             params![account_id],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|e| format!("failed to query latest kill switch activation: {e}"))?;
+    let Some((event_seq, recorded_at_raw)) = row_opt else {
+        return Ok(None);
+    };
+    let recorded_at = utc_from_text(&recorded_at_raw).map_err(|e| {
+        format!("invalid kill switch activation recorded_at '{recorded_at_raw}': {e}")
+    })?;
+    Ok(Some((event_seq, recorded_at)))
+}
+
+fn load_order_request_in_tx(
+    tx: &Transaction<'_>,
+    order_id: &str,
+) -> DomainResult<Option<NewOrderRequest>> {
+    let row_opt = tx
+        .query_row(
+            "SELECT order_id, request_hash_sha256, account_id, symbol, direction,
+                    requested_volume, worst_price, stop_loss, origin,
+                    verdict_hash_sha256, warnings_hash_sha256, actor
+             FROM order_requests
+             WHERE order_id = ?1",
+            params![order_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, String>(11)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(map_storage_err)?;
+    let Some((
+        order_id,
+        request_hash_sha256,
+        account_id,
+        symbol,
+        direction_raw,
+        requested_volume_raw,
+        worst_price_raw,
+        stop_loss_raw,
+        origin_raw,
+        verdict_hash_sha256,
+        warnings_hash_sha256,
+        actor,
+    )) = row_opt
+    else {
+        return Ok(None);
+    };
+    Ok(Some(NewOrderRequest {
+        order_id,
+        request_hash_sha256,
+        account_id,
+        symbol,
+        direction: OrderDirection::parse(&direction_raw).ok_or_else(|| {
+            DomainError::StorageError(format!(
+                "corrupt order_requests.direction '{direction_raw}'"
+            ))
+        })?,
+        requested_volume: decimal_from_canonical_text(&requested_volume_raw)?,
+        worst_price: decimal_from_canonical_text(&worst_price_raw)?,
+        stop_loss: decimal_from_canonical_text(&stop_loss_raw)?,
+        origin: AuthorizationOrigin::parse(&origin_raw).ok_or_else(|| {
+            DomainError::StorageError(format!("corrupt order_requests.origin '{origin_raw}'"))
+        })?,
+        verdict_hash_sha256,
+        warnings_hash_sha256,
+        actor,
+    }))
+}
+
+fn load_token_consumption_in_tx(
+    tx: &Transaction<'_>,
+    token_id: &str,
+) -> DomainResult<Option<AuthorizationTokenConsumptionRecord>> {
+    let row_opt = tx
+        .query_row(
+            "SELECT token_id, consumption_id, request_hash_sha256, account_id, symbol,
+                    direction, requested_volume, requested_price, requested_stop_loss,
+                    verdict_hash_sha256, warnings_hash_sha256, actor, consumed_at
+             FROM authorization_token_consumptions
+             WHERE token_id = ?1",
+            params![token_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, String>(11)?,
+                    r.get::<_, String>(12)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(map_storage_err)?;
+    let Some((
+        token_id,
+        consumption_id,
+        request_hash_sha256,
+        account_id,
+        symbol,
+        direction_raw,
+        requested_volume_raw,
+        requested_price_raw,
+        requested_stop_loss_raw,
+        verdict_hash_sha256,
+        warnings_hash_sha256,
+        actor,
+        consumed_at_raw,
+    )) = row_opt
+    else {
+        return Ok(None);
+    };
+    Ok(Some(AuthorizationTokenConsumptionRecord {
+        token_id,
+        consumption_id,
+        request_hash_sha256,
+        account_id,
+        symbol,
+        direction: OrderDirection::parse(&direction_raw).ok_or_else(|| {
+            DomainError::StorageError(format!("corrupt direction '{direction_raw}'"))
+        })?,
+        requested_volume: decimal_from_canonical_text(&requested_volume_raw)?,
+        requested_price: decimal_from_canonical_text(&requested_price_raw)?,
+        requested_stop_loss: decimal_from_canonical_text(&requested_stop_loss_raw)?,
+        verdict_hash_sha256,
+        warnings_hash_sha256,
+        actor,
+        consumed_at: utc_from_text(&consumed_at_raw)?,
+    }))
+}
+
+type ConsumePrecheckResult =
+    Result<IssuedAuthorizationToken, (Option<String>, Option<String>, TokenRejection)>;
+
+fn verify_consume_preconditions_in_tx(
+    tx: &Transaction<'_>,
+    req: &ConsumeAuthorizationTokenRequest,
+    consumed_at: DateTime<Utc>,
+) -> DomainResult<ConsumePrecheckResult> {
+    if let Err(rejection) = validate_origin_for_p1501(req.origin) {
+        return Ok(Err((
+            Some(req.token_id.clone()),
+            Some(req.account_id.clone()),
+            rejection,
+        )));
+    }
+
+    let Some(token) = load_token_in_tx(tx, &req.token_id)? else {
+        return Ok(Err((
+            Some(req.token_id.clone()),
+            Some(req.account_id.clone()),
+            TokenRejection::new(
+                REASON_TOKEN_NOT_FOUND,
+                format!("authorization token '{}' does not exist", req.token_id),
+            ),
+        )));
+    };
+
+    let ks_status =
+        read_kill_switch_status_in_conn(tx, &KillSwitchScope::Account(token.account_id.clone()));
+    if ks_status.effective_active {
+        let detail = match ks_status.fail_closed_reason {
+            Some(reason) => format!("kill switch fail-closed active: {reason}"),
+            None => format!(
+                "kill switch active (global_active={}, account_active={:?})",
+                ks_status.global_active, ks_status.account_active
+            ),
+        };
+        return Ok(Err((
+            Some(token.token_id),
+            Some(token.account_id),
+            TokenRejection::new(REASON_KILL_SWITCH_ACTIVE, detail),
+        )));
+    }
+
+    let prior_consumption_count: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM authorization_token_consumptions WHERE token_id = ?1",
+            params![token.token_id],
             |r| r.get(0),
         )
-        .map_err(|e| format!("failed to count UNKNOWN orders for account '{account_id}': {e}"))?;
-    Ok(count)
+        .map_err(map_storage_err)?;
+    if prior_consumption_count > 0 {
+        return Ok(Err((
+            Some(token.token_id.clone()),
+            Some(token.account_id),
+            TokenRejection::new(
+                REASON_TOKEN_ALREADY_CONSUMED,
+                format!(
+                    "authorization token '{}' was already consumed",
+                    token.token_id
+                ),
+            ),
+        )));
+    }
+
+    let revoked_count: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM authorization_token_events
+             WHERE token_id = ?1 AND event_kind = 'REVOKED'",
+            params![token.token_id],
+            |r| r.get(0),
+        )
+        .map_err(map_storage_err)?;
+    if revoked_count > 0 {
+        return Ok(Err((
+            Some(token.token_id.clone()),
+            Some(token.account_id),
+            TokenRejection::new(
+                REASON_TOKEN_REVOKED,
+                format!("authorization token '{}' has been revoked", token.token_id),
+            ),
+        )));
+    }
+
+    match latest_kill_switch_activation_for_account_in_tx(tx, &token.account_id) {
+        Ok(Some((act_seq, act_at)))
+            if token.issued_after_ks_event_seq < act_seq || token.issued_at < act_at =>
+        {
+            return Ok(Err((
+                Some(token.token_id),
+                Some(token.account_id),
+                TokenRejection::new(
+                    REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH,
+                    format!(
+                        "token issued_after_ks_event_seq={} issued_at={} predates kill switch activation event_seq={act_seq} recorded_at={}",
+                        token.issued_after_ks_event_seq,
+                        utc_to_text(&token.issued_at),
+                        utc_to_text(&act_at),
+                    ),
+                ),
+            )));
+        }
+        Ok(_) => {}
+        Err(err) => {
+            return Ok(Err((
+                Some(token.token_id),
+                Some(token.account_id),
+                TokenRejection::new(REASON_KILL_SWITCH_ACTIVE, err),
+            )));
+        }
+    }
+
+    if let Err(rejection) = check_blocking_orders_for_account_in_tx(tx, &token.account_id) {
+        return Ok(Err((
+            Some(token.token_id),
+            Some(token.account_id),
+            rejection,
+        )));
+    }
+
+    if let Err(rejection) = verify_token_consumption_bounds(&token, req, consumed_at) {
+        return Ok(Err((
+            Some(token.token_id),
+            Some(token.account_id),
+            rejection,
+        )));
+    }
+
+    Ok(Ok(token))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -273,7 +594,8 @@ fn load_token_in_tx(
         .query_row(
             "SELECT token_id, request_hash_sha256, account_id, symbol, direction,
                     max_volume, worst_price, stop_loss, origin,
-                    verdict_hash_sha256, warnings_hash_sha256, actor, issued_at, expires_at
+                    verdict_hash_sha256, warnings_hash_sha256, actor, issued_at, expires_at,
+                    issued_after_ks_event_seq
              FROM authorization_tokens
              WHERE token_id = ?1",
             params![token_id],
@@ -293,6 +615,7 @@ fn load_token_in_tx(
                     r.get::<_, String>(11)?,
                     r.get::<_, String>(12)?,
                     r.get::<_, String>(13)?,
+                    r.get::<_, i64>(14)?,
                 ))
             },
         )
@@ -314,6 +637,7 @@ fn load_token_in_tx(
         actor,
         issued_at_raw,
         expires_at_raw,
+        issued_after_ks_event_seq,
     )) = row_opt
     else {
         return Ok(None);
@@ -350,6 +674,7 @@ fn load_token_in_tx(
         actor,
         issued_at,
         expires_at,
+        issued_after_ks_event_seq,
     }))
 }
 
@@ -630,6 +955,62 @@ impl SqliteMarketStore {
         }
 
         req.validate_non_origin_fields()?;
+
+        // P15-01-A2: refuse token issuance whenever kill switch (global or account) is active
+        // or unreadable (fail-closed) inside the same BEGIN IMMEDIATE transaction.
+        let ks_status =
+            read_kill_switch_status_in_conn(&tx, &KillSwitchScope::Account(req.account_id.clone()));
+        if ks_status.effective_active {
+            let detail = match ks_status.fail_closed_reason {
+                Some(reason) => format!("kill switch fail-closed active: {reason}"),
+                None => format!(
+                    "kill switch active (global_active={}, account_active={:?})",
+                    ks_status.global_active, ks_status.account_active
+                ),
+            };
+            let rejection = TokenRejection::new(REASON_KILL_SWITCH_ACTIVE, detail);
+            insert_token_event_in_tx(
+                &tx,
+                Some(&req.token_id),
+                Some(&req.account_id),
+                AuthorizationTokenEventKind::IssueRejected,
+                req.origin.as_str(),
+                rejection.reason_code,
+                &rejection.detail,
+                None,
+                &req.actor,
+                &now_text,
+            )?;
+            tx.commit().map_err(map_storage_err)?;
+            return Err(rejection.to_domain_error());
+        }
+
+        // P15-01-A3: refuse token issuance while account has any SUBMITTED or UNKNOWN order.
+        if let Err(rejection) = check_blocking_orders_for_account_in_tx(&tx, &req.account_id) {
+            insert_token_event_in_tx(
+                &tx,
+                Some(&req.token_id),
+                Some(&req.account_id),
+                AuthorizationTokenEventKind::IssueRejected,
+                req.origin.as_str(),
+                rejection.reason_code,
+                &rejection.detail,
+                None,
+                &req.actor,
+                &now_text,
+            )?;
+            tx.commit().map_err(map_storage_err)?;
+            return Err(rejection.to_domain_error());
+        }
+
+        let issued_after_ks_event_seq: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(event_seq), 0) FROM kill_switch_events",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(map_storage_err)?;
+
         let expires_at = now + ChronoDuration::seconds(req.ttl_seconds);
         let expires_at_text = utc_to_text(&expires_at);
 
@@ -637,8 +1018,9 @@ impl SqliteMarketStore {
             "INSERT INTO authorization_tokens
              (token_id, request_hash_sha256, account_id, symbol, direction,
               max_volume, worst_price, stop_loss, origin,
-              verdict_hash_sha256, warnings_hash_sha256, actor, issued_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+              verdict_hash_sha256, warnings_hash_sha256, actor, issued_at, expires_at,
+              issued_after_ks_event_seq)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 req.token_id,
                 req.request_hash_sha256,
@@ -654,6 +1036,7 @@ impl SqliteMarketStore {
                 req.actor,
                 now_text,
                 expires_at_text,
+                issued_after_ks_event_seq,
             ],
         )
         .map_err(map_storage_err)?;
@@ -688,6 +1071,7 @@ impl SqliteMarketStore {
             actor: req.actor.clone(),
             issued_at: now,
             expires_at,
+            issued_after_ks_event_seq,
         })
     }
 
@@ -707,139 +1091,19 @@ impl SqliteMarketStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_storage_err)?;
 
-        if let Err(rejection) = validate_origin_for_p1501(req.origin) {
-            return commit_consume_rejection(
-                tx,
-                req,
-                Some(req.token_id.as_str()),
-                Some(req.account_id.as_str()),
-                rejection,
-                &consumed_at_text,
-            );
-        }
-
-        let Some(token) = load_token_in_tx(&tx, &req.token_id)? else {
-            return commit_consume_rejection(
-                tx,
-                req,
-                Some(req.token_id.as_str()),
-                Some(req.account_id.as_str()),
-                TokenRejection::new(
-                    REASON_TOKEN_NOT_FOUND,
-                    format!("authorization token '{}' does not exist", req.token_id),
-                ),
-                &consumed_at_text,
-            );
+        let token = match verify_consume_preconditions_in_tx(&tx, req, consumed_at)? {
+            Ok(t) => t,
+            Err((tid, aid, rejection)) => {
+                return commit_consume_rejection(
+                    tx,
+                    req,
+                    tid.as_deref(),
+                    aid.as_deref(),
+                    rejection,
+                    &consumed_at_text,
+                );
+            }
         };
-
-        let ks_status = read_kill_switch_status_in_conn(
-            &tx,
-            &KillSwitchScope::Account(token.account_id.clone()),
-        );
-        if ks_status.effective_active {
-            let detail = match ks_status.fail_closed_reason {
-                Some(reason) => format!("kill switch fail-closed active: {reason}"),
-                None => format!(
-                    "kill switch active (global_active={}, account_active={:?})",
-                    ks_status.global_active, ks_status.account_active
-                ),
-            };
-            return commit_consume_rejection(
-                tx,
-                req,
-                Some(token.token_id.as_str()),
-                Some(token.account_id.as_str()),
-                TokenRejection::new(REASON_KILL_SWITCH_ACTIVE, detail),
-                &consumed_at_text,
-            );
-        }
-
-        match count_unknown_orders_for_account_in_tx(&tx, &token.account_id) {
-            Ok(0) => {}
-            Ok(n) => {
-                return commit_consume_rejection(
-                    tx,
-                    req,
-                    Some(token.token_id.as_str()),
-                    Some(token.account_id.as_str()),
-                    TokenRejection::new(
-                        REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT,
-                        format!(
-                            "account '{}' has {n} unresolved UNKNOWN order(s); reconciliation required",
-                            token.account_id
-                        ),
-                    ),
-                    &consumed_at_text,
-                );
-            }
-            Err(err) => {
-                return commit_consume_rejection(
-                    tx,
-                    req,
-                    Some(token.token_id.as_str()),
-                    Some(token.account_id.as_str()),
-                    TokenRejection::new(REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT, err),
-                    &consumed_at_text,
-                );
-            }
-        }
-
-        let prior_consumption_count: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM authorization_token_consumptions WHERE token_id = ?1",
-                params![token.token_id],
-                |r| r.get(0),
-            )
-            .map_err(map_storage_err)?;
-        if prior_consumption_count > 0 {
-            return commit_consume_rejection(
-                tx,
-                req,
-                Some(token.token_id.as_str()),
-                Some(token.account_id.as_str()),
-                TokenRejection::new(
-                    REASON_TOKEN_ALREADY_CONSUMED,
-                    format!(
-                        "authorization token '{}' was already consumed",
-                        token.token_id
-                    ),
-                ),
-                &consumed_at_text,
-            );
-        }
-
-        let revoked_count: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM authorization_token_events
-                 WHERE token_id = ?1 AND event_kind = 'REVOKED'",
-                params![token.token_id],
-                |r| r.get(0),
-            )
-            .map_err(map_storage_err)?;
-        if revoked_count > 0 {
-            return commit_consume_rejection(
-                tx,
-                req,
-                Some(token.token_id.as_str()),
-                Some(token.account_id.as_str()),
-                TokenRejection::new(
-                    REASON_TOKEN_REVOKED,
-                    format!("authorization token '{}' has been revoked", token.token_id),
-                ),
-                &consumed_at_text,
-            );
-        }
-
-        if let Err(rejection) = verify_token_consumption_bounds(&token, req, consumed_at) {
-            return commit_consume_rejection(
-                tx,
-                req,
-                Some(token.token_id.as_str()),
-                Some(token.account_id.as_str()),
-                rejection,
-                &consumed_at_text,
-            );
-        }
 
         let actor = validate_non_empty_text("actor", &req.actor)?;
         validate_safe_id("consumption_id", &req.consumption_id)?;
@@ -847,8 +1111,9 @@ impl SqliteMarketStore {
         tx.execute(
             "INSERT INTO authorization_token_consumptions
              (token_id, consumption_id, request_hash_sha256, account_id, symbol, direction,
-              requested_volume, requested_price, requested_stop_loss, actor, consumed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+              requested_volume, requested_price, requested_stop_loss,
+              verdict_hash_sha256, warnings_hash_sha256, actor, consumed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 token.token_id,
                 req.consumption_id,
@@ -859,6 +1124,8 @@ impl SqliteMarketStore {
                 decimal_to_canonical_text(&req.requested_volume),
                 decimal_to_canonical_text(&req.requested_price),
                 decimal_to_canonical_text(&req.requested_stop_loss),
+                req.verdict_hash_sha256,
+                req.warnings_hash_sha256,
                 actor,
                 consumed_at_text,
             ],
@@ -883,6 +1150,233 @@ impl SqliteMarketStore {
         OrderAuthorizationProof::seal_after_storage_commit(&token, req, consumed_at)
     }
 
+    /// Atomically consumes a single-use token AND transitions `order_id` from `PROPOSED`
+    /// to `AUTHORIZED` inside a single `BEGIN IMMEDIATE` transaction (`P15-01-A4`).
+    /// Prevents orphan token consumptions when authorization fails or crashes mid-way.
+    #[allow(clippy::too_many_arguments)]
+    pub fn consume_authorization_token_and_authorize_order(
+        &mut self,
+        req: &ConsumeAuthorizationTokenRequest,
+        order_id: &str,
+        reason_code: &str,
+        reason_detail: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<(OrderAuthorizationProof, OrderEventRecord)> {
+        let consumed_at = clock.now();
+        let consumed_at_text = utc_to_text(&consumed_at);
+        let reason_code = validate_non_empty_text("reason_code", reason_code)?;
+        let reason_detail = validate_non_empty_text("reason_detail", reason_detail)?;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+
+        let token = match verify_consume_preconditions_in_tx(&tx, req, consumed_at)? {
+            Ok(t) => t,
+            Err((tid, aid, rejection)) => {
+                let err = commit_consume_rejection(
+                    tx,
+                    req,
+                    tid.as_deref(),
+                    aid.as_deref(),
+                    rejection,
+                    &consumed_at_text,
+                )
+                .unwrap_err();
+                return Err(err);
+            }
+        };
+
+        let actor = validate_non_empty_text("actor", &req.actor)?;
+        validate_safe_id("consumption_id", &req.consumption_id)?;
+
+        let Some(order_req) = load_order_request_in_tx(&tx, order_id)? else {
+            let rejection = TokenRejection::new(
+                REASON_TOKEN_NOT_CONSUMED,
+                format!("order_id '{order_id}' does not exist"),
+            );
+            let err = commit_consume_rejection(
+                tx,
+                req,
+                Some(token.token_id.as_str()),
+                Some(token.account_id.as_str()),
+                rejection,
+                &consumed_at_text,
+            )
+            .unwrap_err();
+            return Err(err);
+        };
+
+        let current_raw: Option<String> = tx
+            .query_row(
+                "SELECT to_state FROM order_events
+                 WHERE order_id = ?1
+                 ORDER BY event_seq DESC
+                 LIMIT 1",
+                params![order_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_storage_err)?;
+        let current = match current_raw {
+            Some(ref raw) => Some(OrderLifecycleState::parse(raw).ok_or_else(|| {
+                DomainError::StorageError(format!("corrupt order_events.to_state '{raw}'"))
+            })?),
+            None => None,
+        };
+        if let Err(err) = validate_order_transition(
+            current,
+            OrderLifecycleState::Authorized,
+            OrderEventKind::Transition,
+            true,
+        ) {
+            let rej = TokenRejection::new(REASON_TOKEN_NOT_CONSUMED, err.to_string());
+            let out_err = commit_consume_rejection(
+                tx,
+                req,
+                Some(token.token_id.as_str()),
+                Some(token.account_id.as_str()),
+                rej,
+                &consumed_at_text,
+            )
+            .unwrap_err();
+            return Err(out_err);
+        }
+
+        let already_bound_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM order_events
+                 WHERE to_state = 'AUTHORIZED' AND token_id = ?1",
+                params![token.token_id],
+                |r| r.get(0),
+            )
+            .map_err(map_storage_err)?;
+        if already_bound_count > 0 {
+            let rej = TokenRejection::new(
+                REASON_TOKEN_ALREADY_BOUND_TO_ORDER,
+                format!(
+                    "token '{}' already authorized another order",
+                    token.token_id
+                ),
+            );
+            let out_err = commit_consume_rejection(
+                tx,
+                req,
+                Some(token.token_id.as_str()),
+                Some(token.account_id.as_str()),
+                rej,
+                &consumed_at_text,
+            )
+            .unwrap_err();
+            return Err(out_err);
+        }
+
+        let pending_consumption = AuthorizationTokenConsumptionRecord {
+            token_id: token.token_id.clone(),
+            consumption_id: req.consumption_id.clone(),
+            request_hash_sha256: req.request_hash_sha256.clone(),
+            account_id: req.account_id.clone(),
+            symbol: req.symbol.clone(),
+            direction: req.direction,
+            requested_volume: req.requested_volume,
+            requested_price: req.requested_price,
+            requested_stop_loss: req.requested_stop_loss,
+            verdict_hash_sha256: req.verdict_hash_sha256.clone(),
+            warnings_hash_sha256: req.warnings_hash_sha256.clone(),
+            actor: actor.clone(),
+            consumed_at,
+        };
+        if let Err(rej) = verify_order_matches_consumption(&order_req, &token, &pending_consumption)
+        {
+            let out_err = commit_consume_rejection(
+                tx,
+                req,
+                Some(token.token_id.as_str()),
+                Some(token.account_id.as_str()),
+                rej,
+                &consumed_at_text,
+            )
+            .unwrap_err();
+            return Err(out_err);
+        }
+
+        tx.execute(
+            "INSERT INTO authorization_token_consumptions
+             (token_id, consumption_id, request_hash_sha256, account_id, symbol, direction,
+              requested_volume, requested_price, requested_stop_loss,
+              verdict_hash_sha256, warnings_hash_sha256, actor, consumed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                token.token_id,
+                req.consumption_id,
+                req.request_hash_sha256,
+                req.account_id,
+                req.symbol,
+                req.direction.as_str(),
+                decimal_to_canonical_text(&req.requested_volume),
+                decimal_to_canonical_text(&req.requested_price),
+                decimal_to_canonical_text(&req.requested_stop_loss),
+                req.verdict_hash_sha256,
+                req.warnings_hash_sha256,
+                actor,
+                consumed_at_text,
+            ],
+        )
+        .map_err(map_storage_err)?;
+
+        insert_token_event_in_tx(
+            &tx,
+            Some(token.token_id.as_str()),
+            Some(token.account_id.as_str()),
+            AuthorizationTokenEventKind::Consumed,
+            req.origin.as_str(),
+            REASON_TOKEN_CONSUMED,
+            &format!(
+                "consumed atomically with order_id='{order_id}' consumption_id='{}'",
+                req.consumption_id
+            ),
+            None,
+            &actor,
+            &consumed_at_text,
+        )?;
+
+        tx.execute(
+            "INSERT INTO order_events
+             (order_id, from_state, to_state, event_kind, token_id,
+              reason_code, reason_detail, actor, recorded_at)
+             VALUES (?1, ?2, 'AUTHORIZED', 'TRANSITION', ?3, ?4, ?5, ?6, ?7)",
+            params![
+                order_id,
+                current.map(|s| s.as_str()),
+                token.token_id,
+                reason_code,
+                reason_detail,
+                actor,
+                consumed_at_text,
+            ],
+        )
+        .map_err(map_storage_err)?;
+        let event_seq = tx.last_insert_rowid();
+
+        tx.commit().map_err(map_storage_err)?;
+
+        let proof = OrderAuthorizationProof::seal_after_storage_commit(&token, req, consumed_at)?;
+        let event = OrderEventRecord {
+            event_seq,
+            order_id: order_id.to_string(),
+            from_state: current,
+            to_state: OrderLifecycleState::Authorized,
+            event_kind: OrderEventKind::Transition,
+            token_id: Some(token.token_id),
+            reason_code,
+            reason_detail,
+            actor,
+            recorded_at: consumed_at,
+        };
+        Ok((proof, event))
+    }
+
     pub fn count_token_consumptions(&self, token_id: &str) -> DomainResult<i64> {
         self.conn
             .query_row(
@@ -902,7 +1396,7 @@ impl SqliteMarketStore {
             .query_row(
                 "SELECT token_id, consumption_id, request_hash_sha256, account_id, symbol,
                         direction, requested_volume, requested_price, requested_stop_loss,
-                        actor, consumed_at
+                        verdict_hash_sha256, warnings_hash_sha256, actor, consumed_at
                  FROM authorization_token_consumptions
                  WHERE token_id = ?1",
                 params![token_id],
@@ -919,6 +1413,8 @@ impl SqliteMarketStore {
                         r.get::<_, String>(8)?,
                         r.get::<_, String>(9)?,
                         r.get::<_, String>(10)?,
+                        r.get::<_, String>(11)?,
+                        r.get::<_, String>(12)?,
                     ))
                 },
             )
@@ -935,6 +1431,8 @@ impl SqliteMarketStore {
             requested_volume_raw,
             requested_price_raw,
             requested_stop_loss_raw,
+            verdict_hash_sha256,
+            warnings_hash_sha256,
             actor,
             consumed_at_raw,
         )) = row_opt
@@ -954,6 +1452,8 @@ impl SqliteMarketStore {
             requested_volume: decimal_from_canonical_text(&requested_volume_raw)?,
             requested_price: decimal_from_canonical_text(&requested_price_raw)?,
             requested_stop_loss: decimal_from_canonical_text(&requested_stop_loss_raw)?,
+            verdict_hash_sha256,
+            warnings_hash_sha256,
             actor,
             consumed_at: utc_from_text(&consumed_at_raw)?,
         }))
@@ -1162,6 +1662,47 @@ impl SqliteMarketStore {
 
         validate_order_transition(current, to_state, event_kind, token_id.is_some())?;
 
+        // P15-01-A4: primary DB enforcement for PROPOSED -> AUTHORIZED.
+        // Requires a committed consumption matching all 9 bound fields, and at most one order
+        // authorized per token.
+        if to_state == OrderLifecycleState::Authorized {
+            let tid = token_id.ok_or_else(|| {
+                DomainError::ValidationError(
+                    "PROPOSED -> AUTHORIZED transition requires token_id".to_string(),
+                )
+            })?;
+            let order_req = load_order_request_in_tx(&tx, order_id)?.ok_or_else(|| {
+                DomainError::ValidationError(format!(
+                    "{REASON_TOKEN_NOT_CONSUMED}: order_id '{order_id}' does not exist"
+                ))
+            })?;
+            let token = load_token_in_tx(&tx, tid)?.ok_or_else(|| {
+                DomainError::ValidationError(format!(
+                    "{REASON_TOKEN_NOT_CONSUMED}: token '{tid}' does not exist"
+                ))
+            })?;
+            let consumption = load_token_consumption_in_tx(&tx, tid)?.ok_or_else(|| {
+                DomainError::ValidationError(format!(
+                    "{REASON_TOKEN_NOT_CONSUMED}: token '{tid}' has no committed consumption row"
+                ))
+            })?;
+            let already_bound_count: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM order_events
+                     WHERE to_state = 'AUTHORIZED' AND token_id = ?1",
+                    params![tid],
+                    |r| r.get(0),
+                )
+                .map_err(map_storage_err)?;
+            if already_bound_count > 0 {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_TOKEN_ALREADY_BOUND_TO_ORDER}: token '{tid}' already authorized another order"
+                )));
+            }
+            verify_order_matches_consumption(&order_req, &token, &consumption)
+                .map_err(|r| r.to_domain_error())?;
+        }
+
         tx.execute(
             "INSERT INTO order_events
              (order_id, from_state, to_state, event_kind, token_id,
@@ -1216,6 +1757,103 @@ impl SqliteMarketStore {
             })?)),
             None => Ok(None),
         }
+    }
+
+    pub fn count_blocking_orders_for_account(&self, account_id: &str) -> DomainResult<(i64, i64)> {
+        self.conn
+            .query_row(
+                "SELECT
+                     COALESCE(SUM(CASE WHEN e.to_state = 'SUBMITTED' THEN 1 ELSE 0 END), 0),
+                     COALESCE(SUM(CASE WHEN e.to_state = 'UNKNOWN' THEN 1 ELSE 0 END), 0)
+                 FROM order_requests r
+                 JOIN order_events e ON e.order_id = r.order_id
+                 WHERE r.account_id = ?1
+                   AND e.event_seq = (
+                       SELECT MAX(e2.event_seq)
+                       FROM order_events e2
+                       WHERE e2.order_id = r.order_id
+                   )
+                   AND e.to_state IN ('SUBMITTED', 'UNKNOWN')",
+                params![account_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(map_storage_err)
+    }
+
+    /// Idempotent startup recovery (`P15-01-A3`): transitions every order whose latest state
+    /// is `SUBMITTED` to `UNKNOWN` with an explicit audit reason. Safe to call repeatedly.
+    pub fn recover_submitted_orders_on_startup(
+        &mut self,
+        reason_detail: &str,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<Vec<OrderEventRecord>> {
+        let reason_detail = validate_non_empty_text("reason_detail", reason_detail)?;
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+
+        let submitted_orders: Vec<String> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT r.order_id
+                     FROM order_requests r
+                     JOIN order_events e ON e.order_id = r.order_id
+                     WHERE e.event_seq = (
+                         SELECT MAX(e2.event_seq)
+                         FROM order_events e2
+                         WHERE e2.order_id = r.order_id
+                     )
+                     AND e.to_state = 'SUBMITTED'
+                     ORDER BY r.order_id ASC",
+                )
+                .map_err(map_storage_err)?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(map_storage_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_storage_err)?;
+            rows
+        };
+
+        let mut events = Vec::with_capacity(submitted_orders.len());
+        for order_id in submitted_orders {
+            tx.execute(
+                "INSERT INTO order_events
+                 (order_id, from_state, to_state, event_kind, token_id,
+                  reason_code, reason_detail, actor, recorded_at)
+                 VALUES (?1, 'SUBMITTED', 'UNKNOWN', 'TRANSITION', NULL, ?2, ?3, ?4, ?5)",
+                params![
+                    order_id,
+                    REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN,
+                    reason_detail,
+                    actor,
+                    now_text,
+                ],
+            )
+            .map_err(map_storage_err)?;
+            let event_seq = tx.last_insert_rowid();
+            events.push(OrderEventRecord {
+                event_seq,
+                order_id,
+                from_state: Some(OrderLifecycleState::Submitted),
+                to_state: OrderLifecycleState::Unknown,
+                event_kind: OrderEventKind::Transition,
+                token_id: None,
+                reason_code: REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN.to_string(),
+                reason_detail: reason_detail.clone(),
+                actor: actor.clone(),
+                recorded_at: now,
+            });
+        }
+
+        tx.commit().map_err(map_storage_err)?;
+        Ok(events)
     }
 
     pub fn count_unknown_orders_for_account(&self, account_id: &str) -> DomainResult<i64> {

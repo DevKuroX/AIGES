@@ -1536,15 +1536,16 @@ fn append_only_tables_refuse_update_delete_and_replace() {
              INSERT INTO authorization_tokens
              (token_id, request_hash_sha256, account_id, symbol, direction, max_volume,
               worst_price, stop_loss, origin, verdict_hash_sha256, warnings_hash_sha256,
-              actor, issued_at, expires_at)
+              actor, issued_at, expires_at, issued_after_ks_event_seq)
              VALUES ('tok-ao-1', '{h64}', 'acc-ao', 'EURUSD', 'long', '0.1', '1.1', '1.0',
                      'MANUAL', '{h64_b}', '{h64_c}', 'test',
-                     '2026-12-29T00:00:00.000000Z', '2026-12-29T00:01:00.000000Z');
+                     '2026-12-29T00:00:00.000000Z', '2026-12-29T00:01:00.000000Z', 0);
              INSERT INTO authorization_token_consumptions
              (token_id, consumption_id, request_hash_sha256, account_id, symbol, direction,
-              requested_volume, requested_price, requested_stop_loss, actor, consumed_at)
+              requested_volume, requested_price, requested_stop_loss,
+              verdict_hash_sha256, warnings_hash_sha256, actor, consumed_at)
              VALUES ('tok-ao-1', 'cons-ao-1', '{h64}', 'acc-ao', 'EURUSD', 'long', '0.1',
-                     '1.1', '1.0', 'test', '2026-12-29T00:00:10.000000Z');
+                     '1.1', '1.0', '{h64_b}', '{h64_c}', 'test', '2026-12-29T00:00:10.000000Z');
              INSERT INTO authorization_token_events
              (token_id, account_id, event_kind, origin_attempted, reason_code, reason_detail,
               kill_switch_event_seq, actor, recorded_at)
@@ -6852,4 +6853,110 @@ fn p1501_c9_migration_0017_upgrades_populated_v16_and_rolls_back_on_failure() {
     let reopened = SqliteMarketStore::open(&db).unwrap();
     assert_eq!(reopened.current_schema_version().unwrap(), 17);
     assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
+}
+
+/// P15-01-A4: aborting `INSERT INTO order_events` inside the atomic
+/// `consume_authorization_token_and_authorize_order` transaction must roll back
+/// `authorization_token_consumptions` leaving zero orphan consumption rows.
+#[test]
+fn p1501_fix_a4_atomic_mid_tx_abort_leaves_no_orphan_consumption() {
+    use aiges_domain::{
+        AuthorizationOrigin, ConsumeAuthorizationTokenRequest, FixedClock,
+        IssueAuthorizationTokenRequest, NewOrderRequest, OrderDirection, OrderLifecycleState,
+    };
+    use rust_decimal_macros::dec;
+
+    let dir = TempDir::new("p1501-fix-a4-abort");
+    let db = dir.db();
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    let t0 = chrono::DateTime::parse_from_rfc3339("2027-01-12T03:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let clock = FixedClock::new(t0);
+    let h_a = "a".repeat(64);
+    let h_b = "b".repeat(64);
+    let h_c = "c".repeat(64);
+
+    store
+        .issue_authorization_token(
+            &IssueAuthorizationTokenRequest {
+                token_id: "tok-abort".into(),
+                request_hash_sha256: h_a.clone(),
+                account_id: "acc-abort".into(),
+                symbol: "EURUSD".into(),
+                direction: OrderDirection::Long,
+                max_volume: dec!(0.10),
+                worst_price: dec!(1.1000),
+                stop_loss: dec!(1.0900),
+                origin: AuthorizationOrigin::Manual,
+                verdict_hash_sha256: h_b.clone(),
+                warnings_hash_sha256: h_c.clone(),
+                actor: "owner".into(),
+                ttl_seconds: 60,
+            },
+            &clock,
+        )
+        .unwrap();
+    store
+        .create_order_request(
+            &NewOrderRequest {
+                order_id: "ord-abort".into(),
+                request_hash_sha256: h_a.clone(),
+                account_id: "acc-abort".into(),
+                symbol: "EURUSD".into(),
+                direction: OrderDirection::Long,
+                requested_volume: dec!(0.10),
+                worst_price: dec!(1.1000),
+                stop_loss: dec!(1.0900),
+                origin: AuthorizationOrigin::Manual,
+                verdict_hash_sha256: h_b.clone(),
+                warnings_hash_sha256: h_c.clone(),
+                actor: "owner".into(),
+            },
+            &clock,
+        )
+        .unwrap();
+
+    // Abort mid-transaction when inserting AUTHORIZED into order_events.
+    store
+        .conn
+        .execute_batch(
+            "CREATE TEMP TRIGGER tmp_abort_order_auth
+             BEFORE INSERT ON order_events
+             WHEN NEW.to_state = 'AUTHORIZED'
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated mid-transaction crash');
+             END;",
+        )
+        .unwrap();
+
+    let err = store
+        .consume_authorization_token_and_authorize_order(
+            &ConsumeAuthorizationTokenRequest {
+                token_id: "tok-abort".into(),
+                consumption_id: "cons-abort".into(),
+                request_hash_sha256: h_a,
+                account_id: "acc-abort".into(),
+                symbol: "EURUSD".into(),
+                direction: OrderDirection::Long,
+                requested_volume: dec!(0.10),
+                requested_price: dec!(1.1000),
+                requested_stop_loss: dec!(1.0900),
+                origin: AuthorizationOrigin::Manual,
+                verdict_hash_sha256: h_b,
+                warnings_hash_sha256: h_c,
+                actor: "owner".into(),
+            },
+            "ord-abort",
+            "authorize",
+            "test atomic rollback",
+            &clock,
+        )
+        .expect_err("simulated crash must fail atomic consume+authorize");
+    assert!(err.to_string().contains("simulated mid-transaction crash"));
+    assert_eq!(store.count_token_consumptions("tok-abort").unwrap(), 0);
+    assert_eq!(
+        store.current_order_state("ord-abort").unwrap(),
+        Some(OrderLifecycleState::Proposed)
+    );
 }

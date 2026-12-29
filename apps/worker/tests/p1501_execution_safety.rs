@@ -75,11 +75,51 @@ fn now_unix_ms() -> u128 {
         .as_millis()
 }
 
-/// Child process entrypoint for the 8-process concurrency PoC.
-/// Guarded by `AIGES_P1501_CHILD_MODE=consume` so normal test runs return immediately.
+/// Child process entrypoint for the 8-process concurrency PoC and the A3 SIGKILL test.
+/// Guarded by `AIGES_P1501_CHILD_MODE` so normal test runs return immediately.
 #[test]
 fn poc_worker_child() {
-    if std::env::var("AIGES_P1501_CHILD_MODE").as_deref() != Ok("consume") {
+    let mode = std::env::var("AIGES_P1501_CHILD_MODE").ok();
+    if mode.as_deref() == Some("submit_and_hang") {
+        let db_path = PathBuf::from(std::env::var("AIGES_P1501_DB").unwrap());
+        let order_id = std::env::var("AIGES_P1501_ORDER_ID").unwrap();
+        let token_id = std::env::var("AIGES_P1501_TOKEN_ID").unwrap();
+        let account_id = std::env::var("AIGES_P1501_ACCOUNT_ID").unwrap();
+        let clock = FixedClock::new(base_time());
+        let mut store = SqliteMarketStore::open(&db_path).unwrap();
+        store
+            .issue_authorization_token(&make_issue_req(&token_id, &account_id, 60), &clock)
+            .unwrap();
+        store
+            .create_order_request(&make_order_req(&order_id, &account_id), &clock)
+            .unwrap();
+        store
+            .consume_authorization_token_and_authorize_order(
+                &make_consume_req(&token_id, &format!("cons-{token_id}"), &account_id, "owner"),
+                &order_id,
+                "authorize",
+                "child authorize before submit",
+                &clock,
+            )
+            .unwrap();
+        store
+            .record_order_event(
+                &order_id,
+                aiges_domain::OrderLifecycleState::Submitted,
+                aiges_domain::OrderEventKind::Transition,
+                None,
+                "sent_to_broker",
+                "request sent; awaiting answer",
+                "engine",
+                &clock,
+            )
+            .unwrap();
+        println!("SUBMITTED_COMMITTED:{order_id}");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        thread::sleep(StdDuration::from_secs(30));
+        return;
+    }
+    if mode.as_deref() != Some("consume") {
         return;
     }
 
@@ -1252,4 +1292,642 @@ fn p1501_c10_proof_consumable_with_domain_only_signature() {
         .unwrap();
     let summary = execution_boundary_stub(proof);
     assert!(summary.starts_with("tok-c10:"));
+}
+
+/// P15-01-FIX Criterion 1: Inverted proofs from lead's `audit_p1501.rs` — all 4 findings
+/// (A1, A2 including Defense 2 without REVOKED row, A3, A4) are rejected and logged.
+#[test]
+fn p1501_fix_c1_inverted_audit_proofs_all_rejected_and_logged() {
+    use aiges_domain::{
+        audit_proof_mint_boundaries, AuthorizationTokenEventKind, KillSwitchScope,
+        KillSwitchTriggerSource, NewOrderRequest, OrderEventKind, OrderLifecycleState,
+        REASON_KILL_SWITCH_ACTIVE, REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
+        REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH, REASON_TOKEN_NOT_CONSUMED,
+    };
+
+    let dir = TempDir::new().unwrap();
+    let clock = FixedClock::new(base_time());
+
+    // A1: source guard passes on real workspace; DB rejects AUTHORIZED without consumption row.
+    let ws_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    assert!(
+        audit_proof_mint_boundaries(ws_root).is_ok(),
+        "workspace source guard must pass"
+    );
+    let mut s_a1 = SqliteMarketStore::open(&dir.path().join("a1.sqlite")).unwrap();
+    s_a1.issue_authorization_token(&make_issue_req("t-nocons", "akun-1", 60), &clock)
+        .unwrap();
+    s_a1.create_order_request(&make_order_req("o-nocons", "akun-1"), &clock)
+        .unwrap();
+    let err = s_a1
+        .record_order_event(
+            "o-nocons",
+            OrderLifecycleState::Authorized,
+            OrderEventKind::Transition,
+            Some("t-nocons"),
+            "auth",
+            "attempt without consumption row",
+            "engine",
+            &clock,
+        )
+        .expect_err("AUTHORIZED without consumption row must fail");
+    assert!(err.to_string().contains(REASON_TOKEN_NOT_CONSUMED));
+
+    // A2: kill switch active blocks issuance (logged ISSUE_REJECTED); after deactivate,
+    // token t2 never existed and cannot be consumed.
+    let mut s_a2 = SqliteMarketStore::open(&dir.path().join("a2.sqlite")).unwrap();
+    let g = KillSwitchScope::Global;
+    s_a2.activate_kill_switch(
+        &g,
+        KillSwitchTriggerSource::Manual,
+        "manual",
+        "uji",
+        "owner",
+        &clock,
+    )
+    .unwrap();
+    let err = s_a2
+        .issue_authorization_token(&make_issue_req("t2", "akun-1", 60), &clock)
+        .expect_err("token issued while kill switch active must fail");
+    assert!(err.to_string().contains(REASON_KILL_SWITCH_ACTIVE));
+    assert!(s_a2.list_token_events(Some("t2")).unwrap().iter().any(|e| {
+        e.event_kind == AuthorizationTokenEventKind::IssueRejected
+            && e.reason_code == REASON_KILL_SWITCH_ACTIVE
+    }));
+    s_a2.deactivate_kill_switch(&g, "buka", "owner", &clock)
+        .unwrap();
+    let later = FixedClock::new(base_time() + Duration::seconds(5));
+    assert!(s_a2
+        .consume_authorization_token(&make_consume_req("t2", "c2", "akun-1", "owner"), &later)
+        .is_err());
+
+    // A2 Defense 2: pre-activation token inserted WITHOUT a REVOKED row is STILL rejected
+    // at consume time with `token_issued_before_kill_switch`.
+    let db_a2_def = dir.path().join("a2-def2.sqlite");
+    let mut s_def = SqliteMarketStore::open(&db_a2_def).unwrap();
+    s_def
+        .issue_authorization_token(&make_issue_req("t-pre", "akun-1", 120), &clock)
+        .unwrap();
+    drop(s_def);
+    {
+        // Insert activation + deactivation directly without REVOKED token event.
+        let conn = rusqlite::Connection::open(&db_a2_def).unwrap();
+        let t_act = aiges_domain::utc_to_text(&(base_time() + Duration::seconds(2)));
+        let t_off = aiges_domain::utc_to_text(&(base_time() + Duration::seconds(3)));
+        conn.execute(
+            "INSERT INTO kill_switch_events
+             (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('global', 'global', 'active', 'manual', 'manual', 'uji', 'owner', ?1)",
+            rusqlite::params![t_act],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO kill_switch_events
+             (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('global', 'global', 'inactive', 'manual', 'manual_deactivation', 'buka', 'owner', ?1)",
+            rusqlite::params![t_off],
+        )
+        .unwrap();
+    }
+    let mut s_def = SqliteMarketStore::open(&db_a2_def).unwrap();
+    let err = s_def
+        .consume_authorization_token(
+            &make_consume_req("t-pre", "c-pre", "akun-1", "owner"),
+            &later,
+        )
+        .expect_err("pre-activation token must be rejected even without REVOKED row");
+    assert!(
+        err.to_string()
+            .contains(REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH),
+        "expected {REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH}, got: {err}"
+    );
+    assert!(s_def
+        .list_token_events(Some("t-pre"))
+        .unwrap()
+        .iter()
+        .any(|e| {
+            e.event_kind == AuthorizationTokenEventKind::ConsumeRejected
+                && e.reason_code == REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH
+        }));
+
+    // A3 + A4: SUBMITTED without answer blocks issue AND consume on akun-1;
+    // consumed token t1 cannot authorize a different order o2.
+    let db_a34 = dir.path().join("a34.sqlite");
+    let mut s = SqliteMarketStore::open(&db_a34).unwrap();
+    s.issue_authorization_token(&make_issue_req("t1", "akun-1", 60), &clock)
+        .unwrap();
+    s.create_order_request(&make_order_req("o1", "akun-1"), &clock)
+        .unwrap();
+    s.consume_authorization_token_and_authorize_order(
+        &make_consume_req("t1", "c1", "akun-1", "owner"),
+        "o1",
+        "auth",
+        "authorized",
+        &clock,
+    )
+    .unwrap();
+    s.record_order_event(
+        "o1",
+        OrderLifecycleState::Submitted,
+        OrderEventKind::Transition,
+        None,
+        "submit",
+        "sent",
+        "engine",
+        &clock,
+    )
+    .unwrap();
+    drop(s);
+    let mut s = SqliteMarketStore::open(&db_a34).unwrap();
+    let err = s
+        .issue_authorization_token(&make_issue_req("t3", "akun-1", 60), &clock)
+        .expect_err("issue must fail while order is SUBMITTED");
+    assert!(err
+        .to_string()
+        .contains(REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT));
+    assert!(s.list_token_events(Some("t3")).unwrap().iter().any(|e| {
+        e.event_kind == AuthorizationTokenEventKind::IssueRejected
+            && e.reason_code == REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT
+    }));
+    // Reusing t1 to authorize order o2 with different account/symbol/direction/volume/price/SL must fail.
+    s.create_order_request(
+        &NewOrderRequest {
+            order_id: "o2".into(),
+            request_hash_sha256: HASH_REQ.into(),
+            account_id: "akun-2".into(),
+            symbol: "USDJPY".into(),
+            direction: OrderDirection::Short,
+            requested_volume: dec!(5),
+            worst_price: dec!(1),
+            stop_loss: dec!(2),
+            origin: AuthorizationOrigin::Manual,
+            verdict_hash_sha256: HASH_VERDICT.into(),
+            warnings_hash_sha256: HASH_WARNINGS.into(),
+            actor: "owner".into(),
+        },
+        &clock,
+    )
+    .unwrap();
+    assert!(s
+        .record_order_event(
+            "o2",
+            OrderLifecycleState::Authorized,
+            OrderEventKind::Transition,
+            Some("t1"),
+            "reuse",
+            "attempt reuse",
+            "engine",
+            &clock,
+        )
+        .is_err());
+}
+
+/// P15-01-FIX Criterion 2 (A2): kill switch active rejects issuance; reopened allows new tokens;
+/// 30 concurrent rounds racing `activate_kill_switch` vs `issue_authorization_token` never leave
+/// a consumable token behind.
+#[test]
+fn p1501_fix_a2_kill_switch_blocks_issue_and_race() {
+    use aiges_domain::{KillSwitchScope, KillSwitchTriggerSource, REASON_KILL_SWITCH_ACTIVE};
+
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("a2-race.sqlite");
+    let clock = FixedClock::new(base_time());
+    let later = FixedClock::new(base_time() + Duration::seconds(5));
+
+    // Normal cycle: active blocks, off allows new token.
+    {
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        let acc = KillSwitchScope::Account("acc-norm".into());
+        s.activate_kill_switch(
+            &acc,
+            KillSwitchTriggerSource::Manual,
+            "manual",
+            "halt",
+            "owner",
+            &clock,
+        )
+        .unwrap();
+        let err = s
+            .issue_authorization_token(&make_issue_req("tok-blocked", "acc-norm", 60), &clock)
+            .unwrap_err();
+        assert!(err.to_string().contains(REASON_KILL_SWITCH_ACTIVE));
+        s.deactivate_kill_switch(&acc, "resume", "owner", &clock)
+            .unwrap();
+        s.issue_authorization_token(&make_issue_req("tok-fresh", "acc-norm", 60), &clock)
+            .unwrap();
+        s.consume_authorization_token(
+            &make_consume_req("tok-fresh", "cons-fresh", "acc-norm", "owner"),
+            &later,
+        )
+        .unwrap();
+    }
+
+    // 30 concurrent rounds: activate_kill_switch vs issue_authorization_token.
+    for round in 0..30usize {
+        let round_db = dir.path().join(format!("a2-r{round:02}.sqlite"));
+        drop(SqliteMarketStore::open(&round_db).unwrap());
+        let acc_id = format!("acc-r{round:02}");
+        let tok_id = format!("tok-r{round:02}");
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let b1 = barrier.clone();
+        let b2 = barrier.clone();
+        let p1 = round_db.clone();
+        let p2 = round_db.clone();
+        let a1 = acc_id.clone();
+        let a2 = acc_id.clone();
+        let t1 = tok_id.clone();
+
+        let th_issue = thread::spawn(move || {
+            let mut s = SqliteMarketStore::open(&p1).unwrap();
+            let c = FixedClock::new(base_time());
+            b1.wait();
+            s.issue_authorization_token(&make_issue_req(&t1, &a1, 120), &c)
+                .is_ok()
+        });
+        let th_kill = thread::spawn(move || {
+            let mut s = SqliteMarketStore::open(&p2).unwrap();
+            let c = FixedClock::new(base_time());
+            b2.wait();
+            s.activate_kill_switch(
+                &KillSwitchScope::Account(a2),
+                KillSwitchTriggerSource::Manual,
+                "manual",
+                "race halt",
+                "owner",
+                &c,
+            )
+            .unwrap()
+        });
+
+        let _issued = th_issue.join().unwrap();
+        let _kill = th_kill.join().unwrap();
+
+        let mut s = SqliteMarketStore::open(&round_db).unwrap();
+        s.deactivate_kill_switch(
+            &KillSwitchScope::Account(acc_id.clone()),
+            "after race",
+            "owner",
+            &later,
+        )
+        .unwrap();
+        assert!(
+            s.consume_authorization_token(
+                &make_consume_req(&tok_id, &format!("cons-r{round:02}"), &acc_id, "owner"),
+                &later,
+            )
+            .is_err(),
+            "round {round}: token racing with kill switch activation must never be consumable"
+        );
+    }
+}
+
+/// P15-01-FIX Criterion 3 (A3): SIGKILL after `SUBMITTED` blocks issue and consume on the
+/// affected account across processes while other accounts remain unaffected; startup recovery
+/// is idempotent and reconciliation unblocks the account.
+#[test]
+fn p1501_fix_a3_submitted_blocks_cross_process_sigkill_and_recovery() {
+    use aiges_domain::{
+        OrderEventKind, OrderLifecycleState, REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN,
+        REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT, REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT,
+    };
+    use std::io::{BufRead, BufReader};
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("a3-sigkill.sqlite");
+    let clock = FixedClock::new(base_time());
+
+    // Prepare DB and one pre-issued token on acc-a to test consume blocking after SIGKILL.
+    {
+        let mut s = SqliteMarketStore::open(&db_path).unwrap();
+        s.issue_authorization_token(&make_issue_req("tok-a-waiting", "acc-a", 120), &clock)
+            .unwrap();
+        s.issue_authorization_token(&make_issue_req("tok-b-ok", "acc-b", 120), &clock)
+            .unwrap();
+    }
+
+    let exe = std::env::current_exe().unwrap();
+    let mut child = Command::new(&exe)
+        .args(["--exact", "poc_worker_child", "--nocapture"])
+        .env("AIGES_P1501_CHILD_MODE", "submit_and_hang")
+        .env("AIGES_P1501_DB", &db_path)
+        .env("AIGES_P1501_ORDER_ID", "ord-sigkill")
+        .env("AIGES_P1501_TOKEN_ID", "tok-sigkill")
+        .env("AIGES_P1501_ACCOUNT_ID", "acc-a")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    let mut saw_commit = false;
+    while reader.read_line(&mut line).unwrap() > 0 {
+        if line.contains("SUBMITTED_COMMITTED:ord-sigkill") {
+            saw_commit = true;
+            break;
+        }
+        line.clear();
+    }
+    assert!(saw_commit, "child never reported SUBMITTED_COMMITTED");
+    child.kill().unwrap();
+    let _ = child.wait();
+
+    // New process / store sees SUBMITTED order -> blocks issue AND consume for acc-a only.
+    let mut store = SqliteMarketStore::open(&db_path).unwrap();
+    assert_eq!(
+        store.count_blocking_orders_for_account("acc-a").unwrap(),
+        (1, 0)
+    );
+    assert_eq!(
+        store.count_blocking_orders_for_account("acc-b").unwrap(),
+        (0, 0)
+    );
+
+    let err_issue = store
+        .issue_authorization_token(&make_issue_req("tok-a-after", "acc-a", 60), &clock)
+        .unwrap_err();
+    assert!(err_issue
+        .to_string()
+        .contains(REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT));
+    let err_consume = store
+        .consume_authorization_token(
+            &make_consume_req("tok-a-waiting", "cons-a-waiting", "acc-a", "owner"),
+            &clock,
+        )
+        .unwrap_err();
+    assert!(err_consume
+        .to_string()
+        .contains(REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT));
+
+    // acc-b is unaffected.
+    store
+        .consume_authorization_token(
+            &make_consume_req("tok-b-ok", "cons-b-ok", "acc-b", "owner"),
+            &clock,
+        )
+        .unwrap();
+
+    // Startup recovery converts SUBMITTED -> UNKNOWN once, second call is idempotent no-op.
+    let rec1 = store
+        .recover_submitted_orders_on_startup("engine restarted after crash", "engine", &clock)
+        .unwrap();
+    assert_eq!(rec1.len(), 1);
+    assert_eq!(rec1[0].order_id, "ord-sigkill");
+    assert_eq!(rec1[0].from_state, Some(OrderLifecycleState::Submitted));
+    assert_eq!(rec1[0].to_state, OrderLifecycleState::Unknown);
+    assert_eq!(
+        rec1[0].reason_code,
+        REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN
+    );
+    let rec2 = store
+        .recover_submitted_orders_on_startup("engine restarted again", "engine", &clock)
+        .unwrap();
+    assert!(rec2.is_empty(), "startup recovery must be idempotent");
+    assert_eq!(
+        store.count_blocking_orders_for_account("acc-a").unwrap(),
+        (0, 1)
+    );
+
+    // UNKNOWN still blocks acc-a until RECONCILIATION.
+    let err_unk = store
+        .consume_authorization_token(
+            &make_consume_req("tok-a-waiting", "cons-a-waiting-2", "acc-a", "owner"),
+            &clock,
+        )
+        .unwrap_err();
+    assert!(err_unk
+        .to_string()
+        .contains(REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT));
+
+    store
+        .record_order_event(
+            "ord-sigkill",
+            OrderLifecycleState::Cancelled,
+            OrderEventKind::Reconciliation,
+            None,
+            "broker_absent",
+            "verified absent at broker",
+            "reconciler",
+            &clock,
+        )
+        .unwrap();
+    assert_eq!(
+        store.count_blocking_orders_for_account("acc-a").unwrap(),
+        (0, 0)
+    );
+    store
+        .consume_authorization_token(
+            &make_consume_req("tok-a-waiting", "cons-a-waiting-3", "acc-a", "owner"),
+            &clock,
+        )
+        .unwrap();
+}
+
+/// P15-01-FIX Criterion 4 (A4): all 9 bound fields must match between order and consumption,
+/// one token authorizes at most one order, and atomic consume+authorize leaves zero orphan
+/// consumptions on failure.
+#[test]
+fn p1501_fix_a4_authorize_field_match_single_order_and_atomic() {
+    use aiges_domain::{
+        NewOrderRequest, OrderEventKind, OrderLifecycleState, REASON_ACCOUNT_MISMATCH,
+        REASON_DIRECTION_MISMATCH, REASON_PRICE_WORSE_THAN_BOUND, REASON_REQUEST_HASH_MISMATCH,
+        REASON_STOP_LOSS_MISMATCH, REASON_SYMBOL_MISMATCH, REASON_TOKEN_ALREADY_BOUND_TO_ORDER,
+        REASON_VERDICT_HASH_MISMATCH, REASON_VOLUME_EXCEEDS_BOUND, REASON_WARNINGS_HASH_MISMATCH,
+    };
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("a4.sqlite");
+    let mut store = SqliteMarketStore::open(&db_path).unwrap();
+    let clock = FixedClock::new(base_time());
+
+    store
+        .issue_authorization_token(&make_issue_req("tok-a4-1", "acc-a4", 120), &clock)
+        .unwrap();
+    store
+        .consume_authorization_token(
+            &make_consume_req("tok-a4-1", "cons-a4-1", "acc-a4", "owner"),
+            &clock,
+        )
+        .unwrap();
+
+    type OrderMutate = (&'static str, Box<dyn FnOnce(&mut NewOrderRequest)>);
+    let cases: Vec<OrderMutate> = vec![
+        (
+            REASON_REQUEST_HASH_MISMATCH,
+            Box::new(|o| o.request_hash_sha256 = "9".repeat(64)),
+        ),
+        (
+            REASON_ACCOUNT_MISMATCH,
+            Box::new(|o| o.account_id = "acc-other".into()),
+        ),
+        (
+            REASON_SYMBOL_MISMATCH,
+            Box::new(|o| o.symbol = "GBPUSD".into()),
+        ),
+        (
+            REASON_DIRECTION_MISMATCH,
+            Box::new(|o| o.direction = OrderDirection::Short),
+        ),
+        (
+            REASON_VOLUME_EXCEEDS_BOUND,
+            Box::new(|o| o.requested_volume = dec!(0.40)),
+        ),
+        (
+            REASON_PRICE_WORSE_THAN_BOUND,
+            Box::new(|o| o.worst_price = dec!(1.1060)),
+        ),
+        (
+            REASON_STOP_LOSS_MISMATCH,
+            Box::new(|o| o.stop_loss = dec!(1.0940)),
+        ),
+        (
+            REASON_VERDICT_HASH_MISMATCH,
+            Box::new(|o| o.verdict_hash_sha256 = "8".repeat(64)),
+        ),
+        (
+            REASON_WARNINGS_HASH_MISMATCH,
+            Box::new(|o| o.warnings_hash_sha256 = "7".repeat(64)),
+        ),
+    ];
+
+    for (idx, (expected, mutate)) in cases.into_iter().enumerate() {
+        let oid = format!("ord-bad-{idx}");
+        let mut req = make_order_req(&oid, "acc-a4");
+        mutate(&mut req);
+        store.create_order_request(&req, &clock).unwrap();
+        let err = store
+            .record_order_event(
+                &oid,
+                OrderLifecycleState::Authorized,
+                OrderEventKind::Transition,
+                Some("tok-a4-1"),
+                "auth",
+                "mismatch check",
+                "engine",
+                &clock,
+            )
+            .expect_err("order mismatching consumed token must be rejected");
+        assert!(
+            err.to_string().contains(expected),
+            "case {idx}: expected {expected}, got: {err}"
+        );
+    }
+
+    // Matching order succeeds once.
+    store
+        .create_order_request(&make_order_req("ord-ok-1", "acc-a4"), &clock)
+        .unwrap();
+    store
+        .record_order_event(
+            "ord-ok-1",
+            OrderLifecycleState::Authorized,
+            OrderEventKind::Transition,
+            Some("tok-a4-1"),
+            "auth",
+            "matched",
+            "engine",
+            &clock,
+        )
+        .unwrap();
+
+    // Second identical order trying the SAME consumed token MUST fail.
+    store
+        .create_order_request(&make_order_req("ord-ok-2", "acc-a4"), &clock)
+        .unwrap();
+    let err = store
+        .record_order_event(
+            "ord-ok-2",
+            OrderLifecycleState::Authorized,
+            OrderEventKind::Transition,
+            Some("tok-a4-1"),
+            "auth",
+            "double bind",
+            "engine",
+            &clock,
+        )
+        .expect_err("same token must not authorize two orders");
+    assert!(
+        err.to_string()
+            .contains(REASON_TOKEN_ALREADY_BOUND_TO_ORDER),
+        "expected {REASON_TOKEN_ALREADY_BOUND_TO_ORDER}, got: {err}"
+    );
+
+    // Atomic consume + authorize: failure on non-matching order leaves 0 orphan consumptions.
+    store
+        .issue_authorization_token(&make_issue_req("tok-atom-bad", "acc-a4", 60), &clock)
+        .unwrap();
+    let mut mismatch_order = make_order_req("ord-atom-mismatch", "acc-a4");
+    mismatch_order.symbol = "USDJPY".into();
+    store.create_order_request(&mismatch_order, &clock).unwrap();
+    assert!(store
+        .consume_authorization_token_and_authorize_order(
+            &make_consume_req("tok-atom-bad", "cons-atom-bad", "acc-a4", "owner"),
+            "ord-atom-mismatch",
+            "auth",
+            "must rollback",
+            &clock,
+        )
+        .is_err());
+    assert_eq!(
+        store.count_token_consumptions("tok-atom-bad").unwrap(),
+        0,
+        "failed atomic consume+authorize must leave zero orphan consumptions"
+    );
+
+    // Atomic consume + authorize happy path commits both together.
+    store
+        .create_order_request(&make_order_req("ord-atom-ok", "acc-a4"), &clock)
+        .unwrap();
+    let (proof, ev) = store
+        .consume_authorization_token_and_authorize_order(
+            &make_consume_req("tok-atom-bad", "cons-atom-ok", "acc-a4", "owner"),
+            "ord-atom-ok",
+            "auth",
+            "atomic ok",
+            &clock,
+        )
+        .unwrap();
+    assert_eq!(proof.token_id(), "tok-atom-bad");
+    assert_eq!(ev.to_state, OrderLifecycleState::Authorized);
+    assert_eq!(store.count_token_consumptions("tok-atom-bad").unwrap(), 1);
+    assert_eq!(
+        store.current_order_state("ord-atom-ok").unwrap(),
+        Some(OrderLifecycleState::Authorized)
+    );
+}
+
+/// P15-01-FIX Criterion 5 (A1): source guard passes on real workspace and rejects any new
+/// unauthorized reference to the proof mint constructor or internal feature flag.
+#[test]
+fn p1501_fix_a1_source_guard_and_db_enforcement() {
+    use aiges_domain::audit_proof_mint_boundaries;
+
+    let ws_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    audit_proof_mint_boundaries(ws_root).expect("real workspace must have zero mint violations");
+
+    // Temp workspace with unauthorized reference MUST fail.
+    let tmp = TempDir::new().unwrap();
+    let bad_dir = tmp.path().join("apps").join("demo").join("src");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    let bad_rs = bad_dir.join("main.rs");
+    let sym_seal = concat!("seal_after_", "storage_commit");
+    std::fs::write(&bad_rs, format!("fn bad() {{ let _ = {sym_seal}; }}\n")).unwrap();
+    let violations = audit_proof_mint_boundaries(tmp.path())
+        .expect_err("source guard must fail on unauthorized caller");
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("apps/demo/src/main.rs")),
+        "expected apps/demo/src/main.rs violation, got: {violations:?}"
+    );
 }

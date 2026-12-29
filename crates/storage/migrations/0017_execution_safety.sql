@@ -71,9 +71,10 @@ CREATE TABLE authorization_tokens (
     origin               TEXT NOT NULL CHECK (origin = 'MANUAL'),
     verdict_hash_sha256  TEXT NOT NULL CHECK (length(verdict_hash_sha256) = 64),
     warnings_hash_sha256 TEXT NOT NULL CHECK (length(warnings_hash_sha256) = 64),
-    actor                TEXT NOT NULL CHECK (length(trim(actor)) > 0),
-    issued_at            TEXT NOT NULL CHECK (length(trim(issued_at)) > 0),
-    expires_at           TEXT NOT NULL CHECK (length(trim(expires_at)) > 0)
+    actor                     TEXT NOT NULL CHECK (length(trim(actor)) > 0),
+    issued_at                 TEXT NOT NULL CHECK (length(trim(issued_at)) > 0),
+    expires_at                TEXT NOT NULL CHECK (length(trim(expires_at)) > 0),
+    issued_after_ks_event_seq INTEGER NOT NULL CHECK (issued_after_ks_event_seq >= 0)
 );
 
 CREATE INDEX idx_authorization_tokens_account_issued
@@ -111,9 +112,11 @@ CREATE TABLE authorization_token_consumptions (
     direction           TEXT NOT NULL CHECK (direction IN ('long', 'short')),
     requested_volume    TEXT NOT NULL CHECK (length(trim(requested_volume)) > 0),
     requested_price     TEXT NOT NULL CHECK (length(trim(requested_price)) > 0),
-    requested_stop_loss TEXT NOT NULL CHECK (length(trim(requested_stop_loss)) > 0),
-    actor               TEXT NOT NULL CHECK (length(trim(actor)) > 0),
-    consumed_at         TEXT NOT NULL CHECK (length(trim(consumed_at)) > 0),
+    requested_stop_loss  TEXT NOT NULL CHECK (length(trim(requested_stop_loss)) > 0),
+    verdict_hash_sha256  TEXT NOT NULL CHECK (length(verdict_hash_sha256) = 64),
+    warnings_hash_sha256 TEXT NOT NULL CHECK (length(warnings_hash_sha256) = 64),
+    actor                TEXT NOT NULL CHECK (length(trim(actor)) > 0),
+    consumed_at          TEXT NOT NULL CHECK (length(trim(consumed_at)) > 0),
     FOREIGN KEY (token_id) REFERENCES authorization_tokens(token_id)
 );
 
@@ -260,11 +263,16 @@ CREATE TABLE order_events (
     reason_code   TEXT NOT NULL CHECK (length(trim(reason_code)) > 0),
     reason_detail TEXT NOT NULL,
     actor         TEXT NOT NULL CHECK (length(trim(actor)) > 0),
-    recorded_at   TEXT NOT NULL CHECK (length(trim(recorded_at)) > 0)
+    recorded_at   TEXT NOT NULL CHECK (length(trim(recorded_at)) > 0),
+    CHECK (to_state != 'AUTHORIZED' OR token_id IS NOT NULL)
 );
 
 CREATE INDEX idx_order_events_order_seq
     ON order_events (order_id, event_seq DESC);
+
+CREATE UNIQUE INDEX idx_order_events_unique_authorized_token
+    ON order_events (token_id)
+    WHERE to_state = 'AUTHORIZED' AND token_id IS NOT NULL;
 
 CREATE TRIGGER trg_order_events_no_update
 BEFORE UPDATE ON order_events
@@ -280,8 +288,18 @@ END;
 
 CREATE TRIGGER trg_order_events_no_replace
 BEFORE INSERT ON order_events
-WHEN NEW.event_seq IS NOT NULL
- AND EXISTS (SELECT 1 FROM order_events WHERE event_seq = NEW.event_seq)
+WHEN (
+    NEW.event_seq IS NOT NULL
+    AND EXISTS (SELECT 1 FROM order_events WHERE event_seq = NEW.event_seq)
+)
+OR (
+    NEW.to_state = 'AUTHORIZED'
+    AND NEW.token_id IS NOT NULL
+    AND EXISTS (
+        SELECT 1 FROM order_events
+        WHERE to_state = 'AUTHORIZED' AND token_id = NEW.token_id
+    )
+)
 BEGIN
     SELECT RAISE(ABORT, 'order_events is append-only');
 END;

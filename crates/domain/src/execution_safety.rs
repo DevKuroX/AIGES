@@ -13,6 +13,13 @@ pub const REASON_FORBIDDEN_ORIGIN: &str = "forbidden_origin";
 pub const REASON_TOKEN_NOT_FOUND: &str = "token_not_found";
 pub const REASON_KILL_SWITCH_ACTIVE: &str = "kill_switch_active";
 pub const REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT: &str = "unknown_order_blocks_account";
+pub const REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT: &str = "submitted_order_blocks_account";
+pub const REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN: &str =
+    "startup_recovery_submitted_to_unknown";
+pub const REASON_TOKEN_NOT_CONSUMED: &str = "token_not_consumed";
+pub const REASON_TOKEN_ALREADY_BOUND_TO_ORDER: &str = "token_already_bound_to_order";
+pub const REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH: &str = "token_issued_before_kill_switch";
+pub const REASON_ORDER_MISMATCH: &str = "order_consumption_mismatch";
 pub const REASON_TOKEN_ALREADY_CONSUMED: &str = "token_already_consumed";
 pub const REASON_TOKEN_REVOKED: &str = "token_revoked";
 pub const REASON_CLOCK_ROLLBACK: &str = "clock_rollback";
@@ -409,6 +416,10 @@ pub struct IssuedAuthorizationToken {
     pub actor: String,
     pub issued_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    /// Highest `kill_switch_events.event_seq` present when this token was issued (`0` if empty).
+    /// Used as defense-in-depth at consume time to reject pre-activation tokens even if a
+    /// `REVOKED` row is absent (`P15-01-A2`).
+    pub issued_after_ks_event_seq: i64,
 }
 
 /// Request to atomically consume a single-use authorization token.
@@ -490,6 +501,8 @@ pub struct AuthorizationTokenConsumptionRecord {
     pub requested_volume: Decimal,
     pub requested_price: Decimal,
     pub requested_stop_loss: Decimal,
+    pub verdict_hash_sha256: String,
+    pub warnings_hash_sha256: String,
     pub actor: String,
     pub consumed_at: DateTime<Utc>,
 }
@@ -620,12 +633,24 @@ pub fn verify_token_consumption_bounds(
     Ok(())
 }
 
-/// Move-only, unforgeable proof that a single-use authorization token was verified
+/// Move-only proof that a single-use authorization token was verified
 /// and atomically consumed in SQLite storage (`FR-RISK-10`, `FR-BOT-29` d).
 ///
 /// All fields are private and `Clone`/`Copy`/`Default`/`Deserialize` are deliberately
-/// NOT implemented. Callers outside `aiges-storage` (for example `crates/execution`)
-/// cannot construct or duplicate this value.
+/// NOT implemented.
+///
+/// **Important Cargo feature-unification limitation (`P15-01-A1`):**
+/// The `seal_after_storage_commit` constructor is gated behind the internal feature
+/// `storage-mint`, enabled only by `aiges-storage`. Because Cargo unifies features across
+/// all crates linked into a single binary, any crate in a workspace binary that also links
+/// `aiges-storage` (such as `aiges-worker`) can call `seal_after_storage_commit` in memory
+/// without touching SQLite. Therefore, `OrderAuthorizationProof` is **NOT** the primary
+/// security boundary by itself; primary enforcement lives in SQLite (`P15-01-A4`):
+/// 1. `PROPOSED -> AUTHORIZED` requires a committed `authorization_token_consumptions` row
+///    whose bound fields match `order_requests`, enforced inside the same transaction.
+/// 2. Partial unique index + trigger restrict each consumed token to at most one order.
+/// 3. [`audit_proof_mint_boundaries`] scans `crates/` and `apps/` to forbid calling
+///    `seal_after_storage_commit` or enabling `storage-mint` outside `aiges-storage`.
 ///
 /// Direct construction must fail to compile:
 /// ```compile_fail
@@ -695,6 +720,7 @@ let token = IssuedAuthorizationToken {
     actor: "owner".into(),
     issued_at: now,
     expires_at: now + Duration::seconds(60),
+    issued_after_ks_event_seq: 0,
 };
 let req = ConsumeAuthorizationTokenRequest {
     token_id: "tok-1".into(),
@@ -1141,6 +1167,193 @@ pub fn validate_order_transition(
     }
 }
 
+/// Verifies that an `order_requests` record matches both the issued token and its
+/// committed `authorization_token_consumptions` row across all 9 bound fields (`P15-01-A4`).
+pub fn verify_order_matches_consumption(
+    order: &NewOrderRequest,
+    token: &IssuedAuthorizationToken,
+    consumption: &AuthorizationTokenConsumptionRecord,
+) -> Result<(), TokenRejection> {
+    if order.request_hash_sha256 != consumption.request_hash_sha256
+        || order.request_hash_sha256 != token.request_hash_sha256
+    {
+        return Err(TokenRejection::new(
+            REASON_REQUEST_HASH_MISMATCH,
+            "order request_hash_sha256 does not match consumed token",
+        ));
+    }
+    if order.account_id != consumption.account_id || order.account_id != token.account_id {
+        return Err(TokenRejection::new(
+            REASON_ACCOUNT_MISMATCH,
+            format!(
+                "order account_id '{}' does not match consumed token account_id '{}'",
+                order.account_id, consumption.account_id
+            ),
+        ));
+    }
+    if order.symbol != consumption.symbol || order.symbol != token.symbol {
+        return Err(TokenRejection::new(
+            REASON_SYMBOL_MISMATCH,
+            format!(
+                "order symbol '{}' does not match consumed token symbol '{}'",
+                order.symbol, consumption.symbol
+            ),
+        ));
+    }
+    if order.direction != consumption.direction || order.direction != token.direction {
+        return Err(TokenRejection::new(
+            REASON_DIRECTION_MISMATCH,
+            format!(
+                "order direction '{}' does not match consumed token direction '{}'",
+                order.direction.as_str(),
+                consumption.direction.as_str()
+            ),
+        ));
+    }
+    if order.requested_volume <= Decimal::ZERO
+        || order.requested_volume != consumption.requested_volume
+        || order.requested_volume > token.max_volume
+    {
+        return Err(TokenRejection::new(
+            REASON_VOLUME_EXCEEDS_BOUND,
+            format!(
+                "order requested_volume {} does not match consumed volume {} (max {})",
+                decimal_to_canonical_text(&order.requested_volume),
+                decimal_to_canonical_text(&consumption.requested_volume),
+                decimal_to_canonical_text(&token.max_volume)
+            ),
+        ));
+    }
+    let price_ok = order.worst_price > Decimal::ZERO
+        && order.worst_price == token.worst_price
+        && match order.direction {
+            OrderDirection::Long => consumption.requested_price <= order.worst_price,
+            OrderDirection::Short => consumption.requested_price >= order.worst_price,
+        };
+    if !price_ok {
+        return Err(TokenRejection::new(
+            REASON_PRICE_WORSE_THAN_BOUND,
+            format!(
+                "order worst_price {} does not match consumed price {} / token worst_price {}",
+                decimal_to_canonical_text(&order.worst_price),
+                decimal_to_canonical_text(&consumption.requested_price),
+                decimal_to_canonical_text(&token.worst_price)
+            ),
+        ));
+    }
+    if order.stop_loss <= Decimal::ZERO
+        || order.stop_loss != consumption.requested_stop_loss
+        || order.stop_loss != token.stop_loss
+    {
+        return Err(TokenRejection::new(
+            REASON_STOP_LOSS_MISMATCH,
+            format!(
+                "order stop_loss {} does not match consumed stop_loss {}",
+                decimal_to_canonical_text(&order.stop_loss),
+                decimal_to_canonical_text(&consumption.requested_stop_loss)
+            ),
+        ));
+    }
+    if order.verdict_hash_sha256 != consumption.verdict_hash_sha256
+        || order.verdict_hash_sha256 != token.verdict_hash_sha256
+    {
+        return Err(TokenRejection::new(
+            REASON_VERDICT_HASH_MISMATCH,
+            "order verdict_hash_sha256 does not match consumed token",
+        ));
+    }
+    if order.warnings_hash_sha256 != consumption.warnings_hash_sha256
+        || order.warnings_hash_sha256 != token.warnings_hash_sha256
+    {
+        return Err(TokenRejection::new(
+            REASON_WARNINGS_HASH_MISMATCH,
+            "order warnings_hash_sha256 does not match consumed token",
+        ));
+    }
+    Ok(())
+}
+
+/// Scans all `.rs` and `Cargo.toml` files under `<workspace_root>/crates` and
+/// `<workspace_root>/apps` to ensure `seal_after_storage_commit` and `storage-mint`
+/// are never referenced outside their sanctioned definition and `aiges-storage` (`P15-01-A1`).
+pub fn audit_proof_mint_boundaries(workspace_root: &std::path::Path) -> Result<(), Vec<String>> {
+    const ALLOWED_SEAL_CALLERS: &[&str] = &[
+        "crates/domain/src/execution_safety.rs",
+        "crates/storage/src/execution_safety.rs",
+    ];
+    const ALLOWED_FEATURE_REFS: &[&str] = &[
+        "crates/domain/Cargo.toml",
+        "crates/domain/src/execution_safety.rs",
+        "crates/storage/Cargo.toml",
+    ];
+
+    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
+            if path.is_dir() {
+                if name == "target" || name == ".git" {
+                    continue;
+                }
+                walk(&path, root, out);
+                continue;
+            }
+            let is_rs = path.extension().and_then(|e| e.to_str()) == Some("rs");
+            let is_cargo_toml = name == "Cargo.toml";
+            if !is_rs && !is_cargo_toml {
+                continue;
+            }
+            let Ok(rel_path) = path.strip_prefix(root) else {
+                continue;
+            };
+            let rel_norm = rel_path
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let Ok(contents) = std::fs::read_to_string(&path) else {
+                out.push(format!("{rel_norm}:0: unreadable source file"));
+                continue;
+            };
+            for (idx, line) in contents.lines().enumerate() {
+                let line_no = idx + 1;
+                if line.contains("seal_after_storage_commit")
+                    && !ALLOWED_SEAL_CALLERS.contains(&rel_norm.as_str())
+                {
+                    out.push(format!(
+                        "{rel_norm}:{line_no}: forbidden reference to seal_after_storage_commit"
+                    ));
+                }
+                if line.contains("storage-mint")
+                    && !ALLOWED_FEATURE_REFS.contains(&rel_norm.as_str())
+                {
+                    out.push(format!(
+                        "{rel_norm}:{line_no}: forbidden reference to storage-mint"
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut violations = Vec::new();
+    for top in ["crates", "apps"] {
+        let dir = workspace_root.join(top);
+        if dir.is_dir() {
+            walk(&dir, workspace_root, &mut violations);
+        }
+    }
+    violations.sort();
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1166,6 +1379,7 @@ mod tests {
             actor: "owner".to_string(),
             issued_at,
             expires_at: issued_at + Duration::seconds(ttl_seconds),
+            issued_after_ks_event_seq: 0,
         }
     }
 
