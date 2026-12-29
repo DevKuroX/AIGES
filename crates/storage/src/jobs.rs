@@ -20,7 +20,7 @@ use aiges_domain::job::{job_v1_comparison_hash, JOB_CONTRACT_VERSION_V1};
 use aiges_domain::{
     job_id_for_idempotency_key, utc_from_text, utc_to_text, AttemptOutcome, DomainError,
     DomainResult, ErrorClass, JobAttempt, JobContract, JobId, JobStatus, JobType, NewJob,
-    ReportContract, JOB_CONTRACT_VERSION,
+    ReportContract, JOB_CONTRACT_VERSION, REASON_NON_SYNTHETIC_INPUT,
 };
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::types::ValueRef;
@@ -458,8 +458,143 @@ pub(crate) fn build_queued_contract(
     }
 }
 
-fn insert_report_in_tx(conn: &Connection, report: &ReportContract) -> DomainResult<()> {
+/// Legacy Option A finding prefix (removed in P0B-16, K-56); forbidden in `job_reports`.
+pub(crate) const LEGACY_OPTION_A_EWMAC_PREFIX: &str = "EWMAC_REPORT_PAYLOAD_V1:";
+
+pub(crate) fn reject_legacy_option_a_report(report: &ReportContract) -> DomainResult<()> {
+    if report
+        .findings
+        .iter()
+        .any(|f| f.starts_with(LEGACY_OPTION_A_EWMAC_PREFIX))
+    {
+        return Err(DomainError::ValidationError(format!(
+            "{REASON_NON_SYNTHETIC_INPUT}: legacy Option A EWMAC payload is removed and forbidden in job_reports (K-56, P0B-06-A10)"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn load_job_for_tx(
+    conn: &Connection,
+    job_id: &JobId,
+) -> DomainResult<Option<JobContract>> {
+    load_job_from(conn, job_id)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn complete_job_attempt_in_tx(
+    tx: &Connection,
+    job: &JobContract,
+    attempt_number: u32,
+    effective_outcome: AttemptOutcome,
+    error_class: Option<ErrorClass>,
+    error_message: Option<String>,
+    result_ref: Option<String>,
+    report: Option<&ReportContract>,
+    now: DateTime<Utc>,
+) -> DomainResult<FinishOutcome> {
+    let mut updated = job.clone();
+    match effective_outcome {
+        AttemptOutcome::Succeeded => {
+            updated.status = JobStatus::Succeeded;
+            updated.finished_at = Some(now);
+            updated.result_ref = result_ref.clone();
+            updated.error_class = None;
+            updated.error_message = None;
+            if let Some(report) = report {
+                insert_report_in_tx(tx, report)?;
+            }
+        }
+        AttemptOutcome::FailedTransient => {
+            updated.error_class = Some(ErrorClass::Transient);
+            updated.error_message = error_message.clone();
+            updated.result_ref = None;
+            if job.attempt_count < job.max_attempts {
+                updated.status = JobStatus::Queued;
+                updated.finished_at = None;
+                updated.last_heartbeat_at = None;
+            } else {
+                updated.status = JobStatus::Failed;
+                updated.finished_at = Some(now);
+            }
+        }
+        AttemptOutcome::FailedPermanent => {
+            updated.status = JobStatus::Failed;
+            updated.finished_at = Some(now);
+            updated.error_class = error_class.or(Some(ErrorClass::Permanent));
+            updated.error_message = error_message.clone();
+            if let Some(report) = report {
+                insert_report_in_tx(tx, report)?;
+                updated.result_ref = result_ref.clone();
+            } else {
+                updated.result_ref = None;
+            }
+        }
+        AttemptOutcome::Cancelled => {
+            updated.status = JobStatus::Cancelled;
+            updated.finished_at = Some(now);
+            updated.result_ref = None;
+            updated.error_class = None;
+            updated.error_message =
+                error_message.or_else(|| Some("cancelled cooperatively".to_string()));
+        }
+        AttemptOutcome::TimedOut => {
+            updated.status = JobStatus::TimedOut;
+            updated.finished_at = Some(now);
+            updated.result_ref = None;
+            updated.error_class = None;
+            updated.error_message = error_message.or_else(|| Some("job timed out".to_string()));
+        }
+    }
+
+    let attempt_rows = tx
+        .execute(
+            "UPDATE job_attempts
+             SET finished_at = ?3, outcome = ?4, error_class = ?5, error_message = ?6,
+                 result_ref = ?7
+             WHERE job_id = ?1 AND attempt_number = ?2 AND finished_at IS NULL",
+            params![
+                job.job_id.as_str(),
+                job.attempt_count,
+                utc_to_text(&now),
+                effective_outcome.as_str(),
+                updated.error_class.map(|c| c.as_str().to_string()),
+                updated.error_message,
+                updated.result_ref,
+            ],
+        )
+        .map_err(|e| storage_err(e.to_string()))?;
+    if attempt_rows != 1 {
+        return Err(storage_err(format!(
+            "no open attempt {} for job '{}'",
+            job.attempt_count, job.job_id
+        )));
+    }
+
+    tx.execute(
+        "UPDATE jobs
+         SET status = ?2, started_at = ?3, finished_at = ?4, last_heartbeat_at = ?5,
+             result_ref = ?6, error_class = ?7, error_message = ?8, cancel_requested = 0
+         WHERE job_id = ?1 AND status = 'RUNNING' AND attempt_count = ?9",
+        params![
+            job.job_id.as_str(),
+            updated.status.as_str(),
+            opt_ts(&updated.started_at),
+            opt_ts(&updated.finished_at),
+            opt_ts(&updated.last_heartbeat_at),
+            updated.result_ref,
+            updated.error_class.map(|c| c.as_str().to_string()),
+            updated.error_message,
+            i64::from(attempt_number),
+        ],
+    )
+    .map_err(|e| storage_err(e.to_string()))?;
+    Ok(FinishOutcome::Recorded)
+}
+
+pub(crate) fn insert_report_in_tx(conn: &Connection, report: &ReportContract) -> DomainResult<()> {
     report.validate()?;
+    reject_legacy_option_a_report(report)?;
     let scope_json = serde_json::to_string(&report.scope)
         .map_err(|e| storage_err(format!("report scope encoding failed: {e}")))?;
     let findings_json = serde_json::to_string(&report.findings)
@@ -1037,6 +1172,7 @@ impl SqliteMarketStore {
                 )));
             }
             report.validate()?;
+            reject_legacy_option_a_report(report)?;
         }
 
         let tx = self
@@ -1084,104 +1220,45 @@ impl SqliteMarketStore {
             outcome
         };
 
-        let mut updated = job.clone();
-        match effective_outcome {
-            AttemptOutcome::Succeeded => {
-                updated.status = JobStatus::Succeeded;
-                updated.finished_at = Some(now);
-                updated.result_ref = result_ref.clone();
-                updated.error_class = None;
-                updated.error_message = None;
-                if let Some(report) = report {
-                    insert_report_in_tx(&tx, report)?;
-                }
-            }
-            AttemptOutcome::FailedTransient => {
-                updated.error_class = Some(ErrorClass::Transient);
-                updated.error_message = error_message.clone();
-                updated.result_ref = None;
-                if job.attempt_count < job.max_attempts {
-                    updated.status = JobStatus::Queued;
-                    updated.finished_at = None;
-                    updated.last_heartbeat_at = None;
-                } else {
-                    updated.status = JobStatus::Failed;
-                    updated.finished_at = Some(now);
-                }
-            }
-            AttemptOutcome::FailedPermanent => {
-                updated.status = JobStatus::Failed;
-                updated.finished_at = Some(now);
-                updated.error_class = error_class.or(Some(ErrorClass::Permanent));
-                updated.error_message = error_message.clone();
-                if let Some(report) = report {
-                    insert_report_in_tx(&tx, report)?;
-                    updated.result_ref = result_ref.clone();
-                } else {
-                    updated.result_ref = None;
-                }
-            }
-            AttemptOutcome::Cancelled => {
-                updated.status = JobStatus::Cancelled;
-                updated.finished_at = Some(now);
-                updated.result_ref = None;
-                updated.error_class = None;
-                updated.error_message =
-                    error_message.or_else(|| Some("cancelled cooperatively".to_string()));
-            }
-            AttemptOutcome::TimedOut => {
-                updated.status = JobStatus::TimedOut;
-                updated.finished_at = Some(now);
-                updated.result_ref = None;
-                updated.error_class = None;
-                updated.error_message = error_message.or_else(|| Some("job timed out".to_string()));
-            }
-        }
-
-        let attempt_rows = tx
-            .execute(
-                "UPDATE job_attempts
-                 SET finished_at = ?3, outcome = ?4, error_class = ?5, error_message = ?6,
-                     result_ref = ?7
-                 WHERE job_id = ?1 AND attempt_number = ?2 AND finished_at IS NULL",
-                params![
-                    job_id.as_str(),
-                    job.attempt_count,
-                    utc_to_text(&now),
-                    effective_outcome.as_str(),
-                    updated.error_class.map(|c| c.as_str().to_string()),
-                    updated.error_message,
-                    updated.result_ref,
-                ],
-            )
-            .map_err(|e| storage_err(e.to_string()))?;
-        if attempt_rows != 1 {
-            return Err(storage_err(format!(
-                "no open attempt {} for job '{}'",
-                job.attempt_count, job_id
+        // P0B-06-A10 (K-56): generic `finish_attempt` cannot succeed a RunEwmacStrategy job
+        // without the dedicated Option B strategy commit carrying verified SyntheticOriginProof.
+        if job.job_type == JobType::RunEwmacStrategy
+            && effective_outcome == AttemptOutcome::Succeeded
+        {
+            return Err(DomainError::ValidationError(format!(
+                "{REASON_NON_SYNTHETIC_INPUT}: RunEwmacStrategy jobs cannot succeed via generic finish_attempt; must use commit_strategy_run_and_succeed_job with verified SyntheticOriginProof (K-56, P0B-06-A10)"
             )));
         }
 
-        tx.execute(
-            "UPDATE jobs
-             SET status = ?2, started_at = ?3, finished_at = ?4, last_heartbeat_at = ?5,
-                 result_ref = ?6, error_class = ?7, error_message = ?8, cancel_requested = 0
-             WHERE job_id = ?1 AND status = 'RUNNING' AND attempt_count = ?9",
-            params![
-                job_id.as_str(),
-                updated.status.as_str(),
-                opt_ts(&updated.started_at),
-                opt_ts(&updated.finished_at),
-                opt_ts(&updated.last_heartbeat_at),
-                updated.result_ref,
-                updated.error_class.map(|c| c.as_str().to_string()),
-                updated.error_message,
-                i64::from(attempt_number),
-            ],
-        )
-        .map_err(|e| storage_err(e.to_string()))?;
+        let finish = complete_job_attempt_in_tx(
+            &tx,
+            &job,
+            attempt_number,
+            effective_outcome,
+            error_class,
+            error_message.clone(),
+            result_ref,
+            report,
+            now,
+        )?;
+        if job.job_type == JobType::RunEwmacStrategy
+            && effective_outcome != AttemptOutcome::Succeeded
+        {
+            let fail_reason = error_message
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| {
+                    format!("job attempt ended with {}", effective_outcome.as_str())
+                });
+            crate::ewmac::record_failed_strategy_run_outcome_if_open_in_tx(
+                &tx,
+                job_id,
+                attempt_number,
+                &fail_reason,
+                now,
+            )?;
+        }
         tx.commit().map_err(|e| storage_err(e.to_string()))?;
-        Ok(FinishOutcome::Recorded)
+        Ok(finish)
     }
 
     /// Inserts an append-only report without changing its content. The database triggers

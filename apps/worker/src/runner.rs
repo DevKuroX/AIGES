@@ -2186,6 +2186,9 @@ pub fn finish_job_result(
 ) -> Result<FinishOutcome, String> {
     let now = clock.now();
     let attempt_number = job.attempt_count;
+    if result.is_err() && job.job_type == JobType::RunEwmacStrategy {
+        store.clear_staged_strategy_commit(&job.job_id, attempt_number);
+    }
     let outcome = match result {
         Ok(output) if job.job_type == JobType::RunEwmacStrategy => {
             ewmac_job::commit_ewmac_job_output(store, job, attempt_number, &output, now)
@@ -2471,11 +2474,22 @@ fn claim_and_execute_cli_job(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("job '{job_id}' disappeared after execution"))?;
     match result {
-        Ok(output) => Ok(CliJobOutcome {
-            output_json: output.output_json,
-            report: output.report,
-            job,
-        }),
+        Ok(output) => {
+            if job.status != aiges_domain::JobStatus::Succeeded {
+                return Err(job.error_message.unwrap_or_else(|| {
+                    format!(
+                        "job '{}' did not succeed (status {})",
+                        job.job_id,
+                        job.status.as_str()
+                    )
+                }));
+            }
+            Ok(CliJobOutcome {
+                output_json: output.output_json,
+                report: output.report,
+                job,
+            })
+        }
         Err(JobExecutionError::Interrupted(JobInterrupt::Cancelled)) => {
             Err("job cancelled cooperatively".to_string())
         }

@@ -1,5 +1,5 @@
-//! Worker job runner for EWMAC 16/64 daily v1 (`JobType::RunEwmacStrategy`, `B-02` / `P0B-06`,
-//! `K-56` Option A synthetic-only storage in `job_reports`).
+//! Worker job runner for EWMAC 16/64 daily v1 (`JobType::RunEwmacStrategy`, `B-02` / `P0B-16`,
+//! `K-56` Option B general append-only strategy storage, `P0B-06-A8`/`A9`/`A10`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -8,16 +8,15 @@ use aiges_data::derived_bars::DERIVED_DAILY_ALGORITHM_VERSION;
 use aiges_data::providers::exness::exness_listing_id;
 use aiges_domain::config::GapProfileAccessMode;
 use aiges_domain::{
-    compute_ewmac_decisions_digest, load_cost_model, load_ewmac_run_config,
+    canonical_json_string, compute_ewmac_decisions_digest, load_cost_model, load_ewmac_run_config,
     load_forecast_combination_config, load_gap_profile_config, load_instrument_spec_config,
     load_venue_holidays_config, utc_from_text, utc_to_text, AuditedValue, DataOriginClass, Decimal,
-    Direction, EventAssessment, EventDecision, EwmacAccountDecisionRecord, EwmacDecisionKind,
-    EwmacDecisionRecord, EwmacJobReportPayload, EwmacReportCounts, EwmacSignalCandidate,
+    Direction, DomainError, EventAssessment, EventDecision, EwmacAccountDecisionRecord,
+    EwmacDecisionKind, EwmacDecisionRecord, EwmacReportCounts, EwmacSignalCandidate,
     EwmacTrialIdentity, ExitEventSequenceState, ExitKind, InstrumentSpecEntry, MarketClass,
     PositionState, PriorExitEventStatus, ReportContract, ResearchDecision, RiskDecision,
-    SwapCostInput, SwapMode, SyntheticOriginProof, EWMAC_STORAGE_PROFILE, EWMAC_STRATEGY_ID,
-    EWMAC_STRATEGY_VERSION, EWMAC_TRIAL_MUTABILITY_DISCLAIMER, REASON_NON_SYNTHETIC_INPUT,
-    REPORT_SCHEMA_VERSION,
+    SwapCostInput, SwapMode, SyntheticOriginProof, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
+    REASON_NON_SYNTHETIC_INPUT, REPORT_SCHEMA_VERSION, STRATEGY_STORAGE_PROFILE_V1,
 };
 use aiges_research::{
     build_eligible_mid_daily_bars, compute_signal_id, evaluate_ewmac_decision, is_trading_day,
@@ -33,7 +32,8 @@ use aiges_risk_event::{
     REASON_PORTFOLIO_ASSESSMENT_NOT_PROVIDED,
 };
 use aiges_storage::{
-    sha256_hex_bytes, validate_single_calendar_sha, SqliteMarketStore, StoredIntradayBarWithOrigin,
+    sha256_hex_bytes, validate_single_calendar_sha, IntradayH1RunCache, NewStrategyRun,
+    NewStrategyTrial, SqliteMarketStore, StoredIntradayBarWithOrigin, StrategyRunCommit,
 };
 use chrono::{Duration, NaiveDate};
 use rust_decimal_macros::dec;
@@ -223,8 +223,7 @@ fn swap_cost_input_for_mode(swap_mode: SwapMode) -> SwapCostInput {
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_accounts_for_candidate(
-    store: &SqliteMarketStore,
-    listing_id: &aiges_domain::ListingId,
+    h1_cache: &IntradayH1RunCache,
     candidate: &EwmacSignalCandidate,
     atr_unrounded: Decimal,
     requires_closed_signal_id: Option<String>,
@@ -258,9 +257,13 @@ fn evaluate_accounts_for_candidate(
     };
 
     // Primary Signal Quality cohort (L-20): account_eval_time == signal decision_time.
+    // P0B-06-A9: K-27 as_of filter runs in memory over the single H1 load for this run.
     let eval_time = candidate.decision_time;
-    let quote_bars = store.load_intraday_bars_as_of_with_origin(listing_id, "H1", eval_time)?;
-    let quote_inputs: Vec<H1BarInput> = quote_bars.iter().map(to_h1_input).collect();
+    let quote_inputs: Vec<H1BarInput> = h1_cache
+        .bars_as_of(eval_time)
+        .into_iter()
+        .map(to_h1_input)
+        .collect();
     let acct_quote = select_quote_from_h1(&quote_inputs, eval_time);
 
     // If commission currency A != quote currency B and this pair is A/B, reuse the pair's quote.
@@ -529,12 +532,12 @@ pub(super) fn run_ewmac_strategy(
 
     let end_ts = utc_from_text(&params.end_time_utc)?;
     let end_date = end_ts.date_naive();
-    let start_date_override = params
+    let start_ts_override = params
         .start_time_utc
         .as_deref()
         .map(utc_from_text)
-        .transpose()?
-        .map(|t| t.date_naive());
+        .transpose()?;
+    let start_date_override = start_ts_override.map(|t| t.date_naive());
 
     // Check derived daily bars exist for this exact calendar SHA (Bab 4.9).
     let all_derived_latest = rt.store.load_derived_daily_bars(
@@ -552,30 +555,76 @@ pub(super) fn run_ewmac_strategy(
         )));
     }
 
-    // Load prior EWMAC reports from `job_reports` (enforces single calendar SHA per DB, M23).
-    let prior_reports = rt
+    // P0B-06-A9: load ALL H1 bar versions for this listing ONCE per run and verify synthetic
+    // provenance in memory before committing trial/run or computing any decision.
+    let h1_cache = rt.store.load_intraday_h1_run_cache(&listing_id)?;
+    let mut precheck_h1_ids: BTreeSet<i64> = h1_cache.all_observation_ids().into_iter().collect();
+    for db in &all_derived_latest {
+        for &obs_id in &db.input_observation_ids {
+            if h1_cache.get_by_observation_id(obs_id).is_none() {
+                return Err(ExecError::Failed(format!(
+                    "{REASON_NON_SYNTHETIC_INPUT}: derived daily bar references H1 observation_id={obs_id} missing from listing H1 cache"
+                )));
+            }
+            precheck_h1_ids.insert(obs_id);
+        }
+    }
+    let precheck_ids_vec: Vec<i64> = precheck_h1_ids.into_iter().collect();
+    let provenance = rt
         .store
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, &norm_symbol)?;
-    if let Some(first_prior) = prior_reports.first() {
+        .verify_synthetic_only_db_with_h1_cache(&h1_cache, &precheck_ids_vec)
+        .map_err(|e| ExecError::Failed(format!("{REASON_NON_SYNTHETIC_INPUT}: {e}")))?;
+
+    // Load prior state strictly from Option B strategy tables (NEVER from job_reports, K-56).
+    let prior_runs = rt
+        .store
+        .load_strategy_runs(EWMAC_STRATEGY_ID, &norm_symbol)?;
+    let prior_trials = rt.store.load_strategy_trials(Some(EWMAC_STRATEGY_ID))?;
+    let prior_decisions = rt
+        .store
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, &norm_symbol)?;
+    let prior_accounts_for_trial = rt.store.load_strategy_account_decisions(
+        EWMAC_STRATEGY_ID,
+        &norm_symbol,
+        Some(&params.trial_hash_sha256),
+    )?;
+
+    if let Some(first_run) = prior_runs.first() {
         validate_single_calendar_sha(
             EWMAC_STRATEGY_ID,
             &norm_symbol,
-            &first_prior.calendar_sha256,
+            &first_run.calendar_sha256,
             &cal_cfg.sha256,
         )
         .map_err(|e| ExecError::Failed(e.to_string()))?;
-        // New trial may reuse stored signals ONLY when signal-affecting configs match (Bab 4.7).
-        if first_prior.trial_identity.parameters != params.trial_identity.parameters
-            || first_prior.trial_identity.forecast_config_sha256
-                != params.trial_identity.forecast_config_sha256
-            || first_prior.trial_identity.instrument_config_sha256
-                != params.trial_identity.instrument_config_sha256
+        if let Some(first_trial) = prior_trials
+            .iter()
+            .find(|t| t.trial_hash_sha256 == first_run.trial_hash_sha256)
         {
-            return Err(ExecError::Failed(
-                "signal-affecting configuration differs from stored EWMAC decisions in this DB (Bab 4.7)"
-                    .to_string(),
-            ));
+            let stored_id: EwmacTrialIdentity = serde_json::from_str(&first_trial.identity_json)
+                .map_err(|e| {
+                    ExecError::Failed(format!("invalid stored trial identity JSON: {e}"))
+                })?;
+            if stored_id.parameters != params.trial_identity.parameters
+                || stored_id.forecast_config_sha256 != params.trial_identity.forecast_config_sha256
+                || stored_id.instrument_config_sha256
+                    != params.trial_identity.instrument_config_sha256
+            {
+                return Err(ExecError::Failed(
+                    "signal-affecting configuration differs from stored strategy decisions in this DB (Bab 4.7)"
+                        .to_string(),
+                ));
+            }
         }
+    }
+    if let Some(first_dec) = prior_decisions.first() {
+        validate_single_calendar_sha(
+            EWMAC_STRATEGY_ID,
+            &norm_symbol,
+            &first_dec.calendar_sha256,
+            &cal_cfg.sha256,
+        )
+        .map_err(|e| ExecError::Failed(e.to_string()))?;
     }
 
     let mut prior_decisions_by_date: BTreeMap<NaiveDate, EwmacDecisionRecord> = BTreeMap::new();
@@ -583,28 +632,16 @@ pub(super) fn run_ewmac_strategy(
     let mut last_direction: Option<Direction> = None;
     let mut last_signal: Option<EwmacSignalCandidate> = None;
     let mut last_decision_date: Option<NaiveDate> = None;
-    // Exit event numbers are per signal and only a new signal issues one, for the signal before it,
-    // so no event has been applied to the last stored signal yet.
-    let mut exit_seq_state = ExitEventSequenceState {
-        last_applied_seq: None,
-        position: PositionState::Open,
-    };
     let mut prior_signal_for_sig: BTreeMap<String, Option<String>> = BTreeMap::new();
 
-    for rep in &prior_reports {
-        for dec in &rep.decisions {
-            prior_decisions_by_date
-                .entry(dec.decision_time.date_naive())
-                .or_insert_with(|| dec.clone());
-        }
-        for acct in &rep.account_decisions {
-            if acct.trial_hash_sha256 == params.trial_hash_sha256 {
-                prior_account_keys_for_trial
-                    .insert((acct.signal_id.clone(), acct.account_id.clone()));
-            }
-        }
+    for dec in &prior_decisions {
+        prior_decisions_by_date
+            .entry(dec.decision_time.date_naive())
+            .or_insert_with(|| dec.clone());
     }
-    // State follows decision dates; report order depends on the wall clock.
+    for acct in &prior_accounts_for_trial {
+        prior_account_keys_for_trial.insert((acct.signal_id.clone(), acct.account_id.clone()));
+    }
     for (date, dec) in &prior_decisions_by_date {
         if dec.decision == EwmacDecisionKind::SignalCandidate {
             let prev_id = last_signal.as_ref().map(|s| s.signal_id.clone());
@@ -615,20 +652,19 @@ pub(super) fn run_ewmac_strategy(
         last_decision_date = Some(*date);
     }
 
-    // Collect every H1 observation_id that will be read BEFORE the first decision (`Bab 4.8`).
-    let mut precheck_h1_ids: BTreeSet<i64> = BTreeSet::new();
-    for db in &all_derived_latest {
-        precheck_h1_ids.extend(db.input_observation_ids.iter().copied());
-    }
-    let end_quote_bars =
+    let mut exit_seq_state = if let Some(ref sig) = last_signal {
         rt.store
-            .load_intraday_bars_as_of_with_origin(&listing_id, "H1", end_ts)?;
-    precheck_h1_ids.extend(end_quote_bars.iter().map(|b| b.observation_id));
-    let precheck_ids_vec: Vec<i64> = precheck_h1_ids.into_iter().collect();
-    let provenance = rt
-        .store
-        .verify_synthetic_only_db_and_h1_bars(&precheck_ids_vec)
-        .map_err(|e| ExecError::Failed(format!("{REASON_NON_SYNTHETIC_INPUT}: {e}")))?;
+            .strategy_exit_event_sequence_state(&sig.signal_id)?
+            .unwrap_or(ExitEventSequenceState {
+                last_applied_seq: None,
+                position: PositionState::Open,
+            })
+    } else {
+        ExitEventSequenceState {
+            last_applied_seq: None,
+            position: PositionState::Open,
+        }
+    };
 
     let mut config_versions_sha256 = BTreeMap::new();
     config_versions_sha256.insert(
@@ -673,9 +709,60 @@ pub(super) fn run_ewmac_strategy(
         EventDecision::Warning
     };
 
+    // Validate start_time_utc skip guard BEFORE committing run / computing decisions (P-05).
+    let first_candidate_date = if let Some(prev_d) = last_decision_date {
+        prev_d + Duration::days(1)
+    } else {
+        let trade_dates: BTreeSet<NaiveDate> =
+            all_derived_latest.iter().map(|b| b.trade_date).collect();
+        let first = trade_dates
+            .iter()
+            .nth(EWMAC_WARMUP_BARS - 1)
+            .map_or(cal_cfg.valid_from, |d| {
+                cal_cfg.valid_from.min(*d + Duration::days(1))
+            });
+        if start_date_override.is_some_and(|start_d| start_d > first) {
+            return Err(ExecError::Failed(format!(
+                "start_time_utc would skip decision days from {first}; the stored direction would be wrong (P-05)"
+            )));
+        }
+        first
+    };
+
+    // Commit trial + run to SQLite BEFORE computing the very first decision (FR-RESEARCH-23, P0B-16).
+    let run_id = format!("srun-{}-a{}", rt.job.job_id.as_str(), rt.job.attempt_count);
+    let identity_val = serde_json::to_value(&params.trial_identity)?;
+    let identity_json = canonical_json_string(&identity_val)?;
+    let config_versions_json = serde_json::to_string(&config_versions_sha256)?;
+    let new_trial = NewStrategyTrial {
+        trial_hash_sha256: params.trial_hash_sha256.clone(),
+        strategy_id: EWMAC_STRATEGY_ID.to_string(),
+        strategy_version: EWMAC_STRATEGY_VERSION.to_string(),
+        identity_json,
+    };
+    let new_run = NewStrategyRun {
+        run_id: run_id.clone(),
+        trial_hash_sha256: params.trial_hash_sha256.clone(),
+        job_id: rt.job.job_id.clone(),
+        attempt_number: rt.job.attempt_count,
+        strategy_id: EWMAC_STRATEGY_ID.to_string(),
+        strategy_version: EWMAC_STRATEGY_VERSION.to_string(),
+        engine_version: EWMAC_ENGINE_VERSION.to_string(),
+        instrument: norm_symbol.clone(),
+        data_origin: DataOriginClass::SyntheticFixture,
+        calendar_version: cal_cfg.version.clone(),
+        calendar_sha256: cal_cfg.sha256.clone(),
+        config_versions_json,
+        range_start_utc: start_ts_override,
+        range_end_utc: end_ts,
+        warm_up_status: warm_up_status.to_string(),
+        provenance_digest_sha256: provenance.digest_hex(),
+    };
+    rt.store
+        .begin_strategy_run(&new_trial, &new_run, Some(&provenance), rt.clock.now())?;
+
     let mut new_decisions: Vec<EwmacDecisionRecord> = Vec::new();
     let mut new_account_decisions: Vec<EwmacAccountDecisionRecord> = Vec::new();
-    let mut read_h1_ids_runtime: BTreeSet<i64> = precheck_ids_vec.iter().copied().collect();
 
     // 1. Evaluate accounts for any already-stored SIGNAL_CANDIDATEs missing in THIS trial (`Bab 4.7`).
     for (sig_date, existing_dec) in &prior_decisions_by_date {
@@ -707,8 +794,7 @@ pub(super) fn run_ewmac_strategy(
         })?;
         let req_closed = prior_signal_for_sig.get(&cand.signal_id).cloned().flatten();
         let acct_rows = evaluate_accounts_for_candidate(
-            rt.store,
-            &listing_id,
+            &h1_cache,
             cand,
             atr_val,
             req_closed,
@@ -733,27 +819,6 @@ pub(super) fn run_ewmac_strategy(
     }
 
     // 2. Process every trading day strictly after `last_decision_date` up to `end_date` (Bab 4.4).
-    let first_candidate_date = if let Some(prev_d) = last_decision_date {
-        prev_d + Duration::days(1)
-    } else {
-        // P-05: the direction starts on the 300th eligible bar, also before the calendar window.
-        // The 300th bar of any quality is the earliest day that can be; days before it are T2.
-        let trade_dates: BTreeSet<NaiveDate> =
-            all_derived_latest.iter().map(|b| b.trade_date).collect();
-        let first = trade_dates
-            .iter()
-            .nth(EWMAC_WARMUP_BARS - 1)
-            .map_or(cal_cfg.valid_from, |d| {
-                cal_cfg.valid_from.min(*d + Duration::days(1))
-            });
-        if start_date_override.is_some_and(|start_d| start_d > first) {
-            return Err(ExecError::Failed(format!(
-                "start_time_utc would skip decision days from {first}; the stored direction would be wrong (P-05)"
-            )));
-        }
-        first
-    };
-
     let mut cur_date = first_candidate_date;
     while cur_date <= end_date {
         rt.checkpoint()?;
@@ -773,16 +838,19 @@ pub(super) fn run_ewmac_strategy(
             &cal_cfg.sha256,
             decision_time,
         )?;
-        let obs_ids: Vec<i64> = daily_as_of
-            .iter()
-            .flat_map(|b| b.input_observation_ids.iter().copied())
-            .collect();
-        read_h1_ids_runtime.extend(obs_ids.iter().copied());
-        let h1_map_raw = rt.store.load_intraday_bars_by_observation_ids(&obs_ids)?;
-        let h1_map: BTreeMap<i64, H1BarInput> = h1_map_raw
-            .iter()
-            .map(|(k, v)| (*k, to_h1_input(v)))
-            .collect();
+        let mut h1_map: BTreeMap<i64, H1BarInput> = BTreeMap::new();
+        for db in &daily_as_of {
+            for &obs_id in &db.input_observation_ids {
+                if let std::collections::btree_map::Entry::Vacant(e) = h1_map.entry(obs_id) {
+                    let bar = h1_cache.get_by_observation_id(obs_id).ok_or_else(|| {
+                        ExecError::Failed(format!(
+                            "{REASON_NON_SYNTHETIC_INPUT}: derived daily bar references uncached H1 observation_id={obs_id}"
+                        ))
+                    })?;
+                    e.insert(to_h1_input(bar));
+                }
+            }
+        }
         let daily_inputs: Vec<DerivedDailyBarInput> = daily_as_of
             .iter()
             .map(|b| DerivedDailyBarInput {
@@ -800,11 +868,11 @@ pub(super) fn run_ewmac_strategy(
             .collect();
         let prev_day_eligible = eligible_up_to_prev.iter().any(|b| b.trade_date == prev_day);
 
-        let quote_bars =
-            rt.store
-                .load_intraday_bars_as_of_with_origin(&listing_id, "H1", decision_time)?;
-        read_h1_ids_runtime.extend(quote_bars.iter().map(|b| b.observation_id));
-        let quote_inputs: Vec<H1BarInput> = quote_bars.iter().map(to_h1_input).collect();
+        let quote_inputs: Vec<H1BarInput> = h1_cache
+            .bars_as_of(decision_time)
+            .into_iter()
+            .map(to_h1_input)
+            .collect();
         let signal_quote = select_quote_from_h1(&quote_inputs, decision_time);
 
         let step = evaluate_ewmac_decision(&EwmacDecisionInput {
@@ -834,8 +902,7 @@ pub(super) fn run_ewmac_strategy(
                     ExecError::Failed("SIGNAL_CANDIDATE missing atr20".to_string())
                 })?;
             let acct_rows = evaluate_accounts_for_candidate(
-                rt.store,
-                &listing_id,
+                &h1_cache,
                 cand,
                 atr_val,
                 prev_sig_id,
@@ -857,13 +924,6 @@ pub(super) fn run_ewmac_strategy(
         new_decisions.push(step.record);
         cur_date += Duration::days(1);
     }
-
-    // Re-verify provenance across the exact union of ALL H1 observations read during execution.
-    let final_ids: Vec<i64> = read_h1_ids_runtime.into_iter().collect();
-    let final_provenance = rt
-        .store
-        .verify_synthetic_only_db_and_h1_bars(&final_ids)
-        .map_err(|e| ExecError::Failed(format!("{REASON_NON_SYNTHETIC_INPUT}: {e}")))?;
 
     let mut counts = EwmacReportCounts::default();
     for dec in &new_decisions {
@@ -900,29 +960,24 @@ pub(super) fn run_ewmac_strategy(
         new_decisions.len(),
         new_account_decisions.len()
     );
-    let payload = EwmacJobReportPayload {
-        storage_profile: EWMAC_STORAGE_PROFILE.to_string(),
-        trial_mutability_disclaimer: EWMAC_TRIAL_MUTABILITY_DISCLAIMER.to_string(),
-        data_origin: DataOriginClass::SyntheticFixture,
-        warm_up_status: warm_up_status.to_string(),
+
+    let commit = StrategyRunCommit {
+        run_id: run_id.clone(),
         strategy_id: EWMAC_STRATEGY_ID.to_string(),
-        strategy_version: EWMAC_STRATEGY_VERSION.to_string(),
-        engine_version: EWMAC_ENGINE_VERSION.to_string(),
         instrument: norm_symbol.clone(),
-        calendar_version: cal_cfg.version.clone(),
         calendar_sha256: cal_cfg.sha256.clone(),
-        config_versions_sha256,
-        trial_identity: params.trial_identity.clone(),
         trial_hash_sha256: params.trial_hash_sha256.clone(),
-        provenance_digest_sha256: final_provenance.digest_hex(),
+        data_origin: DataOriginClass::SyntheticFixture,
+        provenance_digest_sha256: provenance.digest_hex(),
         decisions: new_decisions,
         account_decisions: new_account_decisions,
         counts: counts.clone(),
         decisions_digest_sha256: decisions_digest_sha256.clone(),
-        run_note: run_note.clone(),
+        summary_reason: run_note.clone(),
+        proof: provenance,
     };
-    payload.validate()?;
-    let encoded_finding = payload.encode_finding()?;
+    rt.store
+        .stage_strategy_commit(rt.job.job_id.clone(), rt.job.attempt_count, commit);
 
     let now = rt.clock.now();
     let report_id = format!(
@@ -931,6 +986,7 @@ pub(super) fn run_ewmac_strategy(
             format!("{}|{}", rt.job.job_id.as_str(), decisions_digest_sha256).as_bytes()
         )[..16]
     );
+    // Summary-only ReportContract: state and decisions live exclusively in Option B tables (K-56).
     let report = ReportContract {
         report_id: report_id.clone(),
         job_id: rt.job.job_id.clone(),
@@ -939,21 +995,28 @@ pub(super) fn run_ewmac_strategy(
         scope: rt.job.scope.clone(),
         generated_at: now,
         decision_time: end_ts,
-        findings: vec![encoded_finding],
+        findings: vec![
+            format!("storage_profile={STRATEGY_STORAGE_PROFILE_V1}"),
+            format!("run_id={run_id}"),
+            format!("trial_hash_sha256={}", params.trial_hash_sha256),
+            format!("decisions_digest_sha256={decisions_digest_sha256}"),
+        ],
         supporting_evidence: vec![format!(
             "data_origin=synthetic_fixture; provenance={}",
-            final_provenance.digest_hex()
+            provenance.digest_hex()
         )],
         opposing_evidence: vec![],
         limitations: vec![
-            EWMAC_TRIAL_MUTABILITY_DISCLAIMER.to_string(),
-            format!("storage_profile={EWMAC_STORAGE_PROFILE}"),
+            "Synthetic data only (K-56); NOT statistical evidence and NOT evidence of edge."
+                .to_string(),
+            format!("storage_profile={STRATEGY_STORAGE_PROFILE_V1}"),
             format!("warm_up_status={warm_up_status}"),
         ],
         source_refs: vec![
             format!("config:{}", params.run_config_path),
             format!("calendar:{}:{}", cal_cfg.version, cal_cfg.sha256),
             format!("trial:{}", params.trial_hash_sha256),
+            format!("strategy_run:{run_id}"),
         ],
         reason: run_note,
         payload_hash_sha256: String::new(),
@@ -962,9 +1025,10 @@ pub(super) fn run_ewmac_strategy(
     .with_computed_payload_hash()?;
 
     let summary_json = serde_json::to_string_pretty(&serde_json::json!({
-        "notice": EWMAC_TRIAL_MUTABILITY_DISCLAIMER,
-        "storage_profile": EWMAC_STORAGE_PROFILE,
+        "notice": "SYNTHETIC DATA ONLY — NOT evidence of edge (K-56).",
+        "storage_profile": STRATEGY_STORAGE_PROFILE_V1,
         "data_origin": "synthetic_fixture",
+        "run_id": run_id,
         "strategy_id": EWMAC_STRATEGY_ID,
         "strategy_version": EWMAC_STRATEGY_VERSION,
         "instrument": norm_symbol,
@@ -978,7 +1042,6 @@ pub(super) fn run_ewmac_strategy(
         "report_id": report_id,
     }))?;
 
-    // Unused variable check guard for compute_signal_id export reference
     let _ = compute_signal_id;
     let _ = dec!(0);
 
@@ -989,9 +1052,12 @@ pub(super) fn run_ewmac_strategy(
     })
 }
 
-/// Independently re-verifies synthetic provenance over the exact DB + read H1 set and commits
-/// the Option A EWMAC report via `finish_ewmac_job_attempt` (keeps `JobRunOutput` unchanged so
-/// `daemon.rs` stays untouched outside `Touches`).
+/// Atomically commits staged Option B strategy outputs with `jobs.status = 'SUCCEEDED'`.
+///
+/// Any validation/conflict failure (conflicting content for same key, provenance drift,
+/// calendar conflict, or missing staged commit) rolls back with 0 partial rows and records
+/// `FAILED_PERMANENT` + failed `strategy_run_outcomes` so the job is NEVER left `RUNNING`
+/// (`P0B-06-A8`).
 pub(super) fn commit_ewmac_job_output(
     store: &mut SqliteMarketStore,
     job: &aiges_domain::JobContract,
@@ -999,62 +1065,26 @@ pub(super) fn commit_ewmac_job_output(
     output: &JobRunOutput,
     now: chrono::DateTime<chrono::Utc>,
 ) -> aiges_domain::DomainResult<aiges_storage::FinishOutcome> {
-    let Some(payload) = EwmacJobReportPayload::decode_from_findings(&output.report.findings)?
-    else {
-        return Err(aiges_domain::DomainError::ValidationError(format!(
-            "{REASON_NON_SYNTHETIC_INPUT}: EWMAC job report missing structured payload"
-        )));
+    let Some(commit) = store.take_staged_strategy_commit(&job.job_id, attempt_number) else {
+        let msg = format!(
+            "{REASON_NON_SYNTHETIC_INPUT}: missing staged Option B strategy commit with SyntheticOriginProof for job '{}' attempt {} (P0B-06-A10)",
+            job.job_id, attempt_number
+        );
+        return store.fail_strategy_run_permanently(&job.job_id, attempt_number, msg, now);
     };
-    let (_, listing_id) = exness_listing_id(&payload.instrument)?;
-    let all_derived = store.load_derived_daily_bars(
-        &listing_id,
-        "00:00",
-        "merge_sunday_into_monday",
-        DERIVED_DAILY_ALGORITHM_VERSION,
-        &payload.calendar_sha256,
-    )?;
-    let mut read_ids: BTreeSet<i64> = BTreeSet::new();
-    for db in &all_derived {
-        read_ids.extend(db.input_observation_ids.iter().copied());
-    }
-    let end_quotes = store.load_intraday_bars_as_of_with_origin(
-        &listing_id,
-        "H1",
-        output.report.decision_time,
-    )?;
-    read_ids.extend(end_quotes.iter().map(|b| b.observation_id));
-    for dec in &payload.decisions {
-        let daily_as_of = store.load_derived_daily_bars_as_of(
-            &listing_id,
-            "00:00",
-            "merge_sunday_into_monday",
-            DERIVED_DAILY_ALGORITHM_VERSION,
-            &payload.calendar_sha256,
-            dec.decision_time,
-        )?;
-        for db in &daily_as_of {
-            read_ids.extend(db.input_observation_ids.iter().copied());
-        }
-        let q_bars =
-            store.load_intraday_bars_as_of_with_origin(&listing_id, "H1", dec.decision_time)?;
-        read_ids.extend(q_bars.iter().map(|b| b.observation_id));
-    }
-    let ids_vec: Vec<i64> = read_ids.into_iter().collect();
-    let proof = store.verify_synthetic_only_db_and_h1_bars(&ids_vec)?;
-    if proof.digest_hex() != payload.provenance_digest_sha256 {
-        return Err(aiges_domain::DomainError::ValidationError(format!(
-            "{REASON_NON_SYNTHETIC_INPUT}: provenance digest changed between evaluation ({}) and commit ({})",
-            payload.provenance_digest_sha256,
-            proof.digest_hex()
-        )));
-    }
-    store.finish_ewmac_job_attempt(
+    match store.commit_strategy_run_and_succeed_job(
         &job.job_id,
         attempt_number,
+        &commit,
+        Some(&commit.proof),
         Some(output.result_ref.clone()),
-        &payload,
         &output.report,
-        Some(&proof),
         now,
-    )
+    ) {
+        Ok(outcome) => Ok(outcome),
+        Err(DomainError::ValidationError(msg)) => {
+            store.fail_strategy_run_permanently(&job.job_id, attempt_number, msg, now)
+        }
+        Err(other) => Err(other),
+    }
 }

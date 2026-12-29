@@ -442,7 +442,7 @@ fn poc_c_demo_calendar_derive_daily_bars_signals_and_exit() {
 }
 
 #[test]
-fn poc_b_job_reports_round_trip_without_touching_legacy_tables() {
+fn poc_b_legacy_option_a_payload_rejected_and_legacy_tables_untouched() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("poc_b.sqlite");
     let now = DateTime::parse_from_rfc3339("2025-01-10T00:00:00Z")
@@ -464,7 +464,7 @@ fn poc_b_job_reports_round_trip_without_touching_legacy_tables() {
                 },
                 input_refs: vec!["synthetic:poc-b".into()],
                 idempotency_key: "poc-b-job-1".into(),
-                payload: json!({"storage_profile": "demo_synthetic_v1"}),
+                payload: json!({"storage_profile": "strategy_tables_v1"}),
                 scheduled_at: None,
                 deadline: None,
                 timeout_seconds: 60,
@@ -487,8 +487,43 @@ fn poc_b_job_reports_round_trip_without_touching_legacy_tables() {
         "data_origin": "synthetic_fixture",
         "exit_event": exit_ev,
     });
-    let encoded = format!("EWMAC_REPORT_PAYLOAD_V1:{payload}");
-    let report = ReportContract {
+    // Option A writer is removed (P0B-16, K-56, P0B-06-A10): legacy payload prefix is rejected.
+    let legacy_encoded = format!("EWMAC_REPORT_PAYLOAD_V1:{payload}");
+    let legacy_report = ReportContract {
+        report_id: "rep-poc-b-legacy".into(),
+        job_id: sub.job.job_id.clone(),
+        producer: "poc-b".into(),
+        schema_version: REPORT_SCHEMA_VERSION.into(),
+        scope: sub.job.scope.clone(),
+        generated_at: now,
+        decision_time: now,
+        findings: vec![legacy_encoded],
+        supporting_evidence: vec!["synthetic".into()],
+        opposing_evidence: vec![],
+        limitations: vec![],
+        source_refs: vec!["synthetic:poc-b".into()],
+        reason: "legacy option A forbidden".into(),
+        payload_hash_sha256: String::new(),
+        supersedes: None,
+    }
+    .with_computed_payload_hash()
+    .unwrap();
+    let err = store
+        .finish_attempt(
+            &claimed.job_id,
+            claimed.attempt_count,
+            AttemptOutcome::Succeeded,
+            None,
+            None,
+            Some("rep-poc-b-legacy".into()),
+            Some(&legacy_report),
+            now,
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("non_synthetic_input"));
+
+    // Clean summary report without Option A payload still succeeds on non-EWMAC jobs.
+    let summary_report = ReportContract {
         report_id: "rep-poc-b-1".into(),
         job_id: sub.job.job_id.clone(),
         producer: "poc-b".into(),
@@ -496,12 +531,12 @@ fn poc_b_job_reports_round_trip_without_touching_legacy_tables() {
         scope: sub.job.scope.clone(),
         generated_at: now,
         decision_time: now,
-        findings: vec![encoded.clone()],
+        findings: vec!["storage_profile=strategy_tables_v1".into()],
         supporting_evidence: vec!["synthetic".into()],
         opposing_evidence: vec![],
-        limitations: vec!["trial log mutable; synthetic only".into()],
+        limitations: vec!["synthetic only".into()],
         source_refs: vec!["synthetic:poc-b".into()],
-        reason: "poc-b round trip".into(),
+        reason: "poc-b summary".into(),
         payload_hash_sha256: String::new(),
         supersedes: None,
     }
@@ -515,13 +550,13 @@ fn poc_b_job_reports_round_trip_without_touching_legacy_tables() {
             None,
             None,
             Some("rep-poc-b-1".into()),
-            Some(&report),
+            Some(&summary_report),
             now,
         )
         .unwrap();
     let loaded = store.load_reports_for_job(&sub.job.job_id).unwrap();
     assert_eq!(loaded.len(), 1);
-    assert_eq!(loaded[0].findings[0], encoded);
+    assert_eq!(loaded[0].findings[0], "storage_profile=strategy_tables_v1");
     loaded[0].validate().unwrap();
     assert_eq!(store.count_evaluated_research_records().unwrap(), 0);
     assert!(store.load_exit_events("sig-old-1").unwrap().is_empty());

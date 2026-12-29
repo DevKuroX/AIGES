@@ -295,6 +295,9 @@ impl SqliteMarketStore {
         listing_id: &ListingId,
         timeframe: &str,
     ) -> DomainResult<Vec<StoredIntradayBarVersion>> {
+        if timeframe == "H1" {
+            self.record_h1_read_query();
+        }
         let mut stmt = self
             .conn
             .prepare(

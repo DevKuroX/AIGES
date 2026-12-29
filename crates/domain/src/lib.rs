@@ -54,12 +54,11 @@ pub use ewmac::{
     compute_ewmac_decisions_digest, load_ewmac_run_config, load_ewmac_run_config_from_str,
     load_instrument_spec_config, load_instrument_spec_config_from_str, AuditedValue,
     EwmacAccountConfig, EwmacAccountDecisionRecord, EwmacDecisionKind, EwmacDecisionRecord,
-    EwmacJobReportPayload, EwmacLegSpec, EwmacReportCounts, EwmacRunConfig, EwmacSignalCandidate,
-    EwmacTrialIdentity, ExitEventFailureRecord, InstrumentSpecConfig, InstrumentSpecEntry,
-    PriorExitEventStatus, RecordedQuote, SwapCostInput, SwapMode, ValueStatus,
-    EWMAC_REPORT_PAYLOAD_PREFIX, EWMAC_RUN_CONFIG_VERSION, EWMAC_STATUS_SYNTHETIC_TEST_ONLY,
-    EWMAC_STORAGE_PROFILE, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
-    EWMAC_TRIAL_MUTABILITY_DISCLAIMER, INSTRUMENT_SPECS_DEMO_VERSION,
+    EwmacLegSpec, EwmacReportCounts, EwmacRunConfig, EwmacSignalCandidate, EwmacTrialIdentity,
+    ExitEventFailureRecord, InstrumentSpecConfig, InstrumentSpecEntry, PriorExitEventStatus,
+    RecordedQuote, SwapCostInput, SwapMode, ValueStatus, EWMAC_RUN_CONFIG_VERSION,
+    EWMAC_STATUS_SYNTHETIC_TEST_ONLY, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
+    INSTRUMENT_SPECS_DEMO_VERSION, STRATEGY_STORAGE_PROFILE_V1,
 };
 pub use exit_event::{
     validate_exit_event, ExitEvent, ExitEventDisposition, ExitEventRejection,
