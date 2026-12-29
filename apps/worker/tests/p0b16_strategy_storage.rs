@@ -12,12 +12,13 @@ use aiges_domain::{
     compute_ewmac_decisions_digest, load_venue_holidays_config, AttemptOutcome, BarObservation,
     BarPeriod, BarPeriodUnit, BarPriceBasis, CanonicalInstrument, CanonicalInstrumentId, Clock,
     ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal, ErrorClass,
-    EwmacDecisionKind, ExitEvent, ExitEventDisposition, ExitEventFailureRecord, ExitEventRejection,
-    InstrumentRegistration, InvocationMode, JobScope, JobStatus, JobType, Listing, MarketClass,
-    NewJob, Observation, ObservationKind, ObservationValue, PriceAdjustmentBasis,
-    PriorExitEventStatus, ProviderId, RawArtifact, ReportContract, Symbol, TeamLifecycle,
-    TeamPermission, TeamRecord, TeamRole, TimestampSet, VenueHolidayConfig, VenueId, VolumeKind,
-    EWMAC_STRATEGY_ID, REASON_NON_SYNTHETIC_INPUT, REPORT_SCHEMA_VERSION,
+    EwmacAccountDecisionRecord, EwmacDecisionKind, EwmacDecisionRecord, ExitEvent,
+    ExitEventDisposition, ExitEventFailureRecord, ExitEventRejection, InstrumentRegistration,
+    InvocationMode, JobScope, JobStatus, JobType, Listing, MarketClass, NewJob, Observation,
+    ObservationKind, ObservationValue, PriceAdjustmentBasis, PriorExitEventStatus, ProviderId,
+    RawArtifact, ReportContract, Symbol, TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
+    TimestampSet, VenueHolidayConfig, VenueId, VolumeKind, EWMAC_STRATEGY_ID,
+    REASON_NON_SYNTHETIC_INPUT, REPORT_SCHEMA_VERSION,
 };
 use aiges_storage::{
     seed_legacy_v15_option_a_db_for_test, FinishOutcome, NewStrategyRun, NewStrategyTrial,
@@ -30,9 +31,9 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use rust_decimal_macros::dec;
 
 const EXPECTED_DEMO_DIGEST_ZERO: &str =
-    "4d8a41cbfb187fab7305fdf602c0e947de6064db8faff9ae0e7738bfb45132c6";
+    "229d5f32385b3797c7faf35d547c4aedca3c90147005963e42e177f7aa4179d4";
 const EXPECTED_DEMO_DIGEST_FULL: &str =
-    "8ced8ec070372cd93aad1a155b23941f8f324d1b6654dc2c508240365ca1802e";
+    "a97e9b9e79c25324a7b39fbbe6587d07eb431f2f62070e8e6bbdb66fd882ca47";
 
 fn bin_path() -> &'static str {
     env!("CARGO_BIN_EXE_aiges-worker")
@@ -1753,6 +1754,150 @@ fn c10_demo_exact_digests_via_option_b_tables() {
     );
     for (tbl, cnt) in store.ewmac_legacy_table_counts().unwrap() {
         assert_eq!(cnt, 0, "legacy table {tbl} must have 0 rows");
+    }
+}
+
+fn assert_card_evidence_matches_decision(
+    acct: &EwmacAccountDecisionRecord,
+    dec: &EwmacDecisionRecord,
+) {
+    let card_raw = acct
+        .signal_card_json
+        .as_deref()
+        .expect("account decision must carry signal_card_json");
+    let card: serde_json::Value = serde_json::from_str(card_raw).unwrap();
+    let proposal_raw = acct
+        .proposal_json
+        .as_deref()
+        .expect("account decision must carry proposal_json");
+    let proposal: serde_json::Value = serde_json::from_str(proposal_raw).unwrap();
+    for (label, rationale) in [
+        ("signal_card_json", &card["rationale"]),
+        ("proposal_json.card", &proposal["card"]["rationale"]),
+    ] {
+        for (field, expected, unavailable_reason) in [
+            (
+                "supporting_evidence",
+                &dec.supporting_evidence,
+                "no_supporting_evidence_recorded",
+            ),
+            (
+                "opposing_evidence",
+                &dec.opposing_evidence,
+                "no_opposing_evidence_recorded",
+            ),
+        ] {
+            let got = &rationale[field];
+            if expected.is_empty() {
+                assert_eq!(
+                    got["status"], "unavailable",
+                    "{label}.{field} must stay unavailable when the decision has no evidence"
+                );
+                assert_eq!(
+                    got["reason"], unavailable_reason,
+                    "{label}.{field} must keep the existing unavailable reason"
+                );
+            } else {
+                assert_eq!(
+                    got["status"], "available",
+                    "{label}.{field} must be available when the decision has evidence"
+                );
+                assert_eq!(
+                    got["value"],
+                    serde_json::to_value(expected).unwrap(),
+                    "{label}.{field} must equal the decision evidence"
+                );
+            }
+        }
+    }
+}
+
+fn decision_by_signal<'a>(
+    decisions: &'a [EwmacDecisionRecord],
+    signal_id: &str,
+) -> &'a EwmacDecisionRecord {
+    decisions
+        .iter()
+        .find(|d| d.signal_id == signal_id)
+        .unwrap_or_else(|| panic!("missing stored decision for signal_id={signal_id}"))
+}
+
+/// P0B-20 Criterion 1 (`P14-08-F1`): the card of every new decision carries the exact
+/// supporting/opposing evidence of its research decision (empty opposing stays unavailable).
+#[test]
+fn p0b20_criterion1_new_decision_card_carries_decision_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("p0b20_c1.sqlite");
+    seed_demo_db(&db, DataOriginClass::SyntheticFixture);
+    run_derive(&db);
+    let cfg_zero = ws_root().join("config/ewmac_demo_swap_zero.toml");
+    assert!(run_ewmac_cli(&db, &cfg_zero, "2025-01-24T00:00:00Z")
+        .status
+        .success());
+
+    let store = SqliteMarketStore::open(&db).unwrap();
+    let runs = store
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap();
+    assert_eq!(runs.len(), 1);
+    let decisions = store
+        .load_strategy_decisions_for_run(&runs[0].run_id)
+        .unwrap();
+    let accts = store
+        .load_strategy_account_decisions_for_run(&runs[0].run_id)
+        .unwrap();
+    assert_eq!(accts.len(), 8);
+    let mut saw_supporting = false;
+    for acct in &accts {
+        let dec = decision_by_signal(&decisions, &acct.signal_id);
+        assert!(!dec.supporting_evidence.is_empty());
+        saw_supporting = true;
+        assert_card_evidence_matches_decision(acct, dec);
+    }
+    assert!(saw_supporting);
+}
+
+/// P0B-20 Criterion 2 (`P14-08-F1`): a second trial (swap full then swap zero) evaluates
+/// already-stored SIGNAL_CANDIDATEs via `existing_dec`; its cards must also carry the stored
+/// decision's exact evidence.
+#[test]
+fn p0b20_criterion2_stored_decision_second_trial_card_carries_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("p0b20_c2.sqlite");
+    seed_demo_db(&db, DataOriginClass::SyntheticFixture);
+    run_derive(&db);
+    let cfg_zero = ws_root().join("config/ewmac_demo_swap_zero.toml");
+    let cfg_full = ws_root().join("config/ewmac_demo_swap_full.toml");
+    assert!(run_ewmac_cli(&db, &cfg_full, "2025-01-24T00:00:00Z")
+        .status
+        .success());
+    assert!(run_ewmac_cli(&db, &cfg_zero, "2025-01-24T00:00:00Z")
+        .status
+        .success());
+
+    let store = SqliteMarketStore::open(&db).unwrap();
+    let runs = store
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap();
+    assert_eq!(runs.len(), 2);
+    let decisions = store
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap();
+    let second_decisions = store
+        .load_strategy_decisions_for_run(&runs[1].run_id)
+        .unwrap();
+    assert!(
+        second_decisions.is_empty(),
+        "second trial must evaluate stored candidates, not add decisions"
+    );
+    let accts_second = store
+        .load_strategy_account_decisions_for_run(&runs[1].run_id)
+        .unwrap();
+    assert_eq!(accts_second.len(), 8);
+    for acct in &accts_second {
+        let dec = decision_by_signal(&decisions, &acct.signal_id);
+        assert!(!dec.supporting_evidence.is_empty());
+        assert_card_evidence_matches_decision(acct, dec);
     }
 }
 

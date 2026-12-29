@@ -12,12 +12,13 @@ use aiges_domain::{
     load_forecast_combination_config, load_gap_profile_config, load_gap_profile_v2,
     load_instrument_spec_config, load_venue_holidays_config, utc_from_text, utc_to_text,
     AuditedValue, DataOriginClass, Decimal, Direction, DomainError, EventAssessment, EventDecision,
-    EwmacAccountDecisionRecord, EwmacDataPurpose, EwmacDecisionKind, EwmacDecisionRecord,
-    EwmacReportCounts, EwmacSignalCandidate, EwmacTrialIdentity, ExitEventSequenceState, ExitKind,
-    InstrumentSpecEntry, MarketClass, PositionState, PriorExitEventStatus, RealForwardAuditInput,
-    ReportContract, ResearchDecision, RiskDecision, StrategyOriginProof, SwapCostInput, SwapMode,
-    DECISION_ROLE_FORWARD, DECISION_ROLE_PRE_ACTIVATION_REPLAY, EWMAC_STRATEGY_ID,
-    EWMAC_STRATEGY_VERSION, PREREGISTRATION_EWMAC_V1_PATH, REASON_HISTORICAL_EVALUATION_LOCKED,
+    EvidenceItem, EwmacAccountDecisionRecord, EwmacDataPurpose, EwmacDecisionKind,
+    EwmacDecisionRecord, EwmacReportCounts, EwmacSignalCandidate, EwmacTrialIdentity,
+    ExitEventSequenceState, ExitKind, InstrumentSpecEntry, MarketClass, PositionState,
+    PriorExitEventStatus, RealForwardAuditInput, ReportContract, ResearchDecision, RiskDecision,
+    StrategyOriginProof, SwapCostInput, SwapMode, DECISION_ROLE_FORWARD,
+    DECISION_ROLE_PRE_ACTIVATION_REPLAY, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
+    PREREGISTRATION_EWMAC_V1_PATH, REASON_HISTORICAL_EVALUATION_LOCKED,
     REASON_MIXED_OR_INVALID_REAL_ORIGIN, REASON_NON_SYNTHETIC_INPUT, REPORT_SCHEMA_VERSION,
     STRATEGY_STORAGE_PROFILE_V1, SWAP_ZERO_EXPLORATORY_LABEL,
 };
@@ -295,6 +296,8 @@ fn evaluate_accounts_for_candidate(
     origin_proof: &StrategyOriginProof,
     data_origin: DataOriginClass,
     exploratory_label: Option<&str>,
+    supporting_evidence: &[EvidenceItem],
+    opposing_evidence: &[EvidenceItem],
 ) -> Result<Vec<EwmacAccountDecisionRecord>, ExecError> {
     let risk_spec = build_instrument_risk_spec(spec_entry);
     let swap_input = swap_cost_input_for_mode(run_cfg.swap_mode);
@@ -371,8 +374,8 @@ fn evaluate_accounts_for_candidate(
         exit_kind: Some(ExitKind::SignalReversal),
         timeout_seconds: Some((candidate.timeout_utc - candidate.decision_time).num_seconds()),
         trailing_or_partial: None,
-        supporting_evidence: vec![],
-        opposing_evidence: vec![],
+        supporting_evidence: supporting_evidence.to_vec(),
+        opposing_evidence: opposing_evidence.to_vec(),
         market_condition: Some(market_condition.clone()),
         nearest_event: Some(event_assessment.macro_calendar_status.clone()),
         signal_reversal_substitute: Some(format!(
@@ -1083,6 +1086,8 @@ fn run_ewmac_strategy_inner(
             &origin_proof,
             effective_data_origin,
             exploratory_label,
+            &existing_dec.supporting_evidence,
+            &existing_dec.opposing_evidence,
         )?;
         for row in acct_rows {
             if !prior_account_keys_for_trial
@@ -1248,6 +1253,8 @@ fn run_ewmac_strategy_inner(
                     &origin_proof,
                     effective_data_origin,
                     exploratory_label,
+                    &step.record.supporting_evidence,
+                    &step.record.opposing_evidence,
                 )?;
                 new_account_decisions.extend(acct_rows);
             }
@@ -3066,5 +3073,48 @@ margin_used = "0"
                 unv.observed_value
             );
         }
+        // P0B-20: cards for forward candidates must carry the same non-empty opposing
+        // evidence (including venue_calendar_unverified) as the stored decision.
+        let acct_decs = store
+            .load_strategy_account_decisions(EWMAC_STRATEGY_ID, "EURUSD", None)
+            .unwrap();
+        let mut checked = 0;
+        for acct in &acct_decs {
+            let Some(cand_dec) = fwd_cands.iter().find(|d| d.signal_id == acct.signal_id) else {
+                continue;
+            };
+            let card: serde_json::Value = serde_json::from_str(
+                acct.signal_card_json
+                    .as_deref()
+                    .expect("account decision must carry signal_card_json"),
+            )
+            .unwrap();
+            let rationale = &card["rationale"];
+            assert_eq!(rationale["supporting_evidence"]["status"], "available");
+            assert_eq!(
+                rationale["supporting_evidence"]["value"],
+                serde_json::to_value(&cand_dec.supporting_evidence).unwrap()
+            );
+            assert_eq!(rationale["opposing_evidence"]["status"], "available");
+            assert_eq!(
+                rationale["opposing_evidence"]["value"],
+                serde_json::to_value(&cand_dec.opposing_evidence).unwrap()
+            );
+            let opp_layers: Vec<&str> = rationale["opposing_evidence"]["value"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|e| e["layer"].as_str())
+                .collect();
+            assert!(
+                opp_layers.contains(&"venue_calendar_unverified"),
+                "card opposing evidence must include venue_calendar_unverified, got: {opp_layers:?}"
+            );
+            checked += 1;
+        }
+        assert!(
+            checked > 0,
+            "expected at least one forward candidate account decision to check"
+        );
     }
 }
