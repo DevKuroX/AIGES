@@ -1,11 +1,13 @@
 //! Axum HTTP server: GET /v1/status, GET /v1/signals, static --web-dir.
 //!
-//! Keamanan (NFR-08, FR-PLAT-02):
+//! Keamanan (NFR-08, FR-PLAT-02, P14-07-FIX):
 //!   • Bind selalu 127.0.0.1 — tidak ada opsi lain.
-//!   • Host header selain 127.0.0.1:<port> / localhost:<port> → 403 (DNS rebinding).
+//!   • A1: guard middleware dipasang di SEMUA jalur (termasuk statis dan 404).
+//!   • A8: Host HARUS menyertakan port: 127.0.0.1:<port> atau localhost:<port>.
 //!   • Hanya GET dan HEAD; metode lain → 405.
 //!   • Path traversal, symlink keluar, folder tersembunyi, folder test → 404.
-//!   • DB dibuka read-only per permintaan; tidak pernah mengambil engine.lock.
+//!   • A3: CSP dan nosniff ada di SEMUA respons termasuk 4xx dan 5xx.
+//!   • A4: 503 selalu teks tetap; tidak pernah membocorkan path atau SQL.
 //!   • Tidak ada CORS, tidak ada TLS, tidak ada token.
 
 use std::net::SocketAddr;
@@ -13,8 +15,8 @@ use std::path::{Component, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Query, State};
-use axum::http::{header, Method, Request, StatusCode};
+use axum::extract::{Query, Request, State};
+use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -38,8 +40,6 @@ pub struct ApiState {
 
 // ── Entry point ────────────────────────────────────────────────────────────
 
-/// Start the API server and block until SIGINT/SIGTERM.
-/// Returns `Err` jika port sudah terpakai atau DB tidak valid.
 pub async fn serve(
     db_path: PathBuf,
     port: u16,
@@ -79,26 +79,17 @@ pub async fn serve(
 }
 
 fn build_router(state: ApiState) -> Router {
-    let has_web = state.web_dir.is_some();
-
-    let mut app = Router::new()
+    // A1: guard_middleware dipasang PERTAMA di seluruh router, termasuk fallback.
+    Router::new()
         .route("/v1/status", get(handle_status))
         .route("/v1/signals", get(handle_signals))
+        .fallback(handle_fallback)
+        // A1: layer berlaku untuk SEMUA jalur, termasuk fallback.
         .layer(middleware::from_fn_with_state(
             state.clone(),
             guard_middleware,
         ))
-        .with_state(state.clone());
-
-    if has_web {
-        // Static file handler fallback for --web-dir.
-        app = app.fallback(move |req: Request<Body>| {
-            let st = state.clone();
-            async move { handle_static(req, st).await }
-        });
-    }
-
-    app
+        .with_state(state)
 }
 
 // ── Middleware: DNS-rebinding guard + method check ─────────────────────────
@@ -108,35 +99,36 @@ async fn guard_middleware(
     req: Request<Body>,
     next: Next,
 ) -> Response {
-    // Hanya GET dan HEAD.
-    if req.method() != Method::GET && req.method() != Method::HEAD {
-        return (
+    // A1+M2: Hanya GET dan HEAD.
+    let method = req.method().as_str();
+    if method != "GET" && method != "HEAD" {
+        return secure_response(
             StatusCode::METHOD_NOT_ALLOWED,
-            [(header::ALLOW, "GET, HEAD")],
+            Some((header::ALLOW, "GET, HEAD")),
             "405 Method Not Allowed",
-        )
-            .into_response();
+        );
     }
 
-    // DNS-rebinding guard: Host harus 127.0.0.1:<port> atau localhost:<port>.
-    let allowed = [
+    // A8: Host HARUS menyertakan port — hanya "127.0.0.1:<port>" atau "localhost:<port>".
+    let allowed_with_port = [
         format!("127.0.0.1:{}", state.port),
         format!("localhost:{}", state.port),
-        "127.0.0.1".to_string(),
-        "localhost".to_string(),
     ];
     let host_ok = req
         .headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
-        .map(|h| allowed.iter().any(|a| a == h))
+        .map(|h| allowed_with_port.iter().any(|a| a == h))
         .unwrap_or(false);
 
     if !host_ok {
-        return (StatusCode::FORBIDDEN, "403 Forbidden").into_response();
+        return secure_response(StatusCode::FORBIDDEN, None, "403 Forbidden");
     }
 
-    next.run(req).await
+    // A3: jalankan handler lalu tambahkan header keamanan ke seluruh respons.
+    let mut resp = next.run(req).await;
+    add_security_headers(resp.headers_mut());
+    resp
 }
 
 // ── /v1/status ─────────────────────────────────────────────────────────────
@@ -149,7 +141,7 @@ async fn handle_status(State(state): State<ApiState>) -> Response {
     };
     match load_status_response(&store, &now) {
         Ok(resp) => api_json(resp),
-        Err(e) => db_err_503(&e.to_string()),
+        Err(_) => db_err_503(),
     }
 }
 
@@ -157,9 +149,9 @@ async fn handle_status(State(state): State<ApiState>) -> Response {
 
 #[derive(Debug, Deserialize)]
 struct SignalsParams {
+    /// A2: instrument opsional. Tanpa instrument = semua instrumen.
     instrument: Option<String>,
     limit: Option<String>,
-    // Catch unknown params via a deny-all approach below.
     #[serde(flatten)]
     extra: std::collections::HashMap<String, String>,
 }
@@ -173,11 +165,15 @@ async fn handle_signals(
         return bad_request("unknown query parameter");
     }
 
-    // instrument wajib.
-    let instrument = match params.instrument {
-        Some(i) if !i.trim().is_empty() => i,
-        _ => return bad_request("missing required parameter: instrument"),
-    };
+    // A2: instrument opsional. None = semua instrumen.
+    let instrument: Option<String> = params.instrument.and_then(|s| {
+        let s = s.trim().to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    });
 
     // limit: default 100, harus 1..=500.
     let limit: usize = match params.limit {
@@ -193,22 +189,22 @@ async fn handle_signals(
         Ok(s) => s,
         Err(r) => return r,
     };
-    match load_signals_response(&store, &instrument, limit, &now) {
+    match load_signals_response(&store, instrument.as_deref(), limit, &now) {
         Ok(resp) => api_json(resp),
-        Err(e) => db_err_503(&e.to_string()),
+        Err(_) => db_err_503(),
     }
 }
 
-// ── Static file handler ────────────────────────────────────────────────────
+// ── Fallback: static file handler + 404 ───────────────────────────────────
 
-async fn handle_static(req: Request<Body>, state: ApiState) -> Response {
-    let web_dir = match &state.web_dir {
-        Some(d) => d.clone(),
-        None => return not_found(),
-    };
+async fn handle_fallback(State(state): State<ApiState>, req: Request<Body>) -> Response {
+    if let Some(web_dir) = &state.web_dir {
+        return serve_static(req.uri().path(), web_dir);
+    }
+    not_found()
+}
 
-    let raw_path = req.uri().path();
-    // Canonicalize URL path: leading slash, no fragment.
+fn serve_static(raw_path: &str, web_dir: &Arc<PathBuf>) -> Response {
     let rel = raw_path.trim_start_matches('/');
     let rel = if rel.is_empty() { "index.html" } else { rel };
 
@@ -218,28 +214,24 @@ async fn handle_static(req: Request<Body>, state: ApiState) -> Response {
         return not_found();
     }
 
-    // Susun path komponen per komponen — tolak traversal.
     let mut target = web_dir.as_ref().clone();
     for component in PathBuf::from(rel).components() {
         match component {
             Component::Normal(c) => {
                 let s = c.to_string_lossy();
-                // Tolak folder tersembunyi (dimulai dengan titik).
                 if s.starts_with('.') {
                     return not_found();
                 }
-                // Tolak folder test.
                 if s.eq_ignore_ascii_case("test") || s.eq_ignore_ascii_case("tests") {
                     return not_found();
                 }
                 target.push(c);
             }
-            // Tolak RootDir, ParentDir, Prefix, CurDir.
             _ => return not_found(),
         }
     }
 
-    // Pastikan target masih di dalam web_dir setelah resolusi (simlink keluar).
+    // Canonicalize: pastikan target masih di dalam web_dir.
     let canonical_web = match std::fs::canonicalize(web_dir.as_ref()) {
         Ok(p) => p,
         Err(_) => return not_found(),
@@ -252,7 +244,6 @@ async fn handle_static(req: Request<Body>, state: ApiState) -> Response {
         return not_found();
     }
 
-    // Hanya berkas (bukan direktori).
     let meta = match std::fs::metadata(&canonical_target) {
         Ok(m) => m,
         Err(_) => return not_found(),
@@ -261,7 +252,6 @@ async fn handle_static(req: Request<Body>, state: ApiState) -> Response {
         return not_found();
     }
 
-    // Hanya ekstensi yang diizinkan: html, css, js, txt.
     let ext = canonical_target
         .extension()
         .and_then(|e| e.to_str())
@@ -293,8 +283,7 @@ async fn handle_static(req: Request<Body>, state: ApiState) -> Response {
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 fn open_ro(state: &ApiState) -> Result<SqliteMarketStore, Response> {
-    SqliteMarketStore::open_existing_read_only(&state.db_path)
-        .map_err(|_| db_err_503("database temporarily unavailable"))
+    SqliteMarketStore::open_existing_read_only(&state.db_path).map_err(|_| db_err_503())
 }
 
 fn api_json<T: serde::Serialize>(body: T) -> Response {
@@ -304,14 +293,6 @@ fn api_json<T: serde::Serialize>(body: T) -> Response {
             [
                 (header::CONTENT_TYPE, "application/json"),
                 (header::CACHE_CONTROL, "no-store"),
-                (
-                    header::HeaderName::from_static("content-security-policy"),
-                    "default-src 'self'",
-                ),
-                (
-                    header::HeaderName::from_static("x-content-type-options"),
-                    "nosniff",
-                ),
             ],
             json,
         )
@@ -320,14 +301,13 @@ fn api_json<T: serde::Serialize>(body: T) -> Response {
     }
 }
 
-fn db_err_503(msg: &str) -> Response {
-    // Jangan bocorkan path atau SQL di pesan.
-    let safe = if msg.len() > 80 {
-        "database temporarily unavailable"
-    } else {
-        msg
-    };
-    (StatusCode::SERVICE_UNAVAILABLE, safe.to_string()).into_response()
+/// A4: 503 selalu teks tetap — tidak pernah membocorkan path atau SQL.
+fn db_err_503() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "database temporarily unavailable",
+    )
+        .into_response()
 }
 
 fn bad_request(msg: &str) -> Response {
@@ -336,6 +316,33 @@ fn bad_request(msg: &str) -> Response {
 
 fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "404 Not Found").into_response()
+}
+
+/// Respons sederhana dengan header keamanan (untuk error dari middleware).
+fn secure_response(
+    status: StatusCode,
+    extra: Option<(header::HeaderName, &'static str)>,
+    body: &'static str,
+) -> Response {
+    let mut resp = (status, body).into_response();
+    add_security_headers(resp.headers_mut());
+    if let Some((k, v)) = extra {
+        resp.headers_mut().insert(k, v.parse().unwrap());
+    }
+    resp
+}
+
+/// A3: tambahkan CSP dan nosniff ke headers.
+/// Dipanggil oleh guard_middleware untuk SEMUA respons.
+fn add_security_headers(headers: &mut axum::http::HeaderMap) {
+    headers.insert(
+        header::HeaderName::from_static("content-security-policy"),
+        "default-src 'self'".parse().unwrap(),
+    );
+    headers.insert(
+        header::HeaderName::from_static("x-content-type-options"),
+        "nosniff".parse().unwrap(),
+    );
 }
 
 // ── Graceful shutdown ──────────────────────────────────────────────────────

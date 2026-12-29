@@ -1,23 +1,122 @@
-//! Storage read helpers untuk Engine API (P14-07).
+//! Storage read helpers untuk Engine API (P14-07, P14-07-FIX).
 //!
-//! Fungsi di sini hanya membaca; tidak pernah menulis atau memulai transaksi tulis.
-//! DB dibuka read-only oleh pemanggil via `SqliteMarketStore::open_existing_read_only`.
+//! Semua fungsi baca-saja. DB dibuka via `SqliteMarketStore::open_existing_read_only`.
+//! Dua `impl SqliteMarketStore` blocks di bawah menambah metode privat-crate untuk
+//! akses SQL langsung tanpa mengubah crates/storage/src/ewmac.rs (A6).
 
 use crate::ewmac::{StoredStrategyRun, StoredStrategyTrial};
 use crate::SqliteMarketStore;
 use aiges_domain::api::{LastRunInfo, SignalEntry, SignalsResponse, StatusResponse, TrialInfo};
 use aiges_domain::{DomainError, DomainResult};
+use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;
 
 /// Versi skema saat ini = jumlah migrasi yang ada.
 pub const CURRENT_SCHEMA_VERSION: u32 = 23;
+
+// ── impl block untuk dua fungsi yang sebelumnya di ewmac.rs (A6) ──────────
+
+impl SqliteMarketStore {
+    /// Muat payload JSON mentah akun untuk satu signal_id (P14-07, A6).
+    /// Dikembalikan sebagai `serde_json::Value` — tidak pernah lewat float.
+    pub(crate) fn api_load_raw_account_decisions_for_signal(
+        &self,
+        signal_id: &str,
+    ) -> DomainResult<Vec<serde_json::Value>> {
+        let storage_err = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT payload_json FROM strategy_account_decisions
+                 WHERE signal_id = ?1 ORDER BY rowid ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![signal_id], |r| r.get::<_, String>(0))
+            .and_then(|iter| iter.collect::<Result<Vec<_>, _>>())
+            .map_err(storage_err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for text in rows {
+            let val: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| DomainError::StorageError(format!("corrupt account decision: {e}")))?;
+            out.push(val);
+        }
+        Ok(out)
+    }
+
+    /// Muat run strategi paling terakhir berdasarkan started_at DESC (P14-07, A6).
+    pub(crate) fn api_load_latest_strategy_run(&self) -> DomainResult<Option<StoredStrategyRun>> {
+        let storage_err = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
+        let run_id_opt: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT run_id FROM strategy_runs ORDER BY started_at DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        match run_id_opt {
+            None => Ok(None),
+            Some(run_id) => self.load_strategy_run(&run_id),
+        }
+    }
+
+    /// Muat payload_json mentah (serde_json::Value) dari strategy_decisions untuk
+    /// instrumen ini (opsional). A7: payload tersimpan apa adanya, tidak pernah
+    /// lewat deserialize→serialize yang bisa membuang field baru.
+    ///
+    /// Bila `instrument` None → semua instrumen.
+    /// Urutan: decision_time ASC, signal_id ASC.
+    pub(crate) fn api_load_raw_decisions(
+        &self,
+        instrument: Option<&str>,
+    ) -> DomainResult<Vec<(String, serde_json::Value)>> {
+        let storage_err = |e: rusqlite::Error| DomainError::StorageError(e.to_string());
+        // Gunakan UPPER() normalisasi seperti load_strategy_decisions yang ada.
+        let sql_all = "SELECT signal_id, payload_json FROM strategy_decisions
+                       ORDER BY decision_time ASC, signal_id ASC";
+        let sql_instr = "SELECT signal_id, payload_json FROM strategy_decisions
+                         WHERE UPPER(instrument) = UPPER(?1)
+                         ORDER BY decision_time ASC, signal_id ASC";
+
+        let rows: Vec<(String, String)> = match instrument {
+            None => {
+                let mut stmt = self.conn.prepare(sql_all).map_err(storage_err)?;
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .and_then(|iter| iter.collect::<Result<Vec<_>, _>>())
+                    .map_err(storage_err)?
+            }
+            Some(instr) => {
+                let mut stmt = self.conn.prepare(sql_instr).map_err(storage_err)?;
+                stmt.query_map(params![instr], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .and_then(|iter| iter.collect::<Result<Vec<_>, _>>())
+                .map_err(storage_err)?
+            }
+        };
+
+        let mut out = Vec::with_capacity(rows.len());
+        for (sig_id, json_text) in rows {
+            // A7: deserialize ke Value saja — semua field terjaga termasuk yang ditambah P0B-05.
+            let val: serde_json::Value = serde_json::from_str(&json_text).map_err(|e| {
+                DomainError::StorageError(format!("corrupt strategy_decisions row: {e}"))
+            })?;
+            out.push((sig_id, val));
+        }
+        Ok(out)
+    }
+}
+
+// ── Status ────────────────────────────────────────────────────────────────
 
 /// Buat respons GET /v1/status dari DB.
 pub fn load_status_response(
     store: &SqliteMarketStore,
     server_time: &str,
 ) -> DomainResult<StatusResponse> {
-    let last_run = load_latest_strategy_run(store)?.map(|r| {
+    let last_run = store.api_load_latest_strategy_run()?.map(|r| {
         let (status, new_decisions_count) = match &r.outcome {
             Some(o) => (o.status.clone(), Some(o.new_decisions_count)),
             None => ("INCOMPLETE".to_string(), None),
@@ -41,14 +140,18 @@ pub fn load_status_response(
     })
 }
 
+// ── Signals ───────────────────────────────────────────────────────────────
+
 /// Buat respons GET /v1/signals.
 ///
-/// `instrument` wajib. `limit` 1..=500, default 100.
-/// Sinyal diurutkan terbaru dulu (decision_time DESC, signal_id DESC).
-/// Payload disajikan apa adanya — tidak pernah lewat float.
+/// A2: `instrument` opsional — None berarti semua instrumen.
+/// `limit` 1..=500, default 100.
+/// Sinyal diurutkan terbaru dulu (decision_time DESC).
+/// A7: payload tersimpan apa adanya (tidak pernah lewat struct→float).
+/// `trials` hanya memuat trial yang dirujuk oleh signals yang dikembalikan.
 pub fn load_signals_response(
     store: &SqliteMarketStore,
-    instrument: &str,
+    instrument: Option<&str>,
     limit: usize,
     generated_at: &str,
 ) -> DomainResult<SignalsResponse> {
@@ -58,12 +161,52 @@ pub fn load_signals_response(
         ));
     }
 
-    // Muat semua trial (tidak per instrumen — trials bersifat global).
-    let all_trials: Vec<StoredStrategyTrial> = store.load_strategy_trials(None)?;
+    // A7: muat payload_json mentah — tidak pernah lewat deserialize→re-serialize struct.
+    let mut raw = store.api_load_raw_decisions(instrument)?;
 
-    // Bangun map trial: hash → TrialInfo (swap_mode + cost_model_version dari identity_json).
+    // Urutkan terbaru dulu (decision_time DESC, signal_id DESC).
+    raw.sort_unstable_by(|a, b| {
+        let ta =
+            a.1.get("decision_time")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+        let tb =
+            b.1.get("decision_time")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+        tb.cmp(ta).then_with(|| b.0.cmp(&a.0))
+    });
+
+    // Terapkan limit.
+    raw.truncate(limit);
+
+    // Kumpulkan signal_id → decision + account decisions.
+    let mut signals = Vec::with_capacity(raw.len());
+    // Kumpulkan trial hash yang dirujuk.
+    let mut referenced_trial_hashes: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+
+    for (signal_id, decision_val) in &raw {
+        // Kumpulkan trial_hash dari account decisions untuk referensi trials.
+        let raw_accounts = store.api_load_raw_account_decisions_for_signal(signal_id)?;
+        for acc in &raw_accounts {
+            if let Some(h) = acc.get("trial_hash_sha256").and_then(|v| v.as_str()) {
+                referenced_trial_hashes.insert(h.to_string());
+            }
+        }
+        signals.push(SignalEntry {
+            decision: decision_val.clone(),
+            accounts: raw_accounts,
+        });
+    }
+
+    // A2: trials hanya yang dirujuk signals yang dikembalikan.
+    let all_trials: Vec<StoredStrategyTrial> = store.load_strategy_trials(None)?;
     let mut trials: BTreeMap<String, TrialInfo> = BTreeMap::new();
     for t in &all_trials {
+        if !referenced_trial_hashes.contains(&t.trial_hash_sha256) {
+            continue;
+        }
         let identity: serde_json::Value = serde_json::from_str(&t.identity_json)
             .map_err(|e| DomainError::StorageError(format!("corrupt trial identity: {e}")))?;
         let swap_mode = identity
@@ -85,105 +228,10 @@ pub fn load_signals_response(
         );
     }
 
-    // Muat decisions — query sudah ORDER BY decision_time ASC, signal_id ASC.
-    // Kita butuh semua strategy_id; gunakan distinct trial strategy_id.
-    // Karena instrumen bisa lintas strategy_id, muat dari semua strategy_id yang ada.
-    let strategy_ids: Vec<String> = {
-        let mut ids: Vec<String> = all_trials
-            .iter()
-            .map(|t| t.strategy_id.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        if ids.is_empty() {
-            // fallback: pakai strategy_id apapun — tidak ada sinyal kalau kosong
-            ids.push(String::new());
-        }
-        ids
-    };
-
-    // Kumpulkan semua decision payload_json (raw) + muat account decisions raw.
-    // Kita perlu raw JSON untuk mempertahankan string desimal.
-    let raw_decisions = load_raw_decisions(store, &strategy_ids, instrument)?;
-
-    // Urutkan terbaru dulu (decision_time DESC, signal_id DESC).
-    // raw_decisions sudah ASC dari DB; balik.
-    let mut raw_decisions = raw_decisions;
-    raw_decisions.reverse();
-
-    // Terapkan limit.
-    raw_decisions.truncate(limit);
-
-    // Untuk setiap decision, kumpulkan account decisions raw.
-    let mut signals = Vec::with_capacity(raw_decisions.len());
-    for (signal_id, decision_val) in raw_decisions {
-        let raw_accounts = load_raw_account_decisions(store, &signal_id)?;
-        signals.push(SignalEntry {
-            decision: decision_val,
-            accounts: raw_accounts,
-        });
-    }
-
     Ok(SignalsResponse {
         api_version: "v1",
         generated_at: generated_at.to_string(),
         trials,
         signals,
     })
-}
-
-/// Muat (signal_id, payload JSON Value) dari strategy_decisions untuk instrumen ini.
-/// Urutan: decision_time ASC, signal_id ASC (sesuai DB index).
-fn load_raw_decisions(
-    store: &SqliteMarketStore,
-    strategy_ids: &[String],
-    instrument: &str,
-) -> DomainResult<Vec<(String, serde_json::Value)>> {
-    let mut out = Vec::new();
-    for strategy_id in strategy_ids {
-        if strategy_id.is_empty() {
-            continue;
-        }
-        // Pakai fungsi storage yang sudah ada — EwmacDecisionRecord sudah ter-deserialize.
-        // Re-serialize ke Value untuk mempertahankan arbitrary_precision decimal string.
-        let decisions = store.load_strategy_decisions(strategy_id, instrument)?;
-        for dec in decisions {
-            let signal_id = dec.signal_id.clone();
-            // Re-serialize ke Value; serde_json dengan arbitrary_precision menjaga string desimal.
-            let val = serde_json::to_value(&dec)
-                .map_err(|e| DomainError::StorageError(format!("re-serialize decision: {e}")))?;
-            out.push((signal_id, val));
-        }
-    }
-    // Jika ada dua strategy_id yang sama decision_time-nya, sort stabil.
-    out.sort_by(|a, b| {
-        let ta =
-            a.1.get("decision_time")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-        let tb =
-            b.1.get("decision_time")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-        ta.cmp(tb).then_with(|| a.0.cmp(&b.0))
-    });
-    Ok(out)
-}
-
-/// Muat seluruh account decision payload (Value) untuk satu signal_id.
-fn load_raw_account_decisions(
-    store: &SqliteMarketStore,
-    signal_id: &str,
-) -> DomainResult<Vec<serde_json::Value>> {
-    // load_strategy_account_decisions butuh (strategy_id, instrument, trial_hash).
-    // Gunakan query langsung via signal_id: pakai load_strategy_exit_events-style approach.
-    // Karena tidak ada fungsi by signal_id, gunakan SQL langsung via raw helper.
-    store.load_raw_account_decisions_for_signal(signal_id)
-}
-
-/// Muat run strategi paling terakhir (berdasarkan started_at DESC).
-pub fn load_latest_strategy_run(
-    store: &SqliteMarketStore,
-) -> DomainResult<Option<StoredStrategyRun>> {
-    store.load_latest_strategy_run()
 }

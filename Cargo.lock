@@ -130,6 +130,7 @@ dependencies = [
  "hex",
  "keyring",
  "rcgen",
+ "rusqlite",
  "rust_decimal",
  "rust_decimal_macros",
  "rustls",
