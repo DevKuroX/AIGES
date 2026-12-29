@@ -1,0 +1,19 @@
+# AIGES gap profile configuration — synthetic demo-only fixture for P0B-06 (FR-RISK-19, F-75).
+#
+# STATUS: SYNTHETIC TEST ONLY. Covers 2024-01-01..=2027-01-01 with recorded_at before demo
+# decision dates. Rejected on production paths and whenever SyntheticOriginProof is absent.
+version = "gap-profile-synthetic-test-v0.1"
+status = "synthetic_test_only"
+valid_from = "2024-01-01T00:00:00Z"
+valid_to = "2027-01-01T00:00:00Z"
+recorded_at = "2024-12-01T00:00:00Z"
+
+[[instruments]]
+canonical_instrument = "EURUSD"
+gap_price = "0.0020"
+methodology = "synthetic_test_only_p0b06_demo"
+
+[[instruments]]
+canonical_instrument = "USDJPY"
+gap_price = "0.30"
+methodology = "synthetic_test_only_p0b06_demo"

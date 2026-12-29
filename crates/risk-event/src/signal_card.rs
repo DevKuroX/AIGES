@@ -1043,7 +1043,7 @@ mod tests {
         evaluate_portfolio_risk, AccountPortfolioSnapshot, CostModels, DailyStopState,
         PortfolioProposal, PortfolioRiskRequest,
     };
-    use crate::tier1::{evaluate_tier1_risk, AccountRiskSnapshot, Tier1Proposal};
+    use crate::tier1::{evaluate_tier1_risk_for_unit_test, AccountRiskSnapshot, Tier1Proposal};
     use aiges_domain::config::{
         load_cost_model_from_str, load_gap_profile_config_from_str, load_gap_profile_v2_from_str,
         load_tier1_master_rules_from_str, load_tier1_master_rules_v2_from_str,
@@ -1131,7 +1131,7 @@ mod tests {
             entry_worst: Some(dec!(1.1000)),
             stop_loss: Some(dec!(1.0950)),
             take_profit: Some(dec!(1.1150)),
-            exit_kind: Some(ExitKind::FixedTarget),
+            exit_kind: Some(ExitKind::TpSl),
             timeout_seconds: Some(86_400),
             trailing_or_partial: None,
             supporting_evidence: vec![EvidenceItem {
@@ -1175,7 +1175,7 @@ mod tests {
             entry_worst: dec!(1.1000),
             stop_loss: dec!(1.0950),
             take_profit: Some(dec!(1.1150)),
-            exit_kind: ExitKind::FixedTarget,
+            exit_kind: ExitKind::TpSl,
             bid: Some(dec!(1.0999)),
             ask: Some(dec!(1.1001)),
             decision_time: t,
@@ -1189,7 +1189,7 @@ mod tests {
             margin_used: dec!(500),
             open_positions: vec![],
         };
-        let t1_usd = evaluate_tier1_risk(
+        let t1_usd = evaluate_tier1_risk_for_unit_test(
             &prop,
             &spec,
             &snap_usd,
@@ -1237,7 +1237,7 @@ mod tests {
             margin_used: dec!(10_000_000),
             open_positions: vec![],
         };
-        let t1_idr = evaluate_tier1_risk(
+        let t1_idr = evaluate_tier1_risk_for_unit_test(
             &prop,
             &spec,
             &snap_idr,
@@ -1662,7 +1662,7 @@ mod tests {
             entry_worst: dec!(1.1000),
             stop_loss: dec!(1.1050),
             take_profit: Some(dec!(1.0970)),
-            exit_kind: ExitKind::FixedTarget,
+            exit_kind: ExitKind::TpSl,
             bid: Some(dec!(1.0999)),
             ask: Some(dec!(1.1001)),
             decision_time: t,
@@ -1674,7 +1674,7 @@ mod tests {
             margin_used: Decimal::ZERO,
             open_positions: vec![],
         };
-        let t1_rej = evaluate_tier1_risk(
+        let t1_rej = evaluate_tier1_risk_for_unit_test(
             &prop_bad_rr,
             &spec,
             &snap,
@@ -1772,7 +1772,15 @@ mod tests {
             margin_used: Decimal::ZERO,
             open_positions: vec![],
         };
-        let t1 = evaluate_tier1_risk(&prop, &spec, &snap, &rules_v1, &cm, Some(&gp_v1), &[]);
+        let t1 = evaluate_tier1_risk_for_unit_test(
+            &prop,
+            &spec,
+            &snap,
+            &rules_v1,
+            &cm,
+            Some(&gp_v1),
+            &[],
+        );
         assert_eq!(t1.decision, RiskDecision::Reject);
 
         let mut sig = sample_long_signal(t);

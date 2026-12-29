@@ -62,6 +62,18 @@ use crate::fetch_for_research_saksi;
 
 #[path = "binance_job.rs"]
 pub mod binance_job;
+#[path = "ewmac_job.rs"]
+pub mod ewmac_job;
+
+pub use ewmac_job::{build_ewmac_job_params, RunEwmacStrategyParams};
+pub const EXNESS_VENUE: &str = "EXNESS";
+
+pub fn resolve_research_venue(job_type: JobType) -> &'static str {
+    match job_type {
+        JobType::RunEwmacStrategy => EXNESS_VENUE,
+        _ => BEI_VENUE,
+    }
+}
 
 pub const DEFAULT_JOB_TIMEOUT_SECONDS: u32 = 3600;
 
@@ -261,6 +273,10 @@ fn execute_job_inner(
         JobType::RunResearchBaseline => {
             let params: RunResearchBaselineParams = serde_json::from_value(payload.parameters)?;
             run_research_baseline(&mut rt, params)
+        }
+        JobType::RunEwmacStrategy => {
+            let params: RunEwmacStrategyParams = serde_json::from_value(payload.parameters)?;
+            ewmac_job::run_ewmac_strategy(&mut rt, params)
         }
         JobType::RunSaksiShadow => {
             let params: RunSaksiShadowParams = serde_json::from_value(payload.parameters)?;
@@ -2171,6 +2187,9 @@ pub fn finish_job_result(
     let now = clock.now();
     let attempt_number = job.attempt_count;
     let outcome = match result {
+        Ok(output) if job.job_type == JobType::RunEwmacStrategy => {
+            ewmac_job::commit_ewmac_job_output(store, job, attempt_number, &output, now)
+        }
         Ok(output) => store.finish_attempt(
             &job.job_id,
             attempt_number,
@@ -2336,6 +2355,11 @@ pub fn derive_job_scope_market_and_instruments(
         JobType::RunResearchBaseline | JobType::RunSaksiShadow => {
             Ok(("idx_equity".to_string(), vec!["*".to_string()]))
         }
+        JobType::RunEwmacStrategy => {
+            let _params: RunEwmacStrategyParams = serde_json::from_value(payload.clone())
+                .map_err(|e| format!("invalid run_ewmac_strategy payload: {e}"))?;
+            Ok(("forex".to_string(), vec!["*".to_string()]))
+        }
         JobType::BackfillProviderBars => {
             let params: BackfillProviderBarsParams = serde_json::from_value(payload.clone())
                 .map_err(|e| format!("invalid backfill_provider_bars payload: {e}"))?;
@@ -2366,6 +2390,9 @@ pub fn resolve_research_market_class(
     job_type: JobType,
     payload: &serde_json::Value,
 ) -> Result<MarketClass, String> {
+    if job_type == JobType::RunEwmacStrategy {
+        return Ok(MarketClass::Forex);
+    }
     let config_path = match job_type {
         JobType::RunResearchBaseline => {
             let params: RunResearchBaselineParams = serde_json::from_value(payload.clone())
@@ -2399,6 +2426,7 @@ fn cli_scope(
         JobType::IngestBei => "ingest-bei",
         JobType::VerifyReproducibility => "verify-reproducibility",
         JobType::RunResearchBaseline => "research-baseline",
+        JobType::RunEwmacStrategy => "run-ewmac",
         JobType::RunSaksiShadow => "saksi-shadow",
         JobType::BackfillProviderBars => "backfill-provider-bars",
     };
@@ -2542,7 +2570,7 @@ pub fn run_cli_research_job(
             &new_job,
             team_id,
             market_class,
-            BEI_VENUE,
+            resolve_research_venue(job_type),
             InvocationMode::DirectUser,
             clock.now(),
         )

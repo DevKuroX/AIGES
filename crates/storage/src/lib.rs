@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod derived_bars;
+mod ewmac;
 mod exit_events;
 mod intraday;
 mod jobs;
@@ -30,6 +31,9 @@ pub use derived_bars::{
     StoredIntradayBarVersion, DERIVED_CALENDAR_NOT_APPLICABLE, DERIVED_CALENDAR_UNKNOWN,
     DERIVED_DAILY_CANONICAL_DIGEST_VERSION, DERIVED_DAILY_FULL_DIGEST_VERSION,
     DERIVED_DAILY_MARKET_DATA_DIGEST_VERSION,
+};
+pub use ewmac::{
+    validate_ewmac_reports_consistency, validate_single_calendar_sha, StoredIntradayBarWithOrigin,
 };
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{

@@ -1,0 +1,49 @@
+# SYNTHETIC DEMO CALENDAR FOR P0B-06 (NOT REAL EXNESS HOLIDAY DATA).
+#
+# Uses the existing `exness_calendar_v0.3` loader schema (no loader rules modified) with a
+# 366-day completeness window strictly in the past (2025-01-01..=2026-01-01) so that the first
+# ~10 decision days cover 250 trading days of timeout while later days trigger T6
+# (`timeout_calendar_not_covered`). Regular weeks start 2023-01-01 for 300+ warmup bars.
+
+version = "exness_calendar_v0.3"
+venue_id = "EXNESS_FX"
+source = "synthetic_demo_calendar_p0b06"
+source_url = "https://example.invalid/synthetic-demo-calendar-p0b06"
+accessed_utc = "2026-12-28"
+valid_from = "2025-01-01"
+valid_to = "2026-01-01"
+
+[[regular_week]]
+instruments = ["EURUSD", "USDJPY"]
+valid_from = "2023-01-01"
+evidence_from = "2025-01-01"
+source = "synthetic_demo_schedule_p0b06"
+observed_utc = "2025-01-01T00:00:00Z"
+sessions = [
+  { weekday = "Sun", open_utc = "22:00:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:59:59" },
+]
+
+[[closure]]
+instruments = ["EURUSD", "USDJPY"]
+date = "2025-01-01"
+kind = "full_day"
+name = "Synthetic New Year Closure"
+source = "synthetic_demo_calendar_p0b06"
+observed_utc = "2025-01-01T00:00:00Z"
+status = "synthetic_test_only"
+reason = "synthetic_demo_holiday"
+
+[[closure]]
+instruments = ["EURUSD", "USDJPY"]
+date = "2025-12-25"
+kind = "full_day"
+name = "Synthetic Christmas Closure"
+source = "synthetic_demo_calendar_p0b06"
+observed_utc = "2025-01-01T00:00:00Z"
+status = "synthetic_test_only"
+reason = "synthetic_demo_holiday"

@@ -17,6 +17,8 @@ use crate::error::{DomainError, DomainResult};
 
 pub const FORECAST_COMBINATION_EXPLORATORY_VERSION: &str = "forecast-combination-exploratory-v0.1";
 pub const CONFIG_STATUS_EXPLORATORY_OD17: &str = "exploratory_assumption_od17_open";
+pub const FORECAST_COMBINATION_EWMAC_V1_VERSION: &str = "forecast-combination-ewmac-v1.0";
+pub const CONFIG_STATUS_LOCKED_K48_K51: &str = "locked_k48_k51";
 
 /// Intra-family aggregation rule (one family, one vote — PRD Bab 7.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,16 +249,25 @@ pub fn load_forecast_combination_config_from_str(
     })?;
 
     let version = required(raw.version, "version")?;
-    if version != FORECAST_COMBINATION_EXPLORATORY_VERSION {
-        return Err(DomainError::ValidationError(format!(
-            "unknown forecast combination config version '{version}' (known: {FORECAST_COMBINATION_EXPLORATORY_VERSION})"
-        )));
-    }
     let status = required(raw.status, "status")?;
-    if status != CONFIG_STATUS_EXPLORATORY_OD17 {
-        return Err(DomainError::ValidationError(format!(
-            "forecast combination config status must be '{CONFIG_STATUS_EXPLORATORY_OD17}', got '{status}'"
-        )));
+    match (version.as_str(), status.as_str()) {
+        (FORECAST_COMBINATION_EXPLORATORY_VERSION, CONFIG_STATUS_EXPLORATORY_OD17)
+        | (FORECAST_COMBINATION_EWMAC_V1_VERSION, CONFIG_STATUS_LOCKED_K48_K51) => {}
+        (FORECAST_COMBINATION_EXPLORATORY_VERSION, other) => {
+            return Err(DomainError::ValidationError(format!(
+                "forecast combination config status must be '{CONFIG_STATUS_EXPLORATORY_OD17}', got '{other}'"
+            )));
+        }
+        (FORECAST_COMBINATION_EWMAC_V1_VERSION, other) => {
+            return Err(DomainError::ValidationError(format!(
+                "forecast combination config status must be '{CONFIG_STATUS_LOCKED_K48_K51}', got '{other}'"
+            )));
+        }
+        (other, _) => {
+            return Err(DomainError::ValidationError(format!(
+                "unknown forecast combination config version '{other}' (known: {FORECAST_COMBINATION_EXPLORATORY_VERSION}, {FORECAST_COMBINATION_EWMAC_V1_VERSION})"
+            )));
+        }
     }
 
     if raw.family_weights.is_some() {

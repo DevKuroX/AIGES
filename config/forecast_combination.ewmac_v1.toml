@@ -1,0 +1,30 @@
+# AIGES forecast & gate combination configuration — EWMAC 16/64 daily v1 (B-02 / P0B-06).
+#
+# STATUS: LOCKED FOR EWMAC v1 SPEC (K-48 S6c, K-49, K-51).
+# Does NOT replace config/forecast_combination.exploratory_v0_1.toml (threshold = 5).
+version = "forecast-combination-ewmac-v1.0"
+status = "locked_k48_k51"
+
+# Forecast scale bounds (Decimal, scale_min < 0 < scale_max; L-07).
+scale_min = "-20"
+scale_max = "20"
+
+# Direction epsilon threshold applied to normalized forecast (L-10).
+abstain_threshold = "0.000001"
+
+# Intra-family aggregation rule (one family, one vote — PRD Bab 7.6).
+intra_family_aggregation = "equal_mean"
+
+# Inter-family weighting policy (strictly equal in P0; FR-RESEARCH-11 is P1).
+inter_family_weighting = "equal"
+
+# Registered signal families (L-29: EWMAC uses trend_following).
+registered_families = [
+  "trend_following",
+  "price_pullback",
+  "carry",
+  "mean_reversion",
+  "event_gate",
+  "invalidation_gate",
+  "external_candidate",
+]

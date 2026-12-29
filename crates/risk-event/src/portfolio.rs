@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::tier1::{
     compute_exposure_breakdown, compute_net_rr_and_breakeven, entry_cost_per_lot_account,
-    evaluate_tier1_risk, exit_cost_per_lot_account, exit_cost_per_lot_with_quotes,
+    evaluate_tier1_risk_with_mode, exit_cost_per_lot_account, exit_cost_per_lot_with_quotes,
     floor_lot_to_step, resolve_fx_rate, verify_all_limits_at_lot, AccountRiskSnapshot,
     ExposureBreakdown, InstrumentRiskSpec, OpenPositionExposure, Tier1Proposal,
     Tier1RiskAssessment, REASON_BELOW_LOT_MIN_STRESSED_RISK, REASON_FX_CONVERSION_UNAVAILABLE,
@@ -1410,7 +1410,7 @@ pub fn evaluate_portfolio_risk(
         }],
     };
     let rules_v1 = rules.to_v1();
-    let baseline = evaluate_tier1_risk(
+    let baseline = evaluate_tier1_risk_with_mode(
         &request.proposal.tier1,
         &request.proposal.spec,
         &b04a_account,
@@ -1418,6 +1418,7 @@ pub fn evaluate_portfolio_risk(
         cost_model,
         Some(&gap_v1),
         fx_rates,
+        mode,
     );
     if baseline.decision == RiskDecision::Reject {
         out.decision = RiskDecision::Reject;

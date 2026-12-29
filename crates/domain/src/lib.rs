@@ -2,6 +2,7 @@ pub mod calendar;
 pub mod config;
 pub mod decision;
 pub mod error;
+pub mod ewmac;
 pub mod exit_event;
 pub mod forecast;
 pub mod identity;
@@ -49,6 +50,17 @@ pub use decision::{
     RolloverProfile, SpreadCostModel, SwapCostModel, Tier1MasterRules, TopMoverSnapshotItem,
 };
 pub use error::{DomainError, DomainResult};
+pub use ewmac::{
+    compute_ewmac_decisions_digest, load_ewmac_run_config, load_ewmac_run_config_from_str,
+    load_instrument_spec_config, load_instrument_spec_config_from_str, AuditedValue,
+    EwmacAccountConfig, EwmacAccountDecisionRecord, EwmacDecisionKind, EwmacDecisionRecord,
+    EwmacJobReportPayload, EwmacLegSpec, EwmacReportCounts, EwmacRunConfig, EwmacSignalCandidate,
+    EwmacTrialIdentity, ExitEventFailureRecord, InstrumentSpecConfig, InstrumentSpecEntry,
+    PriorExitEventStatus, RecordedQuote, SwapCostInput, SwapMode, ValueStatus,
+    EWMAC_REPORT_PAYLOAD_PREFIX, EWMAC_RUN_CONFIG_VERSION, EWMAC_STATUS_SYNTHETIC_TEST_ONLY,
+    EWMAC_STORAGE_PROFILE, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
+    EWMAC_TRIAL_MUTABILITY_DISCLAIMER, INSTRUMENT_SPECS_DEMO_VERSION,
+};
 pub use exit_event::{
     validate_exit_event, ExitEvent, ExitEventDisposition, ExitEventRejection,
     ExitEventSequenceState, PositionState, EXIT_EVENT_CONTRACT_VERSION, EXIT_EVENT_ID_MAX_CHARS,
@@ -59,7 +71,8 @@ pub use forecast::{
     FamilyForecastBreakdown, ForecastCombinationConfig, ForecastCombinationOutput, ForecastValue,
     GateCounterfactualRecord, GateOutcome, GateStatus, InterFamilyWeighting,
     IntraFamilyAggregation, RegimeSizingContext, SourceDeclaration, SourceOutputContract,
-    CONFIG_STATUS_EXPLORATORY_OD17, FORECAST_COMBINATION_EXPLORATORY_VERSION,
+    CONFIG_STATUS_EXPLORATORY_OD17, CONFIG_STATUS_LOCKED_K48_K51,
+    FORECAST_COMBINATION_EWMAC_V1_VERSION, FORECAST_COMBINATION_EXPLORATORY_VERSION,
 };
 pub use identity::{
     CanonicalInstrument, CanonicalInstrumentId, ContractType, CurrencyCode, EquityReference,
@@ -92,7 +105,8 @@ pub use profile::{
 };
 pub use provenance::{
     utc_from_text, utc_to_text, DataOriginClass, IntegrityReport, PointInTime, ProvenanceRecord,
-    RawArtifact, TimestampSet,
+    RawArtifact, SyntheticOriginProof, SyntheticProvenanceAuditInput, TimestampSet,
+    REASON_NON_SYNTHETIC_INPUT,
 };
 pub use quality::{Availability, DataQuality};
 pub use quarantine::{QuarantineReason, QuarantineRecord, QuarantineSeverity};

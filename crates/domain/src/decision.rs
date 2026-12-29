@@ -148,7 +148,7 @@ pub enum MarketRegimeState {
     InsufficientData,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceItem {
     pub layer: String,
     pub summary: String,
@@ -513,12 +513,15 @@ pub struct RiskMasterRules {
     pub max_concurrent_positions: usize,
 }
 
-/// Strategy exit contract declared in the proposal (FR-RISK-15, OD-21).
+/// Strategy exit contract declared in the proposal (FR-RISK-15, OD-21, AUD-P0-RESEARCH-20).
+/// Unified across `aiges-domain`, `aiges-research`, and `aiges-risk-event`: serializes as
+/// `"tp_sl"` / `"signal_reversal"` and accepts legacy `"fixed_target"` on read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExitKind {
-    /// Fixed take-profit level derived from market structure.
-    FixedTarget,
+    /// Fixed take-profit/stop-loss level derived from market structure.
+    #[serde(alias = "fixed_target")]
+    TpSl,
     /// Exit by signal reversal without fixed TP (OD-21 substitute check required).
     SignalReversal,
 }
@@ -526,8 +529,18 @@ pub enum ExitKind {
 impl ExitKind {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::FixedTarget => "fixed_target",
+            Self::TpSl => "tp_sl",
             Self::SignalReversal => "signal_reversal",
+        }
+    }
+
+    pub fn parse(raw: &str) -> crate::DomainResult<Self> {
+        match raw.trim() {
+            "tp_sl" | "fixed_target" => Ok(Self::TpSl),
+            "signal_reversal" => Ok(Self::SignalReversal),
+            other => Err(crate::DomainError::ValidationError(format!(
+                "unknown exit_kind '{other}' (expected tp_sl, fixed_target, or signal_reversal)"
+            ))),
         }
     }
 }

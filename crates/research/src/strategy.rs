@@ -5,9 +5,10 @@
 //! Strategies are registered at compile time; Research callers resolve a strategy
 //! through the registry instead of calling an implementation directly.
 
+pub use aiges_domain::ExitKind;
 use aiges_domain::{
     DailyBar, DerivedMarketMetrics, DomainError, DomainResult, Isin, MarketContextSnapshot,
-    MarketProfile, ResearchOutput, Symbol, VenueSegment,
+    MarketProfile, ResearchOutput, Symbol, VenueSegment, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
 };
 use chrono::NaiveDate;
 use serde::Serialize;
@@ -17,34 +18,19 @@ pub const IDX_PULLBACK_LIMIT_V1_ID: &str = "IDX_PULLBACK_LIMIT_V1";
 /// (ARCHITECTURE Bab 9.2: a parameter/behaviour change is a new version).
 pub const IDX_PULLBACK_LIMIT_V1_VERSION: &str = "1.1.0";
 
-/// Declared exit type (`FR-RISK-15`): fixed take-profit/stop-loss or signal reversal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExitKind {
-    TpSl,
-    SignalReversal,
-}
-
-impl ExitKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::TpSl => "tp_sl",
-            Self::SignalReversal => "signal_reversal",
-        }
-    }
-}
-
 /// Signal family (one family, one vote — PRD Bab 7.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignalFamily {
     PricePullback,
+    TrendFollowing,
 }
 
 impl SignalFamily {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::PricePullback => "price_pullback",
+            Self::TrendFollowing => "trend_following",
         }
     }
 }
@@ -116,8 +102,35 @@ impl Strategy for IdxPullbackLimitV1 {
     }
 }
 
+/// EWMAC 16/64 daily v1 trend-following strategy (`B-02` / `P0B-06`, `ewmac-16-64-v1.md`).
+/// Registered in the compile-time registry; rejects legacy IDX `ResearchContext` fail-closed
+/// because it operates strictly on derived daily mid-H1 bars via `evaluate_ewmac_decision`.
+pub struct Ewmac1664DailyV1;
+
+static EWMAC_16_64_SPEC: StrategySpec = StrategySpec {
+    id: EWMAC_STRATEGY_ID,
+    version: EWMAC_STRATEGY_VERSION,
+    exit_kind: ExitKind::SignalReversal,
+    signal_family: SignalFamily::TrendFollowing,
+    data_requirement: DataRequirement::Bar,
+};
+
+impl Strategy for Ewmac1664DailyV1 {
+    fn spec(&self) -> &'static StrategySpec {
+        &EWMAC_16_64_SPEC
+    }
+
+    fn evaluate(&self, _ctx: &ResearchContext<'_>) -> DomainResult<ResearchOutput> {
+        Err(DomainError::ValidationError(
+            "ewmac-16-64 v1 requires derived daily mid-H1 inputs; call evaluate_ewmac_decision instead of legacy IDX ResearchContext"
+                .to_string(),
+        ))
+    }
+}
+
 static IDX_PULLBACK_STRATEGY: IdxPullbackLimitV1 = IdxPullbackLimitV1;
-static REGISTRY: [&'static dyn Strategy; 1] = [&IDX_PULLBACK_STRATEGY];
+static EWMAC_16_64_STRATEGY: Ewmac1664DailyV1 = Ewmac1664DailyV1;
+static REGISTRY: [&'static dyn Strategy; 2] = [&IDX_PULLBACK_STRATEGY, &EWMAC_16_64_STRATEGY];
 
 /// Compile-time strategy registry.
 pub fn registry() -> &'static [&'static dyn Strategy] {
