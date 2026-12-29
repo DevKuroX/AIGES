@@ -8,7 +8,7 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | Cargo.lock, crates/risk-event/, docs/roadmap/batches/P21-05-manual-order-assessment.md, docs/reports/P21-05.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | Cargo.lock, crates/risk-event/, docs/roadmap/batches/P21-05-manual-order-assessment.md, docs/reports/P21-05.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p21-05-manual-order-assessment |
@@ -18,7 +18,7 @@ Prioritas: P2 jalur eksekusi · Kesulitan: Tinggi · Model kelas A: ditentukan o
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Batch ini hanya menambah yang spesifik.
 
-> **Status Review.** PR terbuka; merge oleh lead sesudah audit independen (Critical). Batch ini tidak mengubah `config/`, tidak menyentuh `crates/execution`, `crates/data`, `crates/storage`, `apps/worker/src/main.rs`, atau file milik P15-01.
+> **Status Review.** PR terbuka; merge oleh lead sesudah audit independen (Critical). Batch ini tidak mengubah `config/`, tidak menyentuh `crates/execution`, `crates/data`, `crates/storage`, `apps/worker/src/main.rs`, atau file milik P15-01. P21-05-FIX (commit `80ea2ff`) menutup temuan audit `P21-05-A1` s.d. `-A4` dan temuan sendiri `-A5`; lihat `docs/reports/bug_finding.md` dan `docs/reports/P21-05.md` Bab 3b.
 
 ## 1. MVP
 
@@ -70,8 +70,14 @@ K-21: pelanggaran batas risiko oleh order manual hanya diperingatkan. K-23: kill
 | M6 | lot dibulatkan ke step (lot tidak sesuai step diterima) | test kriteria 3 | KILLED |
 | M7 | biaya tidak dihitung di rugi SL | test kriteria 6 (hitungan tangan) | KILLED |
 | M8 | versi aturan dikeluarkan dari hash | test kriteria 7 | KILLED |
+| M9 | cek entry terhadap ask dihapus (P21-05-FIX) | test A1 | KILLED |
+| M10 | arah cek entry short dibalik (P21-05-FIX) | test A1 | KILLED |
+| M11 | umur akun diabaikan (P21-05-FIX) | test A2 | KILLED |
+| M12 | margin tidak diketahui dianggap cukup (P21-05-FIX) | test A3 | KILLED |
+| M13 | rugi SL lama dipakai saat melebarkan SL (P21-05-FIX) | test A4 | KILLED |
+| M14 | menghapus SL tanpa pernyataan rugi (P21-05-FIX) | test A4 | KILLED |
 
-Keluaran asli: `/home/ubuntu/aiges/lead/ws/cb/mutasi-p2105.log`.
+Keluaran asli: `/home/ubuntu/aiges/lead/ws/cb/mutasi-p2105.log` (14/14 `KILLED`).
 
 ## 6. Validation gates
 
@@ -80,7 +86,7 @@ Keluaran asli: `/home/ubuntu/aiges/lead/ws/cb/mutasi-p2105.log`.
 | A — Requirement | Setiap `FR-BOT-29` a–c dan kriteria 1–8 dipetakan ke test atau bukti di laporan | PASS |
 | B — Design | Modul murni di `crates/risk-event`, tanpa menyentuh `crates/execution`/`crates/data`/file P15-01; rumus bersama tidak mengubah hasil `evaluate_portfolio_risk` | PASS |
 | C — PoC | 200 kasus ber-seed tetap, lot hasil `evaluate_portfolio_risk` sama persis, lot + satu step memperingatkan batas yang mengikat | PASS |
-| D — Implementation | fmt, clippy `-D warnings`, 107 test `aiges-risk-event`, 8/8 mutasi `KILLED` | PASS |
+| D — Implementation | fmt, clippy `-D warnings`, 114 test `aiges-risk-event` (termasuk 7 test P21-05-FIX dan 1.000 kasus monoton), 14/14 mutasi `KILLED` | PASS |
 | E — System | Suite penuh workspace sekali; test lama tanpa perubahan; digest demo tetap | PASS |
 | F — Evidence | Semua klaim berbukti; diff bersih dari secret/data mentah; `roadmap-status` dan `secret-scan` lulus | PASS |
 
