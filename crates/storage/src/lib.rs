@@ -1,3 +1,21 @@
+//! AIGES persistent SQLite market and execution safety store.
+#![cfg_attr(
+    not(feature = "test-support"),
+    doc = r#"
+`begin_order_submission` (without a pre-send baseline snapshot) is gated behind
+`test-support` (`P21-02-A6`); production callers must use `begin_order_submission_with_baseline`:
+
+```compile_fail
+use aiges_domain::Clock;
+use aiges_storage::SqliteMarketStore;
+
+fn misuse(store: &mut SqliteMarketStore, clock: &dyn Clock) {
+    let _ = store.begin_order_submission("ord-1", "engine", clock);
+}
+```
+"#
+)]
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

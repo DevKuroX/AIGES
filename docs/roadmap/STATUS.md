@@ -412,7 +412,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
-| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (FR… | Critical · Single · A | Sebagian | P21-01, P21-02, P21-03, P21-04, P21-05 | `docs/reports/P21-01.md`; `docs/reports/P21-02.md`; `docs/reports/P21-05.md` | Sebagian: P21-01 adapter Exness demo (Review), P21-02 pengirim order/gerbang pra-kirim/pemulihan/rekonsiliasi migrasi `0018` (Review, `FR-RISK-11` pending cancel N/A), dan P21-05 penilaian order manual (`Selesai`); P21-03..04 belum mulai |
+| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (FR… | Critical · Single · A | Sebagian | P21-01, P21-02, P21-03, P21-04, P21-05 | `docs/reports/P21-01.md`; `docs/reports/P21-02.md`; `docs/reports/P21-05.md` | Sebagian: P21-01 adapter Exness demo (Review), P21-02 pengirim order/gerbang pra-kirim/pemulihan/rekonsiliasi migrasi `0018` (Review, `FR-RISK-11` pending cancel N/A), dan P21-05 penilaian order manual (Review); P21-03..04 belum mulai |
 | P2-E2 | Bridge MT4/MT5 (opsional), manajemen akun MT5 Managed/Attach (FR-BOT-… | Critical · Single · A | Belum mulai | P22-02 | — | Belum bisa mulai: menunggu P1 |
 | P2-E3 | Level otomasi L2–L3 dan full-auto | Critical · Single · A | Belum mulai | P23-01 | — | Belum bisa mulai: menunggu P1 |
 | P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High · Single · A | Belum mulai | P24-01 | — | Belum bisa mulai: menunggu P1 |

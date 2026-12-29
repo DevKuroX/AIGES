@@ -11,10 +11,11 @@
 //! 4. Invoke `ExecutionAdapter::open_position` **exactly once** (no automatic retries).
 //! 5. Record every coupled broker outcome inside **one** `BEGIN IMMEDIATE` transaction (`P21-02-A1`):
 //!    - `Accepted` -> `OPERATION_ACCEPTED` + `SUBMITTED -> ACKNOWLEDGED`.
-//!    - `Confirmed` -> verify snapshot (excluding baseline & OTHER orders' claims, strictly
-//!      `create_time >= submitted_at`). Matching SL -> `SNAPSHOT_VERIFIED` + `FILLED` (`Protected`).
-//!      Missing SL -> kill switch ON + `PROTECTION_ALARM` (linked `kill_switch_event_seq`) +
-//!      `FILLED` (`Unprotected`) all in one transaction (`FR-RISK-21`).
+//!    - `Confirmed` -> verify snapshot (excluding baseline & OTHER orders' claims; never
+//!      filtered on broker `create_time` vs VPS `submitted_at`, `P21-02-A5`). Matching SL ->
+//!      `SNAPSHOT_VERIFIED` + `FILLED` (`Protected`). Missing SL -> kill switch ON +
+//!      `PROTECTION_ALARM` (linked `kill_switch_event_seq`) + `FILLED` (`Unprotected`) all in
+//!      one transaction (`FR-RISK-21`).
 //!    - `Rejected` -> `REJECTED`.
 //!    - `Unknown`, timeout, or unexpected transport error -> `UNKNOWN` (blocks the account).
 //!
@@ -24,8 +25,9 @@
 //!
 //! Known Exness API limitation: `GET /operations/{id}` does not include `position_id`, so
 //! snapshot reconciliation matches on position attributes (new `position_id` absent from
-//! pre-send baseline and other orders' claims, symbol, side, volume, `create_time >= submitted_at`,
-//! and stop loss).
+//! pre-send baseline and other orders' claims, symbol, side, volume, and stop loss). Clock skew
+//! between broker `create_time` and VPS `submitted_at` is logged only as a diagnostic note and
+//! never prevents matching (`P21-02-A5`).
 
 use std::collections::BTreeSet;
 use std::thread;
@@ -63,20 +65,13 @@ use chrono::{DateTime, Utc};
 pub struct SubmitOrderConfig {
     pub poll_interval: Duration,
     pub max_polls: usize,
-    /// Retained for API compatibility; order matching never applies backward time tolerance (`P21-02-A3`).
-    pub reconcile_time_tolerance_secs: i64,
 }
 
 impl SubmitOrderConfig {
-    pub fn new(
-        poll_interval: Duration,
-        max_polls: usize,
-        reconcile_time_tolerance_secs: i64,
-    ) -> Self {
+    pub fn new(poll_interval: Duration, max_polls: usize) -> Self {
         Self {
             poll_interval,
             max_polls,
-            reconcile_time_tolerance_secs,
         }
     }
 }
@@ -221,14 +216,13 @@ fn pre_send_error_reason(err: &ExecutionError) -> Option<(&'static str, String)>
     }
 }
 
-/// Matches only genuinely NEW open positions (`P21-02-A3`):
+/// Matches only genuinely NEW open positions (`P21-02-A3`, `P21-02-A5`):
 /// - excludes every `position_id` present in pre-send `baseline_position_ids`
 /// - excludes every `position_id` claimed by OTHER orders (`claimed_other_orders`)
-/// - strictly requires `pos.create_time >= submitted_at` (zero backward time tolerance)
+/// - NEVER compares broker `create_time` against VPS `submitted_at`
 fn match_new_open_positions<'a>(
     snapshot: &'a TradingSnapshot,
     order_req: &NewOrderRequest,
-    submitted_at: DateTime<Utc>,
     baseline_position_ids: &BTreeSet<String>,
     claimed_other_orders: &BTreeSet<String>,
 ) -> Vec<&'a PositionSnapshot> {
@@ -243,9 +237,19 @@ fn match_new_open_positions<'a>(
                 && pos.instrument == order_req.symbol
                 && pos.direction == expected_side
                 && pos.volume == order_req.requested_volume
-                && pos.create_time >= submitted_at
         })
         .collect()
+}
+
+/// Informational note when broker `create_time` diverges from local `submitted_at` by > 60s.
+/// Never alters matching decisions (`P21-02-A5`).
+fn format_clock_skew_note(pos_create_time: DateTime<Utc>, submitted_at: DateTime<Utc>) -> String {
+    let diff_secs = (pos_create_time - submitted_at).num_seconds();
+    if diff_secs.abs() > 60 {
+        format!(" (clock_skew_note: broker_minus_vps_secs={diff_secs})")
+    } else {
+        String::new()
+    }
 }
 
 fn has_valid_stop_loss(
@@ -314,13 +318,8 @@ fn finalize_confirmed_against_snapshot(
         }
     };
 
-    let matches = match_new_open_positions(
-        &snapshot,
-        order_req,
-        submitted_at,
-        baseline_position_ids,
-        &claimed_other,
-    );
+    let matches =
+        match_new_open_positions(&snapshot, order_req, baseline_position_ids, &claimed_other);
     if matches.len() != 1 {
         let (reason_code, detail) = if matches.is_empty() {
             (
@@ -369,10 +368,14 @@ fn finalize_confirmed_against_snapshot(
     }
 
     let pos = matches[0];
+    let skew_note = format_clock_skew_note(pos.create_time, submitted_at);
     let (sl_ok, sl_order_id) =
         has_valid_stop_loss(&snapshot, &pos.position_id, order_req.stop_loss);
     if sl_ok {
-        let detail = format!("filled position_id={} protected with SL", pos.position_id);
+        let detail = format!(
+            "filled position_id={} protected with SL{skew_note}",
+            pos.position_id
+        );
         store.finalize_order_filled_protected_atomically(
             &order_req.order_id,
             operation_id,
@@ -392,7 +395,7 @@ fn finalize_confirmed_against_snapshot(
     } else {
         // FR-RISK-21 + P21-02-A1: kill switch ON + PROTECTION_ALARM + FILLED in ONE tx.
         let detail = format!(
-            "position_id={} filled WITHOUT matching stop loss (expected {})",
+            "position_id={} filled WITHOUT matching stop loss (expected {}){skew_note}",
             pos.position_id, order_req.stop_loss
         );
         store.finalize_order_filled_unprotected_atomically(
@@ -817,7 +820,6 @@ pub fn recover_and_reconcile_orders(
     store: &mut SqliteMarketStore,
     adapter: &dyn ExecutionAdapter,
     actor: &str,
-    _tolerance_secs: i64,
     clock: &dyn Clock,
 ) -> DomainResult<Vec<ReconciliationEntry>> {
     let account_id = adapter.internal_account_id();
@@ -998,8 +1000,8 @@ pub fn recover_and_reconcile_orders(
             continue;
         }
 
-        // No operation_id stored (`P21-02-A3`): exclude baseline & OTHER orders' claims,
-        // require create_time >= submitted_at, AND require matching SL before marking FILLED.
+        // No operation_id stored (`P21-02-A3`, `P21-02-A5`): exclude baseline & OTHER orders'
+        // claims (never broker clock vs VPS clock), AND require matching SL before marking FILLED.
         let claimed_other = store.claimed_broker_position_ids_excluding_order(&order_id)?;
         let snapshot = match adapter.snapshot() {
             Ok(s) => s,
@@ -1029,21 +1031,17 @@ pub fn recover_and_reconcile_orders(
             }
         };
 
-        let matches = match_new_open_positions(
-            &snapshot,
-            &order_req,
-            submitted_at,
-            &baseline_set,
-            &claimed_other,
-        );
+        let matches =
+            match_new_open_positions(&snapshot, &order_req, &baseline_set, &claimed_other);
         match matches.len() {
             1 => {
                 let pos = matches[0];
+                let skew_note = format_clock_skew_note(pos.create_time, submitted_at);
                 let (sl_ok, sl_order_id) =
                     has_valid_stop_loss(&snapshot, &pos.position_id, order_req.stop_loss);
                 if sl_ok {
                     let detail = format!(
-                        "reconciled unique new position_id={} protected with matching SL",
+                        "reconciled unique new position_id={} protected with matching SL{skew_note}",
                         pos.position_id
                     );
                     store.finalize_order_filled_protected_atomically(
@@ -1069,7 +1067,7 @@ pub fn recover_and_reconcile_orders(
                     // P21-02-A3: without operation_id, missing SL stays UNKNOWN while
                     // atomically triggering PROTECTION_ALARM + account kill switch!
                     let detail = format!(
-                        "new position_id={} has NO matching SL (expected {}) without operation_id; keeping UNKNOWN and activating account kill switch",
+                        "new position_id={} has NO matching SL (expected {}) without operation_id; keeping UNKNOWN and activating account kill switch{skew_note}",
                         pos.position_id, order_req.stop_loss
                     );
                     store.record_unprotected_alarm_keeping_unknown_atomically(
@@ -1685,6 +1683,8 @@ fn close_manual_position_inner(
     }
 }
 
+/// Compares strictly local engine clock timestamps (`Clock::now()`, `submitted_at`, and
+/// `snapshot_observed_at` recorded by the engine when reading the snapshot) — never broker clock.
 fn validate_fresh_snapshot_and_elapsed(
     submitted_at: DateTime<Utc>,
     snapshot_observed_at: DateTime<Utc>,
@@ -1842,13 +1842,8 @@ pub fn resolve_unknown_order_by_user(
             }
         }
         UserUnknownOrderChoice::NotFilled => {
-            let matching_new = match_new_open_positions(
-                snapshot,
-                &order_req,
-                submitted_at,
-                &baseline_set,
-                &claimed_other,
-            );
+            let matching_new =
+                match_new_open_positions(snapshot, &order_req, &baseline_set, &claimed_other);
             if !matching_new.is_empty() {
                 return Err(DomainError::ValidationError(format!(
                     "{REASON_SNAPSHOT_CONTRADICTS_CHOICE}: snapshot contains {} matching new open position(s)",

@@ -2321,10 +2321,9 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
-    /// Atomically verifies the pre-send gate (`P15-01-A5`, `P15-01-A6`), derives the
-    /// idempotency key, writes `order_submissions`, and transitions `AUTHORIZED -> SUBMITTED`
-    /// BEFORE any broker network request (`P21-02`). On gate failure, records `REJECTED`
-    /// with the exact reason and commits without throwing an error.
+    /// Test-support convenience wrapper without a pre-send baseline snapshot (`P21-02-A6`).
+    /// Production callers MUST use [`Self::begin_order_submission_with_baseline`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn begin_order_submission(
         &mut self,
         order_id: &str,

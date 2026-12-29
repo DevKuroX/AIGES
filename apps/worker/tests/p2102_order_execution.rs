@@ -165,7 +165,7 @@ fn json_scalar_to_string(v: &Value, default: &str) -> String {
 }
 
 fn default_cfg() -> SubmitOrderConfig {
-    SubmitOrderConfig::new(StdDuration::from_millis(5), 10, 60)
+    SubmitOrderConfig::new(StdDuration::from_millis(5), 10)
 }
 
 // ---------------------------------------------------------------------------
@@ -563,7 +563,7 @@ fn handle_conn(
                                     .map(|v| json_scalar_to_string(v, "0.01"))
                                     .unwrap_or_else(|| "0.01".into()),
                                 sl_price: sl,
-                                create_time: "2027-01-12T03:00:00Z".into(),
+                                create_time: "2027-01-12T02:59:57Z".into(),
                                 open: true,
                             });
                         }
@@ -899,7 +899,7 @@ fn verify_invariant_after_crash(
 ) {
     let adapter = server.adapter();
     let mut store = SqliteMarketStore::open(db_path).unwrap();
-    let _ = recover_and_reconcile_orders(&mut store, &adapter, "reconciler", 60, clock).unwrap();
+    let _ = recover_and_reconcile_orders(&mut store, &adapter, "reconciler", clock).unwrap();
 
     let (post_count, uniq_pos) = {
         let st = server.state.lock().unwrap();
@@ -950,7 +950,7 @@ fn verify_close_invariant_after_crash(
 ) {
     let adapter = server.adapter();
     let mut store = SqliteMarketStore::open(db_path).unwrap();
-    let _ = recover_and_reconcile_orders(&mut store, &adapter, "reconciler", 60, clock).unwrap();
+    let _ = recover_and_reconcile_orders(&mut store, &adapter, "reconciler", clock).unwrap();
 
     let (close_count, closed_vol) = {
         let st = server.state.lock().unwrap();
@@ -1876,7 +1876,7 @@ fn c5_uncertain_outcomes_stay_unknown_block_account_and_never_retry() {
             &oid,
             &make_consume_req(&tid, &format!("cons-{name}"), TEST_INTERNAL_ACC),
             make_open_req(),
-            SubmitOrderConfig::new(StdDuration::from_millis(2), 3, 60),
+            SubmitOrderConfig::new(StdDuration::from_millis(2), 3),
             "owner",
             &clock,
         )
@@ -1949,8 +1949,7 @@ fn c6_reconciliation_one_zero_two_and_older_similar_position() {
             open: true,
         });
         let server = MockExnessServer::start(st);
-        let res =
-            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        let res = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].final_state, OrderLifecycleState::Filled);
         assert_eq!(res[0].protection, Some(ProtectionStatus::Protected));
@@ -1964,8 +1963,7 @@ fn c6_reconciliation_one_zero_two_and_older_similar_position() {
     {
         let (mut s, oid) = prepare_unknown("zero");
         let server = MockExnessServer::start(MockState::new());
-        let res =
-            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        let res = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].final_state, OrderLifecycleState::Unknown);
         assert_eq!(res[0].reason_code, REASON_RECONCILE_ZERO_MATCHES);
@@ -1991,8 +1989,7 @@ fn c6_reconciliation_one_zero_two_and_older_similar_position() {
             });
         }
         let server = MockExnessServer::start(st);
-        let res =
-            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        let res = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].final_state, OrderLifecycleState::Unknown);
         assert_eq!(res[0].reason_code, REASON_RECONCILE_AMBIGUOUS_MATCHES);
@@ -2002,9 +1999,28 @@ fn c6_reconciliation_one_zero_two_and_older_similar_position() {
         );
     }
 
-    // 6d. Older similar position (10 min before submitted_at) -> NOT matched; stays UNKNOWN.
+    // 6d. Pre-existing older similar position in baseline -> NOT matched; stays UNKNOWN.
     {
-        let (mut s, oid) = prepare_unknown("older");
+        let (mut s, oid) = {
+            let mut s = SqliteMarketStore::open(&dir.path().join("c6-older.sqlite")).unwrap();
+            let oid = "ord-older".to_string();
+            let tid = "tok-older".to_string();
+            s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 60), &clock)
+                .unwrap();
+            s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
+                .unwrap();
+            s.consume_authorization_token_and_authorize_order(
+                &make_consume_req(&tid, "cons-older", TEST_INTERNAL_ACC),
+                &oid,
+                "auth",
+                "authorize",
+                &clock,
+            )
+            .unwrap();
+            s.begin_order_submission_with_baseline(&oid, &["4001".to_string()], "engine", &clock)
+                .unwrap();
+            (s, oid)
+        };
         let mut st = MockState::new();
         st.positions.push(MockPosition {
             position_id: "4001".into(),
@@ -2016,8 +2032,7 @@ fn c6_reconciliation_one_zero_two_and_older_similar_position() {
             open: true,
         });
         let server = MockExnessServer::start(st);
-        let res =
-            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        let res = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].final_state, OrderLifecycleState::Unknown);
         assert_eq!(res[0].reason_code, REASON_RECONCILE_ZERO_MATCHES);
@@ -2417,6 +2432,28 @@ fn c10_source_guard_no_bypass_path_and_catches_synthetic_violation() {
         errs.iter().any(|e| e.contains("apps/demo/src/main.rs")),
         "expected apps/demo/src/main.rs violation, got {errs:?}"
     );
+
+    // P21-02-A6: verify `begin_order_submission` (without baseline) is strictly gated behind
+    // `#[cfg(any(test, feature = "test-support"))]` in crates/storage/src/execution_safety.rs.
+    let storage_src =
+        std::fs::read_to_string(ws_root.join("crates/storage/src/execution_safety.rs")).unwrap();
+    let sig_needle = concat!("pub fn begin_order_", "submission(");
+    let lines: Vec<&str> = storage_src.lines().collect();
+    let sig_idx = lines
+        .iter()
+        .position(|l| l.contains(sig_needle))
+        .expect("begin_order_submission definition must exist");
+    let prev_non_comment = lines[..sig_idx]
+        .iter()
+        .rev()
+        .find(|l| !l.trim().is_empty() && !l.trim().starts_with("//"))
+        .copied()
+        .unwrap_or("");
+    assert_eq!(
+        prev_non_comment.trim(),
+        "#[cfg(any(test, feature = \"test-support\"))]",
+        "P21-02-A6: begin_order_submission MUST be gated behind test-support; found: {prev_non_comment}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2538,8 +2575,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
             &clock,
         )
         .unwrap();
-        let res =
-            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        let res = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
         assert_eq!(res[0].final_state, OrderLifecycleState::Filled, "{res:?}");
         assert_eq!(res[0].protection, Some(ProtectionStatus::Unprotected));
         assert!(
@@ -2698,7 +2734,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
         assert!(matches!(o_other, PositionCloseOutcome::Closed { .. }));
 
         // Recovery with unchanged volume (1.00) MUST keep k1 UNKNOWN (never REJECTED).
-        let rec1 = recover_and_reconcile_orders(&mut s, &adapter, "rec", 60, &clock).unwrap();
+        let rec1 = recover_and_reconcile_orders(&mut s, &adapter, "rec", &clock).unwrap();
         let entry1 = rec1
             .iter()
             .find(|e| e.order_id == "k1")
@@ -2720,7 +2756,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
             .find(|p| p.position_id == "2001")
             .unwrap()
             .volume = "0.50".into();
-        let rec2 = recover_and_reconcile_orders(&mut s, &adapter, "rec", 60, &clock).unwrap();
+        let rec2 = recover_and_reconcile_orders(&mut s, &adapter, "rec", &clock).unwrap();
         let entry2 = rec2
             .iter()
             .find(|e| e.order_id == "k1")
@@ -2758,7 +2794,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
             .find(|p| p.position_id == "2001")
             .unwrap()
             .open = false;
-        let rec3 = recover_and_reconcile_orders(&mut s, &adapter, "rec", 60, &clock).unwrap();
+        let rec3 = recover_and_reconcile_orders(&mut s, &adapter, "rec", &clock).unwrap();
         let entry3 = rec3
             .iter()
             .find(|e| e.order_id == "k-full")
@@ -2803,10 +2839,14 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
             &clock,
         )
         .unwrap();
-        s.begin_order_submission_with_baseline("o-b3", &["3020".to_string()], "e", &clock)
-            .unwrap();
-        let rec =
-            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        s.begin_order_submission_with_baseline(
+            "o-b3",
+            &["3010".to_string(), "3020".to_string()],
+            "e",
+            &clock,
+        )
+        .unwrap();
+        let rec = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
         assert_eq!(rec[0].final_state, OrderLifecycleState::Unknown);
         assert_eq!(rec[0].reason_code, REASON_RECONCILE_ZERO_MATCHES);
     }
@@ -2871,8 +2911,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
         .unwrap();
         s.begin_order_submission_with_baseline("o-nosl", &[], "e", &clock)
             .unwrap();
-        let rec =
-            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        let rec = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
         assert_eq!(rec[0].final_state, OrderLifecycleState::Unknown);
         assert_eq!(rec[0].reason_code, REASON_RECONCILE_UNPROTECTED_NO_OP_ID);
         assert_eq!(rec[0].protection, Some(ProtectionStatus::Unprotected));
@@ -3348,4 +3387,250 @@ fn fix_c4_resolve_unknown_by_user_rules_and_unblock() {
         .has_blocking_state_for_close(TEST_INTERNAL_ACC, "pos-c1")
         .unwrap()
         .is_none());
+}
+
+// ---------------------------------------------------------------------------
+// P21-02-FIX2: Clock-independent matching (P21-02-A5) and baseline gate (P21-02-A6)
+// ---------------------------------------------------------------------------
+
+/// P21-02-FIX2 Criterion 1 (inverted audit B5): broker clock skews of 0ms, -1ms, -400ms,
+/// -2s, -10min, and +10min MUST still recognize genuine new positions, BOTH with SL (FILLED
+/// Protected) and without SL (alarm + account kill switch ACTIVE, with and without operation_id).
+#[test]
+fn fix2_c1_b5_clock_skew_protected_and_unprotected() {
+    let dir = TempDir::new().unwrap();
+    let clock = FixedClock::new(base_time());
+    let skews_ms: [i64; 6] = [0, -1, -400, -2_000, -600_000, 600_000];
+
+    for (idx, skew_ms) in skews_ms.iter().enumerate() {
+        let create_ts = (base_time() + chrono::Duration::milliseconds(*skew_ms))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+
+        // (a) With SL + operation_id -> FILLED Protected.
+        {
+            let mut st = MockState::new();
+            st.positions.push(MockPosition {
+                position_id: format!("{}", 6000 + idx),
+                instrument: "EURUSD".into(),
+                side: "buy".into(),
+                volume: "0.01".into(),
+                sl_price: Some("1.09500".into()),
+                create_time: create_ts.clone(),
+                open: true,
+            });
+            st.ops.insert(
+                "77".into(),
+                MockOp {
+                    status: "confirmed".into(),
+                },
+            );
+            let server = MockExnessServer::start(st);
+            let mut s = SqliteMarketStore::open(&dir.path().join(format!("b5-sl-op-{idx}.sqlite")))
+                .unwrap();
+            s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
+                .unwrap();
+            s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
+                .unwrap();
+            s.consume_authorization_token_and_authorize_order(
+                &make_consume_req("t1", "c1", TEST_INTERNAL_ACC),
+                "o1",
+                "auth",
+                "authorize",
+                &clock,
+            )
+            .unwrap();
+            s.begin_order_submission_with_baseline("o1", &[], "e", &clock)
+                .unwrap();
+            s.record_order_accepted_atomically("o1", "77", "r-77", "e", &clock)
+                .unwrap();
+            let res =
+                recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
+            assert_eq!(
+                res[0].final_state,
+                OrderLifecycleState::Filled,
+                "skew={skew_ms}ms"
+            );
+            assert_eq!(
+                res[0].protection,
+                Some(ProtectionStatus::Protected),
+                "skew={skew_ms}ms"
+            );
+            if skew_ms.abs() > 60_000 {
+                assert!(
+                    res[0].detail.contains("clock_skew_note")
+                        || s.list_order_broker_updates("o1")
+                            .unwrap()
+                            .iter()
+                            .any(|u| u.detail.contains("clock_skew_note")),
+                    "expected clock_skew_note diagnostic for skew={skew_ms}ms"
+                );
+            }
+        }
+
+        // (b) Without SL + operation_id -> FILLED Unprotected + alarm + kill switch ACTIVE.
+        {
+            let mut st = MockState::new();
+            st.positions.push(MockPosition {
+                position_id: format!("{}", 6100 + idx),
+                instrument: "EURUSD".into(),
+                side: "buy".into(),
+                volume: "0.01".into(),
+                sl_price: None,
+                create_time: create_ts.clone(),
+                open: true,
+            });
+            st.ops.insert(
+                "77".into(),
+                MockOp {
+                    status: "confirmed".into(),
+                },
+            );
+            let server = MockExnessServer::start(st);
+            let mut s =
+                SqliteMarketStore::open(&dir.path().join(format!("b5-nosl-op-{idx}.sqlite")))
+                    .unwrap();
+            s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
+                .unwrap();
+            s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
+                .unwrap();
+            s.consume_authorization_token_and_authorize_order(
+                &make_consume_req("t1", "c1", TEST_INTERNAL_ACC),
+                "o1",
+                "auth",
+                "authorize",
+                &clock,
+            )
+            .unwrap();
+            s.begin_order_submission_with_baseline("o1", &[], "e", &clock)
+                .unwrap();
+            s.record_order_accepted_atomically("o1", "77", "r-77", "e", &clock)
+                .unwrap();
+            let res =
+                recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
+            assert_eq!(
+                res[0].final_state,
+                OrderLifecycleState::Filled,
+                "skew={skew_ms}ms"
+            );
+            assert_eq!(
+                res[0].protection,
+                Some(ProtectionStatus::Unprotected),
+                "skew={skew_ms}ms"
+            );
+            assert!(
+                s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(
+                    TEST_INTERNAL_ACC.into()
+                ))
+                .effective_active,
+                "skew={skew_ms}ms: unprotected MUST activate kill switch!"
+            );
+        }
+
+        // (c) Without SL + NO operation_id -> stays UNKNOWN + alarm + kill switch ACTIVE.
+        {
+            let mut st = MockState::new();
+            st.positions.push(MockPosition {
+                position_id: format!("{}", 6200 + idx),
+                instrument: "EURUSD".into(),
+                side: "buy".into(),
+                volume: "0.01".into(),
+                sl_price: None,
+                create_time: create_ts,
+                open: true,
+            });
+            let server = MockExnessServer::start(st);
+            let mut s =
+                SqliteMarketStore::open(&dir.path().join(format!("b5-nosl-noop-{idx}.sqlite")))
+                    .unwrap();
+            s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
+                .unwrap();
+            s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
+                .unwrap();
+            s.consume_authorization_token_and_authorize_order(
+                &make_consume_req("t1", "c1", TEST_INTERNAL_ACC),
+                "o1",
+                "auth",
+                "authorize",
+                &clock,
+            )
+            .unwrap();
+            s.begin_order_submission_with_baseline("o1", &[], "e", &clock)
+                .unwrap();
+            let res =
+                recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
+            assert_eq!(
+                res[0].final_state,
+                OrderLifecycleState::Unknown,
+                "skew={skew_ms}ms"
+            );
+            assert_eq!(
+                res[0].protection,
+                Some(ProtectionStatus::Unprotected),
+                "skew={skew_ms}ms"
+            );
+            assert!(
+                s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(
+                    TEST_INTERNAL_ACC.into()
+                ))
+                .effective_active,
+                "skew={skew_ms}ms: no-op unprotected MUST activate kill switch!"
+            );
+        }
+    }
+}
+
+/// P21-02-FIX2 Criterion 2: a pre-existing position in `baseline_position_ids` is NEVER matched
+/// regardless of its `create_time` (-10m, -50s, 0s, +1s, +10m).
+#[test]
+fn fix2_c2_b3_baseline_position_never_matched_any_create_time() {
+    let dir = TempDir::new().unwrap();
+    let clock = FixedClock::new(base_time());
+    for (idx, skew_secs) in [-600i64, -50, 0, 1, 600].iter().enumerate() {
+        let create_ts = (base_time() + chrono::Duration::seconds(*skew_secs))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mut st = MockState::new();
+        st.positions.push(MockPosition {
+            position_id: "7777".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "0.01".into(),
+            sl_price: None,
+            create_time: create_ts,
+            open: true,
+        });
+        let server = MockExnessServer::start(st);
+        let mut s =
+            SqliteMarketStore::open(&dir.path().join(format!("b3-base-{idx}.sqlite"))).unwrap();
+        s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
+            .unwrap();
+        s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
+            .unwrap();
+        s.consume_authorization_token_and_authorize_order(
+            &make_consume_req("t1", "c1", TEST_INTERNAL_ACC),
+            "o1",
+            "auth",
+            "authorize",
+            &clock,
+        )
+        .unwrap();
+        s.begin_order_submission_with_baseline("o1", &["7777".to_string()], "e", &clock)
+            .unwrap();
+        let res = recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", &clock).unwrap();
+        assert_eq!(
+            res[0].final_state,
+            OrderLifecycleState::Unknown,
+            "skew_secs={skew_secs}"
+        );
+        assert_eq!(
+            res[0].reason_code, REASON_RECONCILE_ZERO_MATCHES,
+            "skew_secs={skew_secs}"
+        );
+        assert!(
+            !s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(
+                TEST_INTERNAL_ACC.into()
+            ))
+            .effective_active,
+            "baseline position must NOT trip kill switch (skew_secs={skew_secs})"
+        );
+    }
 }

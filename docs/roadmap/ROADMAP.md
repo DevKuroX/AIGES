@@ -259,4 +259,216 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 
 | ID | Epic | Prioritas | Ukuran | Dependensi | Status |
 |---|---|---|---|---|---|
-| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (`FR-BOT-29`) | Critical | XL | P1-E5, PoC-05 | Sebagian — P21-01 adapter Exness demo (Review, `docs/reports/P21-01.md`), P21-02 pengirim order/gerbang pra-kirim/pemulihan/rekonsiliasi (Review, `docs/reports/P21-02.md`), dan P21-05 penilaian order manual (`Selesai`, `docs/reports/P21-05.md`); sisa P21-03..04 belum mulai |
+| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (`FR-BOT-29`) | Critical | XL | P1-E5, PoC-05 | Sebagian — P21-01 adapter Exness demo (Review, `docs/reports/P21-01.md`), P21-02 pengirim order/gerbang pra-kirim/pemulihan/rekonsiliasi (Review, `docs/reports/P21-02.md`), dan P21-05 penilaian order manual (Review, `docs/reports/P21-05.md`); sisa P21-03..04 belum mulai |
+| P2-E2 | Bridge MT4/MT5 (opsional), manajemen akun MT5 Managed/Attach (`FR-BOT-28`) | Medium | XL | P2-E1, PoC-06, PoC-07, PoC-11 | Belum mulai |
+| P2-E3 | Level otomasi L2–L3 dan full-auto | High | XL | P2-E1 | Belum mulai |
+| P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High | XL | P1-E4, `OD-20` | Belum mulai |
+| P2-E5 | Demo → canary → live dengan otorisasi owner per tahap | Critical | XL | P2-E1, P2-E3 | Belum mulai |
+
+### 4.8 Requirement penyelarasan v0.15 (dari dev note ide fitur, 20 Des 2026)
+
+16 ide di `docs/dev-notes/2026-12-19-ide-fitur-rekomendasi.md` dipromosikan menjadi requirement (PRD Lampiran D). Dikerjakan pada fase masing-masing; tidak membuka pekerjaan baru di luar fase. Yang bertanda PoC menunggu buktinya lebih dulu.
+
+| Requirement | Fase | Status |
+|---|---|---|
+| `FR-RESEARCH-23` registri hipotesis otomatis | P0-B (aktif sejak awal P0-B) | Belum mulai |
+| `FR-DATA-12` skor kesehatan provider | P0-A (desain), P1.3 (penuh) | Belum mulai |
+| `FR-DATA-14` profil spread intraday | P0-A (ukur/kumpul), P2 (pakai) | Belum mulai |
+| `FR-EVENT-09` warm-up sesi (diukur dulu) | P0-A (ukur), P0-B (terap) | Belum mulai |
+| `FR-SAKSI-23` heatmap keyakinan sinyal | P0-C (desain), P1.4 (UI) | Belum mulai |
+| `FR-SAKSI-24` drawdown fingerprint | P1.3 | Belum mulai |
+| `FR-SAKSI-25` atribusi performa | P1.3 | Belum mulai |
+| `FR-RISK-22` alert korelasi posisi | P1.3 | Belum mulai |
+| `FR-RISK-23` partial scaling pra-rencana | P1.2 | Belum mulai |
+| `FR-RISK-24` konflik lintas strategi | P1.2 | Belum mulai |
+| `FR-RISK-25` adaptive cooldown | P1.3 | Belum mulai |
+| `FR-UX-07` research replay mode | P1.3 (CLI), P1.4 (UI) | Belum mulai |
+| `FR-DATA-13` failover provider | P1.1 | Belum mulai |
+| `FR-BOT-25` dashboard kesehatan bridge | P2-E2 | Belum mulai |
+| `FR-BOT-26` rapor kualitas eksekusi diperluas | P2-E1 | Belum mulai |
+| `FR-BOT-27` MT5 jembatan provider (hybrid, PoC dulu) | P2-E1/E2 | Belum mulai |
+
+### 4.9 Klasifikasi eksekusi task (keputusan owner K-6, 20 Des 2026)
+
+Setiap task punya **risiko eksekusi** (Critical / High / Low), **mode** (Single / Paralel), dan **kelas agen** (A / B / C).
+
+- **Critical:** menyentuh invarian (uang/desimal, Risk/Event Gate, jalur order, point-in-time/look-ahead, kebenaran SAKSI, validitas statistik, secret, migrasi DB). **High:** logika baru dengan batas jelas. **Low:** dokumen/status, laporan, fixture, script, kosmetik UI.
+- **Single:** bergantung pada task sebelumnya atau mengubah file yang sama. **Paralel:** modul terpisah tanpa dependensi.
+- **Kelas agen:** A = model terkuat, B = kuat, C = murah. Pemetaan kelas ke nama model ditentukan owner di luar repo.
+- Kelas C tidak boleh menyentuh migrasi, Risk, SAKSI, atau jalur order. Semua PR Critical diaudit penuh dengan uji mutasi. Paralel maksimal 2 agen build di PC owner, dengan worktree dan `CARGO_TARGET_DIR` terpisah.
+
+| Task | Risiko | Mode | Kelas agen |
+|---|---|---|---|
+| A-02, A-03 | Low | Paralel | C |
+| A-06, A-09, A-11 | Critical | Single | A |
+| A-07, A-08, A-10 | High | Paralel | B |
+| A-12 | High | Paralel | B |
+| A-13 | Low | Paralel | C |
+| B-01, B-02, B-04, B-05, B-08, B-09, B-11 | Critical | Single | A |
+| B-03, B-07, B-10 | High | Paralel | B |
+| B-06 | Low | Paralel | C |
+| C-01, C-02, C-03, C-04 | Critical | Single | A |
+| C-05, C-06, C-08 | High | Paralel | B |
+| C-09 | Low | Paralel | C |
+| D-02, D-03 | Critical | Single | A |
+| D-04, D-05 | High | Paralel | B |
+| P1-E1, P1-E3 | High | Paralel | B |
+| P1-E2, P1-E4 | High | Single | A |
+| P1-E5, P2-E1, P2-E2, P2-E3, P2-E5 | Critical | Single | A |
+| P2-E4 | High | Single | A |
+| Update status/dokumen, README, script lokal | Low | Paralel | C |
+
+A-01, A-04, A-05, D-01, dan task Tahap 0 tidak diklasifikasi: sudah selesai atau keputusan owner.
+
+---
+
+## 5. Milestone
+
+| Milestone | Fase | Dokumen | Status |
+|---|---|---|---|
+| Tahap 0 | Penyelarasan kode | Bab 4.1 (tanpa file milestone) | BERJALAN — 18 Selesai, 2 Sebagian, 1 Tidak diperlukan (T0-19) |
+| M-P0-A | Data Foundation | [`P0-A_DATA_FOUNDATION.md`](milestones/P0-A_DATA_FOUNDATION.md) | BERJALAN — hanya jalur saham yang terhalang |
+| M-P0-B | Research Baseline | [`P0-B_RESEARCH_BASELINE.md`](milestones/P0-B_RESEARCH_BASELINE.md) | BERJALAN — B-04, B-09, B-10 Selesai; gerbang belum dinilai |
+| M-P0-C | SAKSI Simulator | [`P0-C_SAKSI_SIMULATOR.md`](milestones/P0-C_SAKSI_SIMULATOR.md) | NOT STARTED |
+| M-P0-D | Statistical Evaluation | [`P0-D_STATISTICAL_EVALUATION.md`](milestones/P0-D_STATISTICAL_EVALUATION.md) | NOT STARTED |
+| M-P1 | Expansion (P1.1–P1.5) | [`P1_EXPANSION.md`](milestones/P1_EXPANSION.md) | NOT STARTED |
+| M-P2 | Execution | [`P2_EXECUTION.md`](milestones/P2_EXECUTION.md) | NOT STARTED |
+
+---
+
+## 6. PoC Wajib
+
+PoC menjawab pertanyaan teknis dengan data, sebelum keputusan atau fase yang bergantung padanya. Hasil PoC disimpan di `research/poc/<nama>/` dengan metode, lingkungan, hasil, keterbatasan, dan kriteria lulus. PoC yang hanya dijalankan di sandbox berstatus `Sebagian` sampai diulang di perangkat target owner.
+
+| ID | Pertanyaan | Metode | Kriteria lulus | Dibutuhkan sebelum | Status |
+|---|---|---|---|---|---|
+| PoC-01 | Apakah SQLite cukup untuk merekam tick tanpa format biner khusus? | Tulis 2 juta tick bid/ask: SQLite WAL per batch vs file biner append ([`research/poc/tick-recording/`](../../research/poc/tick-recording/README.md)) | Throughput SQLite batch ≥ 10× beban puncak terukur di perangkat target | A-11 | **Selesai (format terpilih `.atks`, 20 Des 2026)** — SQLite murni hanya 23.726 tick/detik di Windows owner (Celeron N4000) dan gagal ukuran K-P10 #3 (`11,718 GB/thn`); diulang dengan format terpilih PoC-10 (segmen `.atks` + indeks SQLite): **728.676,5 tick/detik** (jauh di atas 2.000 & 40.000 tick/detik) pada 3.024.000 tick di PC target ([`research/poc/tick-storage/README.md`](../../research/poc/tick-storage/README.md)) |
+| PoC-02 | Apakah engine dapat di-build dan berjalan sebagai Windows Service? | Build `x86_64-pc-windows-msvc`, instal sebagai service, restart OS | Engine kembali berjalan setelah restart tanpa login pengguna | T0-18, FR-PLAT-03 | Sebagian — implementasi Windows Service (`service-run`/`service-install`/`service-uninstall`, akun LocalService, recovery restart, log UTC) selesai dan lulus build/test di Windows 10 Pro 19045 msvc (20 Des 2026: 162 test lulus — 161 dijalankan + 1 E2E BEI self-skip; dengan sampel BEI 162 dijalankan; build release msvc lulus; `service-run` di luar SCM gagal tertutup); langkah a–e (install/start, submit job, crash `taskkill /F`, restart OS tanpa login, stop/uninstall) belum dijalankan karena sesi agen non-admin (`IsAdmin=False`) dan restart OS dijalankan bersama owner; kriteria lulus (engine kembali berjalan setelah restart tanpa login) belum dibuktikan; langkah tertulis + tabel waktu di [`research/poc/windows-service/README.md`](../../research/poc/windows-service/README.md); **P0A-13 (Review, `docs/reports/P0A-13.md`):** bagian A selesai di VPS; bagian B (PoC-02 a–e) BLOCKED menunggu owner di laptop |
+| PoC-03 | Apakah core dapat di-build untuk Android? | Build crate core untuk `aarch64-linux-android`, jalankan test di emulator/perangkat | Build dan test core lulus | T0-19, `OD-16` | Tidak diperlukan (K-1, 20 Des 2026): build core Android lulus; test di perangkat tidak lagi dibutuhkan karena Android hanya client |
+| PoC-04 | Apakah client Tauri 2 Android dapat terhubung ke engine dan menerima notifikasi? | Aplikasi Tauri minimal: koneksi Engine API ke engine di PC/VPS, event stream, notifikasi | Koneksi TLS + token berhasil; notifikasi diterima saat aplikasi di latar belakang | P1-E4 | Belum mulai |
+| PoC-05 | Apa kapabilitas nyata Exness Trader API? | Akun uji yang disetujui owner: kedalaman riwayat candle, ketersediaan bid/ask, order type, rate limit, event stream, akses demo | Laporan kapabilitas lengkap; tiap kapabilitas yang dibutuhkan `FR-BOT-22` terbukti atau tercatat tidak ada | A-04, P2-E1 | Sebagian — crate PoC mandiri read-only (`research/poc/exness-api/`, 10 unit test lulus) dijalankan pada akun Demo `***8261` (`is_demo=true`, Standard, IDR, `2026-12-20`): discovery, Ed25519 signing (`sign_version` int `1`), `GET /limits` (`15/1s` global, `2/1s` candles, `4/1s` orders, `max_candles=1000`), 7 major FX + `getInstrumentCondition` (`USDCAD` triple-swap `THU`, lainnya `WED`), kedalaman bid/ask terpisah (`D1`/`H1` sejak `2019-03-25`, `D1` 100% buka `00:00 UTC`; `M15` sejak `2022-05-01`; `M1` sejak `2024-05-01`), kualitas 0 dup/`ask<bid`/OHLC-invalid, pembanding 4 minggu Dukascopy (100% overlap jam non-kosong, Δmid `0,05–0,20` pip), WS handshake + subprotocol `exness-ws-protocol` + ACK + reconnect terbukti; **#8 WS ticks ≥30 mnt saat pasar buka terpenuhi** lewat batch P0A-01 (`61 menit` live 7 major `2026-12-21T04:48Z..05:49Z`, `docs/reports/P0A-01.md`); **belum selesai:** #6 uji revisi di README PoC-05 dan konfirmasi tertulis ToS Exness oleh owner (F-14); detail di [`research/poc/exness-api/README.md`](../../research/poc/exness-api/README.md) |
+| PoC-06 | Berapa latensi bridge MT5 di Windows? | EA minimal tersambung ke engine lewat TCP loopback; ukur round-trip pesan dan waktu `OrderSend` di akun demo | Distribusi latensi (median, p95, p99) tercatat; owner menetapkan batas terima | P2-E2 | Belum mulai |
+| PoC-07 | Berapa latensi bridge MT5 di Linux lewat Wine? | Sama dengan PoC-06 di Linux + Wine | Sama dengan PoC-06; selisih terhadap Windows tercatat | P2-E2 | Belum mulai |
+| PoC-08 | Apakah pembacaan bersamaan mengganggu perekaman? | Recorder menulis sambil query research/UI berjalan (WAL) | Throughput tulis tetap ≥ kriteria PoC-01; latensi query tercatat | A-11, ADR-037 | **Lulus di Windows (20 Des 2026)** — diuji bersamaan dengan tulis 3.024.000 tick pada format terpilih `.atks` + indeks SQLite WAL di PC target (Celeron N4000): throughput tulis **728.676,5 tick/detik**, latensi baca bersamaan **p50 0,76 ms / p95 1,83 ms** ([`research/poc/tick-storage/README.md`](../../research/poc/tick-storage/README.md)) |
+| PoC-09 | Apakah migrasi buatan sendiri aman dan dapat diulang? | Database sementara: jalankan migrasi 1..N, jalankan ulang, paksa satu migrasi gagal di tengah, buka database yang versinya lebih baru dari binary | Jalankan ulang tidak mengubah apa pun; migrasi gagal di-rollback penuh; versi tak dikenal ditolak saat start | T0-21, T0-15, ADR-037 | **Lulus di Windows** — 9/9 skenario PASS di PC Windows owner (termasuk kill `TerminateProcess` di tengah migrasi 200.000 baris; timing fresh 167,15 ms, noop 89,54 µs) + uji mutasi hapus transaksi → S3 FAIL `half_done_exists=true`; sandbox Linux sebelumnya 9/9 PASS; pola ini diterapkan di `T0-15` (`crates/storage/src/migrations.rs`, `crates/storage/migrations/0001_universal_schema.sql`) ([`research/poc/sqlite-migrations/`](../../research/poc/sqlite-migrations/README.md)) |
+| PoC-10 | Format penyimpanan tick apa yang memenuhi volume, retensi, dan reproduksibilitas? | Bandingkan SQLite (tabel/database per periode) dengan segmen biner append-only per instrumen per periode berindeks SQLite: ukuran per hari, kecepatan baca untuk agregasi dan replay, integritas (checksum, deteksi segmen terpotong), arsip dan pemulihan segmen yang dirujuk ledger | Kriteria lulus ditetapkan owner sebelum dijalankan; round-trip lossless; segmen terpotong terdeteksi; rekaman yang dirujuk ledger tidak dapat dihapus | A-11, C-01, `TO-07` | **Lulus di Windows (20 Des 2026)** — Kandidat A (SQLite) gagal K-P10 #3 (`11,718 GB/thn > 6 GB/thn`); **Kandidat B (segmen `.atks` delta+zlib + indeks SQLite) lulus 6/6 K-P10** (`1,000 GB/thn`, `728.676,5` tick/dtk + baca bersamaan p95 `1,83 ms`, replay 3.024.000 tick `0,633 dtk`, crash `Stop-Process -Force` 959 frame utuh, 4 uji negatif & 3/3 mutasi tertangkap); menutup `TO-07` ([`research/poc/tick-storage/README.md`](../../research/poc/tick-storage/README.md)) |
+| PoC-11 | Bisakah AIGES mengelola banyak akun MT5 lewat bridge tanpa menyimpan kredensial? | Windows (dan VPS target), 2–3 akun demo: login per instance, mode Attach, enable Algo Trading lewat bridge, ukur RAM/CPU per instance, cara memperoleh API key MCP di VPS | Password tidak tertulis ke disk sebagai teks biasa (atau file config ber-ACL ketat dan dihapus segera setelah login); mode Attach tanpa membuka file akun MT5; enable Algo Trading lewat bridge berhasil; RAM/CPU per instance terukur; cara memperoleh API key MCP di VPS terjawab | P2-E2, `FR-BOT-28`, `FR-BOT-27` | Belum mulai |
+
+---
+
+## 7. Traceability P0
+
+Matriks ini adalah satu-satunya pemetaan kanonis requirement P0 ke pemilik implementasi dan milestone utama.
+
+**Aturan:**
+
+1. Setiap requirement P0 punya tepat satu baris, satu pemilik, dan satu milestone utama. Milestone lain hanya mencantumkannya sebagai dependensi.
+2. Status requirement: `Belum mulai`, `Sebagian`, `Terverifikasi`, `Terhalang`. Status ini terpisah dari kelulusan milestone; jumlah requirement `Terverifikasi` bukan kelulusan P0.
+3. `Terverifikasi` hanya dengan evidence yang memenuhi acceptance requirement di PRD: dataset dan rentang, versi kode/commit, versi konfigurasi, hasil test, identitas run, dan keterbatasan. Nama file saja tidak cukup.
+4. Kode IDX yang ada maksimal membuat requirement universal berstatus `Sebagian`.
+5. P1/P2 tidak menyelesaikan requirement P0.
+
+| Requirement | Pemilik | Kontrak ARCHITECTURE | Milestone utama | Acceptance (PRD) | Status |
+|---|---|---|---|---|---|
+| FR-EVIDENCE-01 | apps/worker | Bab 2–3; ADR-022 | P0-C | `FR-EVIDENCE-01`, `TP-09` | Belum mulai |
+| FR-EVIDENCE-02 | domain | Bab 7; ADR-022, ADR-026 | P0-A | `FR-EVIDENCE-02`, `TP-01`, `TP-02` | Sebagian |
+| FR-EVIDENCE-03 | saksi-stats | Bab 11; ADR-022 | P0-D | `FR-EVIDENCE-03`, `TP-10`, `SP-01`–`SP-08` | Sebagian |
+| FR-EVIDENCE-04 | apps/worker | Bab 3; ADR-022 | P0-C | `FR-EVIDENCE-04`, `TP-09` | Belum mulai |
+| FR-DATA-01 | data | Bab 7, 8 | P0-A | `FR-DATA-01`, `TP-02` | Sebagian |
+| FR-DATA-02 | data | Bab 5, 7 | P0-A | `FR-DATA-02`, `TP-02` | Sebagian |
+| FR-DATA-03 | data | Bab 7.2 | P0-A | `FR-DATA-03` | Sebagian |
+| FR-DATA-04 | data | Bab 7.1 | P0-A | `FR-DATA-04` | Sebagian |
+| FR-DATA-05 | data | Bab 7, 14 | P0-A | `FR-DATA-05` | Sebagian |
+| FR-DATA-06 | data | Bab 7.3, 7.6 | P0-A | `FR-DATA-06` | Sebagian |
+| FR-DATA-10 | data | Bab 8.1a | P0-A | `FR-DATA-10` | Sebagian (A-11: Active/DiscoveryCalibration + kapasitas + tolak Universe; Universe 1m belum; live FX 60 mnt menunggu pasar buka) |
+| FR-DATA-11 | storage | Bab 8.1a; ADR-037 | P0-A | `FR-DATA-11` | Sebagian (PoC-10 + A-11: `.atks` lossless, checksum/seq/startup scan, guard retensi ledger; live FX 60 mnt menunggu pasar buka) |
+| FR-RESEARCH-01 | data | Bab 7.1, 8.2 | P0-A | `FR-RESEARCH-01`, `TP-01` | Sebagian |
+| FR-EVENT-01 | risk-event | Bab 10.4 | P0-A | `FR-EVENT-01`, `TP-02`, `TP-08` | Sebagian |
+| FR-EVENT-07 | data | Bab 8.2, 10.4 | P0-A | `FR-EVENT-07` | Sebagian |
+| FR-EVENT-08 | data | Bab 10.4 | P0-A | `FR-EVENT-08`, `TP-08` | Belum mulai |
+| FR-PLAT-01 | apps/worker | Bab 5; ADR-028 | P0-A | `FR-PLAT-01` | Sebagian |
+| NFR-01 | apps/worker | Bab 14; ADR-035 | P0-A | `NFR-01`, `TP-06` | Belum mulai |
+| NFR-02 | apps/worker | Bab 13, 14 | P0-A | `NFR-02`, `TP-06` | Belum mulai |
+| NFR-04 | risk-event | Bab 14 | P0-A | `NFR-04` | Sebagian |
+| NFR-07 | data | Bab 7.3, 14 | P0-A | `NFR-07`, `TP-02` | Sebagian |
+| FR-RESEARCH-02 | research | Bab 9.1 | P0-B | `FR-RESEARCH-02`, `TP-01` | Belum mulai |
+| FR-RESEARCH-04 | research | Bab 9.2 | P0-B | `FR-RESEARCH-04` | Sebagian |
+| FR-RESEARCH-05 | research | Bab 9.2; ADR-034 | P0-B | `FR-RESEARCH-05` | Sebagian |
+| FR-RESEARCH-06 | research | Bab 9.3 | P0-B | `FR-RESEARCH-06` | Sebagian |
+| FR-RESEARCH-07 | research | Bab 3; ADR-025 | P0-B | `FR-RESEARCH-07`, `TP-03` | Sebagian |
+| FR-RESEARCH-09 | research | Bab 10.1; ADR-025 | P0-B | `FR-RESEARCH-09`, `TP-03` | Sebagian |
+| FR-RESEARCH-10 | research | Bab 9 | P0-B | `FR-RESEARCH-10` | Sebagian |
+| FR-RESEARCH-16 | research | Bab 9.1 | P0-B | `FR-RESEARCH-16` | Sebagian |
+| FR-RESEARCH-17 | research | Bab 9.1 | P0-B | `FR-RESEARCH-17` | Belum mulai |
+| FR-RESEARCH-21 | research | Bab 9.2 | P0-B | `FR-RESEARCH-21` | Belum mulai |
+| FR-RESEARCH-22 | research | Bab 9.2 | P0-B | `FR-RESEARCH-22` | Belum mulai |
+| FR-RISK-01 | risk-event | Bab 10.2; ADR-032 | P0-B | `FR-RISK-01`, `TP-05` | Sebagian |
+| FR-RISK-02 | risk-event | Bab 10.3; ADR-031 | P0-B | `FR-RISK-02`, `TP-05` | Sebagian |
+| FR-RISK-03 | risk-event | Bab 10.3 | P0-B | `FR-RISK-03`, `TP-05` | Sebagian |
+| FR-RISK-04 | risk-event | Bab 10.1 | P0-B | `FR-RISK-04`, `TP-05` | Sebagian |
+| FR-RISK-05 | risk-event | Bab 10.3 | P0-B | `FR-RISK-05`, `TP-05` | Sebagian |
+| FR-RISK-06 | risk-event | Bab 10.3 | P0-B | `FR-RISK-06`, `TP-05` | Sebagian |
+| FR-RISK-09 | risk-event | Bab 10.3; ADR-032 | P0-B | `FR-RISK-09`, `TP-05` | Sebagian |
+| FR-RISK-15 | risk-event | Bab 10.3 | P0-B | `FR-RISK-15` | Sebagian |
+| FR-RISK-16 | risk-event | Bab 10.1, 10.3 | P0-B | `FR-RISK-16`, `TP-05` | Belum mulai |
+| FR-RISK-17 | risk-event | Bab 10.1 | P0-B | `FR-RISK-17`, `TP-05` | Belum mulai |
+| FR-RISK-19 | risk-event | Bab 10.3 | P0-B | `FR-RISK-19`, `TP-05` | Belum mulai |
+| FR-EVENT-02 | risk-event | Bab 10.1 | P0-B | `FR-EVENT-02` | Sebagian |
+| FR-EVENT-03 | risk-event | Bab 10.1 | P0-B | `FR-EVENT-03`, `TP-05` | Sebagian |
+| FR-EVENT-05 | risk-event | Bab 10.1 | P0-B | `FR-EVENT-05` | Sebagian |
+| FR-BOT-01 | apps/worker | Bab 5.2 | P0-B | `FR-BOT-01`, `TP-09` | Belum mulai |
+| FR-BOT-02 | apps/worker | Bab 5.2 | P0-B | `FR-BOT-02` | Belum mulai |
+| FR-BOT-04 | apps/worker | Bab 5.2 | P0-B | `FR-BOT-04` | Belum mulai |
+| FR-BOT-05 | domain | Bab 5.2; ADR-024 | P0-B | `FR-BOT-05` | Belum mulai |
+| FR-UX-01 | risk-event | Bab 3, 10.1 | P0-B (data) | `FR-UX-01` | Belum mulai |
+| FR-SAKSI-01 | saksi-stats | Bab 11.1 | P0-C | `FR-SAKSI-01`, `TP-04` | Sebagian |
+| FR-SAKSI-02 | saksi-stats | Bab 11.1 | P0-C | `FR-SAKSI-02`, `TP-04` | Sebagian |
+| FR-SAKSI-03 | saksi-stats | Bab 11.1; ADR-019 | P0-C | `FR-SAKSI-03` | Sebagian |
+| FR-SAKSI-04 | saksi-stats | Bab 11.1 | P0-C | `FR-SAKSI-04`, `TP-04` | Sebagian |
+| FR-SAKSI-05 | saksi-stats | Bab 11.1; ADR-019, ADR-025 | P0-C | `FR-SAKSI-05`, `TP-03` | Sebagian |
+| FR-SAKSI-06 | storage | Bab 8.3 | P0-C | `FR-SAKSI-06`, `TP-07` | Sebagian |
+| FR-SAKSI-07 | saksi-stats | Bab 8.3 | P0-C | `FR-SAKSI-07` | Sebagian |
+| FR-RISK-18 | risk-event | Bab 10.1 | P0-C (simulasi) | `FR-RISK-18` | Belum mulai |
+| FR-RISK-20 | risk-event | Bab 10.1 | P0-C | `FR-RISK-20`, `TP-05` | Belum mulai |
+| FR-SAKSI-20 | saksi-stats | Bab 11.1 | P0-C | `FR-SAKSI-20`, `TP-04` | Belum mulai |
+| FR-SAKSI-21 | saksi-stats | Bab 11.1 | P0-C | `FR-SAKSI-21` | Belum mulai |
+| FR-SAKSI-22 | saksi-stats | Bab 11.1; ADR-038 | P0-C | `FR-SAKSI-22`, `TP-04` | Belum mulai (evaluator referensi tersedia; implementasi belum) |
+| NFR-05 | storage | Bab 8.3, 14 | P0-C | `NFR-05`, `TP-07` | Sebagian |
+| FR-SAKSI-08 | saksi-stats | Bab 11.3 | P0-D | `FR-SAKSI-08`, `SP-01`–`SP-08` | Belum mulai |
+
+Bila evidence sebuah requirement berubah, status di tabel ini diperbarui dalam perubahan yang sama dan merujuk run/commit evidence-nya.
+
+---
+
+## 8. Pemetaan P1 dan P2
+
+Setiap requirement P1/P2 punya satu milestone. Gelombang P1 dijelaskan di [`P1_EXPANSION.md`](milestones/P1_EXPANSION.md).
+
+| Milestone | Requirement |
+|---|---|
+| P1.1 Adapter coverage | `FR-BOT-16`, `FR-BOT-17`, `FR-DATA-09`, `FR-DATA-13` |
+| P1.2 Research expansion | `FR-RESEARCH-03`, `FR-RESEARCH-08`, `FR-RESEARCH-11`, `FR-RESEARCH-12`, `FR-RESEARCH-13`, `FR-RESEARCH-14`, `FR-RESEARCH-15`, `FR-RESEARCH-18`, `FR-RESEARCH-19`, `FR-RESEARCH-20`, `FR-RISK-07`, `FR-RISK-23`, `FR-RISK-24`, `FR-EVENT-04`, `FR-EVENT-06`, `FR-DATA-07` |
+| P1.3 Calibration, evidence, drift | `FR-DATA-08`, `FR-SAKSI-09`, `FR-SAKSI-10`, `FR-SAKSI-11`, `FR-SAKSI-13`, `FR-SAKSI-14`, `FR-SAKSI-15`, `FR-SAKSI-16` (lokal), `FR-SAKSI-17`, `FR-SAKSI-18`, `FR-SAKSI-19`, `FR-SAKSI-24`, `FR-SAKSI-25`, `FR-RISK-13`, `FR-RISK-22`, `FR-RISK-25`, `FR-DATA-12` (penuh), `FR-UX-06`, `FR-UX-07` (CLI) |
+| P1.4 Engine API, client, cara pakai | `FR-PLAT-02`, `FR-PLAT-03` (client), `FR-PLAT-06`, `FR-BOT-11`, `FR-BOT-12`, `FR-BOT-14`, `FR-BOT-15`, `FR-BOT-21`, `FR-BOT-29` (tiket dan peringatan), `FR-SAKSI-23` (UI), `FR-UX-01` (tampilan), `FR-UX-02` (L0–L1), `FR-UX-04`, `FR-UX-05`, `FR-UX-07` (UI), `NFR-08` |
+| P1.5 Dry-run safety | `FR-RISK-08`, `FR-RISK-10`, `FR-RISK-11`, `FR-RISK-12`, `FR-RISK-14`, `FR-BOT-03`, `FR-BOT-06`, `FR-BOT-07`, `FR-BOT-08`, `FR-BOT-09`, `FR-BOT-10`, `FR-BOT-13`, `FR-SAKSI-12`, `FR-RISK-18` (runtime) |
+| NFR phase-gated P1 | `NFR-03`, `NFR-06`, `NFR-09`, `NFR-10`, `NFR-11`, `NFR-12`, `NFR-13`, `NFR-14` — masing-masing sebelum fitur terkait aktif |
+| P2 Execution | `FR-BOT-18`, `FR-BOT-19`, `FR-BOT-20`, `FR-BOT-22`, `FR-BOT-23`, `FR-BOT-24`, `FR-BOT-25`, `FR-BOT-26`, `FR-BOT-27`, `FR-BOT-28`, `FR-BOT-29` (pengiriman), `FR-DATA-14` (penggunaan), `FR-RISK-21`, `FR-PLAT-03` (engine service produksi), `FR-PLAT-04`, `FR-PLAT-05`, `FR-SAKSI-16` (server), `FR-UX-02` (L2–L3), `FR-UX-03` |
+| Kontrak promosi | `PR-01` s.d. `PR-06` — dipetakan ke P1.5 (prasyarat demo) dan P2-E5 (demo → canary → live), mengacu PRD Bab 12.5 & 13.2 |
+
+Matriks traceability rinci P1/P2 dibuat saat fase itu dibuka.
+
+---
+
+## 9. Keputusan Terbuka yang Menjadi Gerbang
+
+Isi setiap keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Fase yang bergantung padanya tidak menutup gerbang sebelum keputusan ditetapkan owner.
+
+| Fase | Keputusan produk (PRD) | Keputusan teknis (ARCHITECTURE) |
+|---|---|---|
+| Tahap 0 | — (ditutup 18 Des 2026) | — (ADR-037 dan `TO-03` ditutup 18 Des 2026) |
+| P0-A | `OD-01`, `OD-05`, `OD-06` (kalender ekonomi ditutup, K-43), `OD-18` | `TO-02`, `TO-07` |
+| P0-B | `OD-03`, `OD-06` (sumber discovery), `OD-17`, `OD-21`, `OD-22`, `OD-23` | — |
+| P0-C | `OD-03`, `OD-15`, `OD-22`, `OD-23` | — |
+| P0-D | `OD-08` | — |
+| P1 | `OD-02`, `OD-04`, `OD-06` (sumber berita), `OD-07`, `OD-09`, `OD-11`, `OD-12`, `OD-13`, `OD-14` (ditutup 26 Des 2026, K-43), `OD-16` (ditutup 20 Des 2026, K-1), `OD-19` | `TO-04`, `TO-05`, `TO-06` |
+| P2 | `OD-10`, `OD-20`, `OD-23` (protective order) | — |
