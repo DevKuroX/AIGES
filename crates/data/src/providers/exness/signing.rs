@@ -1,4 +1,4 @@
-//! Ed25519 request signing for Exness Trader API read-only GET endpoints.
+//! Ed25519 request signing for Exness Trader API read (GET) endpoints.
 //!
 //! `sign_version` inside `EXN-DATA` JSON MUST be an integer (`1`), while the
 //! `EXN-SIGN-VERSION` HTTP header carries `"1"`.
@@ -38,22 +38,27 @@ pub fn sha256_b64url(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
-/// Builds the six `EXN-*` signing headers for a read-only GET request.
-pub fn build_get_signed_headers(
+/// Builds the six `EXN-*` signing headers for any signed request.
+///
+/// `method` is uppercase (`GET`, `POST`, `PATCH`, `DELETE`); `path_and_query`
+/// is the exact request target as transmitted; `body_hash` is the SHA-256 of
+/// the exact request body bytes (empty body for GET/DELETE).
+fn build_signed_headers_inner(
     api_key: &str,
     signing_key: &SigningKey,
+    method: &str,
     path_and_query: &str,
+    body: &[u8],
+    idempotency_key: &str,
     timestamp_ms: i64,
 ) -> SignedHeaders {
-    let body_hash = sha256_b64url(b"");
-    debug_assert_eq!(body_hash, EMPTY_BODY_HASH);
-
+    let body_hash = sha256_b64url(body);
     let payload = ExnDataPayload {
         api_key,
-        idempotency_key: "",
+        idempotency_key,
         timestamp: timestamp_ms,
         sign_version: 1u8,
-        method: "GET",
+        method,
         path: path_and_query,
         body_hash: &body_hash,
     };
@@ -64,12 +69,32 @@ pub fn build_get_signed_headers(
 
     SignedHeaders {
         api_key: api_key.to_string(),
-        idempotency_key: String::new(),
+        idempotency_key: idempotency_key.to_string(),
         timestamp: timestamp_ms.to_string(),
         sign_version: SIGN_VERSION_HEADER.to_string(),
         data: data_b64,
         sign: sign_b64,
     }
+}
+
+/// Builds the six `EXN-*` signing headers for a read-only GET request.
+pub fn build_get_signed_headers(
+    api_key: &str,
+    signing_key: &SigningKey,
+    path_and_query: &str,
+    timestamp_ms: i64,
+) -> SignedHeaders {
+    let body_hash = sha256_b64url(b"");
+    debug_assert_eq!(body_hash, EMPTY_BODY_HASH);
+    build_signed_headers_inner(
+        api_key,
+        signing_key,
+        "GET",
+        path_and_query,
+        b"",
+        "",
+        timestamp_ms,
+    )
 }
 
 #[cfg(test)]

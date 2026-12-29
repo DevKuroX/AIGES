@@ -27,6 +27,7 @@ pub enum CredentialError {
     InvalidPrivateKey(&'static str),
 }
 
+#[derive(Clone)]
 pub struct ExnessCredentials {
     api_key: String,
     signing_key: SigningKey,
