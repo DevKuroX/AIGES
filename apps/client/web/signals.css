@@ -1,0 +1,15 @@
+/* Pembungkusan teks API panjang di kartu Signals. Bentuk, warna, dan komponen tetap dari opentick.css dan aiges.css. */
+.sig{min-width:0}
+.sig>*{min-width:0}
+.sig .summary{min-width:0}
+.sig .summary>div{min-width:0}
+.sig .summary>div>span:first-child{min-width:auto;overflow-wrap:normal;flex:0 1 auto}
+.sig .summary>div>span:last-child{min-width:0;overflow-wrap:anywhere;flex:1 1 auto}
+.sig .ai-note,.sig .ai-warn,.sig .why li{overflow-wrap:anywhere}
+@media (max-width:900px){
+  .ai-ov .tbl .txt{min-width:0;overflow-wrap:anywhere}
+  .ai-ov .tbl td .sm{white-space:normal}
+}
+@media (max-width:360px){
+  .ai-ov .tbl :is(td,th){padding-inline:6px}
+}
