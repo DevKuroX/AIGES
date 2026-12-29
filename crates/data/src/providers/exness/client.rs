@@ -531,6 +531,27 @@ impl ExnessBlockingClient {
         let (_, val) = self.signed_get_raw(ap, &path, "getInstrumentCondition")?;
         Ok(val)
     }
+
+    pub fn get_trading_snapshot(&self) -> Result<serde_json::Value, ExnessClientError> {
+        let ap = self.require_ap()?;
+        let path = format!("/v1/trading/accounts/{}/snapshot", self.creds.account_id());
+        let (_, val) = self.signed_get_raw(ap, &path, "getTradingStateSnapshot")?;
+        Ok(val)
+    }
+
+    pub fn get_operation_status(
+        &self,
+        operation_id: &str,
+    ) -> Result<serde_json::Value, ExnessClientError> {
+        let ap = self.require_ap()?;
+        let path = format!(
+            "/v1/trading/accounts/{}/operations/{}",
+            self.creds.account_id(),
+            operation_id
+        );
+        let (_, val) = self.signed_get_raw(ap, &path, "getOperationStatus")?;
+        Ok(val)
+    }
 }
 
 impl ExnessCandleSource for ExnessBlockingClient {

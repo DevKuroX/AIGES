@@ -1,11 +1,13 @@
-//! Exness Trader API read-only market data provider (A-06, TO-06 interim, ADR-030, ADR-033).
+//! Exness Trader API provider module (A-06, TO-06 interim, ADR-030, ADR-033, P21-01).
 //!
-//! Strictly GET-only: discovery, account (demo guard), limits, instruments, conditions, candles.
-//! No order placement, modification, or cancellation endpoints exist in this module.
+//! Read client is strictly GET-only: discovery, account (demo guard), limits, instruments,
+//! conditions, candles, trading snapshot, operation status. Signed mutation transport lives in
+//! [`mutation`] and is single-attempt; the execution adapter is in `aiges-execution`.
 
 pub mod adapter;
 pub mod client;
 pub mod credentials;
+pub mod mutation;
 pub mod rate_limiter;
 pub mod signing;
 
@@ -25,5 +27,12 @@ pub use client::{
     ExnessCandlePage, ExnessCandleSource, ExnessClientError, RetryStats,
 };
 pub use credentials::{CredentialError, ExnessCredentials};
+pub use mutation::{
+    validate_idempotency_key, ExnessMutationClient, MutationOutcome, MutationRequestError,
+    DEFAULT_MUTATION_TIMEOUT, MAX_IDEMPOTENCY_KEY_LEN, MIN_IDEMPOTENCY_KEY_LEN,
+    MUTATION_USER_AGENT,
+};
 pub use rate_limiter::{BlockingRateLimiter, DEFAULT_HEADROOM, MAX_CONSECUTIVE_429};
-pub use signing::{build_get_signed_headers, SignedHeaders, EMPTY_BODY_HASH};
+pub use signing::{
+    build_get_signed_headers, build_mutation_signed_headers, SignedHeaders, EMPTY_BODY_HASH,
+};

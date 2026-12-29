@@ -58,6 +58,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aiges-execution"
+version = "0.1.0"
+dependencies = [
+ "aiges-data",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek",
+ "rcgen",
+ "rust_decimal",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "aiges-research"
 version = "0.1.0"
 dependencies = [
