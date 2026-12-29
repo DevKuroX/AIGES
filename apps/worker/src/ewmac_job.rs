@@ -504,6 +504,15 @@ pub(super) fn run_ewmac_strategy(
             params.trial_hash_sha256, expected_trial_hash
         )));
     }
+    if params.trial_identity.strategy_id != EWMAC_STRATEGY_ID
+        || params.trial_identity.strategy_version != EWMAC_STRATEGY_VERSION
+        || params.trial_identity.parameters != ewmac_parameters_map()
+    {
+        return Err(ExecError::Failed(
+            "trial_identity strategy, version, or parameters differ from the running code"
+                .to_string(),
+        ));
+    }
     if params.trial_identity.forecast_config_sha256 != fc_cfg.sha256
         || params.trial_identity.cost_model_sha256 != cm_cfg.sha256
         || params.trial_identity.instrument_config_sha256 != inst_cfg.sha256
@@ -570,6 +579,8 @@ pub(super) fn run_ewmac_strategy(
     let mut last_direction: Option<Direction> = None;
     let mut last_signal: Option<EwmacSignalCandidate> = None;
     let mut last_decision_date: Option<NaiveDate> = None;
+    // Exit event numbers are per signal and only a new signal issues one, for the signal before it,
+    // so no event has been applied to the last stored signal yet.
     let mut exit_seq_state = ExitEventSequenceState {
         last_applied_seq: None,
         position: PositionState::Open,
@@ -578,25 +589,9 @@ pub(super) fn run_ewmac_strategy(
 
     for rep in &prior_reports {
         for dec in &rep.decisions {
-            let d = dec.decision_time.date_naive();
-            if prior_decisions_by_date.contains_key(&d) {
-                continue;
-            }
-            if dec.decision == EwmacDecisionKind::SignalCandidate {
-                let prev_id = last_signal.as_ref().map(|s| s.signal_id.clone());
-                prior_signal_for_sig.insert(dec.signal_id.clone(), prev_id);
-                last_signal = dec.candidate.clone();
-                if let Some(ev) = &dec.exit_event {
-                    exit_seq_state.last_applied_seq = Some(
-                        exit_seq_state
-                            .last_applied_seq
-                            .map_or(ev.seq, |prev| prev.max(ev.seq)),
-                    );
-                }
-            }
-            last_direction = dec.direction_after;
-            last_decision_date = Some(last_decision_date.map_or(d, |prev| prev.max(d)));
-            prior_decisions_by_date.insert(d, dec.clone());
+            prior_decisions_by_date
+                .entry(dec.decision_time.date_naive())
+                .or_insert_with(|| dec.clone());
         }
         for acct in &rep.account_decisions {
             if acct.trial_hash_sha256 == params.trial_hash_sha256 {
@@ -604,6 +599,16 @@ pub(super) fn run_ewmac_strategy(
                     .insert((acct.signal_id.clone(), acct.account_id.clone()));
             }
         }
+    }
+    // State follows decision dates; report order depends on the wall clock.
+    for (date, dec) in &prior_decisions_by_date {
+        if dec.decision == EwmacDecisionKind::SignalCandidate {
+            let prev_id = last_signal.as_ref().map(|s| s.signal_id.clone());
+            prior_signal_for_sig.insert(dec.signal_id.clone(), prev_id);
+            last_signal = dec.candidate.clone();
+        }
+        last_direction = dec.direction_after;
+        last_decision_date = Some(*date);
     }
 
     // Collect every H1 observation_id that will be read BEFORE the first decision (`Bab 4.8`).
@@ -726,10 +731,23 @@ pub(super) fn run_ewmac_strategy(
     // 2. Process every trading day strictly after `last_decision_date` up to `end_date` (Bab 4.4).
     let first_candidate_date = if let Some(prev_d) = last_decision_date {
         prev_d + Duration::days(1)
-    } else if let Some(start_d) = start_date_override {
-        start_d
     } else {
-        cal_cfg.valid_from
+        // P-05: the direction starts on the 300th eligible bar, also before the calendar window.
+        // The 300th bar of any quality is the earliest day that can be; days before it are T2.
+        let trade_dates: BTreeSet<NaiveDate> =
+            all_derived_latest.iter().map(|b| b.trade_date).collect();
+        let first = trade_dates
+            .iter()
+            .nth(EWMAC_WARMUP_BARS - 1)
+            .map_or(cal_cfg.valid_from, |d| {
+                cal_cfg.valid_from.min(*d + Duration::days(1))
+            });
+        if start_date_override.is_some_and(|start_d| start_d > first) {
+            return Err(ExecError::Failed(format!(
+                "start_time_utc would skip decision days from {first}; the stored direction would be wrong (P-05)"
+            )));
+        }
+        first
     };
 
     let mut cur_date = first_candidate_date;

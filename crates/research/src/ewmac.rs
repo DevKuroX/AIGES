@@ -440,7 +440,7 @@ pub fn previous_trading_day(
 /// Computes timeout `00:00 UTC` on the 250th trading day strictly after `decision_date` (`P-07`, `D-1`).
 ///
 /// Fails closed if ANY calendar date from `decision_date` through the 250th trading day falls
-/// outside `calendar.covers_date` (`M25`, `M26`).
+/// outside `calendar.covers_date` or has no weekly schedule (`M25`, `M26`).
 pub fn compute_timeout_utc(
     calendar: &VenueHolidayConfig,
     instrument: &str,
@@ -457,6 +457,10 @@ pub fn compute_timeout_utc(
             return Err(cur);
         }
         if is_trading_day(calendar, instrument, cur) {
+            // A weekday with no weekly schedule is unknown, not open.
+            if calendar.regular_week_on(instrument, cur).is_none() {
+                return Err(cur);
+            }
             count += 1;
         }
     }
@@ -886,7 +890,7 @@ pub fn evaluate_ewmac_decision(
     let expiry_utc = input.decision_time + Duration::hours(EWMAC_EXPIRY_HOURS);
 
     // T7: emit or record failure of ExitEvent for prior signal (D-2, K-55).
-    let (prior_signal_exit_status, exit_event, exit_event_failure, next_exit_seq_state) =
+    let (prior_signal_exit_status, exit_event, exit_event_failure) =
         if let Some(prior_sig) = input.prior_signal {
             let emitted = emit_reversal_exit_event(
                 prior_sig,
@@ -894,19 +898,9 @@ pub fn evaluate_ewmac_decision(
                 input.decision_time,
                 input.prior_exit_seq_state,
             )?;
-            (
-                emitted.status,
-                emitted.event,
-                emitted.failure,
-                emitted.next_seq_state,
-            )
+            (emitted.status, emitted.event, emitted.failure)
         } else {
-            (
-                PriorExitEventStatus::NotApplicable,
-                None,
-                None,
-                input.prior_exit_seq_state,
-            )
+            (PriorExitEventStatus::NotApplicable, None, None)
         };
 
     let candidate = EwmacSignalCandidate {
@@ -989,6 +983,10 @@ pub fn evaluate_ewmac_decision(
         record,
         next_direction: Some(new_direction),
         next_last_signal: Some(candidate),
-        next_exit_seq_state,
+        // Exit event numbers are per signal: the new signal starts with none applied.
+        next_exit_seq_state: ExitEventSequenceState {
+            last_applied_seq: None,
+            position: PositionState::Open,
+        },
     })
 }

@@ -831,8 +831,17 @@ pub fn load_ewmac_run_config_from_str(content: &str) -> DomainResult<EwmacRunCon
                 "config field '{p}.margin_used' must be >= 0, got {margin_used}"
             )));
         }
+        let account_id = req_non_empty(a.account_id, &format!("{p}.account_id"))?;
+        if accounts
+            .iter()
+            .any(|known: &EwmacAccountConfig| known.account_id == account_id)
+        {
+            return Err(DomainError::ValidationError(format!(
+                "EWMAC run config has duplicate account_id '{account_id}'"
+            )));
+        }
         accounts.push(EwmacAccountConfig {
-            account_id: req_non_empty(a.account_id, &format!("{p}.account_id"))?,
+            account_id,
             account_currency: req_non_empty(a.account_currency, &format!("{p}.account_currency"))?
                 .to_ascii_uppercase(),
             equity: req_pos_dec(a.equity, &format!("{p}.equity"))?,

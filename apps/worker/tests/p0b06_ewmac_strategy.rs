@@ -2949,3 +2949,224 @@ fn criterion3_m2_late_h1_correction_not_leaked_in_ewmac_job() {
         .unwrap();
     assert_eq!(after_rep.decisions, base_rep.decisions);
 }
+
+// ---------------------------------------------------------------------------
+// Independent audit regressions (P0B-06-A1..A7, docs/reports/P0B-06-audit.md)
+// ---------------------------------------------------------------------------
+
+struct FixedClock(DateTime<Utc>);
+impl aiges_domain::Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
+fn run_ewmac_with_clock(
+    db: &Path,
+    end_utc: &str,
+    clock: &str,
+    edit: impl FnOnce(&mut aiges_worker::runner::RunEwmacStrategyParams),
+) -> Result<(), String> {
+    let mut params = aiges_worker::runner::build_ewmac_job_params(
+        &ws_root().join("config/ewmac_demo_swap_zero.toml"),
+        "EURUSD",
+        end_utc,
+        None,
+        None,
+        None,
+    )?;
+    edit(&mut params);
+    let mut store = SqliteMarketStore::open(db).unwrap();
+    aiges_worker::runner::run_cli_research_job(
+        JobType::RunEwmacStrategy,
+        serde_json::to_value(&params).unwrap(),
+        vec!["config:audit".into()],
+        "demo-research",
+        &mut store,
+        &FixedClock(ts(clock)),
+    )
+    .map(|_| ())
+}
+
+/// P0B-06-A1 (P-05): the first direction is recorded on the 300th eligible bar, not on the first
+/// day of the calendar window. P0B-06-A2: every exit event is `seq = 1` for its own signal and is
+/// accepted by the exit-event contract. P0B-06-A5: state follows decision dates, not wall clock.
+#[test]
+fn audit_a1_a2_a5_first_direction_exit_sequence_and_state_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let seeded = dir.path().join("seed.sqlite");
+    seed_demo_db(&seeded, DataOriginClass::SyntheticFixture, "EURUSD");
+    run_derive(&seeded, "EURUSD");
+    let once = dir.path().join("once.sqlite");
+    let steps = dir.path().join("steps.sqlite");
+    std::fs::copy(&seeded, &once).unwrap();
+    std::fs::copy(&seeded, &steps).unwrap();
+    let reports = |db: &Path| {
+        SqliteMarketStore::open(db)
+            .unwrap()
+            .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+            .unwrap()
+    };
+
+    run_ewmac_with_clock(
+        &once,
+        "2025-01-24T00:00:00Z",
+        "2026-02-10T00:00:00Z",
+        |_| {},
+    )
+    .unwrap();
+    let decisions = reports(&once).remove(0).decisions;
+
+    let initial: Vec<_> = decisions
+        .iter()
+        .filter(|d| d.reason.as_deref() == Some("initial_direction"))
+        .collect();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].eligible_bar_count, 300, "P-05");
+    assert!(initial[0].decision_time < ts("2025-01-01T00:00:00Z"));
+
+    let events: Vec<_> = decisions
+        .iter()
+        .filter_map(|d| d.exit_event.as_ref())
+        .collect();
+    assert!(events.len() >= 2, "need two exit events for two signals");
+    for ev in events {
+        let fresh = ExitEventSequenceState {
+            last_applied_seq: None,
+            position: PositionState::Open,
+        };
+        assert_eq!(
+            aiges_domain::validate_exit_event(ev, &fresh, None, ev.issued_at),
+            aiges_domain::ExitEventDisposition::Applied,
+            "exit event {} for {}",
+            ev.seq,
+            ev.signal_id
+        );
+    }
+
+    // The second report carries an earlier `generated_at` than the first (clock stepped back).
+    for (end, clock) in [
+        ("2025-01-07T00:00:00Z", "2026-02-12T00:00:00Z"),
+        ("2025-01-09T00:00:00Z", "2026-02-11T00:00:00Z"),
+        ("2025-01-24T00:00:00Z", "2026-02-13T00:00:00Z"),
+    ] {
+        run_ewmac_with_clock(&steps, end, clock, |_| {}).unwrap();
+    }
+    let mut stepped: Vec<_> = reports(&steps)
+        .into_iter()
+        .flat_map(|r| r.decisions)
+        .collect();
+    stepped.sort_by_key(|d| d.decision_time);
+    assert_eq!(stepped, decisions);
+}
+
+/// P0B-06-A1: a start date that would skip days after the 300th bar changes the stored direction,
+/// so it is refused. P0B-06-A4: a trial that declares parameters the code does not use is refused.
+#[test]
+fn audit_a1_a4_rejects_skipping_start_and_false_trial_parameters() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("a4.sqlite");
+    seed_demo_db(&db, DataOriginClass::SyntheticFixture, "EURUSD");
+    run_derive(&db, "EURUSD");
+
+    let end = "2025-01-24T00:00:00Z";
+    let skip = run_ewmac_with_clock(&db, end, "2026-02-10T00:00:00Z", |p| {
+        p.start_time_utc = Some("2025-01-10T00:00:00Z".into());
+    });
+    let false_params = run_ewmac_with_clock(&db, end, "2026-02-11T00:00:00Z", |p| {
+        p.trial_identity
+            .parameters
+            .insert("ema_fast".into(), "8".into());
+        p.trial_hash_sha256 = p.trial_identity.trial_hash_sha256().unwrap();
+    });
+    assert!(skip.unwrap_err().contains("start_time_utc"));
+    assert!(false_params.unwrap_err().contains("parameters"));
+    assert!(SqliteMarketStore::open(&db)
+        .unwrap()
+        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap()
+        .is_empty());
+}
+
+/// P0B-06-A3: quote age is measured from the account evaluation time (`K-51 A8/A11/T1`), for the
+/// account quote and for the commission FX quote.
+#[test]
+fn audit_a3_cost_gate_measures_quote_age_from_account_eval_time() {
+    let quote_t = ts("2025-01-06T00:00:00Z");
+    let q = make_quote(
+        dec!(150.00),
+        dec!(150.01),
+        quote_t,
+        quote_t,
+        0,
+        false,
+        DataQuality::Fresh,
+    );
+    let fresh_at = |t: DateTime<Utc>| RecordedQuote {
+        quote_time: t,
+        received_at: t,
+        ..q.clone()
+    };
+    let gate = |eval: DateTime<Utc>, account: &RecordedQuote, fx: &RecordedQuote| {
+        evaluate_ewmac_cost_gate(
+            eval,
+            dec!(150.005),
+            dec!(10),
+            Some(account),
+            Some(fx),
+            CommissionFxOrientation::BaseIsCommission,
+            "USD",
+            "JPY",
+            dec!(100_000),
+            &fx_cost_model(),
+            &aiges_domain::SwapCostInput::ZeroMode,
+        )
+    };
+    let hour = quote_t + Duration::hours(1);
+    assert!(gate(hour, &q, &q).accepted, "exactly 1h is accepted");
+    let late = hour + Duration::seconds(1);
+    let stale_account = gate(late, &q, &fresh_at(late));
+    assert!(!stale_account.accepted);
+    assert_eq!(
+        stale_account.reason_code.as_deref(),
+        Some(aiges_risk_event::REASON_ACCOUNT_QUOTE_UNAVAILABLE)
+    );
+    let stale_fx = gate(late, &fresh_at(late), &q);
+    assert!(!stale_fx.accepted);
+    assert_eq!(
+        stale_fx.reason_code.as_deref(),
+        Some(aiges_risk_event::REASON_FX_CONVERSION_UNAVAILABLE)
+    );
+    let before = quote_t - Duration::seconds(1);
+    assert!(!gate(before, &q, &q).accepted, "future quote is look-ahead");
+}
+
+/// P0B-06-A6: a weekday with no weekly schedule inside the window is unknown, not a trading day.
+/// P0B-06-A7: duplicate account ids are refused when the run config is loaded.
+#[test]
+fn audit_a6_a7_missing_schedule_and_duplicate_account_fail_closed() {
+    let cal_text = std::fs::read_to_string(
+        ws_root().join("config/venue_calendar.exness_demo_synthetic_v0_3.toml"),
+    )
+    .unwrap();
+    let day = NaiveDate::from_ymd_opt(2025, 1, 6).unwrap();
+    let full = aiges_domain::config::load_venue_holidays_config_from_str(&cal_text).unwrap();
+    assert!(compute_timeout_utc(&full, "EURUSD", day).is_ok());
+    let cut = cal_text.replace(
+        "valid_from = \"2023-01-01\"",
+        "valid_from = \"2023-01-01\"\nvalid_to = \"2025-06-30\"",
+    );
+    assert_ne!(cut, cal_text);
+    let cut = aiges_domain::config::load_venue_holidays_config_from_str(&cut).unwrap();
+    assert_eq!(
+        compute_timeout_utc(&cut, "EURUSD", day),
+        Err(NaiveDate::from_ymd_opt(2025, 7, 1).unwrap())
+    );
+
+    let cfg = std::fs::read_to_string(ws_root().join("config/ewmac_demo_swap_zero.toml")).unwrap();
+    let dup = cfg.replace("synth-usd-02", "synth-usd-01");
+    assert_ne!(dup, cfg);
+    assert!(aiges_domain::load_ewmac_run_config_from_str(&cfg).is_ok());
+    let err = aiges_domain::load_ewmac_run_config_from_str(&dup).unwrap_err();
+    assert!(err.to_string().contains("duplicate account_id"));
+}

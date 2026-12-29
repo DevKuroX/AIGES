@@ -19,7 +19,7 @@ use aiges_domain::{
     FxRateQuote, GapProfileConfig, MarketClass, RecordedQuote, RiskDecision, SpreadCostModel,
     SwapCostInput, Tier1MasterRules, REASON_NON_SYNTHETIC_INPUT,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 
@@ -640,9 +640,11 @@ pub struct EwmacCostGateOutcome {
     pub fx_conversion_used: Option<Decimal>,
 }
 
-fn quote_is_valid(q: &RecordedQuote) -> bool {
-    q.age_seconds >= 0
-        && q.age_seconds <= 3600
+/// Quote age counts from `eval_time` (`K-51 A8/A11/T1`), not from the time the quote was selected.
+fn quote_is_valid(q: &RecordedQuote, eval_time: DateTime<Utc>) -> bool {
+    let age = eval_time - q.quote_time;
+    age >= Duration::zero()
+        && age <= Duration::hours(1)
         && q.bid > Decimal::ZERO
         && q.ask > Decimal::ZERO
         && q.bid < q.ask
@@ -653,7 +655,7 @@ fn quote_is_valid(q: &RecordedQuote) -> bool {
 /// while keeping slippage anchored to `mid_signal`.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_ewmac_cost_gate(
-    _account_eval_time: DateTime<Utc>,
+    account_eval_time: DateTime<Utc>,
     mid_signal: Decimal,
     atr_unrounded: Decimal,
     account_quote: Option<&RecordedQuote>,
@@ -683,7 +685,7 @@ pub fn evaluate_ewmac_cost_gate(
         };
     }
 
-    let Some(acct_q) = account_quote.filter(|q| quote_is_valid(q)) else {
+    let Some(acct_q) = account_quote.filter(|q| quote_is_valid(q, account_eval_time)) else {
         return EwmacCostGateOutcome {
             accepted: false,
             reason_code: Some(REASON_ACCOUNT_QUOTE_UNAVAILABLE.to_string()),
@@ -713,7 +715,8 @@ pub fn evaluate_ewmac_cost_gate(
     {
         (dec!(2) * per_lot_side / contract_size, Some(Decimal::ONE))
     } else {
-        let Some(fx_q) = fx_conversion_quote.filter(|q| quote_is_valid(q)) else {
+        let Some(fx_q) = fx_conversion_quote.filter(|q| quote_is_valid(q, account_eval_time))
+        else {
             return EwmacCostGateOutcome {
                     accepted: false,
                     reason_code: Some(REASON_FX_CONVERSION_UNAVAILABLE.to_string()),
