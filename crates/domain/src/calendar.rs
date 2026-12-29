@@ -175,6 +175,11 @@ pub struct VenueHolidayConfig {
     /// Consumers may surface a warning. Populated only by v0.4 and later loaders (P0A-25).
     #[serde(default)]
     pub unverified_dates: Vec<UnverifiedDateEntry>,
+    /// When `true`, `HistoricalGapCalendar::explain_gap` does not apply ±1 h DST tolerance
+    /// because every seasonal window is declared explicitly in `[[regular_week]]` (P0A-25-FIX A2).
+    /// v0.3 leaves this `false` (default) to preserve existing gap classification.
+    #[serde(default)]
+    pub disable_dst_shift: bool,
 }
 
 impl VenueHolidayConfig {

@@ -896,14 +896,29 @@ fn validate_weekday_label(raw: &str, field: &str) -> DomainResult<String> {
 }
 
 /// Parses and validates a versioned per-instrument venue calendar TOML document fail-closed
-/// (`K-25`, `F-34`, P0A-17).
+/// (`K-25`, `F-34`, P0A-17). Dispatches to the correct inner loader based on `version`.
+/// Accepts both `exness_calendar_v0.3` and `exness_calendar_v0.4` (P0A-25-FIX A1, A8).
 pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueHolidayConfig> {
+    // Peek at `version` only; full parsing follows in the version-specific path.
+    #[derive(Deserialize)]
+    struct RawVersionPeek {
+        version: Option<String>,
+    }
+    let peek: RawVersionPeek = toml::from_str(content)
+        .map_err(|err| DomainError::ValidationError(format!("invalid calendar TOML: {err}")))?;
+    match peek.version.as_deref() {
+        Some(v) if v == VENUE_CALENDAR_EXNESS_V4_VERSION => {
+            return load_venue_holidays_config_v4_inner(content);
+        }
+        _ => {}
+    }
+    // v0.3 path (original; unchanged).
     let raw: RawVenueCalendarConfig = toml::from_str(content)
         .map_err(|err| DomainError::ValidationError(format!("invalid calendar TOML: {err}")))?;
     let version = required(raw.version, "version")?;
     if version != VENUE_CALENDAR_EXNESS_VERSION {
         return Err(DomainError::ValidationError(format!(
-            "unsupported venue calendar config version '{version}' (expected '{VENUE_CALENDAR_EXNESS_VERSION}')"
+            "unsupported venue calendar config version '{version}' (expected '{VENUE_CALENDAR_EXNESS_VERSION}' or '{VENUE_CALENDAR_EXNESS_V4_VERSION}')"
         )));
     }
     let venue_id = required(raw.venue_id, "venue_id")?;
@@ -1110,6 +1125,7 @@ pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueH
         regular_weeks,
         holidays: closures,
         unverified_dates: vec![],
+        disable_dst_shift: false,
     })
 }
 
@@ -1144,14 +1160,10 @@ struct RawVenueCalendarConfigV4 {
     unverified_date: Option<Vec<RawUnverifiedDateEntry>>,
 }
 
-/// Parses and validates a versioned v0.4 venue calendar TOML document fail-closed (P0A-25, K-54).
-///
-/// Differences from v0.3 loader:
-/// - Accepts version `exness_calendar_v0.4` only.
-/// - Maximum window is 1100 days (not 366).
-/// - `[[closure]]` is optional (may be empty or absent).
-/// - Accepts `[[unverified_date]]` entries.
-pub fn load_venue_holidays_config_v4_from_str(content: &str) -> DomainResult<VenueHolidayConfig> {
+/// Private inner loader for v0.4 (P0A-25-FIX A8): called only via `load_venue_holidays_config_from_str`.
+/// v0.4 differences: window 1100 days, closure optional, [[unverified_date]] supported,
+/// disable_dst_shift = true so explain_gap skips ±1 h tolerance.
+fn load_venue_holidays_config_v4_inner(content: &str) -> DomainResult<VenueHolidayConfig> {
     let raw: RawVenueCalendarConfigV4 = toml::from_str(content).map_err(|err| {
         DomainError::ValidationError(format!("invalid calendar v0.4 TOML: {err}"))
     })?;
@@ -1396,12 +1408,8 @@ pub fn load_venue_holidays_config_v4_from_str(content: &str) -> DomainResult<Ven
         regular_weeks,
         holidays: closures,
         unverified_dates,
+        disable_dst_shift: true,
     })
-}
-
-/// Loads a versioned v0.4 venue calendar TOML file fail-closed (P0A-25).
-pub fn load_venue_holidays_config_v4(path: &Path) -> DomainResult<VenueHolidayConfig> {
-    load_venue_holidays_config_v4_from_str(&read_config_file(path)?)
 }
 
 #[derive(Debug, Deserialize)]

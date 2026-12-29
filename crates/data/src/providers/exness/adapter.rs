@@ -161,6 +161,10 @@ pub struct HistoricalGapCalendar {
     pub config_version: String,
     pub regular_weeks: Vec<VenueRegularWeekEntry>,
     pub closures: Vec<VenueHolidayEntry>,
+    /// When `true` (v0.4+), `explain_gap` skips ±1 h DST tolerance: every seasonal
+    /// window is declared explicitly, so tolerance would hide real gaps (P0A-25-FIX A2).
+    #[serde(default)]
+    pub disable_dst_shift: bool,
 }
 
 fn weekday_from_short_label(label: &str) -> Option<Weekday> {
@@ -234,6 +238,7 @@ impl HistoricalGapCalendar {
             config_version: cfg.version.clone(),
             regular_weeks,
             closures,
+            disable_dst_shift: cfg.disable_dst_shift,
         }
     }
 
@@ -320,7 +325,14 @@ impl HistoricalGapCalendar {
         if first_missing >= end {
             return Some(Vec::new());
         }
-        for shift in [0i64, -3_600, 3_600] {
+        // v0.4+ declares every seasonal window explicitly: ±1 h tolerance is disabled
+        // so a slot genuinely outside the declared window is correctly classified GAP.
+        let shifts: &[i64] = if self.disable_dst_shift {
+            &[0i64]
+        } else {
+            &[0i64, -3_600, 3_600]
+        };
+        for &shift in shifts {
             let mut slot = first_missing;
             let mut all_explained = true;
             let mut bases: Vec<String> = Vec::new();
@@ -2017,6 +2029,7 @@ mod tests {
             config_version: "exness_calendar_v0.3".into(),
             regular_weeks: vec![rw2.clone(), rw1.clone()],
             closures: vec![],
+            disable_dst_shift: false,
         };
         assert!(contiguous
             .validate_date_range(d(2022, 12, 25), d(2023, 1, 10))

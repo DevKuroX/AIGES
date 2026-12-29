@@ -7,32 +7,37 @@
 # Jam sesi mingguan mengikuti DST AS (Second Sunday March / First Sunday November):
 #   Summer: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC (AUDUSD 20:57:59)
 #   Winter: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC (AUDUSD 21:57:59)
-# Sumber DST: https://get.exness.help/hc/fr/articles/31342732737180 (artikel Nov 2026)
+#
+# Sumber jam: artikel Exness DST end Nov 2026:
+#   https://get.exness.help/hc/fr/articles/31342732737180 (diakses 29 Des 2026)
+# Tanggal transisi berdasarkan pola DST AS; Nov 2026 dan Nov 2025 dikonfirmasi lewat
+# gap DB P0A-22 (baris #232 dan #235).
 #
 # Pergantian DST dalam rentang:
-#   2025-11-02: summer→winter (bukti gap DB P0A-22 #232: 2025-10-31T20:00Z→2025-11-02T22:00Z)
-#   2026-03-08: winter→summer (pola DST AS)
-#   2026-11-01: summer→winter (bukti gap DB P0A-22 #235: 2026-10-30T20:00Z→2026-11-01T22:00Z)
+#   2025-11-02: summer→winter (bukti DB P0A-22 #232: 2025-10-31T20:00Z→2025-11-02T22:00Z)
+#   2026-03-08: winter→summer (pola DST AS; artikel Mar 2026 tidak ditemukan di Exness)
+#   2026-11-01: summer→winter (bukti DB P0A-22 #235 + artikel Exness DST Nov 2026)
 #   2027-03-14: winter→summer (pola DST AS)
 #   2027-11-07: summer→winter (pola DST AS)
 
 version = "exness_calendar_v0.4"
 venue_id = "EXNESS_FX"
-source = "exness_provider_trade_sessions"
+source = "owner_config_unverified"
 source_url = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
 accessed_utc = "2026-12-29"
 valid_from = "2025-10-01"
 valid_to = "2028-01-31"
 
 # ── 2025-10-01 s.d. 2025-11-01: SUMMER ──────────────────────────────────────
-# (US DST aktif: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC)
+# Pola dari konfirmasi Nov 2026 (artikel Exness DST) + gap DB P0A-22 #232.
+# evidence_from = tanggal observasi DST nyata (2025-11-02 winter dikonfirmasi gap DB).
 
 [[regular_week]]
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
 valid_from = "2025-10-01"
 valid_to = "2025-11-01"
-evidence_from = "2025-10-01"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
@@ -47,8 +52,8 @@ sessions = [
 instruments = ["AUDUSD"]
 valid_from = "2025-10-01"
 valid_to = "2025-11-01"
-evidence_from = "2025-10-01"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
@@ -60,14 +65,14 @@ sessions = [
 ]
 
 # ── 2025-11-02 s.d. 2026-03-07: WINTER ─────────────────────────────────────
-# (US DST nonaktif: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC)
-# Bukti transisi: gap P0A-22 #232 (2025-10-31T20:00Z → 2025-11-02T22:00Z)
+# Dikonfirmasi: gap DB P0A-22 #232 (slot buka Minggu 22:00Z).
+# Jam dikonfirmasi artikel Exness DST Nov 2026 (pola sama Nov 2025).
 
 [[regular_week]]
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
 valid_from = "2025-11-02"
 valid_to = "2026-03-07"
-evidence_from = "2026-12-20"
+evidence_from = "2026-11-01"
 source = "exness_provider_trade_sessions"
 observed_utc = "2026-12-20T03:41:04Z"
 sessions = [
@@ -83,7 +88,7 @@ sessions = [
 instruments = ["AUDUSD"]
 valid_from = "2025-11-02"
 valid_to = "2026-03-07"
-evidence_from = "2026-12-20"
+evidence_from = "2026-11-01"
 source = "exness_provider_trade_sessions"
 observed_utc = "2026-12-20T03:41:04Z"
 sessions = [
@@ -96,14 +101,14 @@ sessions = [
 ]
 
 # ── 2026-03-08 s.d. 2026-10-31: SUMMER ──────────────────────────────────────
-# (US DST aktif: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC)
+# Pola DST AS; artikel Mar 2026 tidak ditemukan di Exness Help Center.
 
 [[regular_week]]
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
 valid_from = "2026-03-08"
 valid_to = "2026-10-31"
-evidence_from = "2026-03-08"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
@@ -118,8 +123,8 @@ sessions = [
 instruments = ["AUDUSD"]
 valid_from = "2026-03-08"
 valid_to = "2026-10-31"
-evidence_from = "2026-03-08"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
@@ -131,9 +136,8 @@ sessions = [
 ]
 
 # ── 2026-11-01 s.d. 2027-03-13: WINTER ─────────────────────────────────────
-# (US DST nonaktif: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC)
-# Bukti transisi: gap P0A-22 #235 (2026-10-30T20:00Z → 2026-11-01T22:00Z)
-# Bukti jam: artikel Exness DST end Nov 2026 (https://get.exness.help/hc/fr/articles/31342732737180)
+# Dikonfirmasi: gap DB P0A-22 #235 + artikel Exness DST end Nov 2026.
+# Jam dikonfirmasi langsung: open Sun 22:05 UTC, close Fri 21:58:59 UTC.
 
 [[regular_week]]
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
@@ -168,14 +172,14 @@ sessions = [
 ]
 
 # ── 2027-03-14 s.d. 2027-11-06: SUMMER ──────────────────────────────────────
-# (US DST aktif: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC)
+# Pola DST AS; belum ada artikel Exness untuk Mar 2027.
 
 [[regular_week]]
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
 valid_from = "2027-03-14"
 valid_to = "2027-11-06"
-evidence_from = "2027-03-14"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
@@ -190,8 +194,8 @@ sessions = [
 instruments = ["AUDUSD"]
 valid_from = "2027-03-14"
 valid_to = "2027-11-06"
-evidence_from = "2027-03-14"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
@@ -203,14 +207,14 @@ sessions = [
 ]
 
 # ── 2027-11-07 s.d. 2028-01-31: WINTER ─────────────────────────────────────
-# (US DST nonaktif: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC)
+# Pola DST AS; belum ada artikel Exness untuk Nov 2027.
 
 [[regular_week]]
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
 valid_from = "2027-11-07"
 valid_to = "2028-01-31"
-evidence_from = "2027-11-07"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
@@ -225,8 +229,8 @@ sessions = [
 instruments = ["AUDUSD"]
 valid_from = "2027-11-07"
 valid_to = "2028-01-31"
-evidence_from = "2027-11-07"
-source = "exness_provider_trade_sessions"
+evidence_from = "2026-11-01"
+source = "us_dst_pattern_from_exness_2026_11"
 observed_utc = "2026-12-29"
 sessions = [
   { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
@@ -244,7 +248,7 @@ sessions = [
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
 date = "2025-12-24"
 kind = "early_close"
-close_utc = "21:00:00"
+close_utc = "21:58:59"
 name = "Christmas Eve 2025"
 source = "gap_db_p0a22"
 observed_utc = "2026-12-29"
@@ -265,7 +269,7 @@ reason = "holiday_provider_pattern"
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
 date = "2025-12-31"
 kind = "early_close"
-close_utc = "21:00:00"
+close_utc = "21:58:59"
 name = "New Year's Eve 2025"
 source = "gap_db_p0a22"
 observed_utc = "2026-12-29"
@@ -327,6 +331,12 @@ reason = "holiday_provider_trade_sessions"
 # ── UNVERIFIED DATES ─────────────────────────────────────────────────────────
 # Hari yang belum dikonfirmasi provider sebagai libur FX.
 # Dihitung sebagai hari bursa biasa; hanya untuk peringatan/dokumentasi (K-54 D-1, P0A-25).
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2025-11-27"
+reason = "Thanksgiving Day 2025 (Kamis ke-4 November): pola, artikel Exness 2025 tidak ditemukan"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
 
 [[unverified_date]]
 instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]

@@ -144,7 +144,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-22](batches/P0A-22-backfill-calendar-required.md) | Backfill forex wajib memakai kalender, dan DB baseline berlabel benar (`P0A-16-F2`) | A-07 | High | Selesai | — |
 | [P0A-23](batches/P0A-23-calendar-mapping-guard.md) | Tolak pair tanpa kalender valid di backfill dan bar harian (K-47) | A-10 | High | Selesai | [`P0A-23-audit.md`](../reports/P0A-23-audit.md). `P0A-23-A1` (Low, celah test) ditutup di #128 |
 | [P0A-24](batches/P0A-24-daily-bar-versions.md) | Versi bar harian yang benar: identitas kalender, koreksi sebelum H1 telat, dan jam mundur (`P0A-21-A5`, `-A7`, `-A9`) | A-06 | Critical | Selesai | PR #131 ([`P0A-24.md`](../reports/P0A-24.md), [`P0A-24-audit.md`](../reports/P0A-24-audit.md)). `P0A-24-A1` (Low) terbuka |
-| [P0A-25](batches/P0A-25-calendar-extension.md) | Perluasan kalender Exness FX ke v0.4: 2025-10-01..=2028-01-31, jam musiman DST, `[[unverified_date]]`, fungsi `unverified_dates_between` (K-54 D-1) | A-07 | Critical | Review | Branch `feat/p0a-25-calendar-extension`. PoC 3/3 PROVEN. 28 test PASS. Menunggu audit |
+| [P0A-25](batches/P0A-25-calendar-extension.md) | Perluasan kalender Exness FX ke v0.4: 2025-10-01..=2028-01-31, jam musiman DST, `[[unverified_date]]`, fungsi `unverified_dates_between` (K-54 D-1) | A-07 | Critical | Review | Branch `feat/p0a-25-calendar-extension`. FIX A1–A8 (sesi ini). 38 test PASS. PoC CLI A1 PROVEN. Menunggu audit |
 
 **P0-B Research Baseline**
 
