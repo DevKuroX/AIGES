@@ -36,7 +36,10 @@ use aiges_risk_event::{
     REASON_COST_EXCEEDS_ATR_LIMIT, REASON_EVENT_LOCKOUT, REASON_SWAP_UNIT_UNVERIFIED,
     REASON_SYNTHETIC_GAP_PROFILE_REJECTED,
 };
-use aiges_storage::{sha256_hex_bytes, RawPayloadPageRecord, RawPayloadRecord, SqliteMarketStore};
+use aiges_storage::{
+    sha256_hex_bytes, validate_ewmac_reports_consistency, RawPayloadPageRecord, RawPayloadRecord,
+    SqliteMarketStore,
+};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use rust_decimal_macros::dec;
 use serde_json::{json, Value};
@@ -1881,9 +1884,21 @@ fn criterion15_storage_writer_rejects_without_proof_and_demo_refuses_existing_db
     assert!(err.to_string().contains(REASON_NON_SYNTHETIC_INPUT));
 
     // Missing disclaimer rejected (M40)
+    let rep_ok = rep.clone();
     let mut bad_rep = rep;
     bad_rep.trial_mutability_disclaimer = String::new();
     assert!(bad_rep.validate().is_err());
+
+    // Direct storage consistency check for M23 calendar conflict
+    let mut rep_other_cal = rep_ok.clone();
+    rep_other_cal.calendar_sha256 = "f".repeat(64);
+    let m23_storage_err = validate_ewmac_reports_consistency(&[rep_ok], Some(&rep_other_cal))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        m23_storage_err.contains("calendar conflict"),
+        "expected calendar conflict from storage consistency check, got: {m23_storage_err}"
+    );
 
     // Criterion 12 / M23: different calendar rejected in same DB
     let bad_cal_toml = std::fs::read_to_string(
@@ -1893,9 +1908,10 @@ fn criterion15_storage_writer_rejects_without_proof_and_demo_refuses_existing_db
         + "\n# different calendar sha\n";
     let bad_cal_path = dir.path().join("cal2.toml");
     std::fs::write(&bad_cal_path, bad_cal_toml).unwrap();
+    let bad_cal_toml_path = bad_cal_path.to_string_lossy().replace('\\', "/");
     let bad_cfg_txt = std::fs::read_to_string(&cfg_zero).unwrap().replace(
         "config/venue_calendar.exness_demo_synthetic_v0_3.toml",
-        bad_cal_path.to_str().unwrap(),
+        &bad_cal_toml_path,
     );
     let bad_cfg_path = dir.path().join("cfg2.toml");
     std::fs::write(&bad_cfg_path, bad_cfg_txt).unwrap();

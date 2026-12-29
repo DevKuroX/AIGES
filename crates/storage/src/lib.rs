@@ -32,7 +32,9 @@ pub use derived_bars::{
     DERIVED_DAILY_CANONICAL_DIGEST_VERSION, DERIVED_DAILY_FULL_DIGEST_VERSION,
     DERIVED_DAILY_MARKET_DATA_DIGEST_VERSION,
 };
-pub use ewmac::{validate_ewmac_reports_consistency, StoredIntradayBarWithOrigin};
+pub use ewmac::{
+    validate_ewmac_reports_consistency, validate_single_calendar_sha, StoredIntradayBarWithOrigin,
+};
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
     BackfillCheckpoint, IntradayInstrumentSummary, IntradayPagePersistOutcome,

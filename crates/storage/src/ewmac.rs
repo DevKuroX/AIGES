@@ -107,6 +107,21 @@ fn decode_intraday_with_origin(
     })
 }
 
+/// Authoritative single-calendar check for one `(strategy_id, instrument)` inside a DB (`M23`, `K-46`).
+pub fn validate_single_calendar_sha(
+    strategy_id: &str,
+    instrument: &str,
+    existing_sha: &str,
+    requested_sha: &str,
+) -> DomainResult<()> {
+    if existing_sha != requested_sha {
+        return Err(DomainError::ValidationError(format!(
+            "calendar conflict for ({strategy_id}, {instrument}): existing calendar_sha256={existing_sha}, got {requested_sha} (M23, K-46)"
+        )));
+    }
+    Ok(())
+}
+
 /// Validates consistency across chronological Option A EWMAC reports for one `(strategy, instrument)`:
 /// - single `calendar_sha256` across the DB (`M23`, `K-46`);
 /// - no conflicting decision content for the same `signal_id` (`M20`);
@@ -128,11 +143,8 @@ pub fn validate_ewmac_reports_consistency(
         );
         match cal_sha {
             None => cal_sha = Some(key),
-            Some((sid, inst, prev_sha)) if sid == key.0 && inst == key.1 && prev_sha != key.2 => {
-                return Err(DomainError::ValidationError(format!(
-                    "calendar conflict for ({sid}, {inst}): existing calendar_sha256={prev_sha}, got {} (M23, K-46)",
-                    key.2
-                )));
+            Some((sid, inst, prev_sha)) if sid == key.0 && inst == key.1 => {
+                validate_single_calendar_sha(sid, inst, prev_sha, key.2)?;
             }
             Some(_) => {}
         }

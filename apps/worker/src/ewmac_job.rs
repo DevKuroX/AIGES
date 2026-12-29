@@ -32,7 +32,9 @@ use aiges_risk_event::{
     InstrumentOrigin, InstrumentRiskSpec, SignalCardSignal, StrategyPromotionStatus, Tier1Proposal,
     REASON_PORTFOLIO_ASSESSMENT_NOT_PROVIDED,
 };
-use aiges_storage::{sha256_hex_bytes, SqliteMarketStore, StoredIntradayBarWithOrigin};
+use aiges_storage::{
+    sha256_hex_bytes, validate_single_calendar_sha, SqliteMarketStore, StoredIntradayBarWithOrigin,
+};
 use chrono::{Duration, NaiveDate};
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
@@ -542,12 +544,13 @@ pub(super) fn run_ewmac_strategy(
         .store
         .load_ewmac_reports(EWMAC_STRATEGY_ID, &norm_symbol)?;
     if let Some(first_prior) = prior_reports.first() {
-        if first_prior.calendar_sha256 != cal_cfg.sha256 {
-            return Err(ExecError::Failed(format!(
-                "calendar conflict for ({EWMAC_STRATEGY_ID}, {norm_symbol}): DB already uses calendar_sha256={}, requested {} (M23, K-46)",
-                first_prior.calendar_sha256, cal_cfg.sha256
-            )));
-        }
+        validate_single_calendar_sha(
+            EWMAC_STRATEGY_ID,
+            &norm_symbol,
+            &first_prior.calendar_sha256,
+            &cal_cfg.sha256,
+        )
+        .map_err(|e| ExecError::Failed(e.to_string()))?;
         // New trial may reuse stored signals ONLY when signal-affecting configs match (Bab 4.7).
         if first_prior.trial_identity.parameters != params.trial_identity.parameters
             || first_prior.trial_identity.forecast_config_sha256
