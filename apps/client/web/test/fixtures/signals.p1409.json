@@ -1,0 +1,580 @@
+{
+  "api_version": "v1",
+  "generated_at": "2026-01-05T12:00:00Z",
+  "trials": {
+    "dff97e75bd22ab4a6d27ed4033b7b8274ae559e943ed7dd20bc95608cbbffbbf": {
+      "swap_mode": "zero",
+      "cost_model_version": "fx-cost-synthetic-v0.1"
+    },
+    "1f8b6aad8b2166fd4188e39ba2e177842692c65e930a81468d22ce84ec009418": {
+      "swap_mode": "full",
+      "cost_model_version": "fx-cost-synthetic-v0.1"
+    }
+  },
+  "signals": [
+    {
+      "decision": {
+        "atr20": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0272809270187713528846742002"
+        },
+        "calendar_sha256": "dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+        "calendar_version": "exness_calendar_v0.3",
+        "candidate": null,
+        "config_versions_sha256": {
+          "calendar": "exness_calendar_v0.3:dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+          "cost_model": "fx-cost-synthetic-v0.1:7152cdcb6092e134ef5c7a66d93ea3f99cdcbe5f9d1141705029216ec650780c",
+          "forecast": "forecast-combination-ewmac-v1.0:d7ea2249af216c7dd644af23b4142d366bd2d349306d8f6c1bf44c1c8ba81cff",
+          "gap_profile": "gap-profile-synthetic-test-v0.1:fc49ebc3327be20747ac3b6fa2daa3a88705512cfa2ca77e9feeca03e92e0751",
+          "instrument_specs": "instrument-specs-demo-synthetic-v0.1:f1831a81bc372024650611437cd86822316c8e1f6c7300842dfafe2a797e0a5b",
+          "master_rules": "master-rules-tier1-exploratory-v0.2:932a26cfd364cf5e51e59e3fa5930f5ec743facf0ecf7ed4407ad6c4826dfb37",
+          "run_config": "ewmac-run-config-v1:contoh-uji"
+        },
+        "data_origin": "reconstructed_historical",
+        "decision": "ABSTAIN_NO_SETUP",
+        "decision_time": "2026-01-05T00:00:00Z",
+        "direction_after": "SHORT",
+        "direction_before": "SHORT",
+        "eligible_bar_count": 364,
+        "ema16": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0567412515602749600021154368"
+        },
+        "ema64": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0891213455704119785693833812"
+        },
+        "engine_version": "aiges-worker-ewmac-v0.1.0",
+        "event_status": "WARNING",
+        "exit_event": null,
+        "exit_event_failure": null,
+        "forecast": {
+          "reason": null,
+          "status": "known",
+          "value": "-18.5"
+        },
+        "instrument": "EURUSD",
+        "instrument_origin": "user_selected",
+        "opposing_evidence": [
+          {
+            "layer": "decision_gate",
+            "observed_value": "timeout_calendar_not_covered",
+            "summary": "decision=ABSTAIN_INSUFFICIENT_DATA reason=timeout_calendar_not_covered stored_direction=LONG"
+          }
+        ],
+        "prior_signal_exit_status": "not_applicable",
+        "promotion_status": "research",
+        "reason": "direction_unchanged",
+        "session_status": "open",
+        "signal_id": "p1409-s1",
+        "signal_quote": {
+          "age_seconds": 0,
+          "ask": "0.96005",
+          "ask_quality": "FRESH",
+          "bid": "0.95995",
+          "bid_quality": "FRESH",
+          "mid": "0.96000",
+          "quote_fallback": false,
+          "quote_time": "2025-01-24T00:00:00Z",
+          "received_after_reference_time": false,
+          "received_at": "2025-01-24T00:00:00Z"
+        },
+        "strategy_id": "ewmac-16-64",
+        "strategy_version": "v1",
+        "supporting_evidence": [
+          {
+            "layer": "data_eligibility",
+            "observed_value": "364",
+            "summary": "364 FRESH mid-H1 daily bars available"
+          },
+          {
+            "layer": "trend_following",
+            "observed_value": "-1.9719005430240834549372644258",
+            "summary": "EWMAC 16/64 normalized forecast=-1.9719005430240834549372644258"
+          }
+        ],
+        "volatility": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0673250919835769604059918928"
+        },
+        "warm_up_status": "not_configured",
+        "activation_role": "pre_activation_replay"
+      },
+      "accounts": []
+    },
+    {
+      "decision": {
+        "atr20": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0272809270187713528846742002"
+        },
+        "calendar_sha256": "dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+        "calendar_version": "exness_calendar_v0.3",
+        "candidate": null,
+        "config_versions_sha256": {
+          "calendar": "exness_calendar_v0.3:dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+          "cost_model": "fx-cost-synthetic-v0.1:7152cdcb6092e134ef5c7a66d93ea3f99cdcbe5f9d1141705029216ec650780c",
+          "forecast": "forecast-combination-ewmac-v1.0:d7ea2249af216c7dd644af23b4142d366bd2d349306d8f6c1bf44c1c8ba81cff",
+          "gap_profile": "gap-profile-synthetic-test-v0.1:fc49ebc3327be20747ac3b6fa2daa3a88705512cfa2ca77e9feeca03e92e0751",
+          "instrument_specs": "instrument-specs-demo-synthetic-v0.1:f1831a81bc372024650611437cd86822316c8e1f6c7300842dfafe2a797e0a5b",
+          "master_rules": "master-rules-tier1-exploratory-v0.2:932a26cfd364cf5e51e59e3fa5930f5ec743facf0ecf7ed4407ad6c4826dfb37",
+          "run_config": "ewmac-run-config-v1:contoh-uji"
+        },
+        "data_origin": "forward_recorded",
+        "decision": "ABSTAIN_NO_SETUP",
+        "decision_time": "2026-01-05T01:00:00Z",
+        "direction_after": "LONG",
+        "direction_before": "SHORT",
+        "eligible_bar_count": 364,
+        "ema16": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0567412515602749600021154368"
+        },
+        "ema64": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0891213455704119785693833812"
+        },
+        "engine_version": "aiges-worker-ewmac-v0.1.0",
+        "event_status": "WARNING",
+        "exit_event": null,
+        "exit_event_failure": null,
+        "forecast": {
+          "reason": null,
+          "status": "known",
+          "value": "12.3"
+        },
+        "instrument": "GBPUSD",
+        "instrument_origin": "user_selected",
+        "opposing_evidence": [
+          {
+            "layer": "decision_gate",
+            "observed_value": "timeout_calendar_not_covered",
+            "summary": "decision=ABSTAIN_INSUFFICIENT_DATA reason=timeout_calendar_not_covered stored_direction=LONG"
+          }
+        ],
+        "prior_signal_exit_status": "not_applicable",
+        "promotion_status": "research",
+        "reason": "direction_unchanged",
+        "session_status": "open",
+        "signal_id": "p1409-s2",
+        "signal_quote": {
+          "age_seconds": 0,
+          "ask": "0.96005",
+          "ask_quality": "FRESH",
+          "bid": "0.95995",
+          "bid_quality": "FRESH",
+          "mid": "0.96000",
+          "quote_fallback": false,
+          "quote_time": "2025-01-24T00:00:00Z",
+          "received_after_reference_time": false,
+          "received_at": "2025-01-24T00:00:00Z"
+        },
+        "strategy_id": "ewmac-16-64",
+        "strategy_version": "v1",
+        "supporting_evidence": [
+          {
+            "layer": "data_eligibility",
+            "observed_value": "364",
+            "summary": "364 FRESH mid-H1 daily bars available"
+          },
+          {
+            "layer": "trend_following",
+            "observed_value": "-1.9719005430240834549372644258",
+            "summary": "EWMAC 16/64 normalized forecast=-1.9719005430240834549372644258"
+          }
+        ],
+        "volatility": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0673250919835769604059918928"
+        },
+        "warm_up_status": "not_configured",
+        "activation_role": "forward"
+      },
+      "accounts": []
+    },
+    {
+      "decision": {
+        "atr20": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0272809270187713528846742002"
+        },
+        "calendar_sha256": "dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+        "calendar_version": "exness_calendar_v0.3",
+        "candidate": null,
+        "config_versions_sha256": {
+          "calendar": "exness_calendar_v0.3:dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+          "cost_model": "fx-cost-synthetic-v0.1:7152cdcb6092e134ef5c7a66d93ea3f99cdcbe5f9d1141705029216ec650780c",
+          "forecast": "forecast-combination-ewmac-v1.0:d7ea2249af216c7dd644af23b4142d366bd2d349306d8f6c1bf44c1c8ba81cff",
+          "gap_profile": "gap-profile-synthetic-test-v0.1:fc49ebc3327be20747ac3b6fa2daa3a88705512cfa2ca77e9feeca03e92e0751",
+          "instrument_specs": "instrument-specs-demo-synthetic-v0.1:f1831a81bc372024650611437cd86822316c8e1f6c7300842dfafe2a797e0a5b",
+          "master_rules": "master-rules-tier1-exploratory-v0.2:932a26cfd364cf5e51e59e3fa5930f5ec743facf0ecf7ed4407ad6c4826dfb37",
+          "run_config": "ewmac-run-config-v1:contoh-uji"
+        },
+        "data_origin": "synthetic_fixture",
+        "decision": "ABSTAIN_INSUFFICIENT_DATA",
+        "decision_time": "2026-01-04T00:00:00Z",
+        "direction_after": "LONG",
+        "direction_before": "LONG",
+        "eligible_bar_count": 364,
+        "ema16": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0567412515602749600021154368"
+        },
+        "ema64": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0891213455704119785693833812"
+        },
+        "engine_version": "aiges-worker-ewmac-v0.1.0",
+        "event_status": "WARNING",
+        "exit_event": null,
+        "exit_event_failure": null,
+        "forecast": {
+          "reason": null,
+          "status": "known",
+          "value": "5.0"
+        },
+        "instrument": "AUDUSD",
+        "instrument_origin": "user_selected",
+        "opposing_evidence": [
+          {
+            "layer": "decision_gate",
+            "observed_value": "timeout_calendar_not_covered",
+            "summary": "decision=ABSTAIN_INSUFFICIENT_DATA reason=timeout_calendar_not_covered stored_direction=LONG"
+          }
+        ],
+        "prior_signal_exit_status": "not_applicable",
+        "promotion_status": "research",
+        "reason": "timeout_calendar_not_covered",
+        "session_status": "open",
+        "signal_id": "p1409-s3",
+        "signal_quote": {
+          "age_seconds": 0,
+          "ask": "0.96005",
+          "ask_quality": "FRESH",
+          "bid": "0.95995",
+          "bid_quality": "FRESH",
+          "mid": "0.96000",
+          "quote_fallback": false,
+          "quote_time": "2025-01-24T00:00:00Z",
+          "received_after_reference_time": false,
+          "received_at": "2025-01-24T00:00:00Z"
+        },
+        "strategy_id": "ewmac-16-64",
+        "strategy_version": "v1",
+        "supporting_evidence": [
+          {
+            "layer": "data_eligibility",
+            "observed_value": "364",
+            "summary": "364 FRESH mid-H1 daily bars available"
+          },
+          {
+            "layer": "trend_following",
+            "observed_value": "-1.9719005430240834549372644258",
+            "summary": "EWMAC 16/64 normalized forecast=-1.9719005430240834549372644258"
+          }
+        ],
+        "volatility": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0673250919835769604059918928"
+        },
+        "warm_up_status": "not_configured",
+        "activation_role": null
+      },
+      "accounts": []
+    },
+    {
+      "decision": {
+        "atr20": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0272809270187713528846742002"
+        },
+        "calendar_sha256": "dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+        "calendar_version": "exness_calendar_v0.3",
+        "candidate": null,
+        "config_versions_sha256": {
+          "calendar": "exness_calendar_v0.3:dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+          "cost_model": "fx-cost-synthetic-v0.1:7152cdcb6092e134ef5c7a66d93ea3f99cdcbe5f9d1141705029216ec650780c",
+          "forecast": "forecast-combination-ewmac-v1.0:d7ea2249af216c7dd644af23b4142d366bd2d349306d8f6c1bf44c1c8ba81cff",
+          "gap_profile": "gap-profile-synthetic-test-v0.1:fc49ebc3327be20747ac3b6fa2daa3a88705512cfa2ca77e9feeca03e92e0751",
+          "instrument_specs": "instrument-specs-demo-synthetic-v0.1:f1831a81bc372024650611437cd86822316c8e1f6c7300842dfafe2a797e0a5b",
+          "master_rules": "master-rules-tier1-exploratory-v0.2:932a26cfd364cf5e51e59e3fa5930f5ec743facf0ecf7ed4407ad6c4826dfb37",
+          "run_config": "ewmac-run-config-v1:contoh-uji"
+        },
+        "data_origin": "synthetic_fixture",
+        "decision": "ABSTAIN_NO_SETUP",
+        "decision_time": "2026-01-05T00:00:00Z",
+        "direction_after": "SHORT",
+        "direction_before": "SHORT",
+        "eligible_bar_count": 364,
+        "ema16": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0567412515602749600021154368"
+        },
+        "ema64": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0891213455704119785693833812"
+        },
+        "engine_version": "aiges-worker-ewmac-v0.1.0",
+        "event_status": "WARNING",
+        "exit_event": null,
+        "exit_event_failure": null,
+        "forecast": {
+          "reason": null,
+          "status": "known",
+          "value": "-7.2"
+        },
+        "instrument": "USDJPY",
+        "instrument_origin": "user_selected",
+        "opposing_evidence": [
+          {
+            "layer": "decision_gate",
+            "observed_value": "timeout_calendar_not_covered",
+            "summary": "decision=ABSTAIN_INSUFFICIENT_DATA reason=timeout_calendar_not_covered stored_direction=LONG"
+          }
+        ],
+        "prior_signal_exit_status": "not_applicable",
+        "promotion_status": "research",
+        "reason": "direction_unchanged",
+        "session_status": "open",
+        "signal_id": "p1409-s4",
+        "signal_quote": {
+          "age_seconds": 0,
+          "ask": "0.96005",
+          "ask_quality": "FRESH",
+          "bid": "0.95995",
+          "bid_quality": "FRESH",
+          "mid": "0.96000",
+          "quote_fallback": false,
+          "quote_time": "2025-01-24T00:00:00Z",
+          "received_after_reference_time": false,
+          "received_at": "2025-01-24T00:00:00Z"
+        },
+        "strategy_id": "ewmac-16-64",
+        "strategy_version": "v1",
+        "supporting_evidence": [
+          {
+            "layer": "data_eligibility",
+            "observed_value": "364",
+            "summary": "364 FRESH mid-H1 daily bars available"
+          },
+          {
+            "layer": "trend_following",
+            "observed_value": "-1.9719005430240834549372644258",
+            "summary": "EWMAC 16/64 normalized forecast=-1.9719005430240834549372644258"
+          }
+        ],
+        "volatility": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0673250919835769604059918928"
+        },
+        "warm_up_status": "not_configured",
+        "activation_role": "unknown_role"
+      },
+      "accounts": []
+    },
+    {
+      "decision": {
+        "atr20": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0272809270187713528846742002"
+        },
+        "calendar_sha256": "dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+        "calendar_version": "exness_calendar_v0.3",
+        "candidate": null,
+        "config_versions_sha256": {
+          "calendar": "exness_calendar_v0.3:dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+          "cost_model": "fx-cost-synthetic-v0.1:7152cdcb6092e134ef5c7a66d93ea3f99cdcbe5f9d1141705029216ec650780c",
+          "forecast": "forecast-combination-ewmac-v1.0:d7ea2249af216c7dd644af23b4142d366bd2d349306d8f6c1bf44c1c8ba81cff",
+          "gap_profile": "gap-profile-synthetic-test-v0.1:fc49ebc3327be20747ac3b6fa2daa3a88705512cfa2ca77e9feeca03e92e0751",
+          "instrument_specs": "instrument-specs-demo-synthetic-v0.1:f1831a81bc372024650611437cd86822316c8e1f6c7300842dfafe2a797e0a5b",
+          "master_rules": "master-rules-tier1-exploratory-v0.2:932a26cfd364cf5e51e59e3fa5930f5ec743facf0ecf7ed4407ad6c4826dfb37",
+          "run_config": "ewmac-run-config-v1:contoh-uji"
+        },
+        "data_origin": "reconstructed_historical",
+        "decision": "ABSTAIN_NO_SETUP",
+        "decision_time": "2026-01-03T00:00:00Z",
+        "direction_after": null,
+        "direction_before": null,
+        "eligible_bar_count": 364,
+        "ema16": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0567412515602749600021154368"
+        },
+        "ema64": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0891213455704119785693833812"
+        },
+        "engine_version": "aiges-worker-ewmac-v0.1.0",
+        "event_status": "WARNING",
+        "exit_event": null,
+        "exit_event_failure": null,
+        "forecast": {
+          "reason": "not_computed",
+          "status": "unknown",
+          "value": null
+        },
+        "instrument": "EURUSD",
+        "instrument_origin": "user_selected",
+        "opposing_evidence": [
+          {
+            "layer": "decision_gate",
+            "observed_value": "timeout_calendar_not_covered",
+            "summary": "decision=ABSTAIN_INSUFFICIENT_DATA reason=timeout_calendar_not_covered stored_direction=LONG"
+          }
+        ],
+        "prior_signal_exit_status": "not_applicable",
+        "promotion_status": "research",
+        "reason": "direction_unchanged",
+        "session_status": "open",
+        "signal_id": "p1409-s5",
+        "signal_quote": {
+          "age_seconds": 0,
+          "ask": "0.96005",
+          "ask_quality": "FRESH",
+          "bid": "0.95995",
+          "bid_quality": "FRESH",
+          "mid": "0.96000",
+          "quote_fallback": false,
+          "quote_time": "2025-01-24T00:00:00Z",
+          "received_after_reference_time": false,
+          "received_at": "2025-01-24T00:00:00Z"
+        },
+        "strategy_id": "ewmac-16-64",
+        "strategy_version": "v1",
+        "supporting_evidence": [
+          {
+            "layer": "data_eligibility",
+            "observed_value": "364",
+            "summary": "364 FRESH mid-H1 daily bars available"
+          },
+          {
+            "layer": "trend_following",
+            "observed_value": "-1.9719005430240834549372644258",
+            "summary": "EWMAC 16/64 normalized forecast=-1.9719005430240834549372644258"
+          }
+        ],
+        "volatility": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0673250919835769604059918928"
+        },
+        "warm_up_status": "not_configured",
+        "activation_role": "pre_activation_replay"
+      },
+      "accounts": []
+    },
+    {
+      "decision": {
+        "atr20": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0272809270187713528846742002"
+        },
+        "calendar_sha256": "dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+        "calendar_version": "exness_calendar_v0.3",
+        "candidate": null,
+        "config_versions_sha256": {
+          "calendar": "exness_calendar_v0.3:dbeb6fe502460fa2a286d44f068f29cdd523d96014a0074083c0be03d8b1029b",
+          "cost_model": "fx-cost-synthetic-v0.1:7152cdcb6092e134ef5c7a66d93ea3f99cdcbe5f9d1141705029216ec650780c",
+          "forecast": "forecast-combination-ewmac-v1.0:d7ea2249af216c7dd644af23b4142d366bd2d349306d8f6c1bf44c1c8ba81cff",
+          "gap_profile": "gap-profile-synthetic-test-v0.1:fc49ebc3327be20747ac3b6fa2daa3a88705512cfa2ca77e9feeca03e92e0751",
+          "instrument_specs": "instrument-specs-demo-synthetic-v0.1:f1831a81bc372024650611437cd86822316c8e1f6c7300842dfafe2a797e0a5b",
+          "master_rules": "master-rules-tier1-exploratory-v0.2:932a26cfd364cf5e51e59e3fa5930f5ec743facf0ecf7ed4407ad6c4826dfb37",
+          "run_config": "ewmac-run-config-v1:contoh-uji"
+        },
+        "data_origin": "reconstructed_historical",
+        "decision": "ABSTAIN_NO_SETUP",
+        "decision_time": "2026-01-05T00:00:00Z",
+        "direction_after": "LONG",
+        "direction_before": "LONG",
+        "eligible_bar_count": 364,
+        "ema16": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0567412515602749600021154368"
+        },
+        "ema64": {
+          "reason": null,
+          "status": "known",
+          "value": "1.0891213455704119785693833812"
+        },
+        "engine_version": "aiges-worker-ewmac-v0.1.0",
+        "event_status": "WARNING",
+        "exit_event": null,
+        "exit_event_failure": null,
+        "forecast": {
+          "reason": null,
+          "status": "known",
+          "value": "3.1"
+        },
+        "instrument": "EURUSD",
+        "instrument_origin": "user_selected",
+        "opposing_evidence": [
+          {
+            "layer": "decision_gate",
+            "observed_value": "timeout_calendar_not_covered",
+            "summary": "decision=ABSTAIN_INSUFFICIENT_DATA reason=timeout_calendar_not_covered stored_direction=LONG"
+          }
+        ],
+        "prior_signal_exit_status": "not_applicable",
+        "promotion_status": "research",
+        "reason": "direction_unchanged",
+        "session_status": "open",
+        "signal_id": "p1409-s6",
+        "signal_quote": {
+          "age_seconds": 0,
+          "ask": "0.96005",
+          "ask_quality": "FRESH",
+          "bid": "0.95995",
+          "bid_quality": "FRESH",
+          "mid": "0.96000",
+          "quote_fallback": false,
+          "quote_time": "2025-01-24T00:00:00Z",
+          "received_after_reference_time": false,
+          "received_at": "2025-01-24T00:00:00Z"
+        },
+        "strategy_id": "ewmac-16-64",
+        "strategy_version": "v1",
+        "supporting_evidence": [
+          {
+            "layer": "data_eligibility",
+            "observed_value": "364",
+            "summary": "364 FRESH mid-H1 daily bars available"
+          },
+          {
+            "layer": "trend_following",
+            "observed_value": "-1.9719005430240834549372644258",
+            "summary": "EWMAC 16/64 normalized forecast=-1.9719005430240834549372644258"
+          }
+        ],
+        "volatility": {
+          "reason": null,
+          "status": "known",
+          "value": "0.0673250919835769604059918928"
+        },
+        "warm_up_status": "not_configured",
+        "activation_role": "pre_activation_replay"
+      },
+      "accounts": []
+    }
+  ]
+}
