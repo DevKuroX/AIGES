@@ -9,7 +9,7 @@
 | Mode | Single |
 | Kelas agen | A |
 | Touches | crates/saksi-stats/, tests/saksi_reference/, apps/worker/src/runner.rs, docs/reports/P0C-01.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
-| Migrasi | tidak |
+| Migrasi | ya (kolom uang saksi_evidence_ledger lama rupiah dan NOT NULL) |
 | Paralel dengan | — |
 | Branch | feat/p0c-01-c01-fill-model |
 | Laporan | docs/reports/P0C-01.md |
