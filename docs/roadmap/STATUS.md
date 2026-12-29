@@ -22,7 +22,7 @@ Angka di tabel ini dihitung ulang oleh CI dari baris task (`roadmap-status`). Ka
 | P0-B — Research Baseline | 6 | 2 | 0 | 3 | 0 | 0 | 0 |
 | P0-C — SAKSI | 0 | 1 | 0 | 7 | 1 | 0 | 0 |
 | P0-D — Statistical Evaluation | 0 | 0 | 0 | 4 | 1 | 0 | 0 |
-| P1 — Expansion | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
+| P1 — Expansion | 0 | 1 | 0 | 5 | 0 | 0 | 0 |
 | P2 — Execution | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | PoC wajib | 4 | 2 | 0 | 4 | 0 | 0 | 1 |
 
@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, dan P0B-16 = **77 = 28 `Selesai` + 1 `Review` + 1 `Siap` + 0 `Berjalan` + 47 `Draft`**. Per fase: P0 47, P1 19, P2 11. Sisa P0: 19 (12 Critical, 7 bukan Critical). P1 dan P2: 30, belum dibuka; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0B-16, P14-08, dan P14-07 = **79 = 31 `Selesai` + 0 `Review` + 1 `Siap` + 0 `Berjalan` + 47 `Draft`**. Per fase: P0 47, P1 20, P2 11. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 31, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -154,7 +154,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-02](batches/P0B-02-b07-research-jobs.md) | B-07 job research + registry tim | B-07 | High | Selesai | T0-16 |
 | [P0B-03](batches/P0B-03-b04b-risk-aggregate.md) | B-04b risiko gabungan, stres agregat, rugi harian, kalibrasi G | B-04 | Critical | Selesai | — |
 | [P0B-04](batches/P0B-04-b01-strategy-spec.md) | B-01 spesifikasi tertulis strategi awal | B-01 | Critical | Selesai | A-01, A-05, A-06 (Selesai); K-48, K-49, K-50, K-51. Audit `a870731`: R1–R3 `PASS`, R4 `FAIL`; audit ulang `91a34c3`: R4 masih `FAIL` ([audit](../reports/P0B-04-audit.md)). Revisi `K-51` (`A8`–`A13`, `T1`–`T2`) dan PRD v0.23 selesai ditulis. Audit `b93f142`: R1–R3 `PASS`, R4 `FAIL` menurut aturan lama dan `PASS` menurut K-52. `P0B-04-A14` s.d. `-A17` dibawa ke P0B-06, P0C-01, P0C-02 |
-| [P0B-05](batches/P0B-05-b11-preregistration.md) | B-11 dokumen pra-registrasi baseline (di-hash sebelum histori dibuka) | B-11 | Critical | Review | Menunggu audit independen Critical (`docs/reports/P0B-05.md`). PR #136 (`P0B-16`) dan PR #137 (`P0A-25`, `exness_calendar_v0.4`) sudah di `main`; hash v0.4 sudah dikunci dan bukti `unverified_date` pada rentang timeout ditampilkan |
+| [P0B-05](batches/P0B-05-b11-preregistration.md) | B-11 dokumen pra-registrasi baseline (di-hash sebelum histori dibuka) | B-11 | Critical | Selesai | PR #140 ([`P0B-05.md`](../reports/P0B-05.md), [audit](../reports/P0B-05-audit.md)). Evaluasi historis tetap terkunci sampai `OD-08` |
 | [P0B-06](batches/P0B-06-b02-strategy-impl.md) | B-02 implementasi strategi awal di registry | B-02 | Critical | Selesai | PR #135 ([`P0B-06.md`](../reports/P0B-06.md), [audit](../reports/P0B-06-audit.md)). Penyimpanan: opsi A, hanya data sintetis (K-56) |
 | [P0B-07](batches/P0B-07-b08-signal-validator.md) | B-08 validator anti-lookahead, dedup, umur sinyal | B-08 | Critical | Draft | B-02 |
 | [P0B-08](batches/P0B-08-b03-market-discovery.md) | B-03 Market Discovery | B-03 | High | Draft | P0A-07; keputusan: rumus/alasan Discovery P0-B (sisa OD-17, dikerjakan di batch ini, K-48); bagian saham menunggu A-08 |
@@ -217,10 +217,12 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 |---|---|---|---|---|---|
 | [P14-01](batches/P14-01-poc04-tauri-android.md) | PoC-04 client Tauri Android ke engine + notifikasi | PoC-04 | High | Draft | — |
 | [P14-02](batches/P14-02-p1e4-engine-api.md) | P1.4 Engine API berversi, pairing token, profil koneksi, penilaian tiket manual | P1-E4 | High | Draft | M-P0-D; keputusan: TO-01 (ADR-029), TO-05 |
+| [P14-07](batches/P14-07-readonly-api.md) | Engine API baca-saja untuk demo: serve-api loopback, /v1/status + /v1/signals, read-only DB (ADR-029) | P1-E4 | High | Selesai | PR #139 ([`P14-07.md`](../reports/P14-07.md)); audit lead lulus |
 | [P14-03](batches/P14-03-p1e4-client-ui.md) | P1.4 client Tauri: kerangka, chart, tiket order, status engine | P1-E4 | High | Draft | P14-01, P14-02; keputusan: OD-07 (framework frontend) |
 | [P14-05](batches/P14-05-p1e4-bots-ui.md) | P1.4 layar Bots, Bot activity, dan alert operator | P1-E4 | High | Draft | P14-03; keputusan: prototipe pengaturan alert disetujui (K-20) |
 | [P14-06](batches/P14-06-p1e4-insight-ui.md) | P1.4 layar Signals, SAKSI, Events, dan Risk | P1-E4 | High | Draft | P14-05; keputusan: OD-12 (scorecard), prototipe akun dan isi Signal Card lengkap disetujui (K-20) |
 | [P14-04](batches/P14-04-p1e4-user-modes.md) | P1.4 koreksi per tahap, level otomasi L0–L1, mode belajar, replay keputusan | P1-E4 | High | Draft | P14-06; keputusan: prototipe layarnya disetujui (K-20) |
+| [P14-08](batches/P14-08-signals-screen.md) | Demo layar Signals baca-saja dari `GET /v1/signals` | P1-E4 | High | Selesai | PR #138 ([`P14-08.md`](../reports/P14-08.md)). Tampil dari API nyata dibuktikan di P14-07 |
 
 **P1.5 Dry-run safety**
 
@@ -364,7 +366,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Belum bisa mulai: menunggu B-02 |
 | B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Selesai | P0B-01 | `docs/reports/P0B-01.md` | Penggabungan forecast dipanggil job EWMAC sejak P0B-06, hanya data sintetis (K-56) |
 | B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | **Modul saja.** Pencatatan event exit belum dipanggil job mana pun. Job EWMAC (P0B-06) memakai validatornya; pencatatan ke tabelnya menunggu opsi B penyimpanan (K-56), dan dieksekusi SAKSI di P0C-01 (`AUD-P0-RESEARCH-26`) |
-| B-11 | Dokumen pra-registrasi baseline: parameter, universe, periode IS/OOS,… | Critical · Single · A | Sebagian | P0B-05 | `docs/reports/P0B-05.md`; `docs/research/preregistration/ewmac-16-64-v1.toml` | `Review`: pra-registrasi EWMAC 16/64 v1 terkunci SHA-256 LF (`4e6a5d4b...`) dengan hash nyata `exness_calendar_v0.4` (`f4a6b161...`, PR `#137`), gerbang forward-only (`PreregisteredForwardOriginProof`, `historical_evaluation_locked`, `swap_mode=full` REJECT, `swap_zero` eksploratif, SP-03 unik non-sintetis), bukti `venue_calendar_unverified` pada rentang timeout, perbaikan `P0A-25-A2`, dan bukti tanpa pintu belakang di build produksi. Menunggu audit independen Critical sebelum merge |
+| B-11 | Dokumen pra-registrasi baseline: parameter, universe, periode IS/OOS,… | Critical · Single · A | Sebagian | P0B-05 | `docs/reports/P0B-05.md`; `docs/reports/P0B-05-audit.md`; `docs/research/preregistration/ewmac-16-64-v1.toml` | `Selesai`: pra-registrasi EWMAC 16/64 v1 terkunci SHA-256 LF (`4e6a5d4b...`) dengan hash nyata `exness_calendar_v0.4` (`f4a6b161...`, PR `#137`), gerbang forward-only (`PreregisteredForwardOriginProof`, `historical_evaluation_locked`, `swap_mode=full` REJECT, `swap_zero` eksploratif, SP-03 unik non-sintetis), bukti `venue_calendar_unverified` pada rentang timeout, perbaikan `P0A-25-A2`, dan bukti tanpa pintu belakang di build produksi. Menunggu audit independen Critical sebelum merge |
 
 ### P0-C — SAKSI
 
@@ -398,7 +400,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | P1-E1 | P1.1 Adapter coverage | High · Paralel · B | Belum mulai | P11-01, P11-02 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builde… | High · Single · A | Belum mulai | P12-01, P12-02, P12-03, P12-04 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | High · Paralel · B | Belum mulai | P13-01, P13-02, P13-03 | — | Belum bisa mulai: menunggu M-P0-D |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Belum mulai | P14-02, P14-03, P14-04, P14-05, P14-06 | — | Belum bisa mulai: menunggu M-P0-D |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-07, P14-08 | `docs/reports/P14-07.md`; `docs/reports/P14-08.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review) selesai dan teruji; sisa P1.4 belum mulai, menunggu M-P0-D |
 | P1-E5 | P1.5 Dry-run safety | Critical · Single · A | Belum mulai | P15-01, P15-02, P15-03 | — | Belum bisa mulai: menunggu M-P0-D |
 
 ### P2 — Execution

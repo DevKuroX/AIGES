@@ -17,6 +17,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, ToSql, Transact
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod api_read;
 mod derived_bars;
 mod ewmac;
 mod exit_events;

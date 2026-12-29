@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AIGES Signals</title>
+<link rel="stylesheet" href="opentick.css">
+<link rel="stylesheet" href="aiges.css">
+<link rel="stylesheet" href="signals.css">
+</head>
+<body data-m="signals">
+<header>
+  <div class="brand"><i>◢</i><span>AIGES</span></div>
+  <div class="sym"><span class="sym-btn"><span id="symName">-</span></span></div>
+  <div class="spacer"></div>
+  <nav class="tfs ai-nav" aria-label="AIGES"><button type="button" class="on" id="navSignals" aria-current="page">Signals</button></nav>
+  <span class="mode" id="mode" role="status">DEMO</span>
+</header>
+<section class="ai-ov" id="ov" aria-labelledby="ovT" data-state="loading">
+  <div class="ov-h">
+    <h1 id="ovT">Signals</h1>
+    <span class="muted sub" id="ovS">Menyiapkan keputusan EWMAC dan penilaian risiko per akun</span>
+    <div class="tfs" id="tz" role="group" aria-label="Zona waktu">
+      <button type="button" data-tz="local" class="on" aria-pressed="true">Waktu lokal</button>
+      <button type="button" data-tz="utc" aria-pressed="false">UTC</button>
+    </div>
+    <span class="bg b" id="originLabel">Asal data: belum ada</span>
+  </div>
+  <div class="ov-b" id="ovBody">
+    <div class="empty">Menyiapkan keputusan EWMAC dan penilaian risiko per akun.</div>
+  </div>
+</section>
+<script type="module" src="signals.js"></script>
+</body>
+</html>
