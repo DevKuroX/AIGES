@@ -166,7 +166,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-13](batches/P0B-13-queue-robustness.md) | Antrean job tahan attempt basi dan baris rusak | T0-16 | Critical | Selesai | — |
 | [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Selesai | — |
 | [P0B-16](batches/P0B-16-strategy-storage.md) | Tabel penyimpanan strategi append-only (opsi B, migrasi `0016`, K-56) | B-02 | Critical | Selesai | PR #136 ([`P0B-16.md`](../reports/P0B-16.md), [audit](../reports/P0B-16-audit.md)). Histori asli tetap tertutup sampai P0B-05 selesai |
-| [P0B-19](batches/P0B-19-forward-demo.md) | Demo EWMAC forward data Exness asli satu perintah | P1-E4 | High | Review | PR belum dibuka (menunggu pemeriksaan lead; [`P0B-19.md`](../reports/P0B-19.md)). Menutup P0B-19-F1 s.d. F6 |
+| [P0B-19](batches/P0B-19-forward-demo.md) | Demo EWMAC forward data Exness asli satu perintah | P1-E4 | High | Review | PR #144 (menunggu pemeriksaan lead; [`P0B-19.md`](../reports/P0B-19.md)). Menutup P0B-19-F1 s.d. F6 |
 
 **P0-C SAKSI**
 
