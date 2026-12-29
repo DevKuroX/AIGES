@@ -145,7 +145,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-23](batches/P0A-23-calendar-mapping-guard.md) | Tolak pair tanpa kalender valid di backfill dan bar harian (K-47) | A-10 | High | Selesai | [`P0A-23-audit.md`](../reports/P0A-23-audit.md). `P0A-23-A1` (Low, celah test) ditutup di #128 |
 | [P0A-24](batches/P0A-24-daily-bar-versions.md) | Versi bar harian yang benar: identitas kalender, koreksi sebelum H1 telat, dan jam mundur (`P0A-21-A5`, `-A7`, `-A9`) | A-06 | Critical | Selesai | PR #131 ([`P0A-24.md`](../reports/P0A-24.md), [`P0A-24-audit.md`](../reports/P0A-24-audit.md)). `P0A-24-A1` (Low) terbuka |
 | [P0A-25](batches/P0A-25-calendar-extension.md) | Perluasan kalender Exness FX ke v0.4: 2025-10-01..=2028-01-31, jam musiman DST, `[[unverified_date]]` (K-54 D-1) | A-07 | Critical | Selesai | PR #137 ([`P0A-25.md`](../reports/P0A-25.md), [audit](../reports/P0A-25-audit.md)). `P0A-25-A2` dikerjakan P0B-05 |
-| [P0A-26](batches/P0A-26-backfill-calendar.md) | Kalender yang dipilih eksplisit untuk job backfill Exness (`calendar_config_path`) | A-07 | High | Review | PR (menunggu pemeriksaan lead; [`P0A-26.md`](../reports/P0A-26.md)). Bagian B di worktree demo |
+| [P0A-26](batches/P0A-26-backfill-calendar.md) | Kalender yang dipilih eksplisit untuk job backfill Exness (`calendar_config_path`) | A-07 | High | Review | PR #141 (menunggu pemeriksaan lead; [`P0A-26.md`](../reports/P0A-26.md)). Bagian B selesai di worktree demo (commit lokal `aaedb3f`, tanpa push) |
 
 **P0-B Research Baseline**
 

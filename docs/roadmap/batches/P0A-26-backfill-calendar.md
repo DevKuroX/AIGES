@@ -87,11 +87,11 @@ Ganti trik cwd `backfill-runtime` di `tools/demo/ewmac-forward.sh` langkah `ambi
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Setiap kriteria terima dipetakan ke test | PASS (kriteria 1–5; kriteria 6 diuji bagian B) |
+| A — Requirement | Setiap kriteria terima dipetakan ke test | PASS — kriteria 1–5 test `p0a26_backfill_calendar` 8/8; kriteria 6 harness P0B-19 15 PASS/0 FAIL/1 SKIP (commit lokal `aaedb3f`) |
 | B — Design | Perubahan minimal di runner.rs/main.rs/binance_job.rs; kontrak beku | PASS |
 | C — PoC | PoC di Bab 5 | PASS — v0.4 + derive v0.4 `Fresh`; kontras Jumat musim dingin membuktikan pemilihan kalender |
 | D — Implementation | fmt, clippy `-D warnings`, test terkait + suite penuh, mutasi | PASS — fmt bersih, clippy exit 0, suite penuh 810 passed/0 failed/1 ignored, M1–M5 `KILLED` |
-| E — System | Regresi seluruh suite; CI 4/4 | PASS lokal (suite penuh exit 0); CI menunggu |
+| E — System | Regresi seluruh suite; CI 4/4 | PASS lokal (suite penuh exit 0); CI PR #141 belum diperiksa saat commit ini |
 | F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
