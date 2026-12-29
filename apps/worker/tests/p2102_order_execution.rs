@@ -18,25 +18,33 @@ use std::time::{Duration as StdDuration, Instant};
 
 use aiges_data::providers::exness::ExnessCredentials;
 use aiges_domain::{
-    AuthorizationOrigin, ConsumeAuthorizationTokenRequest, FixedClock,
+    AuthorizationOrigin, Clock, ConsumeAuthorizationTokenRequest, Decimal, FixedClock,
     IssueAuthorizationTokenRequest, IssuedAuthorizationToken, KillSwitchScope,
     KillSwitchTriggerSource, NewOrderRequest, OrderBrokerUpdateKind, OrderDirection,
     OrderEventKind, OrderLifecycleState, PositionCloseRequest, PositionCloseState,
-    ProtectionStatus, REASON_BROKER_OUTCOME_UNKNOWN, REASON_KILL_SWITCH_ACTIVE,
-    REASON_OPERATION_POLL_TIMEOUT, REASON_REAL_ACCOUNT_REJECTED,
-    REASON_RECONCILE_AMBIGUOUS_MATCHES, REASON_RECONCILE_ZERO_MATCHES,
+    ProtectionStatus, ResolveUnknownCloseByUserRequest, ResolveUnknownOrderByUserRequest,
+    UserUnknownCloseChoice, UserUnknownOrderChoice, REASON_BLOCKING_CLOSE_FOR_POSITION,
+    REASON_BROKER_OUTCOME_UNKNOWN, REASON_FORBIDDEN_ORIGIN, REASON_KILL_SWITCH_ACTIVE,
+    REASON_MIN_ELAPSED_NOT_MET, REASON_OPERATION_POLL_TIMEOUT, REASON_PRE_SEND_SNAPSHOT_FAILED,
+    REASON_REAL_ACCOUNT_REJECTED, REASON_RECONCILE_AMBIGUOUS_MATCHES,
+    REASON_RECONCILE_CLOSE_AMBIGUOUS, REASON_RECONCILE_CLOSE_POSITION_GONE,
+    REASON_RECONCILE_CLOSE_VOLUME_REDUCED, REASON_RECONCILE_UNPROTECTED_NO_OP_ID,
+    REASON_RECONCILE_ZERO_MATCHES, REASON_SNAPSHOT_CONTRADICTS_CHOICE, REASON_STALE_SNAPSHOT,
     REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT, REASON_TOKEN_EXPIRED,
     REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH, REASON_UNPROTECTED_POSITION_MISSING_SL,
+    REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
 };
 use aiges_execution::{
-    ExecutionAdapter, ExecutionError, ExnessExecutionAdapter, InstrumentConstraints,
-    OpenPositionRequest, Side,
+    AccountStateSnapshot, ExecutionAdapter, ExecutionError, ExnessExecutionAdapter,
+    InstrumentConstraints, OpenPositionRequest, PositionSnapshot, PositionState, Side,
+    TradingSnapshot,
 };
 use aiges_storage::SqliteMarketStore;
 use aiges_worker::orders::{
-    close_manual_position, recover_and_reconcile_orders, submit_manual_order,
-    submit_manual_order_with_hook, CrashHookPoint, OrderSubmissionOutcome, PositionCloseOutcome,
-    SubmissionCrashHook, SubmitOrderConfig,
+    close_manual_position, close_manual_position_with_hook, recover_and_reconcile_orders,
+    resolve_unknown_by_user, submit_manual_order, submit_manual_order_with_hook, CrashHookPoint,
+    OrderSubmissionOutcome, PositionCloseOutcome, ResolveUnknownByUserRequest, SubmissionCrashHook,
+    SubmitOrderConfig, UserResolutionOutcome,
 };
 use chrono::{DateTime, Utc};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
@@ -188,6 +196,7 @@ struct MockState {
     op_behavior: OpBehavior,
     post_positions_count: usize,
     post_close_count: usize,
+    closed_volume: Decimal,
     idem_to_op: HashMap<String, String>,
     ops: HashMap<String, MockOp>,
     positions: Vec<MockPosition>,
@@ -611,6 +620,11 @@ fn handle_conn(
             .and_then(|s| s.split('?').next())
             .unwrap_or("")
             .to_string();
+        let req_vol: Option<Decimal> = target.split_once('?').and_then(|(_, q)| {
+            q.split('&')
+                .find_map(|kv| kv.strip_prefix("volume="))
+                .and_then(|v| v.parse::<Decimal>().ok())
+        });
         let (behavior, op_id) = {
             let mut st = state.lock().unwrap();
             st.post_close_count += 1;
@@ -628,9 +642,26 @@ fn handle_conn(
                         status: op_status.to_string(),
                     },
                 );
-                if let Some(p) = st.positions.iter_mut().find(|p| p.position_id == pos_id) {
-                    p.open = false;
+                let mut closed_delta = Decimal::ZERO;
+                if let Some(p) = st
+                    .positions
+                    .iter_mut()
+                    .find(|p| p.position_id == pos_id && p.open)
+                {
+                    let cur: Decimal = p.volume.parse().unwrap_or(Decimal::ZERO);
+                    match req_vol {
+                        Some(v) if v < cur => {
+                            let rem = cur - v;
+                            p.volume = rem.normalize().to_string();
+                            closed_delta = v;
+                        }
+                        _ => {
+                            p.open = false;
+                            closed_delta = cur;
+                        }
+                    }
                 }
+                st.closed_volume += closed_delta;
             }
             (st.open_behavior.clone(), op_id)
         };
@@ -689,6 +720,9 @@ fn parse_hook(raw: &str) -> CrashHookPoint {
         "AfterOperationConfirmedBeforeSnapshot" => {
             CrashHookPoint::AfterOperationConfirmedBeforeSnapshot
         }
+        "AfterCloseSubmittedBeforeSend" => CrashHookPoint::AfterCloseSubmittedBeforeSend,
+        "AfterCloseSendBeforeRecordOutcome" => CrashHookPoint::AfterCloseSendBeforeRecordOutcome,
+        "AfterCloseAcceptedBeforePoll" => CrashHookPoint::AfterCloseAcceptedBeforePoll,
         other => panic!("unknown hook {other}"),
     }
 }
@@ -731,6 +765,25 @@ fn poc_p2102_child() {
                 &hook,
             );
         }
+        "hang_close_at" => {
+            let hook_name = std::env::var("AIGES_P2102_HOOK").unwrap();
+            let pos_id = std::env::var("AIGES_P2102_POS_ID").unwrap();
+            let hook = HangAtHook(parse_hook(&hook_name));
+            let _ = close_manual_position_with_hook(
+                &mut store,
+                &adapter,
+                &PositionCloseRequest {
+                    close_id: order_id,
+                    account_id: TEST_INTERNAL_ACC.into(),
+                    broker_position_id: pos_id,
+                    requested_volume: Some(dec!(0.50)),
+                    actor: "owner".into(),
+                },
+                default_cfg(),
+                &clock,
+                &hook,
+            );
+        }
         "free_run" => {
             println!("READY_TO_RUN");
             let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -745,6 +798,25 @@ fn poc_p2102_child() {
                 &clock,
             );
             println!("FREE_DONE:{out:?}");
+        }
+        "free_close" => {
+            let pos_id = std::env::var("AIGES_P2102_POS_ID").unwrap();
+            println!("READY_TO_RUN");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let out = close_manual_position(
+                &mut store,
+                &adapter,
+                &PositionCloseRequest {
+                    close_id: order_id,
+                    account_id: TEST_INTERNAL_ACC.into(),
+                    broker_position_id: pos_id,
+                    requested_volume: Some(dec!(0.50)),
+                    actor: "owner".into(),
+                },
+                default_cfg(),
+                &clock,
+            );
+            println!("FREE_CLOSE_DONE:{out:?}");
         }
         "concurrent_submit" => {
             let go_file = PathBuf::from(std::env::var("AIGES_P2102_GO_FILE").unwrap());
@@ -778,6 +850,42 @@ fn poc_p2102_child() {
                 Err(e) => println!("RESULT:ERR:{e}"),
             }
         }
+        "concurrent_close" => {
+            let go_file = PathBuf::from(std::env::var("AIGES_P2102_GO_FILE").unwrap());
+            let pos_id = std::env::var("AIGES_P2102_POS_ID").unwrap();
+            println!("CHILD_READY:{order_id}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let deadline = Instant::now() + StdDuration::from_secs(10);
+            while !go_file.exists() && Instant::now() < deadline {
+                thread::sleep(StdDuration::from_millis(2));
+            }
+            let out = close_manual_position(
+                &mut store,
+                &adapter,
+                &PositionCloseRequest {
+                    close_id: order_id,
+                    account_id: TEST_INTERNAL_ACC.into(),
+                    broker_position_id: pos_id,
+                    requested_volume: Some(dec!(0.50)),
+                    actor: "owner".into(),
+                },
+                default_cfg(),
+                &clock,
+            );
+            match out {
+                Ok(PositionCloseOutcome::Closed { .. }) => println!("RESULT:CLOSED"),
+                Ok(PositionCloseOutcome::RejectedBeforeSend { reason_code, .. }) => {
+                    println!("RESULT:REJECTED_BEFORE_SEND:{reason_code}")
+                }
+                Ok(PositionCloseOutcome::Rejected { reason_code, .. }) => {
+                    println!("RESULT:REJECTED:{reason_code}")
+                }
+                Ok(PositionCloseOutcome::Unknown { reason_code, .. }) => {
+                    println!("RESULT:UNKNOWN:{reason_code}")
+                }
+                Err(e) => println!("RESULT:ERR:{e}"),
+            }
+        }
         other => panic!("unknown child mode {other}"),
     }
 }
@@ -785,6 +893,7 @@ fn poc_p2102_child() {
 fn verify_invariant_after_crash(
     db_path: &Path,
     order_id: &str,
+    expect_unprotected_if_filled: bool,
     server: &MockExnessServer,
     clock: &FixedClock,
 ) {
@@ -819,10 +928,55 @@ fn verify_invariant_after_crash(
             ),
             "order {order_id}: server has 1 position, AIGES state must be FILLED or UNKNOWN, got {final_state:?}"
         );
+        // P21-02-FIX invariant: any open AIGES position without SL MUST have account kill switch ACTIVE!
+        if expect_unprotected_if_filled {
+            let ks = store.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(
+                TEST_INTERNAL_ACC.to_string(),
+            ));
+            assert!(
+                ks.effective_active,
+                "order {order_id}: open position without SL MUST have account kill switch ACTIVE after recovery!"
+            );
+        }
     }
 }
 
-/// PoC (Section 7): SIGKILL at every single boundary point + 30 random-timing SIGKILL rounds.
+fn verify_close_invariant_after_crash(
+    db_path: &Path,
+    close_id: &str,
+    max_requested_volume: Decimal,
+    server: &MockExnessServer,
+    clock: &FixedClock,
+) {
+    let adapter = server.adapter();
+    let mut store = SqliteMarketStore::open(db_path).unwrap();
+    let _ = recover_and_reconcile_orders(&mut store, &adapter, "reconciler", 60, clock).unwrap();
+
+    let (close_count, closed_vol) = {
+        let st = server.state.lock().unwrap();
+        (st.post_close_count, st.closed_volume)
+    };
+    assert!(
+        close_count <= 1,
+        "close {close_id}: server saw {close_count} DELETE /positions (> 1!)"
+    );
+    assert!(
+        closed_vol <= max_requested_volume,
+        "close {close_id}: server closed {closed_vol} > requested {max_requested_volume}!"
+    );
+    if let Some(st) = store.current_position_close_state(close_id).unwrap() {
+        if closed_vol == Decimal::ZERO {
+            assert_ne!(
+                st,
+                PositionCloseState::Closed,
+                "close {close_id}: AIGES claimed CLOSED when closed_volume == 0!"
+            );
+        }
+    }
+}
+
+/// PoC (Section 7 + P21-02-FIX Criterion 2): SIGKILL at every boundary on protected open,
+/// unprotected open, AND partial close paths + 30 mixed random-timing SIGKILL rounds.
 #[test]
 fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
     let started = Instant::now();
@@ -830,7 +984,7 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
     let clock = FixedClock::new(base_time());
     let exe = std::env::current_exe().unwrap();
 
-    // 1. Deterministic SIGKILL at ALL 5 hook points.
+    // 1a. Deterministic SIGKILL on protected open path (all 5 hooks).
     for hook in [
         "AfterAuthorized",
         "AfterSubmittedBeforeSend",
@@ -840,9 +994,9 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
     ] {
         let server = MockExnessServer::start(MockState::new());
         let cert = server.write_cert_file(dir.path());
-        let db = dir.path().join(format!("poc-{hook}.sqlite"));
-        let oid = format!("ord-{hook}");
-        let tid = format!("tok-{hook}");
+        let db = dir.path().join(format!("poc-prot-{hook}.sqlite"));
+        let oid = format!("ord-prot-{hook}");
+        let tid = format!("tok-prot-{hook}");
         {
             let mut s = SqliteMarketStore::open(&db).unwrap();
             s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
@@ -863,7 +1017,6 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-
         let mut reader = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         let mut reached = false;
@@ -874,32 +1027,25 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
             }
             line.clear();
         }
-        assert!(reached, "child never reached hook {hook}");
+        assert!(reached, "child never reached protected hook {hook}");
         child.kill().unwrap();
         let _ = child.wait();
-
-        verify_invariant_after_crash(&db, &oid, &server, &clock);
+        verify_invariant_after_crash(&db, &oid, false, &server, &clock);
     }
 
-    // 2. 30 random-timing SIGKILL rounds.
-    let mut rng: u64 = 0x517c_c1b7_2722_0a95;
-    let mut next_u64 = || {
-        rng ^= rng << 13;
-        rng ^= rng >> 7;
-        rng ^= rng << 17;
-        rng
-    };
-    let mut random_with_pos = 0usize;
-    let mut random_zero_pos = 0usize;
-    for round in 0..30usize {
+    // 1b. Deterministic SIGKILL on UNPROTECTED open path (missing SL -> kill switch MUST activate).
+    for hook in [
+        "AfterSendBeforeRecordOutcome",
+        "AfterOperationAccepted",
+        "AfterOperationConfirmedBeforeSnapshot",
+    ] {
         let mut st = MockState::new();
-        st.delay_ms_on_open = 15 + (next_u64() % 40);
-        st.snapshot_delay_ms = 10 + (next_u64() % 30);
+        st.omit_sl_in_snapshot = true;
         let server = MockExnessServer::start(st);
         let cert = server.write_cert_file(dir.path());
-        let db = dir.path().join(format!("poc-rand-{round:02}.sqlite"));
-        let oid = format!("ord-rand-{round:02}");
-        let tid = format!("tok-rand-{round:02}");
+        let db = dir.path().join(format!("poc-unp-{hook}.sqlite"));
+        let oid = format!("ord-unp-{hook}");
+        let tid = format!("tok-unp-{hook}");
         {
             let mut s = SqliteMarketStore::open(&db).unwrap();
             s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
@@ -909,17 +1055,141 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
         }
         let mut child = Command::new(&exe)
             .args(["--exact", "poc_p2102_child", "--nocapture"])
-            .env("AIGES_P2102_CHILD_MODE", "free_run")
+            .env("AIGES_P2102_CHILD_MODE", "hang_at")
+            .env("AIGES_P2102_DB", &db)
+            .env("AIGES_P2102_URL", &server.base_url)
+            .env("AIGES_P2102_CERT", &cert)
+            .env("AIGES_P2102_ORDER_ID", &oid)
+            .env("AIGES_P2102_TOKEN_ID", &tid)
+            .env("AIGES_P2102_HOOK", hook)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        let mut reached = false;
+        while reader.read_line(&mut line).unwrap() > 0 {
+            if line.contains("HOOK_REACHED:") {
+                reached = true;
+                break;
+            }
+            line.clear();
+        }
+        assert!(reached, "child never reached unprotected hook {hook}");
+        child.kill().unwrap();
+        let _ = child.wait();
+        verify_invariant_after_crash(&db, &oid, true, &server, &clock);
+    }
+
+    // 1c. Deterministic SIGKILL on partial close path (0.50 of 1.00).
+    for hook in [
+        "AfterCloseSubmittedBeforeSend",
+        "AfterCloseSendBeforeRecordOutcome",
+        "AfterCloseAcceptedBeforePoll",
+    ] {
+        let mut st = MockState::new();
+        st.positions.push(MockPosition {
+            position_id: "9001".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "1.00".into(),
+            sl_price: Some("1.09500".into()),
+            create_time: "2027-01-12T02:55:00Z".into(),
+            open: true,
+        });
+        let server = MockExnessServer::start(st);
+        let cert = server.write_cert_file(dir.path());
+        let db = dir.path().join(format!("poc-close-{hook}.sqlite"));
+        let cid = format!("cls-{hook}");
+        let mut child = Command::new(&exe)
+            .args(["--exact", "poc_p2102_child", "--nocapture"])
+            .env("AIGES_P2102_CHILD_MODE", "hang_close_at")
+            .env("AIGES_P2102_DB", &db)
+            .env("AIGES_P2102_URL", &server.base_url)
+            .env("AIGES_P2102_CERT", &cert)
+            .env("AIGES_P2102_ORDER_ID", &cid)
+            .env("AIGES_P2102_TOKEN_ID", "unused")
+            .env("AIGES_P2102_POS_ID", "9001")
+            .env("AIGES_P2102_HOOK", hook)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        let mut reached = false;
+        while reader.read_line(&mut line).unwrap() > 0 {
+            if line.contains("HOOK_REACHED:") {
+                reached = true;
+                break;
+            }
+            line.clear();
+        }
+        assert!(reached, "child never reached close hook {hook}");
+        child.kill().unwrap();
+        let _ = child.wait();
+        verify_close_invariant_after_crash(&db, &cid, dec!(0.50), &server, &clock);
+    }
+
+    // 2. 30 mixed random-timing SIGKILL rounds (protected, unprotected, partial close).
+    let mut rng: u64 = 0x517c_c1b7_2722_0a95;
+    let mut next_u64 = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let mut random_with_pos = 0usize;
+    let mut random_zero_pos = 0usize;
+    let mut random_close_rounds = 0usize;
+    for round in 0..30usize {
+        let mut st = MockState::new();
+        st.delay_ms_on_open = 15 + (next_u64() % 40);
+        st.snapshot_delay_ms = 10 + (next_u64() % 30);
+        let is_close = round >= 23;
+        let is_unp = (15..23).contains(&round);
+        st.omit_sl_in_snapshot = is_unp;
+        if is_close {
+            st.positions.push(MockPosition {
+                position_id: "9100".into(),
+                instrument: "EURUSD".into(),
+                side: "buy".into(),
+                volume: "1.00".into(),
+                sl_price: Some("1.09500".into()),
+                create_time: "2027-01-12T02:55:00Z".into(),
+                open: true,
+            });
+        }
+        let server = MockExnessServer::start(st);
+        let cert = server.write_cert_file(dir.path());
+        let db = dir.path().join(format!("poc-rand-{round:02}.sqlite"));
+        let oid = format!("ord-rand-{round:02}");
+        let tid = format!("tok-rand-{round:02}");
+        if !is_close {
+            let mut s = SqliteMarketStore::open(&db).unwrap();
+            s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
+                .unwrap();
+            s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
+                .unwrap();
+        }
+        let mut cmd = Command::new(&exe);
+        cmd.args(["--exact", "poc_p2102_child", "--nocapture"])
+            .env(
+                "AIGES_P2102_CHILD_MODE",
+                if is_close { "free_close" } else { "free_run" },
+            )
             .env("AIGES_P2102_DB", &db)
             .env("AIGES_P2102_URL", &server.base_url)
             .env("AIGES_P2102_CERT", &cert)
             .env("AIGES_P2102_ORDER_ID", &oid)
             .env("AIGES_P2102_TOKEN_ID", &tid)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-
+            .stderr(Stdio::piped());
+        if is_close {
+            cmd.env("AIGES_P2102_POS_ID", "9100");
+        }
+        let mut child = cmd.spawn().unwrap();
         let mut reader = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         while reader.read_line(&mut line).unwrap() > 0 {
@@ -928,26 +1198,31 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
             }
             line.clear();
         }
-        let sleep_ms = if round < 10 {
-            next_u64() % 18
+        let sleep_ms = if round % 3 == 0 {
+            next_u64() % 25
         } else {
-            25 + (next_u64() % 220)
+            90 + (next_u64() % 280)
         };
         thread::sleep(StdDuration::from_millis(sleep_ms));
         let _ = child.kill();
         let _ = child.wait();
 
-        verify_invariant_after_crash(&db, &oid, &server, &clock);
-        if server.state.lock().unwrap().unique_open_positions() == 1 {
-            random_with_pos += 1;
+        if is_close {
+            random_close_rounds += 1;
+            verify_close_invariant_after_crash(&db, &oid, dec!(0.50), &server, &clock);
         } else {
-            random_zero_pos += 1;
+            verify_invariant_after_crash(&db, &oid, is_unp, &server, &clock);
+            if server.state.lock().unwrap().unique_open_positions() == 1 {
+                random_with_pos += 1;
+            } else {
+                random_zero_pos += 1;
+            }
         }
     }
 
     let elapsed = started.elapsed();
     println!(
-        "POC_P2102_SUMMARY deterministic_hooks=5 random_rounds=30 random_with_pos={random_with_pos} random_zero_pos={random_zero_pos} elapsed_ms={}",
+        "POC_P2102_SUMMARY deterministic_hooks=11 random_rounds=30 random_with_pos={random_with_pos} random_zero_pos={random_zero_pos} random_close_rounds={random_close_rounds} elapsed_ms={}",
         elapsed.as_millis()
     );
     assert!(
@@ -1882,6 +2157,15 @@ fn c8_close_position_succeeds_under_active_kill_switch_and_handles_unknown() {
     {
         let mut st = MockState::new();
         st.open_behavior = OpenBehavior::DropConnection;
+        st.positions.push(MockPosition {
+            position_id: "7002".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "0.01".into(),
+            sl_price: Some("1.09500".into()),
+            create_time: "2027-01-12T03:00:00Z".into(),
+            open: true,
+        });
         let server = MockExnessServer::start(st);
         let mut store = SqliteMarketStore::open(&dir.path().join("c8-unk.sqlite")).unwrap();
         let req = PositionCloseRequest {
@@ -2133,4 +2417,935 @@ fn c10_source_guard_no_bypass_path_and_catches_synthetic_violation() {
         errs.iter().any(|e| e.contains("apps/demo/src/main.rs")),
         "expected apps/demo/src/main.rs violation, got {errs:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// P21-02-FIX: Inverted audit B1/B2/B3, concurrent close, and user resolution
+// ---------------------------------------------------------------------------
+
+struct FailingSnapshotAdapter {
+    inner: ExnessExecutionAdapter,
+}
+
+impl ExecutionAdapter for FailingSnapshotAdapter {
+    fn internal_account_id(&self) -> &str {
+        self.inner.internal_account_id()
+    }
+    fn open_position(
+        &self,
+        req: OpenPositionRequest,
+        auth: aiges_domain::OrderAuthorizationProof,
+        key: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        self.inner.open_position(req, auth, key)
+    }
+    fn tighten_stop_loss(
+        &self,
+        order_id: &str,
+        new_sl: Decimal,
+        side: Side,
+        cur_sl: Decimal,
+        key: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        self.inner
+            .tighten_stop_loss(order_id, new_sl, side, cur_sl, key)
+    }
+    fn close_position(
+        &self,
+        pos_id: &str,
+        vol: Option<Decimal>,
+        key: &str,
+    ) -> Result<aiges_execution::MutationOutcome, ExecutionError> {
+        self.inner.close_position(pos_id, vol, key)
+    }
+    fn snapshot(&self) -> Result<TradingSnapshot, ExecutionError> {
+        Err(ExecutionError::ReadRequest("mock snapshot down".into()))
+    }
+    fn operation_status(
+        &self,
+        op_id: &str,
+    ) -> Result<aiges_execution::OperationStatus, ExecutionError> {
+        self.inner.operation_status(op_id)
+    }
+}
+
+fn empty_snapshot_with(positions: Vec<PositionSnapshot>) -> TradingSnapshot {
+    TradingSnapshot {
+        orders: Vec::new(),
+        positions,
+        account_state: AccountStateSnapshot {
+            balance: dec!(10000),
+            equity: dec!(10000),
+            used_margin: dec!(10),
+        },
+    }
+}
+
+/// P21-02-FIX Criterion 1: Inverted proofs from lead's `audit_p2102.rs` (B1, B2, B3) +
+/// atomic mid-transaction abort test proving alarm & kill switch share ONE transaction.
+#[test]
+fn fix_c1_inverted_audit_b1_b2_b3() {
+    let dir = TempDir::new().unwrap();
+    let clock = FixedClock::new(base_time());
+
+    // B1a: legacy/interrupted row where PROTECTION_ALARM exists without kill switch ->
+    // recovery does NOT exclude self-claim, resolves FILLED (Unprotected), and activates KS!
+    {
+        let mut st = MockState::new();
+        st.positions.push(MockPosition {
+            position_id: "1001".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "0.01".into(),
+            sl_price: None,
+            create_time: "2027-01-12T03:00:00Z".into(),
+            open: true,
+        });
+        st.ops.insert(
+            "77".into(),
+            MockOp {
+                status: "confirmed".into(),
+            },
+        );
+        let server = MockExnessServer::start(st);
+        let mut s = SqliteMarketStore::open(&dir.path().join("fix-b1a.sqlite")).unwrap();
+        s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
+            .unwrap();
+        s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
+            .unwrap();
+        s.consume_authorization_token_and_authorize_order(
+            &make_consume_req("t1", "c1", TEST_INTERNAL_ACC),
+            "o1",
+            "auth",
+            "authorize",
+            &clock,
+        )
+        .unwrap();
+        s.begin_order_submission("o1", "e", &clock).unwrap();
+        s.record_order_accepted_atomically("o1", "77", "req-77", "e", &clock)
+            .unwrap();
+        // Inject orphan PROTECTION_ALARM row with NO kill switch.
+        s.record_order_broker_update(
+            "o1",
+            OrderBrokerUpdateKind::ProtectionAlarm,
+            Some("77"),
+            None,
+            Some("1001"),
+            None,
+            ProtectionStatus::Unprotected,
+            Some(REASON_UNPROTECTED_POSITION_MISSING_SL),
+            "orphan alarm",
+            &clock,
+        )
+        .unwrap();
+        let res =
+            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        assert_eq!(res[0].final_state, OrderLifecycleState::Filled, "{res:?}");
+        assert_eq!(res[0].protection, Some(ProtectionStatus::Unprotected));
+        assert!(
+            s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(
+                TEST_INTERNAL_ACC.into()
+            ))
+            .effective_active,
+            "B1: account kill switch MUST be active after recovery"
+        );
+    }
+
+    // B1b: atomic mid-tx abort test (kills M11 if alarm and KS are split into separate txs).
+    {
+        let db = dir.path().join("fix-b1b-atomic.sqlite");
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.issue_authorization_token(&make_issue_req("t-ab", TEST_INTERNAL_ACC, 60), &clock)
+            .unwrap();
+        s.create_order_request(&make_order_req("o-ab", TEST_INTERNAL_ACC), &clock)
+            .unwrap();
+        s.consume_authorization_token_and_authorize_order(
+            &make_consume_req("t-ab", "c-ab", TEST_INTERNAL_ACC),
+            "o-ab",
+            "auth",
+            "authorize",
+            &clock,
+        )
+        .unwrap();
+        s.begin_order_submission("o-ab", "e", &clock).unwrap();
+        s.record_order_accepted_atomically("o-ab", "78", "req-78", "e", &clock)
+            .unwrap();
+
+        let raw_conn = rusqlite::Connection::open(&db).unwrap();
+        raw_conn
+            .execute_batch(
+                "CREATE TRIGGER trg_abort_filled BEFORE INSERT ON order_events
+                 WHEN NEW.to_state = 'FILLED'
+                 BEGIN SELECT RAISE(ABORT, 'inject mid-tx abort'); END;",
+            )
+            .unwrap();
+
+        let err = s.finalize_order_filled_unprotected_atomically(
+            "o-ab",
+            TEST_INTERNAL_ACC,
+            Some("78"),
+            "p-ab",
+            None,
+            OrderEventKind::Transition,
+            REASON_UNPROTECTED_POSITION_MISSING_SL,
+            "atomic abort test",
+            "e",
+            &clock,
+        );
+        assert!(err.is_err(), "injected trigger must abort the tx");
+
+        let alarm_count: i64 = raw_conn
+            .query_row(
+                "SELECT COUNT(*) FROM order_broker_updates WHERE update_kind = 'PROTECTION_ALARM'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let ks_count: i64 = raw_conn
+            .query_row("SELECT COUNT(*) FROM kill_switch_events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(alarm_count, 0, "M11: alarm MUST roll back with FILLED");
+        assert_eq!(ks_count, 0, "M11: kill switch MUST roll back with FILLED");
+    }
+
+    // B2: partial close UNKNOWN blocks same position & new account tokens, allows OTHER position,
+    // is recovered by recover_and_reconcile_orders (volume unchanged -> stays UNKNOWN, NEVER
+    // REJECTED; volume reduced -> CLOSED; full gone -> CLOSED).
+    {
+        let mut st = MockState::new();
+        st.open_behavior = OpenBehavior::DropConnection;
+        for pid in ["2001", "2002"] {
+            st.positions.push(MockPosition {
+                position_id: pid.into(),
+                instrument: "EURUSD".into(),
+                side: "buy".into(),
+                volume: "1.00".into(),
+                sl_price: Some("1.09500".into()),
+                create_time: "2027-01-12T02:55:00Z".into(),
+                open: true,
+            });
+        }
+        let server = MockExnessServer::start(st);
+        let adapter = server.adapter();
+        let mut s = SqliteMarketStore::open(&dir.path().join("fix-b2.sqlite")).unwrap();
+
+        let o1 = close_manual_position(
+            &mut s,
+            &adapter,
+            &PositionCloseRequest {
+                close_id: "k1".into(),
+                account_id: TEST_INTERNAL_ACC.into(),
+                broker_position_id: "2001".into(),
+                requested_volume: Some(dec!(0.50)),
+                actor: "owner".into(),
+            },
+            default_cfg(),
+            &clock,
+        )
+        .unwrap();
+        assert!(matches!(o1, PositionCloseOutcome::Unknown { .. }));
+
+        // Second close on SAME position 2001 MUST be rejected before send!
+        let o2 = close_manual_position(
+            &mut s,
+            &adapter,
+            &PositionCloseRequest {
+                close_id: "k2".into(),
+                account_id: TEST_INTERNAL_ACC.into(),
+                broker_position_id: "2001".into(),
+                requested_volume: Some(dec!(0.50)),
+                actor: "owner".into(),
+            },
+            default_cfg(),
+            &clock,
+        )
+        .unwrap();
+        match o2 {
+            PositionCloseOutcome::RejectedBeforeSend { reason_code, .. } => {
+                assert_eq!(reason_code, REASON_BLOCKING_CLOSE_FOR_POSITION);
+            }
+            other => panic!("expected RejectedBeforeSend for same pos, got {other:?}"),
+        }
+        assert_eq!(server.state.lock().unwrap().post_close_count, 1);
+
+        // Issuing a new order token while close k1 is UNKNOWN MUST fail!
+        let tok_err = s
+            .issue_authorization_token(&make_issue_req("tok-b2", TEST_INTERNAL_ACC, 60), &clock)
+            .expect_err("token must be blocked while close is UNKNOWN");
+        assert!(
+            tok_err
+                .to_string()
+                .contains(REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT),
+            "got {tok_err}"
+        );
+
+        // Closing DIFFERENT position 2002 IS allowed!
+        server.state.lock().unwrap().open_behavior = OpenBehavior::Accept;
+        let o_other = close_manual_position(
+            &mut s,
+            &adapter,
+            &PositionCloseRequest {
+                close_id: "k-other".into(),
+                account_id: TEST_INTERNAL_ACC.into(),
+                broker_position_id: "2002".into(),
+                requested_volume: None,
+                actor: "owner".into(),
+            },
+            default_cfg(),
+            &clock,
+        )
+        .unwrap();
+        assert!(matches!(o_other, PositionCloseOutcome::Closed { .. }));
+
+        // Recovery with unchanged volume (1.00) MUST keep k1 UNKNOWN (never REJECTED).
+        let rec1 = recover_and_reconcile_orders(&mut s, &adapter, "rec", 60, &clock).unwrap();
+        let entry1 = rec1
+            .iter()
+            .find(|e| e.order_id == "k1")
+            .expect("recovery must touch k1");
+        assert_eq!(entry1.close_state, Some(PositionCloseState::Unknown));
+        assert_eq!(entry1.reason_code, REASON_RECONCILE_CLOSE_AMBIGUOUS);
+        assert_eq!(
+            s.current_position_close_state("k1").unwrap(),
+            Some(PositionCloseState::Unknown)
+        );
+
+        // Now reduce 2001 volume by EXACTLY 0.50 -> recovery resolves k1 as CLOSED!
+        server
+            .state
+            .lock()
+            .unwrap()
+            .positions
+            .iter_mut()
+            .find(|p| p.position_id == "2001")
+            .unwrap()
+            .volume = "0.50".into();
+        let rec2 = recover_and_reconcile_orders(&mut s, &adapter, "rec", 60, &clock).unwrap();
+        let entry2 = rec2
+            .iter()
+            .find(|e| e.order_id == "k1")
+            .expect("recovery must resolve k1");
+        assert_eq!(entry2.close_state, Some(PositionCloseState::Closed));
+        assert_eq!(entry2.reason_code, REASON_RECONCILE_CLOSE_VOLUME_REDUCED);
+        assert_eq!(
+            s.current_position_close_state("k1").unwrap(),
+            Some(PositionCloseState::Closed)
+        );
+
+        // Full close UNKNOWN resolved by position disappearing.
+        server.state.lock().unwrap().open_behavior = OpenBehavior::DropConnection;
+        let o_full = close_manual_position(
+            &mut s,
+            &adapter,
+            &PositionCloseRequest {
+                close_id: "k-full".into(),
+                account_id: TEST_INTERNAL_ACC.into(),
+                broker_position_id: "2001".into(),
+                requested_volume: None,
+                actor: "owner".into(),
+            },
+            default_cfg(),
+            &clock,
+        )
+        .unwrap();
+        assert!(matches!(o_full, PositionCloseOutcome::Unknown { .. }));
+        server
+            .state
+            .lock()
+            .unwrap()
+            .positions
+            .iter_mut()
+            .find(|p| p.position_id == "2001")
+            .unwrap()
+            .open = false;
+        let rec3 = recover_and_reconcile_orders(&mut s, &adapter, "rec", 60, &clock).unwrap();
+        let entry3 = rec3
+            .iter()
+            .find(|e| e.order_id == "k-full")
+            .expect("full close gone");
+        assert_eq!(entry3.close_state, Some(PositionCloseState::Closed));
+        assert_eq!(entry3.reason_code, REASON_RECONCILE_CLOSE_POSITION_GONE);
+    }
+
+    // B3a: hand-opened position 50s before order AND baseline position at same timestamp are
+    // NEVER matched as belonging to the order!
+    {
+        let mut st = MockState::new();
+        st.positions.push(MockPosition {
+            position_id: "3010".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "0.01".into(),
+            sl_price: Some("1.09500".into()),
+            create_time: "2027-01-12T02:59:10Z".into(),
+            open: true,
+        });
+        st.positions.push(MockPosition {
+            position_id: "3020".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "0.01".into(),
+            sl_price: Some("1.09500".into()),
+            create_time: "2027-01-12T03:00:00Z".into(),
+            open: true,
+        });
+        let server = MockExnessServer::start(st);
+        let mut s = SqliteMarketStore::open(&dir.path().join("fix-b3a.sqlite")).unwrap();
+        s.issue_authorization_token(&make_issue_req("t-b3", TEST_INTERNAL_ACC, 60), &clock)
+            .unwrap();
+        s.create_order_request(&make_order_req("o-b3", TEST_INTERNAL_ACC), &clock)
+            .unwrap();
+        s.consume_authorization_token_and_authorize_order(
+            &make_consume_req("t-b3", "c-b3", TEST_INTERNAL_ACC),
+            "o-b3",
+            "auth",
+            "authorize",
+            &clock,
+        )
+        .unwrap();
+        s.begin_order_submission_with_baseline("o-b3", &["3020".to_string()], "e", &clock)
+            .unwrap();
+        let rec =
+            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        assert_eq!(rec[0].final_state, OrderLifecycleState::Unknown);
+        assert_eq!(rec[0].reason_code, REASON_RECONCILE_ZERO_MATCHES);
+    }
+
+    // B3b: pre-send snapshot failure rejects order with 0 POST /positions.
+    {
+        let server = MockExnessServer::start(MockState::new());
+        let bad_adapter = FailingSnapshotAdapter {
+            inner: server.adapter(),
+        };
+        let mut s = SqliteMarketStore::open(&dir.path().join("fix-b3b.sqlite")).unwrap();
+        s.issue_authorization_token(&make_issue_req("t-snap", TEST_INTERNAL_ACC, 60), &clock)
+            .unwrap();
+        s.create_order_request(&make_order_req("o-snap", TEST_INTERNAL_ACC), &clock)
+            .unwrap();
+        let out = submit_manual_order(
+            &mut s,
+            &bad_adapter,
+            "o-snap",
+            &make_consume_req("t-snap", "c-snap", TEST_INTERNAL_ACC),
+            make_open_req(),
+            default_cfg(),
+            "owner",
+            &clock,
+        )
+        .unwrap();
+        match out {
+            OrderSubmissionOutcome::RejectedBeforeSend { reason_code, .. } => {
+                assert_eq!(reason_code, REASON_PRE_SEND_SNAPSHOT_FAILED);
+            }
+            other => panic!("expected RejectedBeforeSend(pre_send_snapshot_failed), got {other:?}"),
+        }
+        assert_eq!(server.state.lock().unwrap().post_positions_count, 0);
+    }
+
+    // B3c: genuine NEW position WITHOUT SL when operation_id is missing -> stays UNKNOWN
+    // (NOT FILLED!) while atomically triggering PROTECTION_ALARM + account kill switch!
+    {
+        let mut st = MockState::new();
+        st.positions.push(MockPosition {
+            position_id: "4050".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "0.01".into(),
+            sl_price: None,
+            create_time: "2027-01-12T03:00:01Z".into(),
+            open: true,
+        });
+        let server = MockExnessServer::start(st);
+        let mut s = SqliteMarketStore::open(&dir.path().join("fix-b3c.sqlite")).unwrap();
+        s.issue_authorization_token(&make_issue_req("t-nosl", TEST_INTERNAL_ACC, 60), &clock)
+            .unwrap();
+        s.create_order_request(&make_order_req("o-nosl", TEST_INTERNAL_ACC), &clock)
+            .unwrap();
+        s.consume_authorization_token_and_authorize_order(
+            &make_consume_req("t-nosl", "c-nosl", TEST_INTERNAL_ACC),
+            "o-nosl",
+            "auth",
+            "authorize",
+            &clock,
+        )
+        .unwrap();
+        s.begin_order_submission_with_baseline("o-nosl", &[], "e", &clock)
+            .unwrap();
+        let rec =
+            recover_and_reconcile_orders(&mut s, &server.adapter(), "rec", 60, &clock).unwrap();
+        assert_eq!(rec[0].final_state, OrderLifecycleState::Unknown);
+        assert_eq!(rec[0].reason_code, REASON_RECONCILE_UNPROTECTED_NO_OP_ID);
+        assert_eq!(rec[0].protection, Some(ProtectionStatus::Unprotected));
+        assert!(
+            s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(
+                TEST_INTERNAL_ACC.into()
+            ))
+            .effective_active
+        );
+    }
+}
+
+/// P21-02-FIX Criterion 3: two concurrent OS processes closing 0.50 of 1.00 on the SAME
+/// position send EXACTLY 1 close request (`closed_volume == 0.50`).
+#[test]
+fn fix_c3_two_concurrent_closes_same_position_one_request() {
+    let dir = TempDir::new().unwrap();
+    let mut st = MockState::new();
+    st.positions.push(MockPosition {
+        position_id: "5555".into(),
+        instrument: "EURUSD".into(),
+        side: "buy".into(),
+        volume: "1.00".into(),
+        sl_price: Some("1.09500".into()),
+        create_time: "2027-01-12T02:55:00Z".into(),
+        open: true,
+    });
+    let server = MockExnessServer::start(st);
+    let cert = server.write_cert_file(dir.path());
+    let db = dir.path().join("fix-c3-close.sqlite");
+    let go_file = dir.path().join("go-close.signal");
+    let _ = SqliteMarketStore::open(&db).unwrap();
+
+    let exe = std::env::current_exe().unwrap();
+    let mut children = Vec::new();
+    let mut readers = Vec::new();
+    for i in ["1", "2"] {
+        let mut child = Command::new(&exe)
+            .args(["--exact", "poc_p2102_child", "--nocapture"])
+            .env("AIGES_P2102_CHILD_MODE", "concurrent_close")
+            .env("AIGES_P2102_DB", &db)
+            .env("AIGES_P2102_URL", &server.base_url)
+            .env("AIGES_P2102_CERT", &cert)
+            .env("AIGES_P2102_ORDER_ID", format!("cls-c{i}"))
+            .env("AIGES_P2102_TOKEN_ID", "unused")
+            .env("AIGES_P2102_POS_ID", "5555")
+            .env("AIGES_P2102_GO_FILE", &go_file)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 0 {
+            if line.contains("CHILD_READY:") {
+                break;
+            }
+            line.clear();
+        }
+        readers.push(reader);
+        children.push(child);
+    }
+
+    std::fs::write(&go_file, b"go").unwrap();
+    let mut results = Vec::new();
+    for (mut child, mut reader) in children.into_iter().zip(readers) {
+        let mut out = String::new();
+        reader.read_to_string(&mut out).unwrap();
+        let _ = child.wait().unwrap();
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("RESULT:"))
+            .unwrap_or("")
+            .to_string();
+        results.push(line);
+    }
+
+    let (close_count, closed_vol) = {
+        let st = server.state.lock().unwrap();
+        (st.post_close_count, st.closed_volume)
+    };
+    assert_eq!(
+        close_count, 1,
+        "expected exact 1 close request, got {close_count} ({results:?})"
+    );
+    assert_eq!(
+        closed_vol,
+        dec!(0.50),
+        "expected total closed volume 0.50, got {closed_vol}"
+    );
+    assert_eq!(
+        results.iter().filter(|r| *r == "RESULT:CLOSED").count(),
+        1,
+        "{results:?}"
+    );
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| r.contains(REASON_BLOCKING_CLOSE_FOR_POSITION))
+            .count(),
+        1,
+        "{results:?}"
+    );
+}
+
+/// P21-02-FIX Criterion 4: `resolve_unknown_by_user` validation (actor/origin, reason, elapsed,
+/// snapshot freshness, contradictions), unblocking account, and missing-SL alarm+kill switch.
+#[test]
+fn fix_c4_resolve_unknown_by_user_rules_and_unblock() {
+    let dir = TempDir::new().unwrap();
+    let t0 = base_time();
+    let c0 = FixedClock::new(t0);
+    let c_after = FixedClock::new(t0 + chrono::Duration::seconds(45));
+
+    // Order UNKNOWN setup (no matching position).
+    let mut s = SqliteMarketStore::open(&dir.path().join("fix-c4.sqlite")).unwrap();
+    s.issue_authorization_token(&make_issue_req("t-u1", TEST_INTERNAL_ACC, 60), &c0)
+        .unwrap();
+    s.create_order_request(&make_order_req("o-u1", TEST_INTERNAL_ACC), &c0)
+        .unwrap();
+    s.consume_authorization_token_and_authorize_order(
+        &make_consume_req("t-u1", "c-u1", TEST_INTERNAL_ACC),
+        "o-u1",
+        "auth",
+        "authorize",
+        &c0,
+    )
+    .unwrap();
+    s.begin_order_submission_with_baseline("o-u1", &[], "e", &c0)
+        .unwrap();
+    s.recover_submitted_orders_on_startup("crash", "rec", &c0)
+        .unwrap();
+
+    let empty_snap = empty_snapshot_with(Vec::new());
+    let matching_pos_snap = empty_snapshot_with(vec![PositionSnapshot {
+        position_id: "pos-new-1".into(),
+        direction: Side::Buy,
+        instrument: "EURUSD".into(),
+        initial_volume: None,
+        volume: dec!(0.01),
+        open_price: None,
+        state: PositionState::Open,
+        margin_rate: None,
+        create_time: t0 + chrono::Duration::seconds(1),
+        commission: None,
+        swap: None,
+        rollover_time: None,
+    }]);
+
+    // 1. Forbidden origins & actor labels rejected.
+    for origin in [
+        AuthorizationOrigin::Bot,
+        AuthorizationOrigin::Worker,
+        AuthorizationOrigin::Ai,
+        AuthorizationOrigin::Mcp,
+        AuthorizationOrigin::L2Approval,
+    ] {
+        let req = ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "checked".into(),
+            actor: "owner".into(),
+            actor_origin: origin,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        });
+        let err = resolve_unknown_by_user(&mut s, &req, &empty_snap, &c_after).unwrap_err();
+        assert!(err.to_string().contains(REASON_FORBIDDEN_ORIGIN), "{err}");
+    }
+    for actor in ["bot", "worker-1", "ai:helper", "mcp/agent"] {
+        let req = ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "checked".into(),
+            actor: actor.into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        });
+        let err = resolve_unknown_by_user(&mut s, &req, &empty_snap, &c_after).unwrap_err();
+        assert!(err.to_string().contains(REASON_FORBIDDEN_ORIGIN), "{err}");
+    }
+
+    // 2. Empty reason, min_elapsed <= 0, elapsed not met, stale/future snapshot.
+    let err = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "   ".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &empty_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("reason_detail"), "{err}");
+
+    let err = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "checked".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 0,
+        }),
+        &empty_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(REASON_MIN_ELAPSED_NOT_MET),
+        "{err}"
+    );
+
+    let err = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "checked".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 60,
+        }),
+        &empty_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(REASON_MIN_ELAPSED_NOT_MET),
+        "{err}"
+    );
+
+    let err = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "checked".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now() - chrono::Duration::seconds(31),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &empty_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains(REASON_STALE_SNAPSHOT), "{err}");
+
+    let err = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "checked".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now() + chrono::Duration::seconds(2),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &empty_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains(REASON_STALE_SNAPSHOT), "{err}");
+
+    // 3. Contradictions rejected (kills M17 if snapshot check is skipped).
+    let err = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::Filled {
+                broker_position_id: "pos-missing".into(),
+            },
+            reason_detail: "checked".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &empty_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(REASON_SNAPSHOT_CONTRADICTS_CHOICE),
+        "{err}"
+    );
+
+    let err = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "checked".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &matching_pos_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(REASON_SNAPSHOT_CONTRADICTS_CHOICE),
+        "{err}"
+    );
+
+    // 4. Valid NOT_FILLED resolution unblocks the account!
+    let res = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u1".into(),
+            choice: UserUnknownOrderChoice::NotFilled,
+            reason_detail: "confirmed absent in Exness terminal".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &empty_snap,
+        &c_after,
+    )
+    .unwrap();
+    assert_eq!(
+        res,
+        UserResolutionOutcome::OrderRejected {
+            order_id: "o-u1".into()
+        }
+    );
+    assert_eq!(
+        s.current_order_state("o-u1").unwrap(),
+        Some(OrderLifecycleState::Rejected)
+    );
+    // Account is now unblocked: new token issuance succeeds!
+    s.issue_authorization_token(&make_issue_req("t-u2", TEST_INTERNAL_ACC, 60), &c_after)
+        .unwrap();
+
+    // 5. Valid FILLED resolution WITHOUT SL -> UNPROTECTED + PROTECTION_ALARM + account kill switch ON!
+    s.create_order_request(&make_order_req("o-u2", TEST_INTERNAL_ACC), &c_after)
+        .unwrap();
+    s.consume_authorization_token_and_authorize_order(
+        &make_consume_req("t-u2", "c-u2", TEST_INTERNAL_ACC),
+        "o-u2",
+        "auth",
+        "authorize",
+        &c_after,
+    )
+    .unwrap();
+    s.begin_order_submission_with_baseline("o-u2", &[], "e", &c_after)
+        .unwrap();
+    s.recover_submitted_orders_on_startup("crash", "rec", &c_after)
+        .unwrap();
+    let c_later = FixedClock::new(c_after.now() + chrono::Duration::seconds(45));
+    let res2 = resolve_unknown_by_user(
+        &mut s,
+        &ResolveUnknownByUserRequest::Order(ResolveUnknownOrderByUserRequest {
+            order_id: "o-u2".into(),
+            choice: UserUnknownOrderChoice::Filled {
+                broker_position_id: "pos-new-1".into(),
+            },
+            reason_detail: "seen open without SL".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_later.now(),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &matching_pos_snap,
+        &c_later,
+    )
+    .unwrap();
+    assert_eq!(
+        res2,
+        UserResolutionOutcome::OrderFilled {
+            order_id: "o-u2".into(),
+            broker_position_id: "pos-new-1".into(),
+            protection: ProtectionStatus::Unprotected,
+        }
+    );
+    assert!(
+        s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_INTERNAL_ACC.into()))
+            .effective_active
+    );
+
+    // 6. Close UNKNOWN resolution: contradicts -> rejected; valid NOT_CLOSED -> unblocks!
+    let mut s_cls = SqliteMarketStore::open(&dir.path().join("fix-c4-close.sqlite")).unwrap();
+    s_cls
+        .begin_position_close(
+            &PositionCloseRequest {
+                close_id: "cls-u1".into(),
+                account_id: TEST_INTERNAL_ACC.into(),
+                broker_position_id: "pos-c1".into(),
+                requested_volume: Some(dec!(0.50)),
+                actor: "owner".into(),
+            },
+            dec!(1.00),
+            &c0,
+        )
+        .unwrap();
+    s_cls
+        .recover_in_flight_closes_on_startup(TEST_INTERNAL_ACC, "crash", "rec", &c0)
+        .unwrap();
+    let unchanged_snap = empty_snapshot_with(vec![PositionSnapshot {
+        position_id: "pos-c1".into(),
+        direction: Side::Buy,
+        instrument: "EURUSD".into(),
+        initial_volume: None,
+        volume: dec!(1.00),
+        open_price: None,
+        state: PositionState::Open,
+        margin_rate: None,
+        create_time: t0,
+        commission: None,
+        swap: None,
+        rollover_time: None,
+    }]);
+    let err = resolve_unknown_by_user(
+        &mut s_cls,
+        &ResolveUnknownByUserRequest::Close(ResolveUnknownCloseByUserRequest {
+            close_id: "cls-u1".into(),
+            choice: UserUnknownCloseChoice::Closed,
+            reason_detail: "claim closed".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &unchanged_snap,
+        &c_after,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(REASON_SNAPSHOT_CONTRADICTS_CHOICE),
+        "{err}"
+    );
+
+    let res_cls = resolve_unknown_by_user(
+        &mut s_cls,
+        &ResolveUnknownByUserRequest::Close(ResolveUnknownCloseByUserRequest {
+            close_id: "cls-u1".into(),
+            choice: UserUnknownCloseChoice::NotClosed,
+            reason_detail: "still 1.00 open in terminal".into(),
+            actor: "owner".into(),
+            actor_origin: AuthorizationOrigin::Manual,
+            snapshot_observed_at: c_after.now(),
+            min_elapsed_since_submit_secs: 30,
+        }),
+        &unchanged_snap,
+        &c_after,
+    )
+    .unwrap();
+    assert_eq!(
+        res_cls,
+        UserResolutionOutcome::CloseRejected {
+            close_id: "cls-u1".into()
+        }
+    );
+    assert_eq!(
+        s_cls.current_position_close_state("cls-u1").unwrap(),
+        Some(PositionCloseState::Rejected)
+    );
+    assert!(s_cls
+        .has_blocking_state_for_close(TEST_INTERNAL_ACC, "pos-c1")
+        .unwrap()
+        .is_none());
 }

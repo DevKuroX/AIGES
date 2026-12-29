@@ -12,20 +12,22 @@ use aiges_domain::{
     validate_order_transition, validate_origin_for_p1501, validate_safe_id,
     verify_order_matches_consumption, verify_token_consumption_bounds, AuthorizationOrigin,
     AuthorizationTokenConsumptionRecord, AuthorizationTokenEventKind,
-    AuthorizationTokenEventRecord, Clock, ConsumeAuthorizationTokenRequest, DomainError,
+    AuthorizationTokenEventRecord, Clock, ConsumeAuthorizationTokenRequest, Decimal, DomainError,
     DomainResult, IssueAuthorizationTokenRequest, IssuedAuthorizationToken, KillSwitchEventRecord,
     KillSwitchReadSource, KillSwitchScope, KillSwitchState, KillSwitchStatusReport,
     KillSwitchTriggerSource, NewOrderRequest, OrderAuthorizationProof, OrderBrokerUpdateKind,
     OrderBrokerUpdateRecord, OrderDirection, OrderEventKind, OrderEventRecord, OrderLifecycleState,
-    OrderSubmissionRecord, PositionCloseEventRecord, PositionCloseRequest, PositionCloseState,
-    ProtectionStatus, TokenRejection, GLOBAL_KILL_SWITCH_SCOPE_KEY, REASON_CLOCK_ROLLBACK,
-    REASON_CLOSE_SUBMITTED, REASON_DRAWDOWN_LIMIT, REASON_KILL_SWITCH_ACTIVE,
-    REASON_KILL_SWITCH_REVOKED, REASON_MANUAL_DEACTIVATION,
+    OrderSubmissionRecord, PositionCloseEventRecord, PositionCloseRecord, PositionCloseRequest,
+    PositionCloseState, ProtectionStatus, TokenRejection, GLOBAL_KILL_SWITCH_SCOPE_KEY,
+    REASON_BLOCKING_CLOSE_FOR_POSITION, REASON_CLOCK_ROLLBACK, REASON_CLOSE_SUBMITTED,
+    REASON_DRAWDOWN_LIMIT, REASON_KILL_SWITCH_ACTIVE, REASON_KILL_SWITCH_REVOKED,
+    REASON_MANUAL_DEACTIVATION, REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN,
     REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN, REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
     REASON_TOKEN_ALREADY_BOUND_TO_ORDER, REASON_TOKEN_ALREADY_CONSUMED, REASON_TOKEN_CONSUMED,
     REASON_TOKEN_EXPIRED, REASON_TOKEN_ISSUED, REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH,
     REASON_TOKEN_NOT_CONSUMED, REASON_TOKEN_NOT_FOUND, REASON_TOKEN_REVOKED,
-    REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT,
+    REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT, REASON_UNPROTECTED_POSITION_MISSING_SL,
+    REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rusqlite::{
@@ -368,7 +370,7 @@ fn count_blocking_orders_for_account_in_tx(
     .map_err(|e| format!("failed to count blocking orders for account '{account_id}': {e}"))
 }
 
-fn check_blocking_orders_for_account_in_tx(
+fn check_blocking_orders_only_for_account_in_tx(
     tx: &Transaction<'_>,
     account_id: &str,
 ) -> Result<(), TokenRejection> {
@@ -383,11 +385,103 @@ fn check_blocking_orders_for_account_in_tx(
         Ok((submitted, _)) => Err(TokenRejection::new(
             REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
             format!(
-                "account '{account_id}' has {submitted} in-flight SUBMITTED order(s) without broker answer"
+                "account '{account_id}' has {submitted} in-flight SUBMITTED/ACKNOWLEDGED order(s) without broker answer"
             ),
         )),
         Err(err) => Err(TokenRejection::new(REASON_UNKNOWN_ORDER_BLOCKS_ACCOUNT, err)),
     }
+}
+
+fn count_blocking_closes_for_account_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+) -> Result<i64, String> {
+    tx.query_row(
+        "SELECT COUNT(*)
+         FROM position_close_requests r
+         JOIN position_close_events e ON e.close_id = r.close_id
+         WHERE r.account_id = ?1
+           AND e.event_seq = (
+               SELECT MAX(e2.event_seq)
+               FROM position_close_events e2
+               WHERE e2.close_id = r.close_id
+           )
+           AND e.to_state IN ('SUBMITTED', 'ACKNOWLEDGED', 'UNKNOWN')",
+        params![account_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("failed to count blocking closes for account '{account_id}': {e}"))
+}
+
+fn count_blocking_closes_for_position_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+    broker_position_id: &str,
+) -> Result<i64, String> {
+    tx.query_row(
+        "SELECT COUNT(*)
+         FROM position_close_requests r
+         JOIN position_close_events e ON e.close_id = r.close_id
+         WHERE r.account_id = ?1
+           AND r.broker_position_id = ?2
+           AND e.event_seq = (
+               SELECT MAX(e2.event_seq)
+               FROM position_close_events e2
+               WHERE e2.close_id = r.close_id
+           )
+           AND e.to_state IN ('SUBMITTED', 'ACKNOWLEDGED', 'UNKNOWN')",
+        params![account_id, broker_position_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| {
+        format!(
+            "failed to count blocking closes for account '{account_id}' position '{broker_position_id}': {e}"
+        )
+    })
+}
+
+fn check_blocking_close_for_account_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+) -> Result<(), TokenRejection> {
+    match count_blocking_closes_for_account_in_tx(tx, account_id) {
+        Ok(0) => Ok(()),
+        Ok(n) => Err(TokenRejection::new(
+            REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
+            format!(
+                "account '{account_id}' has {n} unresolved position close request(s); reconciliation required"
+            ),
+        )),
+        Err(err) => Err(TokenRejection::new(
+            REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT,
+            err,
+        )),
+    }
+}
+
+fn check_blocking_close_for_position_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+    broker_position_id: &str,
+) -> Result<(), TokenRejection> {
+    match count_blocking_closes_for_position_in_tx(tx, account_id, broker_position_id) {
+        Ok(0) => Ok(()),
+        Ok(n) => Err(TokenRejection::new(
+            REASON_BLOCKING_CLOSE_FOR_POSITION,
+            format!(
+                "position '{broker_position_id}' on account '{account_id}' has {n} unresolved close request(s)"
+            ),
+        )),
+        Err(err) => Err(TokenRejection::new(REASON_BLOCKING_CLOSE_FOR_POSITION, err)),
+    }
+}
+
+fn check_blocking_orders_for_account_in_tx(
+    tx: &Transaction<'_>,
+    account_id: &str,
+) -> Result<(), TokenRejection> {
+    check_blocking_orders_only_for_account_in_tx(tx, account_id)?;
+    check_blocking_close_for_account_in_tx(tx, account_id)
 }
 
 fn latest_kill_switch_activation_for_account_in_tx(
@@ -842,6 +936,226 @@ fn commit_consume_rejection(
     Err(rejection.to_domain_error())
 }
 
+fn activate_kill_switch_in_tx(
+    tx: &Transaction<'_>,
+    scope: &KillSwitchScope,
+    trigger_source: KillSwitchTriggerSource,
+    reason_code: &str,
+    reason_detail: &str,
+    actor: &str,
+    now_text: &str,
+) -> DomainResult<(i64, KillSwitchStatusReport)> {
+    tx.execute(
+        "INSERT INTO kill_switch_events
+         (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+         VALUES (?1, ?2, 'active', ?3, ?4, ?5, ?6, ?7)",
+        params![
+            scope.scope_type(),
+            scope.scope_key(),
+            trigger_source.as_str(),
+            reason_code,
+            reason_detail,
+            actor,
+            now_text,
+        ],
+    )
+    .map_err(map_storage_err)?;
+    let event_seq = tx.last_insert_rowid();
+
+    let tokens_to_revoke: Vec<(String, String)> = match scope {
+        KillSwitchScope::Global => {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT t.token_id, t.account_id
+                     FROM authorization_tokens t
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM authorization_token_consumptions c
+                         WHERE c.token_id = t.token_id
+                     )
+                     AND NOT EXISTS (
+                         SELECT 1 FROM authorization_token_events e
+                         WHERE e.token_id = t.token_id AND e.event_kind = 'REVOKED'
+                     )
+                     ORDER BY t.token_id ASC",
+                )
+                .map_err(map_storage_err)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(map_storage_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_storage_err)?;
+            rows
+        }
+        KillSwitchScope::Account(account_id) => {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT t.token_id, t.account_id
+                     FROM authorization_tokens t
+                     WHERE t.account_id = ?1
+                     AND NOT EXISTS (
+                         SELECT 1 FROM authorization_token_consumptions c
+                         WHERE c.token_id = t.token_id
+                     )
+                     AND NOT EXISTS (
+                         SELECT 1 FROM authorization_token_events e
+                         WHERE e.token_id = t.token_id AND e.event_kind = 'REVOKED'
+                     )
+                     ORDER BY t.token_id ASC",
+                )
+                .map_err(map_storage_err)?;
+            let rows = stmt
+                .query_map(params![account_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(map_storage_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_storage_err)?;
+            rows
+        }
+    };
+
+    let revoke_detail = format!(
+        "revoked by kill switch activation ({}:{}) event_seq={event_seq}: {reason_detail}",
+        scope.scope_type(),
+        scope.scope_key()
+    );
+    for (token_id, account_id) in &tokens_to_revoke {
+        insert_token_event_in_tx(
+            tx,
+            Some(token_id.as_str()),
+            Some(account_id.as_str()),
+            AuthorizationTokenEventKind::Revoked,
+            "MANUAL",
+            REASON_KILL_SWITCH_REVOKED,
+            &revoke_detail,
+            Some(event_seq),
+            actor,
+            now_text,
+        )?;
+    }
+
+    let mut report = read_kill_switch_status_in_conn(tx, scope);
+    report.revoked_tokens_count = Some(tokens_to_revoke.len());
+    Ok((event_seq, report))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_order_broker_update_in_tx(
+    tx: &Transaction<'_>,
+    order_id: &str,
+    update_kind: OrderBrokerUpdateKind,
+    operation_id: Option<&str>,
+    client_request_id: Option<&str>,
+    broker_position_id: Option<&str>,
+    broker_order_id: Option<&str>,
+    protection_status: ProtectionStatus,
+    alarm_code: Option<&str>,
+    kill_switch_event_seq: Option<i64>,
+    detail: &str,
+    now: DateTime<Utc>,
+    now_text: &str,
+) -> DomainResult<OrderBrokerUpdateRecord> {
+    tx.execute(
+        "INSERT INTO order_broker_updates
+         (order_id, update_kind, operation_id, client_request_id, broker_position_id,
+          broker_order_id, protection_status, alarm_code, kill_switch_event_seq, detail, recorded_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            order_id,
+            update_kind.as_str(),
+            operation_id,
+            client_request_id,
+            broker_position_id,
+            broker_order_id,
+            protection_status.as_str(),
+            alarm_code,
+            kill_switch_event_seq,
+            detail,
+            now_text,
+        ],
+    )
+    .map_err(map_storage_err)?;
+    let update_seq = tx.last_insert_rowid();
+    Ok(OrderBrokerUpdateRecord {
+        update_seq,
+        order_id: order_id.to_string(),
+        update_kind,
+        operation_id: operation_id.map(str::to_string),
+        client_request_id: client_request_id.map(str::to_string),
+        broker_position_id: broker_position_id.map(str::to_string),
+        broker_order_id: broker_order_id.map(str::to_string),
+        protection_status,
+        alarm_code: alarm_code.map(str::to_string),
+        kill_switch_event_seq,
+        detail: detail.to_string(),
+        recorded_at: now,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_order_event_validated_in_tx(
+    tx: &Transaction<'_>,
+    order_id: &str,
+    to_state: OrderLifecycleState,
+    event_kind: OrderEventKind,
+    token_id: Option<&str>,
+    reason_code: &str,
+    reason_detail: &str,
+    actor: &str,
+    now: DateTime<Utc>,
+    now_text: &str,
+) -> DomainResult<OrderEventRecord> {
+    let current_raw: Option<String> = tx
+        .query_row(
+            "SELECT to_state FROM order_events
+             WHERE order_id = ?1
+             ORDER BY event_seq DESC
+             LIMIT 1",
+            params![order_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_storage_err)?;
+    let current = match current_raw {
+        Some(ref raw) => Some(OrderLifecycleState::parse(raw).ok_or_else(|| {
+            DomainError::StorageError(format!("corrupt order_events.to_state '{raw}'"))
+        })?),
+        None => None,
+    };
+    validate_order_transition(current, to_state, event_kind, token_id.is_some())?;
+    tx.execute(
+        "INSERT INTO order_events
+         (order_id, from_state, to_state, event_kind, token_id,
+          reason_code, reason_detail, actor, recorded_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            order_id,
+            current.map(|s| s.as_str()),
+            to_state.as_str(),
+            event_kind.as_str(),
+            token_id,
+            reason_code,
+            reason_detail,
+            actor,
+            now_text,
+        ],
+    )
+    .map_err(map_storage_err)?;
+    let event_seq = tx.last_insert_rowid();
+    Ok(OrderEventRecord {
+        event_seq,
+        order_id: order_id.to_string(),
+        from_state: current,
+        to_state,
+        event_kind,
+        token_id: token_id.map(str::to_string),
+        reason_code: reason_code.to_string(),
+        reason_detail: reason_detail.to_string(),
+        actor: actor.to_string(),
+        recorded_at: now,
+    })
+}
+
 impl SqliteMarketStore {
     /// Activates the persistent kill switch for `scope` and atomically revokes every
     /// unused, unrevoked authorization token in that scope within the same `BEGIN IMMEDIATE`
@@ -873,98 +1187,15 @@ impl SqliteMarketStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_storage_err)?;
-
-        tx.execute(
-            "INSERT INTO kill_switch_events
-             (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
-             VALUES (?1, ?2, 'active', ?3, ?4, ?5, ?6, ?7)",
-            params![
-                scope.scope_type(),
-                scope.scope_key(),
-                trigger_source.as_str(),
-                reason_code,
-                reason_detail,
-                actor,
-                now_text,
-            ],
-        )
-        .map_err(map_storage_err)?;
-        let event_seq = tx.last_insert_rowid();
-
-        let tokens_to_revoke: Vec<(String, String)> = match scope {
-            KillSwitchScope::Global => {
-                let mut stmt = tx
-                    .prepare(
-                        "SELECT t.token_id, t.account_id
-                         FROM authorization_tokens t
-                         WHERE NOT EXISTS (
-                             SELECT 1 FROM authorization_token_consumptions c
-                             WHERE c.token_id = t.token_id
-                         )
-                         AND NOT EXISTS (
-                             SELECT 1 FROM authorization_token_events e
-                             WHERE e.token_id = t.token_id AND e.event_kind = 'REVOKED'
-                         )
-                         ORDER BY t.token_id ASC",
-                    )
-                    .map_err(map_storage_err)?;
-                let rows = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                    .map_err(map_storage_err)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(map_storage_err)?;
-                rows
-            }
-            KillSwitchScope::Account(account_id) => {
-                let mut stmt = tx
-                    .prepare(
-                        "SELECT t.token_id, t.account_id
-                         FROM authorization_tokens t
-                         WHERE t.account_id = ?1
-                         AND NOT EXISTS (
-                             SELECT 1 FROM authorization_token_consumptions c
-                             WHERE c.token_id = t.token_id
-                         )
-                         AND NOT EXISTS (
-                             SELECT 1 FROM authorization_token_events e
-                             WHERE e.token_id = t.token_id AND e.event_kind = 'REVOKED'
-                         )
-                         ORDER BY t.token_id ASC",
-                    )
-                    .map_err(map_storage_err)?;
-                let rows = stmt
-                    .query_map(params![account_id], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                    })
-                    .map_err(map_storage_err)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(map_storage_err)?;
-                rows
-            }
-        };
-
-        let revoke_detail = format!(
-            "revoked by kill switch activation ({}:{}) event_seq={event_seq}: {reason_detail}",
-            scope.scope_type(),
-            scope.scope_key()
-        );
-        for (token_id, account_id) in &tokens_to_revoke {
-            insert_token_event_in_tx(
-                &tx,
-                Some(token_id.as_str()),
-                Some(account_id.as_str()),
-                AuthorizationTokenEventKind::Revoked,
-                "MANUAL",
-                REASON_KILL_SWITCH_REVOKED,
-                &revoke_detail,
-                Some(event_seq),
-                &actor,
-                &now_text,
-            )?;
-        }
-
-        let mut report = read_kill_switch_status_in_conn(&tx, scope);
-        report.revoked_tokens_count = Some(tokens_to_revoke.len());
+        let (_seq, report) = activate_kill_switch_in_tx(
+            &tx,
+            scope,
+            trigger_source,
+            &reason_code,
+            &reason_detail,
+            &actor,
+            &now_text,
+        )?;
         tx.commit().map_err(map_storage_err)?;
         Ok(report)
     }
@@ -2100,9 +2331,28 @@ impl SqliteMarketStore {
         actor: &str,
         clock: &dyn Clock,
     ) -> DomainResult<SubmissionGateOutcome> {
+        self.begin_order_submission_with_baseline(order_id, &[], actor, clock)
+    }
+
+    pub fn begin_order_submission_with_baseline(
+        &mut self,
+        order_id: &str,
+        baseline_position_ids: &[String],
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<SubmissionGateOutcome> {
         let actor = validate_non_empty_text("actor", actor)?;
         let now = clock.now();
         let now_text = utc_to_text(&now);
+        let mut sorted_baseline: Vec<String> = baseline_position_ids
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        sorted_baseline.sort();
+        sorted_baseline.dedup();
+        let baseline_json = serde_json::to_string(&sorted_baseline)
+            .map_err(|e| DomainError::StorageError(format!("serialize baseline positions: {e}")))?;
 
         let tx = self
             .conn
@@ -2176,13 +2426,15 @@ impl SqliteMarketStore {
                 let idempotency_key = derive_order_idempotency_key(order_id);
                 tx.execute(
                     "INSERT INTO order_submissions
-                     (order_id, account_id, token_id, idempotency_key, submitted_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                     (order_id, account_id, token_id, idempotency_key,
+                      baseline_position_ids_json, submitted_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         order_id,
                         order_req.account_id,
                         token.token_id,
                         idempotency_key,
+                        baseline_json,
                         now_text,
                     ],
                 )
@@ -2213,6 +2465,7 @@ impl SqliteMarketStore {
                         account_id: order_req.account_id,
                         token_id: token_id.clone(),
                         idempotency_key: idempotency_key.clone(),
+                        baseline_position_ids: sorted_baseline,
                         submitted_at: now,
                     },
                     event: OrderEventRecord {
@@ -2232,6 +2485,362 @@ impl SqliteMarketStore {
         }
     }
 
+    /// Atomically records `OPERATION_ACCEPTED` and transitions `SUBMITTED -> ACKNOWLEDGED` (`P21-02-A1`).
+    pub fn record_order_accepted_atomically(
+        &mut self,
+        order_id: &str,
+        operation_id: &str,
+        client_request_id: &str,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<(OrderBrokerUpdateRecord, OrderEventRecord)> {
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+        let upd = insert_order_broker_update_in_tx(
+            &tx,
+            order_id,
+            OrderBrokerUpdateKind::OperationAccepted,
+            Some(operation_id),
+            Some(client_request_id),
+            None,
+            None,
+            ProtectionStatus::Unknown,
+            None,
+            None,
+            "broker accepted open_position request",
+            now,
+            &now_text,
+        )?;
+        let ev = insert_order_event_validated_in_tx(
+            &tx,
+            order_id,
+            OrderLifecycleState::Acknowledged,
+            OrderEventKind::Transition,
+            None,
+            "broker_accepted",
+            &format!("operation_id={operation_id}"),
+            &actor,
+            now,
+            &now_text,
+        )?;
+        tx.commit().map_err(map_storage_err)?;
+        Ok((upd, ev))
+    }
+
+    /// Atomically records `SNAPSHOT_VERIFIED (PROTECTED)` and transitions order to `FILLED` (`P21-02-A1`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn finalize_order_filled_protected_atomically(
+        &mut self,
+        order_id: &str,
+        operation_id: Option<&str>,
+        broker_position_id: &str,
+        broker_order_id: Option<&str>,
+        event_kind: OrderEventKind,
+        reason_code: &str,
+        detail: &str,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<(OrderBrokerUpdateRecord, OrderEventRecord)> {
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+        let upd = insert_order_broker_update_in_tx(
+            &tx,
+            order_id,
+            OrderBrokerUpdateKind::SnapshotVerified,
+            operation_id,
+            None,
+            Some(broker_position_id),
+            broker_order_id,
+            ProtectionStatus::Protected,
+            None,
+            None,
+            detail,
+            now,
+            &now_text,
+        )?;
+        let ev = insert_order_event_validated_in_tx(
+            &tx,
+            order_id,
+            OrderLifecycleState::Filled,
+            event_kind,
+            None,
+            reason_code,
+            detail,
+            &actor,
+            now,
+            &now_text,
+        )?;
+        tx.commit().map_err(map_storage_err)?;
+        Ok((upd, ev))
+    }
+
+    /// Atomically activates the account kill switch, records `PROTECTION_ALARM (UNPROTECTED)`
+    /// linked to `kill_switch_event_seq`, and transitions the order to `FILLED` (`P21-02-A1`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn finalize_order_filled_unprotected_atomically(
+        &mut self,
+        order_id: &str,
+        account_id: &str,
+        operation_id: Option<&str>,
+        broker_position_id: &str,
+        broker_order_id: Option<&str>,
+        event_kind: OrderEventKind,
+        alarm_code: &str,
+        detail: &str,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<(OrderBrokerUpdateRecord, OrderEventRecord, i64)> {
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+        let (ks_seq, _report) = activate_kill_switch_in_tx(
+            &tx,
+            &KillSwitchScope::Account(account_id.to_string()),
+            KillSwitchTriggerSource::Automatic,
+            alarm_code,
+            detail,
+            &actor,
+            &now_text,
+        )?;
+        let upd = insert_order_broker_update_in_tx(
+            &tx,
+            order_id,
+            OrderBrokerUpdateKind::ProtectionAlarm,
+            operation_id,
+            None,
+            Some(broker_position_id),
+            broker_order_id,
+            ProtectionStatus::Unprotected,
+            Some(alarm_code),
+            Some(ks_seq),
+            detail,
+            now,
+            &now_text,
+        )?;
+        let ev = insert_order_event_validated_in_tx(
+            &tx,
+            order_id,
+            OrderLifecycleState::Filled,
+            event_kind,
+            None,
+            alarm_code,
+            detail,
+            &actor,
+            now,
+            &now_text,
+        )?;
+        tx.commit().map_err(map_storage_err)?;
+        Ok((upd, ev, ks_seq))
+    }
+
+    /// Atomically activates the account kill switch and records `PROTECTION_ALARM (UNPROTECTED)`
+    /// while keeping the order `UNKNOWN` (`P21-02-A3` missing SL without `operation_id`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_unprotected_alarm_keeping_unknown_atomically(
+        &mut self,
+        order_id: &str,
+        account_id: &str,
+        operation_id: Option<&str>,
+        broker_position_id: Option<&str>,
+        broker_order_id: Option<&str>,
+        alarm_code: &str,
+        detail: &str,
+        transition_to_unknown: bool,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<(OrderBrokerUpdateRecord, Option<OrderEventRecord>, i64)> {
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+        let (ks_seq, _report) = activate_kill_switch_in_tx(
+            &tx,
+            &KillSwitchScope::Account(account_id.to_string()),
+            KillSwitchTriggerSource::Automatic,
+            alarm_code,
+            detail,
+            &actor,
+            &now_text,
+        )?;
+        let upd = insert_order_broker_update_in_tx(
+            &tx,
+            order_id,
+            OrderBrokerUpdateKind::ProtectionAlarm,
+            operation_id,
+            None,
+            broker_position_id,
+            broker_order_id,
+            ProtectionStatus::Unprotected,
+            Some(alarm_code),
+            Some(ks_seq),
+            detail,
+            now,
+            &now_text,
+        )?;
+        let ev = if transition_to_unknown {
+            Some(insert_order_event_validated_in_tx(
+                &tx,
+                order_id,
+                OrderLifecycleState::Unknown,
+                OrderEventKind::Transition,
+                None,
+                alarm_code,
+                detail,
+                &actor,
+                now,
+                &now_text,
+            )?)
+        } else {
+            None
+        };
+        tx.commit().map_err(map_storage_err)?;
+        Ok((upd, ev, ks_seq))
+    }
+
+    /// Atomically appends an `order_broker_updates` row and an optional `order_events` transition.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_order_update_and_event_atomically(
+        &mut self,
+        order_id: &str,
+        update_kind: OrderBrokerUpdateKind,
+        operation_id: Option<&str>,
+        client_request_id: Option<&str>,
+        broker_position_id: Option<&str>,
+        broker_order_id: Option<&str>,
+        protection_status: ProtectionStatus,
+        alarm_code: Option<&str>,
+        detail: &str,
+        maybe_event: Option<(OrderLifecycleState, OrderEventKind, &str, &str)>,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<(OrderBrokerUpdateRecord, Option<OrderEventRecord>)> {
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+        let upd = insert_order_broker_update_in_tx(
+            &tx,
+            order_id,
+            update_kind,
+            operation_id,
+            client_request_id,
+            broker_position_id,
+            broker_order_id,
+            protection_status,
+            alarm_code,
+            None,
+            detail,
+            now,
+            &now_text,
+        )?;
+        let ev = match maybe_event {
+            Some((to_state, event_kind, reason_code, reason_detail)) => {
+                Some(insert_order_event_validated_in_tx(
+                    &tx,
+                    order_id,
+                    to_state,
+                    event_kind,
+                    None,
+                    reason_code,
+                    reason_detail,
+                    &actor,
+                    now,
+                    &now_text,
+                )?)
+            }
+            None => None,
+        };
+        tx.commit().map_err(map_storage_err)?;
+        Ok((upd, ev))
+    }
+
+    /// Startup defense for legacy/interrupted rows (`P21-02-A1` c): if any `PROTECTION_ALARM`
+    /// row for `account_id` lacks a linked `kill_switch_event_seq` and has no active kill switch
+    /// activation at or after it, activate the account kill switch immediately.
+    pub fn ensure_kill_switch_for_unhandled_protection_alarms(
+        &mut self,
+        account_id: &str,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<usize> {
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+        let unhandled: Vec<(i64, String, Option<String>)> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT u.update_seq, u.order_id, u.broker_position_id
+                     FROM order_broker_updates u
+                     JOIN order_requests r ON r.order_id = u.order_id
+                     WHERE r.account_id = ?1
+                       AND u.update_kind = 'PROTECTION_ALARM'
+                       AND u.kill_switch_event_seq IS NULL
+                       AND NOT EXISTS (
+                           SELECT 1 FROM kill_switch_events k
+                           WHERE k.state = 'active'
+                             AND ((k.scope_type = 'global' AND k.scope_key = 'global')
+                               OR (k.scope_type = 'account' AND k.scope_key = r.account_id))
+                             AND k.recorded_at >= u.recorded_at
+                       )
+                     ORDER BY u.update_seq ASC",
+                )
+                .map_err(map_storage_err)?;
+            let rows = stmt
+                .query_map(params![account_id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .map_err(map_storage_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_storage_err)?;
+            rows
+        };
+        if !unhandled.is_empty() {
+            let detail = format!(
+                "recovery activated account kill switch for {} unhandled PROTECTION_ALARM row(s)",
+                unhandled.len()
+            );
+            activate_kill_switch_in_tx(
+                &tx,
+                &KillSwitchScope::Account(account_id.to_string()),
+                KillSwitchTriggerSource::Automatic,
+                REASON_UNPROTECTED_POSITION_MISSING_SL,
+                &detail,
+                &actor,
+                &now_text,
+            )?;
+        }
+        tx.commit().map_err(map_storage_err)?;
+        Ok(unhandled.len())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn record_order_broker_update(
         &mut self,
@@ -2248,40 +2857,27 @@ impl SqliteMarketStore {
     ) -> DomainResult<OrderBrokerUpdateRecord> {
         let now = clock.now();
         let now_text = utc_to_text(&now);
-        self.conn
-            .execute(
-                "INSERT INTO order_broker_updates
-                 (order_id, update_kind, operation_id, client_request_id, broker_position_id,
-                  broker_order_id, protection_status, alarm_code, detail, recorded_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    order_id,
-                    update_kind.as_str(),
-                    operation_id,
-                    client_request_id,
-                    broker_position_id,
-                    broker_order_id,
-                    protection_status.as_str(),
-                    alarm_code,
-                    detail,
-                    now_text,
-                ],
-            )
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_storage_err)?;
-        let update_seq = self.conn.last_insert_rowid();
-        Ok(OrderBrokerUpdateRecord {
-            update_seq,
-            order_id: order_id.to_string(),
+        let rec = insert_order_broker_update_in_tx(
+            &tx,
+            order_id,
             update_kind,
-            operation_id: operation_id.map(str::to_string),
-            client_request_id: client_request_id.map(str::to_string),
-            broker_position_id: broker_position_id.map(str::to_string),
-            broker_order_id: broker_order_id.map(str::to_string),
+            operation_id,
+            client_request_id,
+            broker_position_id,
+            broker_order_id,
             protection_status,
-            alarm_code: alarm_code.map(str::to_string),
-            detail: detail.to_string(),
-            recorded_at: now,
-        })
+            alarm_code,
+            None,
+            detail,
+            now,
+            &now_text,
+        )?;
+        tx.commit().map_err(map_storage_err)?;
+        Ok(rec)
     }
 
     pub fn list_order_broker_updates(
@@ -2293,7 +2889,7 @@ impl SqliteMarketStore {
             .prepare(
                 "SELECT update_seq, order_id, update_kind, operation_id, client_request_id,
                         broker_position_id, broker_order_id, protection_status, alarm_code,
-                        detail, recorded_at
+                        kill_switch_event_seq, detail, recorded_at
                  FROM order_broker_updates
                  WHERE order_id = ?1
                  ORDER BY update_seq ASC",
@@ -2311,8 +2907,9 @@ impl SqliteMarketStore {
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, String>(7)?,
                     r.get::<_, Option<String>>(8)?,
-                    r.get::<_, String>(9)?,
+                    r.get::<_, Option<i64>>(9)?,
                     r.get::<_, String>(10)?,
+                    r.get::<_, String>(11)?,
                 ))
             })
             .map_err(map_storage_err)?
@@ -2330,6 +2927,7 @@ impl SqliteMarketStore {
             broker_order_id,
             prot_raw,
             alarm_code,
+            kill_switch_event_seq,
             detail,
             recorded_at_raw,
         ) in rows
@@ -2350,6 +2948,7 @@ impl SqliteMarketStore {
                 broker_order_id,
                 protection_status,
                 alarm_code,
+                kill_switch_event_seq,
                 detail,
                 recorded_at: utc_from_text(&recorded_at_raw)?,
             });
@@ -2383,7 +2982,8 @@ impl SqliteMarketStore {
         let row_opt = self
             .conn
             .query_row(
-                "SELECT order_id, account_id, token_id, idempotency_key, submitted_at
+                "SELECT order_id, account_id, token_id, idempotency_key,
+                        baseline_position_ids_json, submitted_at
                  FROM order_submissions
                  WHERE order_id = ?1",
                 params![order_id],
@@ -2394,22 +2994,58 @@ impl SqliteMarketStore {
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
                         r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
                     ))
                 },
             )
             .optional()
             .map_err(map_storage_err)?;
-        let Some((order_id, account_id, token_id, idempotency_key, submitted_at_raw)) = row_opt
+        let Some((
+            order_id,
+            account_id,
+            token_id,
+            idempotency_key,
+            baseline_json,
+            submitted_at_raw,
+        )) = row_opt
         else {
             return Ok(None);
         };
+        let baseline_position_ids: Vec<String> = serde_json::from_str(&baseline_json)
+            .map_err(|e| DomainError::StorageError(format!("corrupt baseline JSON: {e}")))?;
         Ok(Some(OrderSubmissionRecord {
             order_id,
             account_id,
             token_id,
             idempotency_key,
+            baseline_position_ids,
             submitted_at: utc_from_text(&submitted_at_raw)?,
         }))
+    }
+
+    pub fn latest_submitted_at_for_order(
+        &self,
+        order_id: &str,
+    ) -> DomainResult<Option<DateTime<Utc>>> {
+        if let Some(sub) = self.get_order_submission(order_id)? {
+            return Ok(Some(sub.submitted_at));
+        }
+        let raw_opt: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT recorded_at FROM order_events
+                 WHERE order_id = ?1 AND to_state = 'SUBMITTED'
+                 ORDER BY event_seq DESC
+                 LIMIT 1",
+                params![order_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_storage_err)?;
+        match raw_opt {
+            Some(raw) => Ok(Some(utc_from_text(&raw)?)),
+            None => Ok(None),
+        }
     }
 
     pub fn list_orders_in_state(&self, state: OrderLifecycleState) -> DomainResult<Vec<String>> {
@@ -2436,29 +3072,55 @@ impl SqliteMarketStore {
         Ok(rows)
     }
 
-    pub fn claimed_broker_position_ids(&self) -> DomainResult<BTreeSet<String>> {
+    /// Returns broker position IDs claimed by OTHER orders (`order_id != exclude_order_id`)
+    /// so reconciliation never treats an order's own prior row as claimed by someone else (`P21-02-A1` b).
+    pub fn claimed_broker_position_ids_excluding_order(
+        &self,
+        exclude_order_id: &str,
+    ) -> DomainResult<BTreeSet<String>> {
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT DISTINCT broker_position_id FROM order_broker_updates
-                 WHERE broker_position_id IS NOT NULL",
+                 WHERE broker_position_id IS NOT NULL AND order_id != ?1",
             )
             .map_err(map_storage_err)?;
         let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
+            .query_map(params![exclude_order_id], |r| r.get::<_, String>(0))
             .map_err(map_storage_err)?
             .collect::<Result<BTreeSet<_>, _>>()
             .map_err(map_storage_err)?;
         Ok(rows)
     }
 
-    /// Starts an explicit position close request (`FR-BOT-29` c).
+    /// Checks whether a position close is currently blocked by an unresolved order on
+    /// `account_id` or an unresolved close on the exact same `broker_position_id` (`P21-02-A2`).
+    /// Does NOT block on kill switch (`FR-BOT-29` c) or on closes for other positions.
+    pub fn has_blocking_state_for_close(
+        &self,
+        account_id: &str,
+        broker_position_id: &str,
+    ) -> DomainResult<Option<(&'static str, String)>> {
+        let tx = self.conn.unchecked_transaction().map_err(map_storage_err)?;
+        if let Err(rej) = check_blocking_orders_only_for_account_in_tx(&tx, account_id) {
+            return Ok(Some((rej.reason_code, rej.detail)));
+        }
+        if let Err(rej) =
+            check_blocking_close_for_position_in_tx(&tx, account_id, broker_position_id)
+        {
+            return Ok(Some((rej.reason_code, rej.detail)));
+        }
+        Ok(None)
+    }
+
+    /// Starts an explicit position close request (`FR-BOT-29` c, `P21-02-A2`).
     /// Intentionally does **NOT** check the kill switch: closing risk must succeed while
-    /// kill switch is active. Rejects only when the account has blocking `SUBMITTED`/`UNKNOWN`
-    /// orders.
+    /// kill switch is active. Rejects when the account has blocking `SUBMITTED`/`ACKNOWLEDGED`/
+    /// `UNKNOWN` orders OR the exact same `broker_position_id` has an unresolved close.
     pub fn begin_position_close(
         &mut self,
         req: &PositionCloseRequest,
+        baseline_position_volume: Decimal,
         clock: &dyn Clock,
     ) -> DomainResult<PositionCloseGateOutcome> {
         req.validate()?;
@@ -2473,15 +3135,15 @@ impl SqliteMarketStore {
 
         tx.execute(
             "INSERT INTO position_close_requests
-             (close_id, account_id, broker_position_id, requested_volume, idempotency_key, actor, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (close_id, account_id, broker_position_id, requested_volume,
+              baseline_position_volume, idempotency_key, actor, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 req.close_id,
                 req.account_id,
                 req.broker_position_id,
-                req.requested_volume
-                    .as_ref()
-                    .map(decimal_to_canonical_text),
+                req.requested_volume.as_ref().map(decimal_to_canonical_text),
+                decimal_to_canonical_text(&baseline_position_volume),
                 idempotency_key,
                 req.actor,
                 now_text,
@@ -2489,7 +3151,15 @@ impl SqliteMarketStore {
         )
         .map_err(map_storage_err)?;
 
-        if let Err(rejection) = check_blocking_orders_for_account_in_tx(&tx, &req.account_id) {
+        let block_res = check_blocking_orders_only_for_account_in_tx(&tx, &req.account_id)
+            .and_then(|()| {
+                check_blocking_close_for_position_in_tx(
+                    &tx,
+                    &req.account_id,
+                    &req.broker_position_id,
+                )
+            });
+        if let Err(rejection) = block_res {
             tx.execute(
                 "INSERT INTO position_close_events
                  (close_id, from_state, to_state, event_kind, operation_id,
@@ -2557,6 +3227,189 @@ impl SqliteMarketStore {
         })
     }
 
+    /// Idempotent startup recovery for close requests (`P21-02-A2`): transitions `SUBMITTED`
+    /// and `ACKNOWLEDGED` close requests for `account_id` to `UNKNOWN`.
+    pub fn recover_in_flight_closes_on_startup(
+        &mut self,
+        account_id: &str,
+        reason_detail: &str,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<Vec<PositionCloseEventRecord>> {
+        let reason_detail = validate_non_empty_text("reason_detail", reason_detail)?;
+        let actor = validate_non_empty_text("actor", actor)?;
+        let now = clock.now();
+        let now_text = utc_to_text(&now);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_storage_err)?;
+        let in_flight: Vec<(String, String)> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT r.close_id, e.to_state
+                     FROM position_close_requests r
+                     JOIN position_close_events e ON e.close_id = r.close_id
+                     WHERE r.account_id = ?1
+                       AND e.event_seq = (
+                           SELECT MAX(e2.event_seq)
+                           FROM position_close_events e2
+                           WHERE e2.close_id = r.close_id
+                       )
+                       AND e.to_state IN ('SUBMITTED', 'ACKNOWLEDGED')
+                     ORDER BY r.close_id ASC",
+                )
+                .map_err(map_storage_err)?;
+            let rows = stmt
+                .query_map(params![account_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(map_storage_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_storage_err)?;
+            rows
+        };
+        let mut events = Vec::with_capacity(in_flight.len());
+        for (close_id, from_raw) in in_flight {
+            let from_state = PositionCloseState::parse(&from_raw).ok_or_else(|| {
+                DomainError::StorageError(format!(
+                    "corrupt position_close_events.to_state '{from_raw}'"
+                ))
+            })?;
+            tx.execute(
+                "INSERT INTO position_close_events
+                 (close_id, from_state, to_state, event_kind, operation_id,
+                  reason_code, reason_detail, actor, recorded_at)
+                 VALUES (?1, ?2, 'UNKNOWN', 'TRANSITION', NULL, ?3, ?4, ?5, ?6)",
+                params![
+                    close_id,
+                    from_raw,
+                    REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN,
+                    reason_detail,
+                    actor,
+                    now_text,
+                ],
+            )
+            .map_err(map_storage_err)?;
+            let event_seq = tx.last_insert_rowid();
+            events.push(PositionCloseEventRecord {
+                event_seq,
+                close_id,
+                from_state: Some(from_state),
+                to_state: PositionCloseState::Unknown,
+                event_kind: OrderEventKind::Transition,
+                operation_id: None,
+                reason_code: REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN.to_string(),
+                reason_detail: reason_detail.clone(),
+                actor: actor.clone(),
+                recorded_at: now,
+            });
+        }
+        tx.commit().map_err(map_storage_err)?;
+        Ok(events)
+    }
+
+    pub fn list_closes_in_state_for_account(
+        &self,
+        account_id: &str,
+        state: PositionCloseState,
+    ) -> DomainResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.close_id
+                 FROM position_close_requests r
+                 JOIN position_close_events e ON e.close_id = r.close_id
+                 WHERE r.account_id = ?1
+                   AND e.event_seq = (
+                       SELECT MAX(e2.event_seq)
+                       FROM position_close_events e2
+                       WHERE e2.close_id = r.close_id
+                   )
+                   AND e.to_state = ?2
+                 ORDER BY r.close_id ASC",
+            )
+            .map_err(map_storage_err)?;
+        let rows = stmt
+            .query_map(params![account_id, state.as_str()], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(map_storage_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_storage_err)?;
+        Ok(rows)
+    }
+
+    pub fn get_position_close_request(
+        &self,
+        close_id: &str,
+    ) -> DomainResult<Option<PositionCloseRecord>> {
+        let row_opt = self
+            .conn
+            .query_row(
+                "SELECT close_id, account_id, broker_position_id, requested_volume,
+                        baseline_position_volume, idempotency_key, actor, created_at
+                 FROM position_close_requests
+                 WHERE close_id = ?1",
+                params![close_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(map_storage_err)?;
+        let Some((
+            close_id,
+            account_id,
+            broker_position_id,
+            req_vol_raw,
+            base_vol_raw,
+            idempotency_key,
+            actor,
+            created_at_raw,
+        )) = row_opt
+        else {
+            return Ok(None);
+        };
+        let requested_volume = match req_vol_raw {
+            Some(ref s) => Some(decimal_from_canonical_text(s)?),
+            None => None,
+        };
+        Ok(Some(PositionCloseRecord {
+            close_id,
+            account_id,
+            broker_position_id,
+            requested_volume,
+            baseline_position_volume: decimal_from_canonical_text(&base_vol_raw)?,
+            idempotency_key,
+            actor,
+            created_at: utc_from_text(&created_at_raw)?,
+        }))
+    }
+
+    pub fn latest_operation_id_for_close(&self, close_id: &str) -> DomainResult<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT operation_id FROM position_close_events
+                 WHERE close_id = ?1 AND operation_id IS NOT NULL
+                 ORDER BY event_seq DESC
+                 LIMIT 1",
+                params![close_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_storage_err)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn record_position_close_event(
         &mut self,
@@ -2601,6 +3454,12 @@ impl SqliteMarketStore {
                 return Err(DomainError::ValidationError(format!(
                     "cannot transition close request '{close_id}' from terminal state {}",
                     prev.as_str()
+                )));
+            }
+            if prev == PositionCloseState::Unknown && event_kind != OrderEventKind::Reconciliation {
+                return Err(DomainError::ValidationError(format!(
+                    "cannot exit UNKNOWN close state for '{close_id}' via {:?}; RECONCILIATION required",
+                    event_kind
                 )));
             }
         }

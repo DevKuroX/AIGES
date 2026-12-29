@@ -14,11 +14,12 @@
 -- 1. order_submissions (committed BEFORE any broker mutation request)
 -- ---------------------------------------------------------------------------
 CREATE TABLE order_submissions (
-    order_id        TEXT PRIMARY KEY CHECK (length(trim(order_id)) > 0),
-    account_id      TEXT NOT NULL CHECK (length(trim(account_id)) > 0),
-    token_id        TEXT NOT NULL UNIQUE CHECK (length(trim(token_id)) > 0),
-    idempotency_key TEXT NOT NULL UNIQUE CHECK (length(idempotency_key) BETWEEN 5 AND 128),
-    submitted_at    TEXT NOT NULL CHECK (length(trim(submitted_at)) > 0),
+    order_id                   TEXT PRIMARY KEY CHECK (length(trim(order_id)) > 0),
+    account_id                 TEXT NOT NULL CHECK (length(trim(account_id)) > 0),
+    token_id                   TEXT NOT NULL UNIQUE CHECK (length(trim(token_id)) > 0),
+    idempotency_key            TEXT NOT NULL UNIQUE CHECK (length(idempotency_key) BETWEEN 5 AND 128),
+    baseline_position_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (length(trim(baseline_position_ids_json)) >= 2),
+    submitted_at               TEXT NOT NULL CHECK (length(trim(submitted_at)) > 0),
     FOREIGN KEY (order_id) REFERENCES order_requests(order_id),
     FOREIGN KEY (token_id) REFERENCES authorization_tokens(token_id)
 );
@@ -71,9 +72,10 @@ CREATE TABLE order_broker_updates (
                            'UNKNOWN',
                            'NOT_APPLICABLE'
                        )),
-    alarm_code         TEXT,
-    detail             TEXT NOT NULL,
-    recorded_at        TEXT NOT NULL CHECK (length(trim(recorded_at)) > 0)
+    alarm_code            TEXT,
+    kill_switch_event_seq INTEGER REFERENCES kill_switch_events(event_seq),
+    detail                TEXT NOT NULL,
+    recorded_at           TEXT NOT NULL CHECK (length(trim(recorded_at)) > 0)
 );
 
 CREATE INDEX idx_order_broker_updates_order_seq
@@ -107,13 +109,14 @@ END;
 -- 3. position_close_requests (FR-BOT-29 c: allowed while kill switch active)
 -- ---------------------------------------------------------------------------
 CREATE TABLE position_close_requests (
-    close_id           TEXT PRIMARY KEY CHECK (length(trim(close_id)) > 0),
-    account_id         TEXT NOT NULL CHECK (length(trim(account_id)) > 0),
-    broker_position_id TEXT NOT NULL CHECK (length(trim(broker_position_id)) > 0),
-    requested_volume   TEXT,
-    idempotency_key    TEXT NOT NULL UNIQUE CHECK (length(idempotency_key) BETWEEN 5 AND 128),
-    actor              TEXT NOT NULL CHECK (length(trim(actor)) > 0),
-    created_at         TEXT NOT NULL CHECK (length(trim(created_at)) > 0)
+    close_id                 TEXT PRIMARY KEY CHECK (length(trim(close_id)) > 0),
+    account_id               TEXT NOT NULL CHECK (length(trim(account_id)) > 0),
+    broker_position_id       TEXT NOT NULL CHECK (length(trim(broker_position_id)) > 0),
+    requested_volume         TEXT,
+    baseline_position_volume TEXT NOT NULL CHECK (length(trim(baseline_position_volume)) > 0),
+    idempotency_key          TEXT NOT NULL UNIQUE CHECK (length(idempotency_key) BETWEEN 5 AND 128),
+    actor                    TEXT NOT NULL CHECK (length(trim(actor)) > 0),
+    created_at               TEXT NOT NULL CHECK (length(trim(created_at)) > 0)
 );
 
 CREATE INDEX idx_position_close_requests_account_time
@@ -146,8 +149,8 @@ END;
 CREATE TABLE position_close_events (
     event_seq     INTEGER PRIMARY KEY AUTOINCREMENT,
     close_id      TEXT NOT NULL REFERENCES position_close_requests(close_id),
-    from_state    TEXT CHECK (from_state IS NULL OR from_state IN ('SUBMITTED', 'CLOSED', 'REJECTED', 'UNKNOWN')),
-    to_state      TEXT NOT NULL CHECK (to_state IN ('SUBMITTED', 'CLOSED', 'REJECTED', 'UNKNOWN')),
+    from_state    TEXT CHECK (from_state IS NULL OR from_state IN ('SUBMITTED', 'ACKNOWLEDGED', 'CLOSED', 'REJECTED', 'UNKNOWN')),
+    to_state      TEXT NOT NULL CHECK (to_state IN ('SUBMITTED', 'ACKNOWLEDGED', 'CLOSED', 'REJECTED', 'UNKNOWN')),
     event_kind    TEXT NOT NULL CHECK (event_kind IN ('CREATED', 'TRANSITION', 'RECONCILIATION')),
     operation_id  TEXT,
     reason_code   TEXT NOT NULL CHECK (length(trim(reason_code)) > 0),

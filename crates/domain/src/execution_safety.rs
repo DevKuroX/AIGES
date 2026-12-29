@@ -33,6 +33,25 @@ pub const REASON_CLOSE_SUBMITTED: &str = "close_submitted";
 pub const REASON_CLOSE_CONFIRMED: &str = "close_confirmed";
 pub const REASON_CLOSE_REJECTED: &str = "close_rejected";
 pub const REASON_CLOSE_UNKNOWN: &str = "close_outcome_unknown";
+pub const REASON_PRE_SEND_SNAPSHOT_FAILED: &str = "pre_send_snapshot_failed";
+pub const REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT: &str = "unresolved_close_blocks_account";
+pub const REASON_BLOCKING_CLOSE_FOR_POSITION: &str = "blocking_close_for_position";
+pub const REASON_POSITION_NOT_FOUND_IN_SNAPSHOT: &str = "position_not_found_in_snapshot";
+pub const REASON_CLOSE_VOLUME_EXCEEDS_POSITION: &str = "close_volume_exceeds_position";
+pub const REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN: &str = "startup_recovery_close_to_unknown";
+pub const REASON_RECONCILE_CLOSE_POSITION_GONE: &str = "reconcile_close_position_gone";
+pub const REASON_RECONCILE_CLOSE_VOLUME_REDUCED: &str = "reconcile_close_volume_reduced";
+pub const REASON_RECONCILE_CLOSE_AMBIGUOUS: &str = "reconcile_close_ambiguous_requires_user";
+pub const REASON_RECONCILE_UNPROTECTED_NO_OP_ID: &str =
+    "reconcile_unprotected_no_op_id_requires_user";
+pub const REASON_USER_RESOLVED_FILLED: &str = "user_resolved_filled";
+pub const REASON_USER_RESOLVED_NOT_FILLED: &str = "user_resolved_not_filled";
+pub const REASON_USER_RESOLVED_CLOSED: &str = "user_resolved_closed";
+pub const REASON_USER_RESOLVED_NOT_CLOSED: &str = "user_resolved_not_closed";
+pub const REASON_STALE_SNAPSHOT: &str = "stale_snapshot";
+pub const REASON_SNAPSHOT_CONTRADICTS_CHOICE: &str = "snapshot_contradicts_choice";
+pub const REASON_MIN_ELAPSED_NOT_MET: &str = "min_elapsed_since_submit_not_met";
+pub const MAX_USER_RESOLUTION_SNAPSHOT_AGE_SECS: i64 = 30;
 pub const REASON_TOKEN_ALREADY_CONSUMED: &str = "token_already_consumed";
 pub const REASON_TOKEN_REVOKED: &str = "token_revoked";
 pub const REASON_CLOCK_ROLLBACK: &str = "clock_rollback";
@@ -1398,6 +1417,7 @@ pub struct OrderSubmissionRecord {
     pub account_id: String,
     pub token_id: String,
     pub idempotency_key: String,
+    pub baseline_position_ids: Vec<String>,
     pub submitted_at: DateTime<Utc>,
 }
 
@@ -1413,6 +1433,7 @@ pub struct OrderBrokerUpdateRecord {
     pub broker_order_id: Option<String>,
     pub protection_status: ProtectionStatus,
     pub alarm_code: Option<String>,
+    pub kill_switch_event_seq: Option<i64>,
     pub detail: String,
     pub recorded_at: DateTime<Utc>,
 }
@@ -1422,6 +1443,7 @@ pub struct OrderBrokerUpdateRecord {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum PositionCloseState {
     Submitted,
+    Acknowledged,
     Closed,
     Rejected,
     Unknown,
@@ -1431,6 +1453,7 @@ impl PositionCloseState {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Submitted => "SUBMITTED",
+            Self::Acknowledged => "ACKNOWLEDGED",
             Self::Closed => "CLOSED",
             Self::Rejected => "REJECTED",
             Self::Unknown => "UNKNOWN",
@@ -1440,6 +1463,7 @@ impl PositionCloseState {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "SUBMITTED" => Some(Self::Submitted),
+            "ACKNOWLEDGED" => Some(Self::Acknowledged),
             "CLOSED" => Some(Self::Closed),
             "REJECTED" => Some(Self::Rejected),
             "UNKNOWN" => Some(Self::Unknown),
@@ -1493,6 +1517,86 @@ pub struct PositionCloseEventRecord {
     pub reason_detail: String,
     pub actor: String,
     pub recorded_at: DateTime<Utc>,
+}
+
+/// Persisted row from `position_close_requests` including pre-send baseline volume (`P21-02-A2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PositionCloseRecord {
+    pub close_id: String,
+    pub account_id: String,
+    pub broker_position_id: String,
+    pub requested_volume: Option<Decimal>,
+    pub baseline_position_volume: Decimal,
+    pub idempotency_key: String,
+    pub actor: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Explicit human resolution choice for an `UNKNOWN` open order (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserUnknownOrderChoice {
+    Filled { broker_position_id: String },
+    NotFilled,
+}
+
+/// Explicit human resolution choice for an `UNKNOWN` position close (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserUnknownCloseChoice {
+    Closed,
+    NotClosed,
+}
+
+/// Validated request for a human operator to resolve an `UNKNOWN` open order (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveUnknownOrderByUserRequest {
+    pub order_id: String,
+    pub choice: UserUnknownOrderChoice,
+    pub reason_detail: String,
+    pub actor: String,
+    pub actor_origin: AuthorizationOrigin,
+    pub snapshot_observed_at: DateTime<Utc>,
+    pub min_elapsed_since_submit_secs: i64,
+}
+
+/// Validated request for a human operator to resolve an `UNKNOWN` close request (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveUnknownCloseByUserRequest {
+    pub close_id: String,
+    pub choice: UserUnknownCloseChoice,
+    pub reason_detail: String,
+    pub actor: String,
+    pub actor_origin: AuthorizationOrigin,
+    pub snapshot_observed_at: DateTime<Utc>,
+    pub min_elapsed_since_submit_secs: i64,
+}
+
+/// Ensures only a human operator (`MANUAL` origin and non-automated actor label) may resolve
+/// an `UNKNOWN` order or position close (`P21-02-A4`).
+pub fn validate_human_resolution_actor(
+    origin: AuthorizationOrigin,
+    actor: &str,
+) -> DomainResult<String> {
+    if origin != AuthorizationOrigin::Manual {
+        return Err(DomainError::ValidationError(format!(
+            "{REASON_FORBIDDEN_ORIGIN}: origin '{}' cannot resolve UNKNOWN orders or closes",
+            origin.as_str()
+        )));
+    }
+    let trimmed = validate_non_empty_text("actor", actor)?;
+    let lower = trimmed.to_ascii_lowercase();
+    for banned in ["bot", "worker", "ai", "mcp"] {
+        if lower == banned
+            || lower.starts_with(&format!("{banned}:"))
+            || lower.starts_with(&format!("{banned}-"))
+            || lower.starts_with(&format!("{banned}_"))
+            || lower.starts_with(&format!("{banned}/"))
+        {
+            return Err(DomainError::ValidationError(format!(
+                "{REASON_FORBIDDEN_ORIGIN}: automated actor '{trimmed}' cannot resolve UNKNOWN orders or closes"
+            )));
+        }
+    }
+    Ok(trimmed)
 }
 
 #[cfg(test)]

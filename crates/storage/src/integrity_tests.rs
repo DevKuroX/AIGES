@@ -1572,9 +1572,9 @@ fn append_only_tables_refuse_update_delete_and_replace() {
              VALUES ('ord-ao-1', 'OPERATION_ACCEPTED', 'op-ao-1', 'req-ao-1', 'pos-ao-1',
                      'bro-ao-1', 'PROTECTED', NULL, 'seed row', '2026-12-29T00:00:12.000000Z');
              INSERT INTO position_close_requests
-             (close_id, account_id, broker_position_id, requested_volume, idempotency_key,
-              actor, created_at)
-             VALUES ('cls-ao-1', 'acc-ao', 'pos-ao-1', NULL, 'aiges-cls-seed-0001',
+             (close_id, account_id, broker_position_id, requested_volume, baseline_position_volume,
+              idempotency_key, actor, created_at)
+             VALUES ('cls-ao-1', 'acc-ao', 'pos-ao-1', NULL, '1.00', 'aiges-cls-seed-0001',
                      'test', '2026-12-29T00:00:13.000000Z');
              INSERT INTO position_close_events
              (close_id, from_state, to_state, event_kind, operation_id, reason_code,

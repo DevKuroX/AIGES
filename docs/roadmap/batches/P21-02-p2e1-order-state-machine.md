@@ -72,9 +72,9 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 |---|---|---|
 | A — Requirement | Kriteria 1–10 dipetakan ke test otomatis; `FR-RISK-11` pending cancel dicatat N/A (hanya order market) | PASS |
 | B — Design | `OrderAuthorizationProof` by value, `amend` keluar dari trait produksi, `probe_cleanup` di `test-support`, `audit_proof_mint_boundaries` di test saja, migrasi `0018` aditif tanpa sentuh `0001`–`0017` | PASS |
-| C — PoC | 5 titik SIGKILL deterministik + 30 putaran acak (`7` berposisi, `23` tanpa posisi), 27,03 s (< 120 s), 0 order ganda, 0 state lebih baik dari server | PASS |
-| D — Implementation | `fmt`, `clippy -D warnings`, `build`, doctests (`aiges-domain` 5/5, `aiges-execution` 6/6), `p2102_order_execution` 11/11, `p1501_execution_safety` 16/16, dan `10/10` mutasi `KILLED` | PASS |
-| E — System | Workspace test 56 target `ok.` (0 gagal), double-run `ewmac_synthetic_demo` digest cocok (`229d5f32...` / `a97e9b9e...`, `SP03_UNIQUE_TRIALS=0`), SAKSI Python 38/38 OK + self-check OK | PASS |
+| C — PoC | 11 titik SIGKILL deterministik (5 terlindungi + 3 tanpa SL + 3 tutup sebagian) + 30 putaran acak (`5` berposisi, `18` tanpa posisi, `7` tutup sebagian), 33,39 s (< 120 s) | PASS |
+| D — Implementation | `fmt`, `clippy -D warnings`, `build`, doctests (`aiges-domain` 5/5, `aiges-execution` 6/6), `p2102_order_execution` 14/14, `p1501_execution_safety` 16/16, dan `17/17` mutasi `KILLED` (`M1–M17`) | PASS |
+| E — System | `aiges-storage --lib` 144/144 ok (1 ignored), suite workspace penuh, double-run `ewmac_synthetic_demo` digest cocok (`229d5f32...` / `a97e9b9e...`, `SP03_UNIQUE_TRIALS=0`), SAKSI Python 38/38 OK + self-check OK | PASS |
 | F — Evidence | Laporan `docs/reports/P21-02.md`, `ROADMAP_STATUS_OK`, log mutasi mentah `/home/ubuntu/aiges/lead/ws/neon/mutasi-p2102.log`, `secret-scan` di langkah commit | PASS |
 
 ## 7. Selesai bila
