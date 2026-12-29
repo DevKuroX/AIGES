@@ -153,6 +153,19 @@ enum Commands {
     TeamStop(Box<TeamStopArgs>),
     /// Updates a team's maximum concurrent jobs limit (B-07).
     TeamLimit(Box<TeamLimitArgs>),
+    /// Starts a read-only HTTP API server on loopback (127.0.0.1) for demo use (P14-07, ADR-029).
+    /// Exposes GET /v1/status and GET /v1/signals. No auth, no TLS, loopback only.
+    ServeApi {
+        /// SQLite database file (opened read-only; engine.lock is never acquired)
+        #[arg(long)]
+        db: PathBuf,
+        /// TCP port to listen on (default 8787); always binds to 127.0.0.1
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+        /// Optional directory to serve static files from (html/css/js/txt only)
+        #[arg(long)]
+        web_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -986,6 +999,16 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             println!("{}", serde_json::to_string_pretty(&updated)?);
             Ok(())
+        }
+        Commands::ServeApi { db, port, web_dir } => {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            rt.block_on(aiges_worker::api::serve(db, port, web_dir))
+                .map_err(|e| -> Box<dyn std::error::Error> {
+                    Box::new(std::io::Error::other(e.to_string()))
+                })
         }
     }
 }

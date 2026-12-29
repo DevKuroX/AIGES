@@ -2225,6 +2225,51 @@ impl SqliteMarketStore {
             )
             .map_err(storage_err)
     }
+
+    /// Loads raw account decision JSON Values for a single `signal_id` (P14-07 API).
+    /// Returns payload as `serde_json::Value` to avoid any float conversion.
+    pub fn load_raw_account_decisions_for_signal(
+        &self,
+        signal_id: &str,
+    ) -> DomainResult<Vec<serde_json::Value>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT payload_json FROM strategy_account_decisions
+                 WHERE signal_id = ?1 ORDER BY rowid ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![signal_id], |r| r.get::<_, String>(0))
+            .and_then(|iter| iter.collect::<Result<Vec<_>, _>>())
+            .map_err(storage_err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for text in rows {
+            let val: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| storage_err(format!("corrupt account decision: {e}")))?;
+            out.push(val);
+        }
+        Ok(out)
+    }
+
+    /// Loads the most recently started strategy run (by `started_at DESC`) (P14-07 API).
+    pub fn load_latest_strategy_run(&self) -> DomainResult<Option<StoredStrategyRun>> {
+        // Re-use the full join query already in load_strategy_run; just order by started_at DESC
+        // and take the first row.  We select a run_id then delegate to load_strategy_run.
+        let run_id_opt: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT run_id FROM strategy_runs ORDER BY started_at DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        match run_id_opt {
+            None => Ok(None),
+            Some(run_id) => self.load_strategy_run(&run_id),
+        }
+    }
 }
 
 /// Test-only helper (mirrors `seed_pre_0010_database_with_legacy_job`): creates a brand-new
