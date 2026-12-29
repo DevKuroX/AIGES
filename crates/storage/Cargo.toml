@@ -12,7 +12,7 @@ test-support = ["aiges-domain/test-support"]
 [dependencies]
 rust_decimal.workspace = true
 rust_decimal_macros.workspace = true
-aiges-domain.workspace = true
+aiges-domain = { workspace = true, features = ["storage-mint"] }
 chrono.workspace = true
 flate2.workspace = true
 rusqlite.workspace = true

@@ -3,11 +3,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use aiges_domain::{
-    decimal_to_canonical_text, Clock, Decimal, InvocationMode, JobId, JobScope, JobType,
-    MarketClass, NewJob, TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
+    decimal_to_canonical_text, validate_non_empty_text, Clock, Decimal, InvocationMode, JobId,
+    JobScope, JobType, KillSwitchScope, KillSwitchTriggerSource, MarketClass, NewJob,
+    TeamLifecycle, TeamPermission, TeamRecord, TeamRole, REASON_DRAWDOWN_LIMIT,
+    REASON_MANUAL_ACTIVATION,
 };
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
-use aiges_storage::{ResearchJobSubmitOutcome, SqliteMarketStore};
+use aiges_storage::{
+    inspect_kill_switch_status_from_path, ResearchJobSubmitOutcome, SqliteMarketStore,
+};
 use aiges_worker::clock::SystemClock;
 use aiges_worker::instance_lock::InstanceLock;
 use aiges_worker::runner::{
@@ -166,6 +170,60 @@ enum Commands {
         /// Optional directory to serve static files from (html/css/js/txt only)
         #[arg(long)]
         web_dir: Option<PathBuf>,
+    },
+    /// Inspects or toggles the persistent kill switch (FR-RISK-11, FR-BOT-09, P15-01).
+    KillSwitch(KillSwitchArgs),
+}
+
+#[derive(Debug, Args)]
+struct KillSwitchArgs {
+    #[command(subcommand)]
+    action: KillSwitchAction,
+}
+
+#[derive(Debug, Subcommand)]
+enum KillSwitchAction {
+    /// Reads kill switch status fail-closed (unreadable/locked/missing table = active).
+    Status {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Scope: `global` or internal `account_id` (never pass raw broker account numbers)
+        #[arg(long)]
+        scope: String,
+    },
+    /// Activates the persistent kill switch and atomically revokes unused tokens in scope.
+    On {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Scope: `global` or internal `account_id` (never pass raw broker account numbers)
+        #[arg(long)]
+        scope: String,
+        /// Mandatory human-readable reason for activation
+        #[arg(long)]
+        reason: Option<String>,
+        /// Mandatory actor identifier
+        #[arg(long)]
+        actor: Option<String>,
+        /// Trigger kind: `manual` (default) or `drawdown_limit`
+        #[arg(long, default_value = "manual")]
+        trigger: String,
+    },
+    /// Explicitly deactivates the persistent kill switch (requires non-empty --reason and --actor).
+    Off {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Scope: `global` or internal `account_id` (never pass raw broker account numbers)
+        #[arg(long)]
+        scope: String,
+        /// Mandatory non-empty reason for deactivation
+        #[arg(long)]
+        reason: Option<String>,
+        /// Mandatory actor identifier
+        #[arg(long)]
+        actor: Option<String>,
     },
 }
 
@@ -1024,6 +1082,68 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|e| -> Box<dyn std::error::Error> {
                     Box::new(std::io::Error::other(e.to_string()))
                 })
+        }
+        Commands::KillSwitch(args) => run_kill_switch(args, &clock),
+    }
+}
+
+fn run_kill_switch(
+    args: KillSwitchArgs,
+    clock: &dyn Clock,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match args.action {
+        KillSwitchAction::Status { db, scope } => {
+            let parsed_scope = KillSwitchScope::parse_cli_scope(&scope)?;
+            let report = inspect_kill_switch_status_from_path(&db, &parsed_scope, 1_000);
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        KillSwitchAction::On {
+            db,
+            scope,
+            reason,
+            actor,
+            trigger,
+        } => {
+            let parsed_scope = KillSwitchScope::parse_cli_scope(&scope)?;
+            let reason_detail = validate_non_empty_text("reason", reason.as_deref().unwrap_or(""))?;
+            let actor = validate_non_empty_text("actor", actor.as_deref().unwrap_or(""))?;
+            let (trigger_source, reason_code) = match trigger.trim() {
+                "manual" => (KillSwitchTriggerSource::Manual, REASON_MANUAL_ACTIVATION),
+                "drawdown_limit" => (KillSwitchTriggerSource::Automatic, REASON_DRAWDOWN_LIMIT),
+                other => {
+                    return Err(format!(
+                        "invalid --trigger '{other}'; expected 'manual' or 'drawdown_limit'"
+                    )
+                    .into());
+                }
+            };
+            let mut store = SqliteMarketStore::open(&db)?;
+            let report = store.activate_kill_switch(
+                &parsed_scope,
+                trigger_source,
+                reason_code,
+                &reason_detail,
+                &actor,
+                clock,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        KillSwitchAction::Off {
+            db,
+            scope,
+            reason,
+            actor,
+        } => {
+            let parsed_scope = KillSwitchScope::parse_cli_scope(&scope)?;
+            let reason_detail = validate_non_empty_text("reason", reason.as_deref().unwrap_or(""))?;
+            let actor = validate_non_empty_text("actor", actor.as_deref().unwrap_or(""))?;
+            let mut store = SqliteMarketStore::open(&db)?;
+            let report =
+                store.deactivate_kill_switch(&parsed_scope, &reason_detail, &actor, clock)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
         }
     }
 }

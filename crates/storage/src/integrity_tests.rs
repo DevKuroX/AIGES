@@ -1416,8 +1416,9 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             params![first_derived_id, first_in_id],
         )
         .unwrap();
-    // Seed one valid row in each of the 8 migration-0016 strategy tables so UPDATE / DELETE /
-    // INSERT OR REPLACE are exercised against real rows on all 32 append-only tables.
+    // Seed one valid row in each of the 8 migration-0016 strategy tables and 6 migration-0017
+    // execution-safety tables so UPDATE / DELETE / INSERT OR REPLACE are exercised against real
+    // rows on all 38 append-only tables.
     let h64 = "1".repeat(64);
     let h64_b = "2".repeat(64);
     let h64_c = "3".repeat(64);
@@ -1527,7 +1528,39 @@ fn append_only_tables_refuse_update_delete_and_replace() {
              VALUES
              ('sig-ao-1', 'sig-ao-2', 'srun-ao-1', 'failed_timeout_within_24h',
               '2025-01-06T12:00:00.000000Z', 43200, '2025-01-06T00:00:00.000000Z',
-              '{{}}', '{h64_c}', '2026-12-29T00:00:01.000000Z');"
+              '{{}}', '{h64_c}', '2026-12-29T00:00:01.000000Z');
+             INSERT INTO kill_switch_events
+             (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('global', 'global', 'inactive', 'manual', 'seed', 'seed row', 'test',
+                     '2026-12-29T00:00:01.000000Z');
+             INSERT INTO authorization_tokens
+             (token_id, request_hash_sha256, account_id, symbol, direction, max_volume,
+              worst_price, stop_loss, origin, verdict_hash_sha256, warnings_hash_sha256,
+              actor, issued_at, expires_at)
+             VALUES ('tok-ao-1', '{h64}', 'acc-ao', 'EURUSD', 'long', '0.1', '1.1', '1.0',
+                     'MANUAL', '{h64_b}', '{h64_c}', 'test',
+                     '2026-12-29T00:00:00.000000Z', '2026-12-29T00:01:00.000000Z');
+             INSERT INTO authorization_token_consumptions
+             (token_id, consumption_id, request_hash_sha256, account_id, symbol, direction,
+              requested_volume, requested_price, requested_stop_loss, actor, consumed_at)
+             VALUES ('tok-ao-1', 'cons-ao-1', '{h64}', 'acc-ao', 'EURUSD', 'long', '0.1',
+                     '1.1', '1.0', 'test', '2026-12-29T00:00:10.000000Z');
+             INSERT INTO authorization_token_events
+             (token_id, account_id, event_kind, origin_attempted, reason_code, reason_detail,
+              kill_switch_event_seq, actor, recorded_at)
+             VALUES ('tok-ao-1', 'acc-ao', 'ISSUED', 'MANUAL', 'token_issued', 'seed row',
+                     NULL, 'test', '2026-12-29T00:00:00.000000Z');
+             INSERT INTO order_requests
+             (order_id, request_hash_sha256, account_id, symbol, direction, requested_volume,
+              worst_price, stop_loss, origin, verdict_hash_sha256, warnings_hash_sha256,
+              actor, created_at)
+             VALUES ('ord-ao-1', '{h64}', 'acc-ao', 'EURUSD', 'long', '0.1', '1.1', '1.0',
+                     'MANUAL', '{h64_b}', '{h64_c}', 'test', '2026-12-29T00:00:00.000000Z');
+             INSERT INTO order_events
+             (order_id, from_state, to_state, event_kind, token_id, reason_code, reason_detail,
+              actor, recorded_at)
+             VALUES ('ord-ao-1', NULL, 'PROPOSED', 'CREATED', NULL, 'order_created', 'seed row',
+                     'test', '2026-12-29T00:00:00.000000Z');"
         ))
         .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
@@ -1552,6 +1585,9 @@ fn append_only_tables_refuse_update_delete_and_replace() {
     assert_eq!(
         tables,
         vec![
+            "authorization_token_consumptions",
+            "authorization_token_events",
+            "authorization_tokens",
             "corporate_action_events",
             "daily_bars",
             "derived_daily_bar_inputs",
@@ -1563,7 +1599,10 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "intraday_bars",
             "job_admission_audit",
             "job_reports",
+            "kill_switch_events",
             "ledger_segment_refs",
+            "order_events",
+            "order_requests",
             "quarantine_records",
             "raw_artifacts",
             "raw_payload_pages",
@@ -2932,7 +2971,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 16);
+    assert_eq!(max_v, 17);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -4308,7 +4347,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 16);
+    assert_eq!(max_v, 17);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4584,7 +4623,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 32);
+        assert_eq!(tables.len(), 38);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -4664,8 +4703,11 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                     format!("INSERT INTO {table} ({names}) SELECT {names} FROM {table} WHERE rowid = 7000"),
                 ];
                 if [
+                    "authorization_token_events",
                     "exit_event_journal",
                     "job_admission_audit",
+                    "kill_switch_events",
+                    "order_events",
                     "strategy_exit_event_journal",
                     "team_lifecycle_events",
                 ]
@@ -5424,7 +5466,7 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 16);
+    assert_eq!(max_v, 17);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
@@ -5543,7 +5585,7 @@ fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_o
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 16);
+    assert_eq!(max_v, 17);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
     assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
@@ -6141,7 +6183,34 @@ fn poc_p0b16_upgrade_v15_to_v16_and_rollback_on_failure() {
         assert_eq!(snapshot_all_user_tables(&conn), before_snap);
     }
 
-    // 3. Real upgrade 15 -> 16 via SqliteMarketStore::open.
+    // 3. Real upgrade 15 -> 16 via migrations::MIGRATIONS[..16], then 16 -> latest (17) via open().
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+        let applied = migrations::migrate(&mut conn, &migrations::MIGRATIONS[..16]).unwrap();
+        assert_eq!(applied, vec![16]);
+        let max_v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, 16);
+        let after_v16 = snapshot_all_user_tables(&conn);
+        for (tbl, before_val) in &before_snap {
+            assert_eq!(
+                after_v16.get(tbl),
+                Some(before_val),
+                "legacy table '{tbl}' changed during v15 -> v16 upgrade"
+            );
+        }
+        for tbl in new_tables {
+            assert_eq!(
+                after_v16.get(tbl).map(|(c, _)| *c),
+                Some(0),
+                "new table '{tbl}' must exist with 0 rows after upgrade (Option A not migrated)"
+            );
+        }
+    }
     let store = SqliteMarketStore::open(&db).unwrap();
     let max_v: i64 = store
         .conn
@@ -6149,7 +6218,7 @@ fn poc_p0b16_upgrade_v15_to_v16_and_rollback_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 16);
+    assert!(max_v >= 16);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 
@@ -6158,7 +6227,7 @@ fn poc_p0b16_upgrade_v15_to_v16_and_rollback_on_failure() {
         assert_eq!(
             after_snap.get(tbl),
             Some(before_val),
-            "legacy table '{tbl}' changed during v15 -> v16 upgrade"
+            "legacy table '{tbl}' changed during v15 -> v16+ upgrade"
         );
     }
     for tbl in new_tables {
@@ -6169,10 +6238,10 @@ fn poc_p0b16_upgrade_v15_to_v16_and_rollback_on_failure() {
         );
     }
 
-    // Re-opening is a no-op and keeps v16 + identical snapshots.
+    // Re-opening is a no-op and keeps current schema version + identical snapshots.
     drop(store);
     let reopened = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(reopened.current_schema_version().unwrap(), 16);
+    assert_eq!(reopened.current_schema_version().unwrap(), max_v);
     assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
 }
 
@@ -6680,4 +6749,107 @@ fn p0b16_c3_sp03_unique_trials_counts_only_non_synthetic_runs() {
         store.count_sp03_unique_trials(Some("other-strat")).unwrap(),
         1
     );
+}
+
+/// P15-01 Criterion 9: migration 0017 upgrades a populated synthetic v16 database cleanly
+/// without altering any existing table, re-opening is a no-op, and a mid-migration failure
+/// rolls back completely to v16.
+#[test]
+fn p1501_c9_migration_0017_upgrades_populated_v16_and_rolls_back_on_failure() {
+    let dir = TempDir::new("p1501-c9-mig-0017");
+    let db = dir.db();
+    let new_tables = [
+        "kill_switch_events",
+        "authorization_tokens",
+        "authorization_token_consumptions",
+        "authorization_token_events",
+        "order_requests",
+        "order_events",
+    ];
+    let h64 = "a".repeat(64);
+    let before_snap;
+
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA recursive_triggers = ON;",
+        )
+        .unwrap();
+        let applied = migrations::migrate(&mut conn, &migrations::MIGRATIONS[..16]).unwrap();
+        assert_eq!(applied.last(), Some(&16));
+
+        conn.execute_batch(&format!(
+            "INSERT INTO strategy_trials
+             (trial_hash_sha256, strategy_id, strategy_version, identity_json, recorded_at)
+             VALUES ('{h64}', 'ewmac-16-64', 'v1', '{{}}', '2026-12-29T00:00:00Z');
+             INSERT INTO jobs
+             (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+              idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+              max_attempts, attempt_count, status)
+             VALUES ('job-v16-1', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]',
+                     'idem-v16-1', '{h64}', '{{}}', '2026-12-29T00:00:00Z', 60, 1, 0, 'QUEUED');"
+        ))
+        .unwrap();
+
+        before_snap = snapshot_all_user_tables(&conn);
+
+        // Inject a mid-migration failure in v17 after creating partial tables + row.
+        let mut bad = migrations::MIGRATIONS[..16].to_vec();
+        bad.push(migrations::Migration {
+            version: 17,
+            name: "execution_safety",
+            sql: "CREATE TABLE kill_switch_events (event_seq INTEGER PRIMARY KEY AUTOINCREMENT);
+                  CREATE TABLE authorization_tokens (token_id TEXT PRIMARY KEY);
+                  INSERT INTO authorization_tokens (token_id) VALUES ('half-baked');
+                  SELECT * FROM intentionally_missing_table_to_force_v17_rollback;",
+        });
+        let err = migrations::migrate(&mut conn, &bad).unwrap_err();
+        assert!(
+            matches!(err, migrations::MigrationError::Sql { version: 17, .. }),
+            "expected SQL failure on migration 17, got {err:?}"
+        );
+        let max_v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, 16, "failed migration 17 must leave DB at v16");
+        for tbl in new_tables {
+            assert!(
+                !migrations::table_exists(&conn, tbl).unwrap(),
+                "table {tbl} must not survive rolled-back migration 17"
+            );
+        }
+        assert_eq!(snapshot_all_user_tables(&conn), before_snap);
+    }
+
+    // Real upgrade 16 -> 17 via SqliteMarketStore::open.
+    let store = SqliteMarketStore::open(&db).unwrap();
+    assert_eq!(store.current_schema_version().unwrap(), 17);
+    assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+    assert!(store.foreign_key_check().unwrap().is_empty());
+
+    let after_snap = snapshot_all_user_tables(&store.conn);
+    for (tbl, before_val) in &before_snap {
+        assert_eq!(
+            after_snap.get(tbl),
+            Some(before_val),
+            "existing table '{tbl}' changed during v16 -> v17 upgrade"
+        );
+    }
+    for tbl in new_tables {
+        assert_eq!(
+            after_snap.get(tbl).map(|(c, _)| *c),
+            Some(0),
+            "new table '{tbl}' must exist with 0 rows after v16 -> v17 upgrade"
+        );
+    }
+
+    // Re-opening is a no-op and preserves exact snapshots.
+    drop(store);
+    let reopened = SqliteMarketStore::open(&db).unwrap();
+    assert_eq!(reopened.current_schema_version().unwrap(), 17);
+    assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
 }

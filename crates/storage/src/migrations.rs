@@ -102,6 +102,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "strategy_storage",
         sql: include_str!("../migrations/0016_strategy_storage.sql"),
     },
+    Migration {
+        version: 17,
+        name: "execution_safety",
+        sql: include_str!("../migrations/0017_execution_safety.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]
