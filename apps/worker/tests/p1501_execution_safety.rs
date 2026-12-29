@@ -1294,15 +1294,100 @@ fn p1501_c10_proof_consumable_with_domain_only_signature() {
     assert!(summary.starts_with("tok-c10:"));
 }
 
+/// Test-only workspace source guard (moved out of production `crates/domain` to close `P15-01-A7`).
+fn audit_proof_mint_boundaries(workspace_root: &Path) -> Result<(), Vec<String>> {
+    const ALLOWED_SEAL_CALLERS: &[&str] = &[
+        "crates/domain/src/execution_safety.rs",
+        "crates/storage/src/execution_safety.rs",
+    ];
+    const ALLOWED_FEATURE_REFS: &[&str] = &[
+        "crates/domain/Cargo.toml",
+        "crates/domain/src/execution_safety.rs",
+        "crates/storage/Cargo.toml",
+    ];
+    let seal_needle = concat!("seal_after_", "storage_commit");
+    let feat_needle = concat!("storage-", "mint");
+
+    fn walk(dir: &Path, root: &Path, seal_needle: &str, feat_needle: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
+            if path.is_dir() {
+                if name == "target" || name == ".git" {
+                    continue;
+                }
+                walk(&path, root, seal_needle, feat_needle, out);
+                continue;
+            }
+            let is_rs = path.extension().and_then(|e| e.to_str()) == Some("rs");
+            let is_cargo_toml = name == "Cargo.toml";
+            if !is_rs && !is_cargo_toml {
+                continue;
+            }
+            let Ok(rel_path) = path.strip_prefix(root) else {
+                continue;
+            };
+            let rel_norm = rel_path
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let Ok(contents) = std::fs::read_to_string(&path) else {
+                out.push(format!("{rel_norm}:0: unreadable source file"));
+                continue;
+            };
+            for (idx, line) in contents.lines().enumerate() {
+                let line_no = idx + 1;
+                if line.contains(seal_needle) && !ALLOWED_SEAL_CALLERS.contains(&rel_norm.as_str())
+                {
+                    out.push(format!(
+                        "{rel_norm}:{line_no}: forbidden reference to {seal_needle}"
+                    ));
+                }
+                if line.contains(feat_needle) && !ALLOWED_FEATURE_REFS.contains(&rel_norm.as_str())
+                {
+                    out.push(format!(
+                        "{rel_norm}:{line_no}: forbidden reference to {feat_needle}"
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut violations = Vec::new();
+    for top in ["crates", "apps"] {
+        let dir = workspace_root.join(top);
+        if dir.is_dir() {
+            walk(
+                &dir,
+                workspace_root,
+                seal_needle,
+                feat_needle,
+                &mut violations,
+            );
+        }
+    }
+    violations.sort();
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations)
+    }
+}
+
 /// P15-01-FIX Criterion 1: Inverted proofs from lead's `audit_p1501.rs` — all 4 findings
 /// (A1, A2 including Defense 2 without REVOKED row, A3, A4) are rejected and logged.
 #[test]
 fn p1501_fix_c1_inverted_audit_proofs_all_rejected_and_logged() {
     use aiges_domain::{
-        audit_proof_mint_boundaries, AuthorizationTokenEventKind, KillSwitchScope,
-        KillSwitchTriggerSource, NewOrderRequest, OrderEventKind, OrderLifecycleState,
-        REASON_KILL_SWITCH_ACTIVE, REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT,
-        REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH, REASON_TOKEN_NOT_CONSUMED,
+        AuthorizationTokenEventKind, KillSwitchScope, KillSwitchTriggerSource, NewOrderRequest,
+        OrderEventKind, OrderLifecycleState, REASON_KILL_SWITCH_ACTIVE,
+        REASON_SUBMITTED_ORDER_BLOCKS_ACCOUNT, REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH,
+        REASON_TOKEN_NOT_CONSUMED,
     };
 
     let dir = TempDir::new().unwrap();
@@ -1906,8 +1991,6 @@ fn p1501_fix_a4_authorize_field_match_single_order_and_atomic() {
 /// unauthorized reference to the proof mint constructor or internal feature flag.
 #[test]
 fn p1501_fix_a1_source_guard_and_db_enforcement() {
-    use aiges_domain::audit_proof_mint_boundaries;
-
     let ws_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()

@@ -41,7 +41,9 @@ pub use ewmac::{
     StoredIntradayBarWithOrigin, StoredStrategyRun, StoredStrategyRunOutcome, StoredStrategyTrial,
     StrategyRunCommit,
 };
-pub use execution_safety::inspect_kill_switch_status_from_path;
+pub use execution_safety::{
+    inspect_kill_switch_status_from_path, PositionCloseGateOutcome, SubmissionGateOutcome,
+};
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
     BackfillCheckpoint, IntradayInstrumentSummary, IntradayPagePersistOutcome,
@@ -3595,7 +3597,8 @@ mod tests {
                 (14, "derived_daily_bars".to_string()),
                 (15, "derived_daily_bar_versions".to_string()),
                 (16, "strategy_storage".to_string()),
-                (17, "execution_safety".to_string())
+                (17, "execution_safety".to_string()),
+                (18, "order_execution".to_string())
             ]
         );
 
@@ -3608,7 +3611,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 17);
+        assert_eq!(count, 18);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3642,7 +3645,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 18, "rejected database must keep its version rows");
+        assert_eq!(rows, 19, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

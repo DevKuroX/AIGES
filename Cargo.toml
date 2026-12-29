@@ -22,6 +22,7 @@ aiges-research = { path = "crates/research" }
 aiges-risk-event = { path = "crates/risk-event" }
 aiges-saksi-stats = { path = "crates/saksi-stats" }
 aiges-storage = { path = "crates/storage" }
+aiges-execution = { path = "crates/execution" }
 
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query", "macros"] }
 base64 = "0.22"

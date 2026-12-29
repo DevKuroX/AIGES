@@ -11,12 +11,19 @@ path = "src/main.rs"
 name = "aiges_worker"
 path = "src/lib.rs"
 
+[features]
+default = []
+# Test-only crash hook entrypoint for P21-02 SIGKILL PoC.
+# NEVER enabled in production builds.
+test-support = []
+
 [dependencies]
 axum.workspace = true
 rust_decimal.workspace = true
 rust_decimal_macros.workspace = true
 aiges-data.workspace = true
 aiges-domain.workspace = true
+aiges-execution.workspace = true
 aiges-research.workspace = true
 aiges-risk-event.workspace = true
 aiges-saksi-stats.workspace = true
@@ -38,7 +45,9 @@ windows-service = "0.8"
 [dev-dependencies]
 aiges-data = { path = "../../crates/data", features = ["test-tls-extra-root"] }
 aiges-domain = { path = "../../crates/domain", features = ["test-support"] }
+aiges-execution = { path = "../../crates/execution", features = ["test-support"] }
 aiges-storage = { path = "../../crates/storage", features = ["test-support"] }
+aiges-worker = { path = ".", features = ["test-support"] }
 hex.workspace = true
 rusqlite.workspace = true
 rcgen.workspace = true

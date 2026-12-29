@@ -4,12 +4,12 @@
 //! - The adapter is created only for a demo account and re-verifies `is_demo=true` right before
 //!   every position opening (`FR-BOT-29` e).
 //! - A stop loss is mandatory in the open-position request (`FR-RISK-21`).
-//! - Opening and general SL/TP amendment require [`OrderAuthorization`]; closing a position and
+//! - Opening requires [`OrderAuthorizationProof`]; closing a position and
 //!   tightening a stop loss do not (`FR-BOT-29` c).
 
 use std::fmt;
 use std::str::FromStr;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
 use aiges_data::providers::exness::{
@@ -22,9 +22,11 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::mutation::{validate_idempotency_key, ExnessMutationClient, MutationOutcome};
-use crate::{ExecutionAdapter, ExecutionError, OrderAuthorization};
+use crate::{
+    verify_open_request_against_proof, ExecutionAdapter, ExecutionError, OrderAuthorizationProof,
+};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const MIN_MUTATION_TIMEOUT: Duration = Duration::from_millis(50);
 
 fn format_decimal(value: Decimal) -> String {
@@ -1021,6 +1023,7 @@ fn verify_demo_account(client: &ExnessBlockingClient) -> Result<AccountSummary, 
 
 /// Exness Trader API execution adapter restricted to demo accounts.
 pub struct ExnessExecutionAdapter {
+    internal_account_id: String,
     read: ExnessBlockingClient,
     mutation: ExnessMutationClient,
     account_masked: String,
@@ -1029,6 +1032,7 @@ pub struct ExnessExecutionAdapter {
 impl fmt::Debug for ExnessExecutionAdapter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExnessExecutionAdapter")
+            .field("internal_account_id", &self.internal_account_id)
             .field("account_id_masked", &self.account_masked)
             .field("is_demo", &true)
             .finish()
@@ -1036,23 +1040,40 @@ impl fmt::Debug for ExnessExecutionAdapter {
 }
 
 impl ExnessExecutionAdapter {
-    /// Creates an adapter from demo credentials. Discovery and `is_demo=true` verification
-    /// happen before the adapter exists; a non-demo, missing, or unreadable flag is rejected.
-    pub fn new(credentials: ExnessCredentials) -> Result<Self, ExecutionError> {
+    /// Creates an adapter from demo credentials bound to an internal AIGES `account_id`.
+    /// Discovery and `is_demo=true` verification happen before the adapter exists;
+    /// a non-demo, missing, or unreadable flag is rejected.
+    pub fn new(
+        internal_account_id: impl Into<String>,
+        credentials: ExnessCredentials,
+    ) -> Result<Self, ExecutionError> {
+        let internal_account_id = internal_account_id.into();
+        if internal_account_id.trim().is_empty() {
+            return Err(ExecutionError::InvalidRequest(
+                "internal_account_id must not be empty".to_string(),
+            ));
+        }
         let read_credentials = credentials.clone();
         let read = ExnessBlockingClient::new(read_credentials).map_err(map_read_error)?;
         let mutation =
             ExnessMutationClient::new(credentials).map_err(ExecutionError::MutationRequest)?;
-        Self::finish_new(read, mutation)
+        Self::finish_new(internal_account_id, read, mutation)
     }
 
     /// Test-only constructor trusting one extra root certificate and using a short timeout.
-    #[cfg(test)]
-    pub(crate) fn new_with_extra_root_cert_pem_and_timeout(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_with_extra_root_cert_pem_and_timeout(
+        internal_account_id: impl Into<String>,
         credentials: ExnessCredentials,
         root_cert_pem: &[u8],
         timeout: Duration,
     ) -> Result<Self, ExecutionError> {
+        let internal_account_id = internal_account_id.into();
+        if internal_account_id.trim().is_empty() {
+            return Err(ExecutionError::InvalidRequest(
+                "internal_account_id must not be empty".to_string(),
+            ));
+        }
         let timeout = timeout.max(MIN_MUTATION_TIMEOUT);
         let read_credentials = credentials.clone();
         let read =
@@ -1064,16 +1085,18 @@ impl ExnessExecutionAdapter {
             timeout,
         )
         .map_err(ExecutionError::MutationRequest)?;
-        Self::finish_new(read, mutation)
+        Self::finish_new(internal_account_id, read, mutation)
     }
 
     fn finish_new(
+        internal_account_id: String,
         mut read: ExnessBlockingClient,
         mutation: ExnessMutationClient,
     ) -> Result<Self, ExecutionError> {
         read.discover_access_point().map_err(map_read_error)?;
         let summary = verify_demo_account(&read)?;
         Ok(Self {
+            internal_account_id,
             read,
             mutation,
             account_masked: summary.account_id_masked,
@@ -1189,36 +1212,14 @@ impl ExnessExecutionAdapter {
     pub fn limits(&self) -> Result<Value, ExecutionError> {
         self.read.get_and_apply_limits().map_err(map_read_error)
     }
-}
-
-impl ExecutionAdapter for ExnessExecutionAdapter {
-    fn open_position(
-        &self,
-        request: OpenPositionRequest,
-        _authorization: OrderAuthorization,
-        idempotency_key: &str,
-    ) -> Result<MutationOutcome, ExecutionError> {
-        validate_idempotency_key(idempotency_key)
-            .map_err(|_| ExecutionError::InvalidIdempotencyKey)?;
-        let body = request.encode_body()?;
-        self.verify_demo_before_order()?;
-        let path = format!("/v1/trading/accounts/{}/positions", self.account_id());
-        let base_url = self.access_point()?;
-        let outcome = self.mutation.send_signed_mutation_once(
-            base_url,
-            "POST",
-            &path,
-            &body,
-            idempotency_key,
-        )?;
-        Ok(outcome)
-    }
-
-    fn amend(
+    /// Test-only SL/TP amendment helper; widening/removing SL is removed from production
+    /// `ExecutionAdapter` (`P21-02`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn amend_for_test(
         &self,
         order_id: &str,
         amendment: OrderAmendment,
-        _authorization: OrderAuthorization,
+        _authorization: OrderAuthorizationProof,
         idempotency_key: &str,
     ) -> Result<MutationOutcome, ExecutionError> {
         validate_idempotency_key(idempotency_key)
@@ -1234,6 +1235,35 @@ impl ExecutionAdapter for ExnessExecutionAdapter {
         let outcome = self.mutation.send_signed_mutation_once(
             base_url,
             "PATCH",
+            &path,
+            &body,
+            idempotency_key,
+        )?;
+        Ok(outcome)
+    }
+}
+
+impl ExecutionAdapter for ExnessExecutionAdapter {
+    fn internal_account_id(&self) -> &str {
+        &self.internal_account_id
+    }
+
+    fn open_position(
+        &self,
+        request: OpenPositionRequest,
+        authorization: OrderAuthorizationProof,
+        idempotency_key: &str,
+    ) -> Result<MutationOutcome, ExecutionError> {
+        validate_idempotency_key(idempotency_key)
+            .map_err(|_| ExecutionError::InvalidIdempotencyKey)?;
+        let body = request.encode_body()?;
+        verify_open_request_against_proof(&self.internal_account_id, &request, &authorization)?;
+        self.verify_demo_before_order()?;
+        let path = format!("/v1/trading/accounts/{}/positions", self.account_id());
+        let base_url = self.access_point()?;
+        let outcome = self.mutation.send_signed_mutation_once(
+            base_url,
+            "POST",
             &path,
             &body,
             idempotency_key,
@@ -1377,8 +1407,42 @@ mod tests {
         )
     }
 
-    fn auth() -> OrderAuthorization {
-        OrderAuthorization::new_for_test()
+    fn auth() -> OrderAuthorizationProof {
+        let now = Utc::now();
+        let h = "1".repeat(64);
+        let token = aiges_domain::IssuedAuthorizationToken {
+            token_id: "tok-unit".to_string(),
+            request_hash_sha256: h.clone(),
+            account_id: "acc-demo".to_string(),
+            symbol: "EURUSD".to_string(),
+            direction: aiges_domain::OrderDirection::Long,
+            max_volume: dec("0.01"),
+            worst_price: dec("1.08500"),
+            stop_loss: dec("1.08000"),
+            origin: aiges_domain::AuthorizationOrigin::Manual,
+            verdict_hash_sha256: h.clone(),
+            warnings_hash_sha256: h.clone(),
+            actor: "test".to_string(),
+            issued_at: now,
+            expires_at: now + chrono::Duration::seconds(60),
+            issued_after_ks_event_seq: 0,
+        };
+        let req = aiges_domain::ConsumeAuthorizationTokenRequest {
+            token_id: "tok-unit".to_string(),
+            consumption_id: "cons-unit".to_string(),
+            request_hash_sha256: h.clone(),
+            account_id: "acc-demo".to_string(),
+            symbol: "EURUSD".to_string(),
+            direction: aiges_domain::OrderDirection::Long,
+            requested_volume: dec("0.01"),
+            requested_price: dec("1.08500"),
+            requested_stop_loss: dec("1.08000"),
+            origin: aiges_domain::AuthorizationOrigin::Manual,
+            verdict_hash_sha256: h.clone(),
+            warnings_hash_sha256: h,
+            actor: "test".to_string(),
+        };
+        OrderAuthorizationProof::mint_for_test(&token, &req, now).expect("test proof")
     }
 
     fn accepted_json(operation_id: &str, key: &str) -> String {
@@ -1399,6 +1463,7 @@ mod tests {
 
     fn adapter_for(server: &MockServer) -> ExnessExecutionAdapter {
         ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            "acc-demo",
             test_credentials(&server.base_url),
             &server.cert_pem,
             Duration::from_secs(2),
@@ -1408,6 +1473,7 @@ mod tests {
 
     fn adapter_with_timeout(server: &MockServer, timeout: Duration) -> ExnessExecutionAdapter {
         ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            "acc-demo",
             test_credentials(&server.base_url),
             &server.cert_pem,
             timeout,
@@ -1629,6 +1695,7 @@ mod tests {
                 MockAction::json(404, r#"{"code":3000,"error_message":"REQUEST_INVALID"}"#)
             });
             let result = ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+                "acc-demo",
                 test_credentials(&server.base_url),
                 &server.cert_pem,
                 Duration::from_secs(2),
@@ -1839,7 +1906,7 @@ mod tests {
         let amendment =
             OrderAmendment::set_stop_loss(dec("1.08100")).with_take_profit(PriceChange::Remove);
         let outcome = adapter
-            .amend("2001", amendment, auth(), "amend-key-001")
+            .amend_for_test("2001", amendment, auth(), "amend-key-001")
             .expect("amend");
         assert!(matches!(outcome, MutationOutcome::Accepted { .. }));
         let mutations = server.mutation_requests();

@@ -62,6 +62,7 @@ name = "aiges-execution"
 version = "0.1.0"
 dependencies = [
  "aiges-data",
+ "aiges-domain",
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
@@ -137,10 +138,12 @@ version = "0.1.0"
 dependencies = [
  "aiges-data",
  "aiges-domain",
+ "aiges-execution",
  "aiges-research",
  "aiges-risk-event",
  "aiges-saksi-stats",
  "aiges-storage",
+ "aiges-worker",
  "axum",
  "base64 0.22.1",
  "chrono",

@@ -160,7 +160,7 @@ impl ExnessMutationClient {
     }
 
     /// Test-only constructor with explicit timeout and extra root certificate.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new_with_extra_root_cert_pem_and_timeout(
         creds: ExnessCredentials,
         root_cert_pem: &[u8],
