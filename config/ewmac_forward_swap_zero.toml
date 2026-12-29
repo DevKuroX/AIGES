@@ -1,0 +1,29 @@
+# AIGES EWMAC 16/64 forward run config — swap nol (trial eksploratif, P0B-19).
+#
+# Konfigurasi mengikuti pra-registrasi terkunci ewmac-16-64-v1 (K-49).
+# Swap nol adalah trial terpisah berlabel eksploratif
+# (exploratory_zero_swap_not_real_cost_evidence); bukan bukti biaya swap nyata
+# dan bukan konfigurasi utama. Dua akun di bawah ini HYPOTHETICAL.
+# Ini bukan bukti edge dan bukan saran trading.
+version = "ewmac-run-config-v1"
+status = "preregistered_forward_v1"
+data_purpose = "forward"
+swap_mode = "zero"
+calendar_path = "config/venue_calendar.exness_v0_4.toml"
+forecast_config_path = "config/forecast_combination.ewmac_v1.toml"
+cost_model_path = "config/cost_model.fx_exploratory_v0_1.toml"
+master_rules_path = "config/master_rules.tier1_exploratory_v0_2.toml"
+gap_profile_path = "config/gap_profile.exness_fx_h1_v0_2.toml"
+instrument_config_path = "config/instrument_specs.exness_fx_major_v0_1.toml"
+
+[[accounts]]
+account_id = "hypo-usd-100k"
+account_currency = "USD"
+equity = "100000"
+margin_used = "0"
+
+[[accounts]]
+account_id = "hypo-usd-25k"
+account_currency = "USD"
+equity = "25000"
+margin_used = "0"

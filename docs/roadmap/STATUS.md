@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-20, P14-08, P14-07, dan P14-09 = **82 = 34 `Selesai` + 0 `Review` + 1 `Siap` + 0 `Berjalan` + 47 `Draft`**. Per fase: P0 49, P1 21, P2 11. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 31, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, dan P14-09 = **83 = 35 `Selesai` + 0 `Review` + 1 `Siap` + 0 `Berjalan` + 47 `Draft`**. Per fase: P0 50, P1 21, P2 11. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 31, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -166,6 +166,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-13](batches/P0B-13-queue-robustness.md) | Antrean job tahan attempt basi dan baris rusak | T0-16 | Critical | Selesai | — |
 | [P0B-14](batches/P0B-14-gap-calibration-pit.md) | Kalibrasi gap tanpa bocor masa depan | B-04 | Critical | Selesai | — |
 | [P0B-16](batches/P0B-16-strategy-storage.md) | Tabel penyimpanan strategi append-only (opsi B, migrasi `0016`, K-56) | B-02 | Critical | Selesai | PR #136 ([`P0B-16.md`](../reports/P0B-16.md), [audit](../reports/P0B-16-audit.md)). Histori asli tetap tertutup sampai P0B-05 selesai |
+| [P0B-19](batches/P0B-19-forward-demo.md) | Demo EWMAC forward data Exness asli satu perintah | P1-E4 | High | Selesai | PR #144 ([`P0B-19.md`](../reports/P0B-19.md)). Dijalankan lead pada data Exness asli 29 Des 2026 |
 | [P0B-20](batches/P0B-20-card-evidence.md) | Bukti pendukung/penentang di kartu sinyal | B-02 | Critical | Selesai | PR #142 ([`P0B-20.md`](../reports/P0B-20.md), [audit](../reports/P0B-20-audit.md)). Menutup `P14-08-F1` |
 
 **P0-C SAKSI**
@@ -403,7 +404,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | P1-E1 | P1.1 Adapter coverage | High · Paralel · B | Belum mulai | P11-01, P11-02 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builde… | High · Single · A | Belum mulai | P12-01, P12-02, P12-03, P12-04 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | High · Paralel · B | Belum mulai | P13-01, P13-02, P13-03 | — | Belum bisa mulai: menunggu M-P0-D |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-07, P14-08, P14-09 | `docs/reports/P14-07.md`; `docs/reports/P14-08.md`; `docs/reports/P14-09.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review, merge menunggu lead) dan P14-09 perbaikan keterbacaan (Review); sisa P1.4 belum mulai, menunggu M-P0-D |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-07, P14-08, P14-09, P0B-19 | `docs/reports/P14-07.md`; `docs/reports/P14-08.md`; `docs/reports/P14-09.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review, merge menunggu lead) dan P14-09 perbaikan keterbacaan (Review); sisa P1.4 belum mulai, menunggu M-P0-D |
 | P1-E5 | P1.5 Dry-run safety | Critical · Single · A | Belum mulai | P15-01, P15-02, P15-03 | — | Belum bisa mulai: menunggu M-P0-D |
 
 ### P2 — Execution
