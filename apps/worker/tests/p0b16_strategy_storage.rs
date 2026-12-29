@@ -127,8 +127,8 @@ fn synth_close_for_day(idx: usize, day: NaiveDate) -> Decimal {
     }
 }
 
-fn seed_demo_db(db: &Path, origin: DataOriginClass) -> aiges_domain::ListingId {
-    let cal = demo_cal();
+/// Listing and instrument registration used by every fixture in this file.
+fn demo_registration() -> (aiges_domain::ListingId, InstrumentRegistration) {
     let (sym, lid) = exness_listing_id("EURUSD").unwrap();
     let cid = CanonicalInstrumentId::new(&format!("forex:{sym}")).unwrap();
     let reg = InstrumentRegistration {
@@ -156,7 +156,13 @@ fn seed_demo_db(db: &Path, origin: DataOriginClass) -> aiges_domain::ListingId {
         delisting_or_maturity_date: None,
         source_product: "bars_h1".into(),
     };
+    (lid, reg)
+}
 
+fn seed_demo_db(db: &Path, origin: DataOriginClass) -> aiges_domain::ListingId {
+    let cal = demo_cal();
+    let (lid, reg) = demo_registration();
+    let (sym, _) = exness_listing_id("EURUSD").unwrap();
     let mut trading_days = Vec::new();
     let mut cur = NaiveDate::from_ymd_opt(2023, 9, 1).unwrap();
     let end_day = NaiveDate::from_ymd_opt(2025, 2, 10).unwrap();
@@ -1978,4 +1984,209 @@ fn c13_h1_read_count_constant_across_decision_day_counts_and_pit_parity() {
             "in-memory K-27 PIT diverged from SQL at {check_t}"
         );
     }
+}
+
+/// Audit P0B-16: the storage functions enforce three guards themselves, without the worker's
+/// earlier checks: one calendar per (strategy, instrument), a cancel requested before the commit,
+/// and data origin that changed after the run started.
+#[test]
+fn audit_storage_guards_calendar_cancel_and_late_origin_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("audit_guards.sqlite");
+    let lid = seed_demo_db(&db, DataOriginClass::SyntheticFixture);
+    run_derive(&db);
+    let cfg = ws_root().join("config/ewmac_demo_swap_zero.toml");
+    let end = "2025-01-24T00:00:00Z";
+    let mut store = SqliteMarketStore::open(&db).unwrap();
+    run_ewmac_in_process(&mut store, &cfg, end, "2026-02-10T00:00:00Z").unwrap();
+    let first = store
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap()
+        .remove(0);
+    let stored = store
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap();
+    let params = build_ewmac_job_params(&cfg, "EURUSD", end, None, None, None).unwrap();
+    let now = ts("2026-02-11T00:00:02Z");
+    let h1 = store.load_intraday_h1_run_cache(&lid).unwrap();
+    let proof = store
+        .verify_synthetic_only_db_with_h1_cache(&h1, &h1.all_observation_ids())
+        .unwrap();
+
+    let start = |store: &mut SqliteMarketStore, key: &str, calendar_sha256: &str| {
+        let submitted = store
+            .submit_research_job(
+                &NewJob {
+                    job_type: JobType::RunEwmacStrategy,
+                    scope: JobScope {
+                        market: "forex".into(),
+                        instruments: vec!["*".into()],
+                        team: "demo-research".into(),
+                        role: "run-ewmac".into(),
+                        priority: 0,
+                        priority_reason: key.into(),
+                        requester: "test".into(),
+                    },
+                    input_refs: vec![key.into()],
+                    idempotency_key: key.into(),
+                    payload: serde_json::to_value(&params).unwrap(),
+                    scheduled_at: None,
+                    deadline: None,
+                    timeout_seconds: 60,
+                    max_attempts: 1,
+                },
+                "demo-research",
+                MarketClass::Forex,
+                "EXNESS",
+                InvocationMode::DirectUser,
+                ts("2026-02-11T00:00:00Z"),
+            )
+            .unwrap();
+        let ResearchJobSubmitOutcome::Admitted(submitted) = submitted else {
+            panic!("expected admitted");
+        };
+        let job = store
+            .claim_job(&submitted.job.job_id, ts("2026-02-11T00:00:01Z"))
+            .unwrap()
+            .unwrap();
+        let identity = serde_json::to_value(&params.trial_identity).unwrap();
+        let run_id = format!("srun-{}-a1", job.job_id);
+        let begun = store.begin_strategy_run(
+            &NewStrategyTrial {
+                trial_hash_sha256: params.trial_hash_sha256.clone(),
+                strategy_id: EWMAC_STRATEGY_ID.into(),
+                strategy_version: "v1".into(),
+                identity_json: aiges_domain::canonical_json_string(&identity).unwrap(),
+            },
+            &NewStrategyRun {
+                run_id: run_id.clone(),
+                trial_hash_sha256: params.trial_hash_sha256.clone(),
+                job_id: job.job_id.clone(),
+                attempt_number: 1,
+                strategy_id: EWMAC_STRATEGY_ID.into(),
+                strategy_version: "v1".into(),
+                engine_version: "aiges-worker-ewmac-v0.1.0".into(),
+                instrument: "EURUSD".into(),
+                data_origin: DataOriginClass::SyntheticFixture,
+                calendar_version: first.calendar_version.clone(),
+                calendar_sha256: calendar_sha256.into(),
+                config_versions_json: "{}".into(),
+                range_start_utc: None,
+                range_end_utc: ts(end),
+                warm_up_status: "not_configured".into(),
+                provenance_digest_sha256: proof.digest_hex(),
+            },
+            Some(&proof),
+            now,
+        );
+        (job, run_id, begun)
+    };
+    let commit = |store: &mut SqliteMarketStore, job: &aiges_domain::JobContract, run_id: &str| {
+        let mut dec = stored[0].clone();
+        dec.signal_id = format!("sig-audit-{run_id}");
+        let decisions = vec![dec];
+        let report = ReportContract {
+            report_id: format!("rep-{run_id}"),
+            job_id: job.job_id.clone(),
+            producer: "test".into(),
+            schema_version: REPORT_SCHEMA_VERSION.into(),
+            scope: job.scope.clone(),
+            generated_at: now,
+            decision_time: ts(end),
+            findings: vec!["storage_profile=strategy_tables_v1".into()],
+            supporting_evidence: vec![],
+            opposing_evidence: vec![],
+            limitations: vec![],
+            source_refs: vec!["audit".into()],
+            reason: "audit".into(),
+            payload_hash_sha256: String::new(),
+            supersedes: None,
+        }
+        .with_computed_payload_hash()
+        .unwrap();
+        store.commit_strategy_run_and_succeed_job(
+            &job.job_id,
+            1,
+            &StrategyRunCommit {
+                run_id: run_id.into(),
+                strategy_id: EWMAC_STRATEGY_ID.into(),
+                instrument: "EURUSD".into(),
+                calendar_sha256: first.calendar_sha256.clone(),
+                trial_hash_sha256: params.trial_hash_sha256.clone(),
+                data_origin: DataOriginClass::SyntheticFixture,
+                provenance_digest_sha256: proof.digest_hex(),
+                decisions_digest_sha256: compute_ewmac_decisions_digest(&decisions, &[]).unwrap(),
+                decisions,
+                account_decisions: vec![],
+                counts: Default::default(),
+                summary_reason: "audit".into(),
+                proof,
+            },
+            Some(&proof),
+            None,
+            &report,
+            now,
+        )
+    };
+    let decisions_now = |store: &SqliteMarketStore| {
+        store
+            .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
+            .unwrap()
+            .len()
+    };
+
+    // 1. A second calendar for the same strategy and instrument never gets a run (K-46).
+    let (_, _, begun) = start(&mut store, "audit-calendar", &"f".repeat(64));
+    assert!(begun.unwrap_err().to_string().contains("calendar conflict"));
+    let runs = store
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap();
+    assert_eq!(runs.len(), 1, "a rejected run must not be stored");
+
+    // 2. Cancel requested before the commit: job CANCELLED, no decision, run closed as failed.
+    let (job, run_id, begun) = start(&mut store, "audit-cancel", &first.calendar_sha256);
+    begun.unwrap();
+    store.request_cancel(&job.job_id, now).unwrap();
+    commit(&mut store, &job, &run_id).unwrap();
+    let after = store.get_job(&job.job_id).unwrap().unwrap();
+    assert_eq!(after.status, JobStatus::Cancelled);
+    assert_eq!(decisions_now(&store), stored.len());
+    let run = store.load_strategy_run(&run_id).unwrap().unwrap();
+    assert_eq!(run.outcome.unwrap().status, "failed");
+
+    // 3. A non-synthetic artifact that appears after the run started blocks the commit (K-56).
+    let (job, run_id, begun) = start(&mut store, "audit-origin", &first.calendar_sha256);
+    begun.unwrap();
+    let (_, reg) = demo_registration();
+    store
+        .persist_intraday_page(
+            "run-late-real",
+            "audit",
+            DataOriginClass::ForwardRecorded,
+            now,
+            &RawArtifact {
+                artifact_id: "art-late-real".into(),
+                provider: "exness".into(),
+                source_product: "bars_h1".into(),
+                file_name: "late_real.json".into(),
+                file_size_bytes: 2,
+                sha256_hex: "c".repeat(64),
+                origin_class: DataOriginClass::ForwardRecorded,
+                schema_version: "1".into(),
+                received_at: now,
+                limitations: vec![],
+            },
+            &reg,
+            "H1",
+            &[],
+            &[],
+            None,
+        )
+        .unwrap();
+    let err = commit(&mut store, &job, &run_id).unwrap_err();
+    assert!(
+        err.to_string().contains(REASON_NON_SYNTHETIC_INPUT),
+        "{err}"
+    );
+    assert_eq!(decisions_now(&store), stored.len());
 }
