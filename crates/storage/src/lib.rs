@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -33,7 +34,9 @@ pub use derived_bars::{
     DERIVED_DAILY_MARKET_DATA_DIGEST_VERSION,
 };
 pub use ewmac::{
-    validate_ewmac_reports_consistency, validate_single_calendar_sha, StoredIntradayBarWithOrigin,
+    seed_legacy_v15_option_a_db_for_test, validate_single_calendar_sha, IntradayH1RunCache,
+    NewStrategyRun, NewStrategyTrial, StoredIntradayBarWithOrigin, StoredStrategyRun,
+    StoredStrategyRunOutcome, StoredStrategyTrial, StrategyRunCommit,
 };
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
@@ -469,9 +472,25 @@ fn enable_wal_mode(
 pub struct SqliteMarketStore {
     conn: Connection,
     data_dir: Option<PathBuf>,
+    h1_read_queries: Cell<usize>,
+    pending_strategy_commits: BTreeMap<(aiges_domain::JobId, u32), StrategyRunCommit>,
 }
 
 impl SqliteMarketStore {
+    pub(crate) fn record_h1_read_query(&self) {
+        self.h1_read_queries.set(self.h1_read_queries.get() + 1);
+    }
+
+    /// Number of SQL queries against `intraday_bars` for timeframe `H1` executed on this store
+    /// since open or last [`Self::reset_h1_read_query_count`] (P0B-06-A9).
+    pub fn h1_read_query_count(&self) -> usize {
+        self.h1_read_queries.get()
+    }
+
+    pub fn reset_h1_read_query_count(&self) {
+        self.h1_read_queries.set(0);
+    }
+
     pub fn open(path: &Path) -> DomainResult<Self> {
         let data_dir = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => {
@@ -500,6 +519,8 @@ impl SqliteMarketStore {
         Ok(Self {
             conn,
             data_dir: Some(data_dir),
+            h1_read_queries: Cell::new(0),
+            pending_strategy_commits: BTreeMap::new(),
         })
     }
 
@@ -530,6 +551,8 @@ impl SqliteMarketStore {
         Ok(Self {
             conn,
             data_dir: Some(data_dir),
+            h1_read_queries: Cell::new(0),
+            pending_strategy_commits: BTreeMap::new(),
         })
     }
 
@@ -543,6 +566,8 @@ impl SqliteMarketStore {
         Ok(Self {
             conn,
             data_dir: None,
+            h1_read_queries: Cell::new(0),
+            pending_strategy_commits: BTreeMap::new(),
         })
     }
 
@@ -3564,7 +3589,8 @@ mod tests {
                 (12, "saksi_price_versions".to_string()),
                 (13, "event_natural_keys".to_string()),
                 (14, "derived_daily_bars".to_string()),
-                (15, "derived_daily_bar_versions".to_string())
+                (15, "derived_daily_bar_versions".to_string()),
+                (16, "strategy_storage".to_string())
             ]
         );
 
@@ -3577,7 +3603,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 15);
+        assert_eq!(count, 16);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3611,7 +3637,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 16, "rejected database must keep its version rows");
+        assert_eq!(rows, 17, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }

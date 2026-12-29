@@ -604,6 +604,9 @@ impl SqliteMarketStore {
         timeframe: &str,
         as_of: Option<DateTime<Utc>>,
     ) -> DomainResult<Vec<StoredIntradayRow>> {
+        if timeframe == "H1" {
+            self.record_h1_read_query();
+        }
         let mut stmt = self
             .conn
             .prepare(

@@ -23,10 +23,7 @@ use crate::quality::DataQuality;
 
 pub const EWMAC_STRATEGY_ID: &str = "ewmac-16-64";
 pub const EWMAC_STRATEGY_VERSION: &str = "v1";
-pub const EWMAC_STORAGE_PROFILE: &str = "demo_synthetic_v1";
-pub const EWMAC_REPORT_PAYLOAD_PREFIX: &str = "EWMAC_REPORT_PAYLOAD_V1:";
-pub const EWMAC_TRIAL_MUTABILITY_DISCLAIMER: &str =
-    "Option A trial log lives in mutable jobs payload / job_reports: NOT statistical evidence and does NOT satisfy FR-RESEARCH-23 (K-56). Synthetic data only; NOT evidence of edge.";
+pub const STRATEGY_STORAGE_PROFILE_V1: &str = "strategy_tables_v1";
 pub const INSTRUMENT_SPECS_DEMO_VERSION: &str = "instrument-specs-demo-synthetic-v0.1";
 pub const EWMAC_RUN_CONFIG_VERSION: &str = "ewmac-run-config-v1";
 pub const EWMAC_STATUS_SYNTHETIC_TEST_ONLY: &str = "synthetic_test_only";
@@ -38,6 +35,25 @@ pub enum ValueStatus {
     Known,
     NotApplicable,
     Unknown,
+}
+
+impl ValueStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Known => "known",
+            Self::NotApplicable => "not_applicable",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "known" => Some(Self::Known),
+            "not_applicable" => Some(Self::NotApplicable),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +126,11 @@ impl<T> AuditedValue<T> {
                 if self.value.is_none() {
                     return Err(DomainError::ValidationError(
                         "audited value with status 'known' must carry a value".to_string(),
+                    ));
+                }
+                if self.reason.is_some() {
+                    return Err(DomainError::ValidationError(
+                        "audited value with status 'known' must not carry a reason".to_string(),
                     ));
                 }
             }
@@ -470,7 +491,7 @@ impl EwmacTrialIdentity {
     }
 }
 
-/// Summary counts stored in every Option A EWMAC job report (`Bab 4.9`).
+/// Summary counts stored per strategy run outcome (`P0B-16`, `K-56`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct EwmacReportCounts {
     pub by_decision: BTreeMap<String, usize>,
@@ -479,102 +500,6 @@ pub struct EwmacReportCounts {
     pub exit_events_created: usize,
     pub exit_events_failed_timeout_within_24h: usize,
     pub exit_events_failed_timeout_passed: usize,
-}
-
-/// Option A structured report payload serialized into `ReportContract.findings` (`K-56`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EwmacJobReportPayload {
-    pub storage_profile: String,
-    pub trial_mutability_disclaimer: String,
-    pub data_origin: DataOriginClass,
-    pub warm_up_status: String,
-    pub strategy_id: String,
-    pub strategy_version: String,
-    pub engine_version: String,
-    pub instrument: String,
-    pub calendar_version: String,
-    pub calendar_sha256: String,
-    pub config_versions_sha256: BTreeMap<String, String>,
-    pub trial_identity: EwmacTrialIdentity,
-    pub trial_hash_sha256: String,
-    pub provenance_digest_sha256: String,
-    pub decisions: Vec<EwmacDecisionRecord>,
-    pub account_decisions: Vec<EwmacAccountDecisionRecord>,
-    pub counts: EwmacReportCounts,
-    /// Deterministic SHA-256 over decisions, exit events/failures, and account decisions (NO wall clock).
-    pub decisions_digest_sha256: String,
-    pub run_note: String,
-}
-
-impl EwmacJobReportPayload {
-    pub fn validate(&self) -> DomainResult<()> {
-        if self.storage_profile != EWMAC_STORAGE_PROFILE {
-            return Err(DomainError::ValidationError(format!(
-                "unsupported EWMAC storage_profile '{}' (expected '{EWMAC_STORAGE_PROFILE}')",
-                self.storage_profile
-            )));
-        }
-        if self.trial_mutability_disclaimer.trim().is_empty() {
-            return Err(DomainError::ValidationError(
-                "EWMAC report must include non-empty trial_mutability_disclaimer (K-56, M40)"
-                    .to_string(),
-            ));
-        }
-        if self.data_origin != DataOriginClass::SyntheticFixture {
-            return Err(DomainError::ValidationError(format!(
-                "non_synthetic_input: EWMAC report has data_origin '{}'",
-                self.data_origin.as_str()
-            )));
-        }
-        let expected_trial_hash = self.trial_identity.trial_hash_sha256()?;
-        if self.trial_hash_sha256 != expected_trial_hash {
-            return Err(DomainError::ValidationError(format!(
-                "trial_hash_sha256 mismatch: declared {} != computed {}",
-                self.trial_hash_sha256, expected_trial_hash
-            )));
-        }
-        for dec in &self.decisions {
-            dec.validate()?;
-        }
-        for acct in &self.account_decisions {
-            acct.validate()?;
-        }
-        let expected_digest =
-            compute_ewmac_decisions_digest(&self.decisions, &self.account_decisions)?;
-        if self.decisions_digest_sha256 != expected_digest {
-            return Err(DomainError::ValidationError(format!(
-                "decisions_digest_sha256 mismatch: declared {} != computed {}",
-                self.decisions_digest_sha256, expected_digest
-            )));
-        }
-        Ok(())
-    }
-
-    pub fn encode_finding(&self) -> DomainResult<String> {
-        self.validate()?;
-        let val = serde_json::to_value(self).map_err(|e| {
-            DomainError::ValidationError(format!("EWMAC report serialization failed: {e}"))
-        })?;
-        Ok(format!(
-            "{EWMAC_REPORT_PAYLOAD_PREFIX}{}",
-            canonical_json_string(&val)?
-        ))
-    }
-
-    pub fn decode_from_findings(findings: &[String]) -> DomainResult<Option<Self>> {
-        let Some(entry) = findings
-            .iter()
-            .find(|f| f.starts_with(EWMAC_REPORT_PAYLOAD_PREFIX))
-        else {
-            return Ok(None);
-        };
-        let raw_json = &entry[EWMAC_REPORT_PAYLOAD_PREFIX.len()..];
-        let payload: Self = serde_json::from_str(raw_json).map_err(|e| {
-            DomainError::ValidationError(format!("invalid EWMAC report payload JSON: {e}"))
-        })?;
-        payload.validate()?;
-        Ok(Some(payload))
-    }
 }
 
 /// Computes deterministic digest strictly from logical decisions, exit events/failures, and
@@ -908,5 +833,28 @@ mod tests {
             );
         }
         assert!(dec!(0).is_zero());
+    }
+
+    #[test]
+    fn audited_value_rejects_known_with_reason() {
+        let bad = r#"{"value":"1.25","status":"known","reason":"unexpected_reason"}"#;
+        let err = serde_json::from_str::<AuditedValue<Decimal>>(bad).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("status 'known' must not carry a reason"),
+            "unexpected error: {err}"
+        );
+
+        let direct = AuditedValue {
+            value: Some(dec!(1.25)),
+            status: ValueStatus::Known,
+            reason: Some("unexpected_reason".to_string()),
+        };
+        let err = direct.validate().unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("status 'known' must not carry a reason"),
+            "unexpected error: {err}"
+        );
     }
 }
