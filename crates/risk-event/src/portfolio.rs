@@ -439,7 +439,7 @@ pub struct PortfolioRiskAssessment {
 }
 
 /// True when `as_of` is not in the future and at most `max_age_seconds` old.
-fn is_fresh(as_of: DateTime<Utc>, max_age_seconds: i64, now: DateTime<Utc>) -> bool {
+pub(crate) fn is_fresh(as_of: DateTime<Utc>, max_age_seconds: i64, now: DateTime<Utc>) -> bool {
     max_age_seconds >= 0
         && as_of <= now
         && now - as_of <= Duration::try_seconds(max_age_seconds).unwrap_or(Duration::MAX)
@@ -451,7 +451,7 @@ pub type CostModels = BTreeMap<String, CostModel>;
 
 /// Model of `instrument` (case-insensitive) when its contract size matches the position/spec.
 /// Two models for one instrument are ambiguous and count as none.
-fn cost_model_for<'a>(
+pub(crate) fn cost_model_for<'a>(
     models: &'a CostModels,
     instrument: &str,
     contract_size: Decimal,
@@ -1010,6 +1010,198 @@ fn dedup_push(codes: &mut Vec<String>, reasons: &mut Vec<String>, code: &str, re
     reasons.push(reason);
 }
 
+/// Per-lot proposal costs, risk, margin, and notional at the effective gap. Shared by
+/// `evaluate_portfolio_risk` and the manual-order assessment so both use one formula.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ProposalPerLot {
+    pub entry_cost_per_lot: Decimal,
+    pub exit_cost_sl_per_lot: Decimal,
+    pub exit_cost_tp_per_lot: Decimal,
+    pub roundtrip_cost_tp_per_lot: Decimal,
+    pub sl_dist_price: Decimal,
+    pub tp_dist_price: Decimal,
+    pub sl_price_loss_per_lot: Decimal,
+    pub planned_risk_per_lot: Decimal,
+    pub stressed_risk_per_lot_no_swap: Decimal,
+    pub swap_stress_proposal_per_lot: Decimal,
+    pub stressed_risk_per_lot_total: Decimal,
+    pub notional_per_lot: Decimal,
+    pub margin_per_lot: Decimal,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_proposal_per_lot(
+    cost_model: &CostModel,
+    spec: &InstrumentRiskSpec,
+    proposal: &Tier1Proposal,
+    gap_price: Decimal,
+    rules: &Tier1MasterRulesV2,
+    max_holding_horizon_seconds: i64,
+    fx_q2a: Decimal,
+    fx_cm2a: Decimal,
+) -> Result<ProposalPerLot, String> {
+    let dir = proposal.direction;
+    let entry_cost_per_lot =
+        entry_cost_per_lot_account(cost_model, spec, proposal, fx_q2a, fx_cm2a)
+            .map_err(|e| format!("entry cost model error: {e}"))?;
+    let exit_cost_sl_per_lot = exit_cost_per_lot_account(
+        cost_model,
+        spec,
+        proposal,
+        proposal.stop_loss,
+        fx_q2a,
+        fx_cm2a,
+    )
+    .map_err(|e| format!("exit SL cost model error: {e}"))?;
+    let (exit_cost_tp_per_lot, tp_dist_price) = match proposal.take_profit {
+        Some(take_profit) => (
+            exit_cost_per_lot_account(cost_model, spec, proposal, take_profit, fx_q2a, fx_cm2a)
+                .map_err(|e| format!("exit TP cost model error: {e}"))?,
+            dir.pnl_per_unit(proposal.entry_worst, take_profit),
+        ),
+        None => (Decimal::ZERO, Decimal::ZERO),
+    };
+    let sl_dist_price = dir.risk_per_unit(proposal.entry_worst, proposal.stop_loss);
+    let stressed_exit_price = match dir {
+        Direction::Long => (proposal.stop_loss - gap_price).max(Decimal::ZERO),
+        Direction::Short => proposal.stop_loss + gap_price,
+    };
+    let exit_cost_stressed_per_lot = exit_cost_per_lot_account(
+        cost_model,
+        spec,
+        proposal,
+        stressed_exit_price,
+        fx_q2a,
+        fx_cm2a,
+    )
+    .map_err(|e| format!("stressed exit cost model error: {e}"))?;
+
+    let sl_price_loss_per_lot = sl_dist_price * spec.contract_size * fx_q2a;
+    let planned_risk_per_lot = sl_price_loss_per_lot + entry_cost_per_lot + exit_cost_sl_per_lot;
+    let stressed_risk_per_lot_no_swap = (sl_dist_price + gap_price) * spec.contract_size * fx_q2a
+        + entry_cost_per_lot
+        + exit_cost_stressed_per_lot;
+    let swap_stress_proposal_per_lot = swap_stress_per_lot(
+        cost_model,
+        dir,
+        max_holding_horizon_seconds,
+        rules.swap_stress_band,
+        fx_cm2a,
+    );
+    let stressed_risk_per_lot_total = stressed_risk_per_lot_no_swap + swap_stress_proposal_per_lot;
+    let notional_per_lot =
+        proposal_notional_per_lot(proposal.entry_worst, spec.contract_size, fx_q2a);
+    let margin_per_lot = margin_for_notional(notional_per_lot, spec.margin_requirement_rate);
+    let roundtrip_cost_tp_per_lot = entry_cost_per_lot + exit_cost_tp_per_lot;
+
+    Ok(ProposalPerLot {
+        entry_cost_per_lot,
+        exit_cost_sl_per_lot,
+        exit_cost_tp_per_lot,
+        roundtrip_cost_tp_per_lot,
+        sl_dist_price,
+        tp_dist_price,
+        sl_price_loss_per_lot,
+        planned_risk_per_lot,
+        stressed_risk_per_lot_no_swap,
+        swap_stress_proposal_per_lot,
+        stressed_risk_per_lot_total,
+        notional_per_lot,
+        margin_per_lot,
+    })
+}
+
+/// Notional of one lot in account currency (shared formula for proposals and margin sufficiency).
+pub(crate) fn proposal_notional_per_lot(
+    entry_worst: Decimal,
+    contract_size: Decimal,
+    fx_q2a: Decimal,
+) -> Decimal {
+    entry_worst * contract_size * fx_q2a
+}
+
+/// Margin required for a notional in account currency (shared formula).
+pub(crate) fn margin_for_notional(
+    notional_account: Decimal,
+    margin_requirement_rate: Decimal,
+) -> Decimal {
+    notional_account * margin_requirement_rate
+}
+
+/// Exact totals and limits of a proposal at a concrete lot. Shared by
+/// `evaluate_portfolio_risk` and `assess_manual_order`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ProposalAtLot {
+    pub entry_cost_total: Decimal,
+    pub exit_cost_at_sl_total: Decimal,
+    pub roundtrip_cost_at_tp_total: Decimal,
+    pub planned_risk: Decimal,
+    pub stressed_risk: Decimal,
+    pub net_tp: Decimal,
+    pub net_rr: Decimal,
+    pub breakeven_winrate: Option<Decimal>,
+    pub margin_required: Decimal,
+    pub margin_utilization_after_pct: Decimal,
+    pub exposure: ExposureBreakdown,
+    pub cluster_exposures: BTreeMap<String, Decimal>,
+    pub swap_stress_proposal: Decimal,
+    pub aggregate_risk_used: Decimal,
+    pub aggregate_stress_used: Decimal,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_proposal_at_lot(
+    per_lot: &ProposalPerLot,
+    lot_final: Decimal,
+    direction: Direction,
+    spec: &InstrumentRiskSpec,
+    account: &AccountPortfolioSnapshot,
+    b04a_account: &AccountRiskSnapshot,
+    forward_open_total: Decimal,
+    stressed_open_total: Decimal,
+    cluster_open: &BTreeMap<String, Decimal>,
+    proposal_cluster_keys: &[String],
+    fx_q2a: Decimal,
+) -> ProposalAtLot {
+    let entry_cost_total = per_lot.entry_cost_per_lot * lot_final;
+    let exit_cost_at_sl_total = per_lot.exit_cost_sl_per_lot * lot_final;
+    let roundtrip_cost_at_tp_total = per_lot.roundtrip_cost_tp_per_lot * lot_final;
+    let planned_risk = per_lot.planned_risk_per_lot * lot_final;
+    let stressed_risk = per_lot.stressed_risk_per_lot_total * lot_final;
+    let net_tp = per_lot.tp_dist_price * spec.contract_size * fx_q2a * lot_final
+        - roundtrip_cost_at_tp_total;
+    let (net_rr, breakeven_winrate) = compute_net_rr_and_breakeven(net_tp, planned_risk);
+    let margin_required = per_lot.margin_per_lot * lot_final;
+    let margin_utilization_after_pct = (account.margin_used + margin_required) / account.equity_now;
+    let new_notional = per_lot.notional_per_lot * lot_final;
+    let exposure = compute_exposure_breakdown(b04a_account, spec, direction, new_notional);
+    let mut cluster_exposures = cluster_open.clone();
+    for key in proposal_cluster_keys {
+        *cluster_exposures
+            .entry(key.clone())
+            .or_insert(Decimal::ZERO) += new_notional;
+    }
+    let aggregate_risk_used = forward_open_total + planned_risk;
+    let aggregate_stress_used = stressed_open_total + stressed_risk;
+    ProposalAtLot {
+        entry_cost_total,
+        exit_cost_at_sl_total,
+        roundtrip_cost_at_tp_total,
+        planned_risk,
+        stressed_risk,
+        net_tp,
+        net_rr,
+        breakeven_winrate,
+        margin_required,
+        margin_utilization_after_pct,
+        exposure,
+        cluster_exposures,
+        swap_stress_proposal: per_lot.swap_stress_proposal_per_lot * lot_final,
+        aggregate_risk_used,
+        aggregate_stress_used,
+    }
+}
+
 /// Evaluates a proposal against B-04a Tier-1 plus B-04b portfolio constraints (FR-RISK-04,
 /// FR-RISK-16, FR-RISK-19, cluster OD-23d) and returns one structured assessment.
 ///
@@ -1470,67 +1662,29 @@ pub fn evaluate_portfolio_risk(
         out.tier1_baseline = Some(baseline);
         return Ok(out);
     };
-    let Some(take_profit) = proposal.take_profit else {
+    if proposal.take_profit.is_none() {
         out.decision = RiskDecision::Reject;
         out.reason_codes = baseline.reason_codes.clone();
         out.reasons = baseline.reasons.clone();
         out.tier1_baseline = Some(baseline);
         return Ok(out);
-    };
+    }
 
-    let entry_cost_per_lot =
-        entry_cost_per_lot_account(cost_model, spec, proposal, fx_q2a, fx_cm2a)
-            .map_err(|e| format!("entry cost model error: {e}"))?;
-    let exit_cost_sl_per_lot = exit_cost_per_lot_account(
+    let per_lot = compute_proposal_per_lot(
         cost_model,
         spec,
         proposal,
-        proposal.stop_loss,
-        fx_q2a,
-        fx_cm2a,
-    )
-    .map_err(|e| format!("exit SL cost model error: {e}"))?;
-    let exit_cost_tp_per_lot =
-        exit_cost_per_lot_account(cost_model, spec, proposal, take_profit, fx_q2a, fx_cm2a)
-            .map_err(|e| format!("exit TP cost model error: {e}"))?;
-    let sl_dist_price = dir.risk_per_unit(proposal.entry_worst, proposal.stop_loss);
-    let tp_dist_price = dir.pnl_per_unit(proposal.entry_worst, take_profit);
-    let stressed_exit_price = match dir {
-        Direction::Long => (proposal.stop_loss - proposal_gap.gap_price).max(Decimal::ZERO),
-        Direction::Short => proposal.stop_loss + proposal_gap.gap_price,
-    };
-    let exit_cost_stressed_per_lot = exit_cost_per_lot_account(
-        cost_model,
-        spec,
-        proposal,
-        stressed_exit_price,
-        fx_q2a,
-        fx_cm2a,
-    )
-    .map_err(|e| format!("stressed exit cost model error: {e}"))?;
-
-    let sl_price_loss_per_lot = sl_dist_price * spec.contract_size * fx_q2a;
-    let planned_risk_per_lot = sl_price_loss_per_lot + entry_cost_per_lot + exit_cost_sl_per_lot;
-    let stressed_risk_per_lot_no_swap =
-        (sl_dist_price + proposal_gap.gap_price) * spec.contract_size * fx_q2a
-            + entry_cost_per_lot
-            + exit_cost_stressed_per_lot;
-    let swap_stress_proposal_per_lot = swap_stress_per_lot(
-        cost_model,
-        dir,
+        proposal_gap.gap_price,
+        rules,
         request.proposal.max_holding_horizon_seconds,
-        rules.swap_stress_band,
+        fx_q2a,
         fx_cm2a,
-    );
-    let stressed_risk_per_lot_total = stressed_risk_per_lot_no_swap + swap_stress_proposal_per_lot;
-    let notional_per_lot = proposal.entry_worst * spec.contract_size * fx_q2a;
-    let margin_per_lot = notional_per_lot * spec.margin_requirement_rate;
-    let roundtrip_cost_tp_per_lot = entry_cost_per_lot + exit_cost_tp_per_lot;
+    )?;
 
-    if planned_risk_per_lot <= Decimal::ZERO
-        || stressed_risk_per_lot_total <= Decimal::ZERO
-        || notional_per_lot <= Decimal::ZERO
-        || margin_per_lot <= Decimal::ZERO
+    if per_lot.planned_risk_per_lot <= Decimal::ZERO
+        || per_lot.stressed_risk_per_lot_total <= Decimal::ZERO
+        || per_lot.notional_per_lot <= Decimal::ZERO
+        || per_lot.margin_per_lot <= Decimal::ZERO
     {
         out.decision = RiskDecision::Reject;
         dedup_push(
@@ -1548,7 +1702,7 @@ pub fn evaluate_portfolio_risk(
     //    aggregate stressed budget (FR-RISK-19), cluster limit (OD-23d).
     let lot_by_tier1 = baseline.lot_size;
     let lot_by_stressed_per_trade = floor_lot_to_step(
-        stressed_risk_budget / stressed_risk_per_lot_total,
+        stressed_risk_budget / per_lot.stressed_risk_per_lot_total,
         spec.lot_step,
     )
     .unwrap_or(Decimal::ZERO);
@@ -1558,7 +1712,7 @@ pub fn evaluate_portfolio_risk(
             .max(Decimal::ZERO);
     let lot_by_aggregate_risk = floor_lot_to_step(
         if remaining_capacity > Decimal::ZERO {
-            remaining_capacity / planned_risk_per_lot
+            remaining_capacity / per_lot.planned_risk_per_lot
         } else {
             Decimal::ZERO
         },
@@ -1569,7 +1723,7 @@ pub fn evaluate_portfolio_risk(
     let remaining_stress = (portfolio_stress_budget - stressed_open_total).max(Decimal::ZERO);
     let lot_by_stressed_aggregate = floor_lot_to_step(
         if remaining_stress > Decimal::ZERO {
-            remaining_stress / stressed_risk_per_lot_total
+            remaining_stress / per_lot.stressed_risk_per_lot_total
         } else {
             Decimal::ZERO
         },
@@ -1595,7 +1749,7 @@ pub fn evaluate_portfolio_risk(
         let remaining = (cluster_limit_amount - existing).max(Decimal::ZERO);
         let lot_c = floor_lot_to_step(
             if remaining > Decimal::ZERO {
-                remaining / notional_per_lot
+                remaining / per_lot.notional_per_lot
             } else {
                 Decimal::ZERO
             },
@@ -1680,63 +1834,62 @@ pub fn evaluate_portfolio_risk(
     }
 
     // 9. Recompute exact totals at the final lot and re-verify every limit.
-    let entry_cost_total = entry_cost_per_lot * lot_final;
-    let exit_cost_at_sl_total = exit_cost_sl_per_lot * lot_final;
-    let roundtrip_cost_at_tp_total = roundtrip_cost_tp_per_lot * lot_final;
-    let planned_risk = planned_risk_per_lot * lot_final;
-    let stressed_risk = stressed_risk_per_lot_total * lot_final;
-    let net_tp =
-        tp_dist_price * spec.contract_size * fx_q2a * lot_final - roundtrip_cost_at_tp_total;
-    let (net_rr, breakeven_winrate) = compute_net_rr_and_breakeven(net_tp, planned_risk);
-    let margin_required = margin_per_lot * lot_final;
-    let margin_utilization_after_pct = (account.margin_used + margin_required) / equity_now;
-    let new_notional = notional_per_lot * lot_final;
-    let exposure_after = compute_exposure_breakdown(&b04a_account, spec, dir, new_notional);
-    let mut cluster_after = out.cluster_exposures.clone();
-    for key in &proposal_cluster_keys {
-        *cluster_after.entry(key.clone()).or_insert(Decimal::ZERO) += new_notional;
-    }
+    let at_lot = compute_proposal_at_lot(
+        &per_lot,
+        lot_final,
+        dir,
+        spec,
+        account,
+        &b04a_account,
+        forward_open_total,
+        stressed_open_total,
+        &out.cluster_exposures,
+        &proposal_cluster_keys,
+        fx_q2a,
+    );
 
     let mut violations: Vec<(String, String)> = verify_all_limits_at_lot(
         lot_final,
         spec,
         &b04a_account,
         &rules_v1,
-        planned_risk,
+        at_lot.planned_risk,
         planned_risk_budget,
-        stressed_risk,
+        at_lot.stressed_risk,
         stressed_risk_budget,
-        margin_required,
-        &exposure_after,
-        net_tp,
-        net_rr,
+        at_lot.margin_required,
+        &at_lot.exposure,
+        at_lot.net_tp,
+        at_lot.net_rr,
     );
-    let aggregate_risk_used = forward_open_total + planned_risk;
-    if aggregate_risk_used > daily_loss.hard_limit_amount - daily_loss.current_loss {
+    if at_lot.aggregate_risk_used > daily_loss.hard_limit_amount - daily_loss.current_loss {
         violations.push((
             REASON_LIMIT_BREACHED_AT_FINAL_LOT.to_string(),
             format!(
                 "aggregate risk {} (forward open {} + planned risk {}) exceeds hard limit {} - current loss {}",
-                aggregate_risk_used,
+                at_lot.aggregate_risk_used,
                 forward_open_total,
-                planned_risk,
+                at_lot.planned_risk,
                 daily_loss.hard_limit_amount,
                 daily_loss.current_loss
             ),
         ));
     }
-    let aggregate_stress_used = stressed_open_total + stressed_risk;
-    if aggregate_stress_used > portfolio_stress_budget {
+    if at_lot.aggregate_stress_used > portfolio_stress_budget {
         violations.push((
             REASON_LIMIT_BREACHED_AT_FINAL_LOT.to_string(),
             format!(
                 "aggregate stressed exposure {} (open {} + proposal {}) exceeds portfolio stress budget {}",
-                aggregate_stress_used, stressed_open_total, stressed_risk, portfolio_stress_budget
+                at_lot.aggregate_stress_used, stressed_open_total, at_lot.stressed_risk, portfolio_stress_budget
             ),
         ));
     }
     for key in &proposal_cluster_keys {
-        let value = cluster_after.get(key).copied().unwrap_or(Decimal::ZERO);
+        let value = at_lot
+            .cluster_exposures
+            .get(key)
+            .copied()
+            .unwrap_or(Decimal::ZERO);
         if value > cluster_limit_amount {
             violations.push((
                 REASON_LIMIT_BREACHED_AT_FINAL_LOT.to_string(),
@@ -1748,21 +1901,21 @@ pub fn evaluate_portfolio_risk(
     }
 
     out.lot_size = lot_final;
-    out.planned_risk = planned_risk;
-    out.stressed_risk = stressed_risk;
-    out.entry_cost_total = entry_cost_total;
-    out.exit_cost_at_sl_total = exit_cost_at_sl_total;
-    out.roundtrip_cost_at_tp_total = roundtrip_cost_at_tp_total;
-    out.net_tp = net_tp;
-    out.net_rr = net_rr;
-    out.breakeven_winrate = breakeven_winrate;
-    out.margin_required = margin_required;
-    out.margin_utilization_after_pct = margin_utilization_after_pct;
-    out.exposure = exposure_after;
-    out.cluster_exposures = cluster_after;
-    out.swap_stress_proposal = swap_stress_proposal_per_lot * lot_final;
-    out.aggregate_risk_used = aggregate_risk_used;
-    out.aggregate_stress_used = aggregate_stress_used;
+    out.planned_risk = at_lot.planned_risk;
+    out.stressed_risk = at_lot.stressed_risk;
+    out.entry_cost_total = at_lot.entry_cost_total;
+    out.exit_cost_at_sl_total = at_lot.exit_cost_at_sl_total;
+    out.roundtrip_cost_at_tp_total = at_lot.roundtrip_cost_at_tp_total;
+    out.net_tp = at_lot.net_tp;
+    out.net_rr = at_lot.net_rr;
+    out.breakeven_winrate = at_lot.breakeven_winrate;
+    out.margin_required = at_lot.margin_required;
+    out.margin_utilization_after_pct = at_lot.margin_utilization_after_pct;
+    out.exposure = at_lot.exposure;
+    out.cluster_exposures = at_lot.cluster_exposures;
+    out.swap_stress_proposal = at_lot.swap_stress_proposal;
+    out.aggregate_risk_used = at_lot.aggregate_risk_used;
+    out.aggregate_stress_used = at_lot.aggregate_stress_used;
 
     if !violations.is_empty() {
         out.decision = RiskDecision::Reject;
@@ -1839,9 +1992,9 @@ pub fn evaluate_portfolio_risk(
             .push(REASON_ALLOW_PASSED_ALL_PORTFOLIO_LIMITS.to_string());
         out.reasons.push(format!(
             "passed all Tier-1 and portfolio limits: lot={lot_final}, net_rr={:.4}, aggregate_risk={}, aggregate_stress={}",
-            net_rr.round_dp(4),
-            aggregate_risk_used,
-            aggregate_stress_used
+            at_lot.net_rr.round_dp(4),
+            at_lot.aggregate_risk_used,
+            at_lot.aggregate_stress_used
         ));
     }
 
