@@ -15,6 +15,7 @@ use std::time::Duration;
 use aiges_data::providers::exness::{
     AccountSummary, ExnessBlockingClient, ExnessCandleSource, ExnessClientError, ExnessCredentials,
 };
+use aiges_data::recorder::parse_price_json_to_points;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::ser::Serializer;
@@ -880,6 +881,16 @@ pub(crate) fn parse_operation_status(value: &Value) -> Result<OperationStatus, E
     })
 }
 
+/// Live Exness orders report a removed SL/TP as `0`, not `null` (`P21-01-A8`). Zero is therefore
+/// "no protection", so a position without a stop loss never looks protected.
+fn opt_protection_price(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+    context: &str,
+) -> Result<Option<Decimal>, ExecutionError> {
+    Ok(opt_nullable_decimal(obj, key, context)?.filter(|price| !price.is_zero()))
+}
+
 fn parse_order_snapshot(value: &Value) -> Result<OrderSnapshot, ExecutionError> {
     let context = "order";
     let obj = as_object(value, context)?;
@@ -890,8 +901,8 @@ fn parse_order_snapshot(value: &Value) -> Result<OrderSnapshot, ExecutionError> 
     let direction = opt_enum(obj, "direction", context, Side::parse)?;
     let instrument = opt_string(obj, "instrument", context)?;
     let price = opt_decimal(obj, "price", context)?;
-    let stop_loss_price = opt_nullable_decimal(obj, "stop_loss_price", context)?;
-    let take_profit_price = opt_nullable_decimal(obj, "take_profit_price", context)?;
+    let stop_loss_price = opt_protection_price(obj, "stop_loss_price", context)?;
+    let take_profit_price = opt_protection_price(obj, "take_profit_price", context)?;
     let create_time = req_datetime(obj, "create_time", context)?;
     let update_time = opt_datetime(obj, "update_time", context)?;
     let volume = opt_decimal(obj, "volume", context)?;
@@ -990,21 +1001,27 @@ pub(crate) fn parse_trading_snapshot(value: &Value) -> Result<TradingSnapshot, E
     })
 }
 
-fn parse_decimal_json_number(
+/// Exness sends some quotes as JSON numbers carrying binary-float noise, for example
+/// `1.0627900000000001` (`P0A-01-F1`). Recovers the `point_digits` grid value the same way the
+/// recorder does; real extra precision is rejected, never rounded.
+fn parse_quote_price(
     value: &Value,
+    point_digits: u32,
     field: &str,
     context: &str,
 ) -> Result<Decimal, ExecutionError> {
-    match value {
-        Value::Number(number) => Decimal::from_str(&number.to_string()).map_err(|_| {
-            ExecutionError::InvalidResponse(format!(
-                "field '{field}' in {context} is not a valid decimal number"
-            ))
-        }),
-        _ => Err(ExecutionError::InvalidResponse(format!(
-            "field '{field}' in {context} must be a JSON number"
-        ))),
+    let invalid = || {
+        ExecutionError::InvalidResponse(format!(
+            "field '{field}' in {context} is not a price on the {point_digits}-digit grid"
+        ))
+    };
+    if !value.is_number() {
+        return Err(invalid());
     }
+    let digits = u8::try_from(point_digits).map_err(|_| invalid())?;
+    parse_price_json_to_points(value, digits)
+        .map(|points| Decimal::new(points, point_digits))
+        .ok_or_else(invalid)
 }
 
 fn map_read_error(err: ExnessClientError) -> ExecutionError {
@@ -1167,7 +1184,7 @@ impl ExnessExecutionAdapter {
     /// Reads the latest M1 bid/ask close for a reference price (read-only GET helper for the
     /// demo probe).
     pub fn latest_bid_ask(&self, instrument: &str) -> Result<(Decimal, Decimal), ExecutionError> {
-        validate_instrument(instrument)?;
+        let point_digits = self.instrument_constraints(instrument)?.point_digits;
         let from = (Utc::now() - chrono::Duration::minutes(10))
             .format("%Y-%m-%dT%H:%M:%SZ")
             .to_string();
@@ -1190,13 +1207,15 @@ impl ExnessExecutionAdapter {
         let last_obj = as_object(last, "candle")?;
         let bid = as_object(required_field(last_obj, "bid", "candle")?, "candle bid")?;
         let ask = as_object(required_field(last_obj, "ask", "candle")?, "candle ask")?;
-        let bid_close = parse_decimal_json_number(
+        let bid_close = parse_quote_price(
             required_field(bid, "close", "candle bid")?,
+            point_digits,
             "close",
             "candle bid",
         )?;
-        let ask_close = parse_decimal_json_number(
+        let ask_close = parse_quote_price(
             required_field(ask, "close", "candle ask")?,
+            point_digits,
             "close",
             "candle ask",
         )?;
@@ -1502,6 +1521,54 @@ mod tests {
         let mutations = server.mutation_count();
         let total = server.requests().len();
         (outcome, mutations, total)
+    }
+
+    /// `P21-01-A8`: a removed SL/TP arrives as zero and must read as absent.
+    #[test]
+    fn zero_protection_price_reads_as_absent() {
+        let read = |raw: &str| {
+            let value: Value = serde_json::from_str(raw).unwrap();
+            opt_protection_price(value.as_object().unwrap(), "stop_loss_price", "order").unwrap()
+        };
+        for raw in [
+            r#"{"stop_loss_price":"0"}"#,
+            r#"{"stop_loss_price":"0.00000"}"#,
+            r#"{"stop_loss_price":null}"#,
+            "{}",
+        ] {
+            assert_eq!(read(raw), None, "{raw}");
+        }
+        assert_eq!(
+            read(r#"{"stop_loss_price":"1.0623"}"#),
+            Some("1.0623".parse().unwrap())
+        );
+    }
+
+    /// `P21-01-A7`: noisy provider quotes land on the grid; real extra precision is refused.
+    #[test]
+    fn quote_price_recovers_float_noise_and_rejects_extra_precision() {
+        let parse = |raw: &str| {
+            parse_quote_price(
+                &serde_json::from_str(raw).unwrap(),
+                5,
+                "close",
+                "candle ask",
+            )
+        };
+        for (raw, want) in [
+            ("1.0627900000000001", "1.06279"),
+            ("1.0850899999999999", "1.08509"),
+            ("1.0628", "1.0628"),
+        ] {
+            assert_eq!(
+                parse(raw).unwrap(),
+                want.parse::<Decimal>().unwrap(),
+                "{raw}"
+            );
+        }
+        for raw in ["1.062795", "\"1.06279\"", "null"] {
+            assert!(parse(raw).is_err(), "{raw}");
+        }
     }
 
     #[test]

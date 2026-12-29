@@ -763,7 +763,10 @@ fn step10_limits(adapter: &ExnessExecutionAdapter) -> StepResult {
         Ok(value) => value,
         Err(err) => return StepResult::fail(NAME, format!("limits error: {err}")),
     };
+    // Live responses wrap the body in an outer `limits` object (`F-32`).
     let global = limits
+        .get("limits")
+        .unwrap_or(&limits)
         .get("rest")
         .and_then(|rest| rest.get("global_account_rate"));
     let limit = global.and_then(|g| g.get("limit")).and_then(|v| v.as_u64());
