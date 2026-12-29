@@ -808,9 +808,11 @@ pub struct EwmacTier1Outcome {
 
 /// Pure Risk Tier-1 screening for EWMAC `signal_reversal` (`Bab 4.7`, `K-55`, `K-56`).
 ///
-/// Unconditionally requires `GapProfileAccessMode::SyntheticFixtureVerified(_)` on EVERY call,
-/// regardless of the gap profile's status (`M37`). Reuses the exact same sizing core as
-/// [`evaluate_tier1_risk_with_mode`], skipping only `min_net_rr`.
+/// Unconditionally requires either `GapProfileAccessMode::SyntheticFixtureVerified(_)` or
+/// `GapProfileAccessMode::PreregisteredRealForward(_)` on EVERY call (`M37`, `P0B-05`).
+/// Real-data forward calls evaluate the gap profile in normal `GapProfileAccessMode::Production`
+/// mode so `synthetic_test_only` gap profiles are always rejected (`F-75`).
+/// Reuses the exact same sizing core as [`evaluate_tier1_risk_with_mode`], skipping only `min_net_rr`.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_tier1_signal_reversal_ewmac(
     proposal: &Tier1Proposal,
@@ -839,9 +841,13 @@ pub fn evaluate_tier1_signal_reversal_ewmac(
     };
     let stressed_risk_budget = rules.stressed_budget_multiplier_m * planned_risk_budget;
 
-    // Boundary 3 / M37: EWMAC Tier 1 ALWAYS requires verified synthetic DB provenance,
-    // regardless of whether the gap profile itself is marked `synthetic_test_only`.
-    if !matches!(mode, GapProfileAccessMode::SyntheticFixtureVerified(_)) {
+    // Boundary 3 / M37 / P0B-05: EWMAC Tier 1 ALWAYS requires verified synthetic DB provenance
+    // or a locked preregistered real-forward proof on every call.
+    if !matches!(
+        mode,
+        GapProfileAccessMode::SyntheticFixtureVerified(_)
+            | GapProfileAccessMode::PreregisteredRealForward(_)
+    ) {
         return EwmacTier1Outcome {
             assessment: build_reject(
                 account,
@@ -855,7 +861,7 @@ pub fn evaluate_tier1_signal_reversal_ewmac(
                 base_exposure,
                 vec![REASON_NON_SYNTHETIC_INPUT.to_string()],
                 vec![
-                    "EWMAC Tier 1 path requires verified SyntheticOriginProof on every call (K-56, M37)"
+                    "EWMAC Tier 1 path requires verified SyntheticOriginProof or PreregisteredForwardOriginProof on every call (K-56, M37, P0B-05)"
                         .to_string(),
                 ],
             ),
@@ -922,6 +928,11 @@ pub fn evaluate_tier1_signal_reversal_ewmac(
         };
     }
 
+    // Real-data forward path ALWAYS runs gap profile validation under normal Production mode (F-75).
+    let gap_mode = match mode {
+        GapProfileAccessMode::PreregisteredRealForward(_) => GapProfileAccessMode::Production,
+        other => other,
+    };
     let assessment = evaluate_tier1_risk_core(
         proposal,
         spec,
@@ -930,7 +941,7 @@ pub fn evaluate_tier1_signal_reversal_ewmac(
         cost_model,
         gap_profile,
         fx_rates,
-        mode,
+        gap_mode,
         false,
         true,
         false,

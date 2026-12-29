@@ -14,10 +14,14 @@ use aiges_domain::{
     canonical_json_string, compute_ewmac_decisions_digest, decimal_from_canonical_text,
     decimal_to_canonical_text, utc_from_text, utc_to_text, validate_exit_event, AttemptOutcome,
     AuditedValue, BarPriceBasis, DataOriginClass, DataQuality, Decimal, DomainError, DomainResult,
-    ErrorClass, EwmacAccountDecisionRecord, EwmacDecisionKind, EwmacDecisionRecord,
-    EwmacReportCounts, ExitEvent, ExitEventDisposition, ExitEventFailureRecord, ExitEventRejection,
-    ExitEventSequenceState, JobId, JobStatus, JobType, ListingId, PositionState, ReportContract,
-    SyntheticOriginProof, SyntheticProvenanceAuditInput, REASON_NON_SYNTHETIC_INPUT,
+    ErrorClass, EwmacAccountDecisionRecord, EwmacDataPurpose, EwmacDecisionKind,
+    EwmacDecisionRecord, EwmacReportCounts, ExitEvent, ExitEventDisposition,
+    ExitEventFailureRecord, ExitEventRejection, ExitEventSequenceState, JobId, JobStatus, JobType,
+    ListingId, PositionState, PreregisteredForwardOriginProof, RealForwardAuditInput,
+    RealProvenanceAuditInput, ReportContract, RiskDecision, StrategyOriginProof, SwapMode,
+    SyntheticOriginProof, SyntheticProvenanceAuditInput, DECISION_ROLE_FORWARD,
+    DECISION_ROLE_PRE_ACTIVATION_REPLAY, REASON_MIXED_OR_INVALID_REAL_ORIGIN,
+    REASON_NON_SYNTHETIC_INPUT, SWAP_ZERO_EXPLORATORY_LABEL,
 };
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -328,7 +332,8 @@ pub struct StoredStrategyRun {
     pub outcome: Option<StoredStrategyRunOutcome>,
 }
 
-/// Complete, validated batch of strategy outputs to commit atomically with `jobs.status = 'SUCCEEDED'`.
+/// Complete, validated batch of synthetic strategy outputs to commit atomically with
+/// `jobs.status = 'SUCCEEDED'`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StrategyRunCommit {
     pub run_id: String,
@@ -344,6 +349,124 @@ pub struct StrategyRunCommit {
     pub decisions_digest_sha256: String,
     pub summary_reason: String,
     pub proof: SyntheticOriginProof,
+}
+
+/// Complete, validated batch of preregistered real forward-only strategy outputs (`P0B-05`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealForwardStrategyRunCommit {
+    pub run_id: String,
+    pub strategy_id: String,
+    pub instrument: String,
+    pub calendar_sha256: String,
+    pub trial_hash_sha256: String,
+    pub data_origin: DataOriginClass,
+    pub provenance_digest_sha256: String,
+    pub decisions: Vec<EwmacDecisionRecord>,
+    pub account_decisions: Vec<EwmacAccountDecisionRecord>,
+    pub counts: EwmacReportCounts,
+    pub decisions_digest_sha256: String,
+    pub summary_reason: String,
+    pub proof: PreregisteredForwardOriginProof,
+    /// Map `signal_id -> "pre_activation_replay" | "forward"`, persisted in `strategy_decisions.payload_json`
+    /// without altering `EwmacDecisionRecord` (so `crates/research/` stays untouched).
+    pub activation_roles: BTreeMap<String, String>,
+}
+
+/// Unified staged strategy commit stored in memory between `execute_job` and `finish_job_result`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
+pub enum StagedStrategyCommit {
+    Synthetic(StrategyRunCommit),
+    RealForward(RealForwardStrategyRunCommit),
+}
+
+fn verify_real_db_metadata_against_proof_in_tx(
+    tx: &Connection,
+    proof: &PreregisteredForwardOriginProof,
+) -> DomainResult<()> {
+    let is_real = |raw: &str| {
+        matches!(
+            DataOriginClass::parse(raw),
+            Some(DataOriginClass::ReconstructedHistorical | DataOriginClass::ForwardRecorded)
+        )
+    };
+    let mut art_count = 0usize;
+    {
+        let mut stmt = tx
+            .prepare("SELECT run_id, artifact_id, origin_class FROM raw_artifacts ORDER BY run_id, artifact_id")
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(storage_err)?;
+        for item in rows {
+            let (run_id, art_id, orig_s) = item.map_err(storage_err)?;
+            if !is_real(&orig_s) {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: raw_artifact ({run_id}, {art_id}) has origin '{orig_s}', expected reconstructed_historical or forward_recorded"
+                )));
+            }
+            art_count += 1;
+        }
+    }
+    if art_count == 0 {
+        return Err(DomainError::ValidationError(format!(
+            "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: raw_artifacts table is empty"
+        )));
+    }
+    if art_count != proof.verified_artifact_count() {
+        return Err(DomainError::ValidationError(format!(
+            "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: raw_artifacts count changed or does not match proof ({art_count} != {})",
+            proof.verified_artifact_count()
+        )));
+    }
+
+    let mut page_count = 0usize;
+    {
+        let mut stmt = tx
+            .prepare("SELECT page_id, origin_class FROM raw_payload_pages ORDER BY page_id")
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(storage_err)?;
+        for item in rows {
+            let (page_id, orig_s) = item.map_err(storage_err)?;
+            if !is_real(&orig_s) {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: raw_payload_pages row {page_id} has origin '{orig_s}', expected reconstructed_historical or forward_recorded"
+                )));
+            }
+            page_count += 1;
+        }
+    }
+    if page_count != proof.verified_raw_page_count() {
+        return Err(DomainError::ValidationError(format!(
+            "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: raw_payload_pages count changed or does not match proof ({page_count} != {})",
+            proof.verified_raw_page_count()
+        )));
+    }
+    Ok(())
+}
+
+struct StrategyCommitView<'a> {
+    run_id: &'a str,
+    strategy_id: &'a str,
+    instrument: &'a str,
+    calendar_sha256: &'a str,
+    trial_hash_sha256: &'a str,
+    data_origin: DataOriginClass,
+    provenance_digest_sha256: &'a str,
+    decisions: &'a [EwmacDecisionRecord],
+    account_decisions: &'a [EwmacAccountDecisionRecord],
+    counts: &'a EwmacReportCounts,
+    decisions_digest_sha256: &'a str,
+    summary_reason: &'a str,
+    activation_roles: Option<&'a BTreeMap<String, String>>,
 }
 
 fn verify_synthetic_db_metadata_against_proof_in_tx(
@@ -661,8 +784,22 @@ impl SqliteMarketStore {
         attempt_number: u32,
         commit: StrategyRunCommit,
     ) {
-        self.pending_strategy_commits
-            .insert((job_id, attempt_number), commit);
+        self.pending_strategy_commits.insert(
+            (job_id, attempt_number),
+            StagedStrategyCommit::Synthetic(commit),
+        );
+    }
+
+    pub fn stage_real_forward_strategy_commit(
+        &mut self,
+        job_id: JobId,
+        attempt_number: u32,
+        commit: RealForwardStrategyRunCommit,
+    ) {
+        self.pending_strategy_commits.insert(
+            (job_id, attempt_number),
+            StagedStrategyCommit::RealForward(commit),
+        );
     }
 
     pub fn take_staged_strategy_commit(
@@ -670,6 +807,25 @@ impl SqliteMarketStore {
         job_id: &JobId,
         attempt_number: u32,
     ) -> Option<StrategyRunCommit> {
+        match self
+            .pending_strategy_commits
+            .remove(&(job_id.clone(), attempt_number))
+        {
+            Some(StagedStrategyCommit::Synthetic(c)) => Some(c),
+            Some(other) => {
+                self.pending_strategy_commits
+                    .insert((job_id.clone(), attempt_number), other);
+                None
+            }
+            None => None,
+        }
+    }
+
+    pub fn take_staged_strategy_commit_any(
+        &mut self,
+        job_id: &JobId,
+        attempt_number: u32,
+    ) -> Option<StagedStrategyCommit> {
         self.pending_strategy_commits
             .remove(&(job_id.clone(), attempt_number))
     }
@@ -913,6 +1069,70 @@ impl SqliteMarketStore {
         })
     }
 
+    /// Inspects ALL `raw_artifacts`, ALL `raw_payload_pages`, and ALL read H1 bars using the
+    /// already-loaded [`IntradayH1RunCache`] and verifies them against the compile-time locked
+    /// EWMAC v1 preregistration (`P0B-05`).
+    pub fn verify_preregistered_real_forward_with_h1_cache(
+        &self,
+        preregistration_toml: &str,
+        cache: &IntradayH1RunCache,
+        read_h1_observation_ids: &[i64],
+        build_input: impl FnOnce(RealProvenanceAuditInput) -> RealForwardAuditInput,
+    ) -> DomainResult<PreregisteredForwardOriginProof> {
+        let provenance = self.build_real_provenance_audit(cache, read_h1_observation_ids)?;
+        let input = build_input(provenance);
+        PreregisteredForwardOriginProof::verify_locked_ewmac_v1(preregistration_toml, &input)
+    }
+
+    /// Test-only helper calling the exact same verifier core with a caller-pinned test
+    /// preregistration SHA-256 while `P0A-25` calendar hash is pending merge.
+    /// Compiled ONLY when the non-default `test-support` feature is enabled.
+    #[cfg(feature = "test-support")]
+    pub fn verify_preregistered_real_forward_with_h1_cache_for_test(
+        &self,
+        preregistration_toml: &str,
+        expected_sha256: &str,
+        cache: &IntradayH1RunCache,
+        read_h1_observation_ids: &[i64],
+        build_input: impl FnOnce(RealProvenanceAuditInput) -> RealForwardAuditInput,
+    ) -> DomainResult<PreregisteredForwardOriginProof> {
+        let provenance = self.build_real_provenance_audit(cache, read_h1_observation_ids)?;
+        let input = build_input(provenance);
+        PreregisteredForwardOriginProof::verify_with_pinned_preregistration_for_test(
+            preregistration_toml,
+            expected_sha256,
+            &input,
+        )
+    }
+
+    fn build_real_provenance_audit(
+        &self,
+        cache: &IntradayH1RunCache,
+        read_h1_observation_ids: &[i64],
+    ) -> DomainResult<RealProvenanceAuditInput> {
+        let (raw_artifacts, raw_payload_pages) = self.load_provenance_metadata_rows()?;
+        let unique_ids: BTreeSet<i64> = read_h1_observation_ids.iter().copied().collect();
+        let mut read_h1_bars = Vec::with_capacity(unique_ids.len());
+        for id in unique_ids {
+            let Some(b) = cache.get_by_observation_id(id) else {
+                return Err(DomainError::ValidationError(format!(
+                    "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: H1 observation_id={id} not found in run cache for provenance check"
+                )));
+            };
+            read_h1_bars.push((
+                b.observation_id,
+                b.raw_run_id.clone(),
+                b.raw_artifact_id.clone(),
+                b.origin_class,
+            ));
+        }
+        Ok(RealProvenanceAuditInput {
+            raw_artifacts,
+            raw_payload_pages,
+            read_h1_bars,
+        })
+    }
+
     /// Commits `strategy_trials` (idempotent on identical `trial_hash_sha256`) and `strategy_runs`
     /// in one `IMMEDIATE` transaction BEFORE the first decision is computed (`FR-RESEARCH-23`, `P0B-16`).
     ///
@@ -925,21 +1145,70 @@ impl SqliteMarketStore {
         provenance: Option<&SyntheticOriginProof>,
         now: DateTime<Utc>,
     ) -> DomainResult<()> {
+        let wrapped = provenance.cloned().map(StrategyOriginProof::Synthetic);
+        self.begin_strategy_run_with_proof(trial, run, wrapped.as_ref(), now)
+    }
+
+    /// General Option B `begin_strategy_run` accepting either [`StrategyOriginProof::Synthetic`]
+    /// or [`StrategyOriginProof::RealForward`] (`P0B-16`, `P0B-05`).
+    pub fn begin_strategy_run_with_proof(
+        &mut self,
+        trial: &NewStrategyTrial,
+        run: &NewStrategyRun,
+        provenance: Option<&StrategyOriginProof>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<()> {
         let Some(proof) = provenance else {
             return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: begin_strategy_run requires verified SyntheticOriginProof (K-56)"
+                "{REASON_NON_SYNTHETIC_INPUT}: begin_strategy_run requires verified SyntheticOriginProof or PreregisteredForwardOriginProof (K-56, P0B-05)"
             )));
         };
-        if run.data_origin != DataOriginClass::SyntheticFixture {
+        let expected_prov_hex = match proof {
+            StrategyOriginProof::Synthetic(p) => {
+                if run.data_origin != DataOriginClass::SyntheticFixture {
+                    return Err(DomainError::ValidationError(format!(
+                        "{REASON_NON_SYNTHETIC_INPUT}: strategy run '{}' has data_origin '{}', expected synthetic_fixture (K-56)",
+                        run.run_id,
+                        run.data_origin.as_str()
+                    )));
+                }
+                p.digest_hex()
+            }
+            StrategyOriginProof::RealForward(p) => {
+                if p.purpose() != EwmacDataPurpose::Forward {
+                    return Err(DomainError::ValidationError(format!(
+                        "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: strategy run '{}' proof purpose is not forward",
+                        run.run_id
+                    )));
+                }
+                if run.data_origin != p.effective_data_origin()
+                    || !matches!(
+                        run.data_origin,
+                        DataOriginClass::ReconstructedHistorical | DataOriginClass::ForwardRecorded
+                    )
+                {
+                    return Err(DomainError::ValidationError(format!(
+                        "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: strategy run '{}' has data_origin '{}', expected '{}'",
+                        run.run_id,
+                        run.data_origin.as_str(),
+                        p.effective_data_origin().as_str()
+                    )));
+                }
+                if !run.instrument.eq_ignore_ascii_case(p.instrument())
+                    || run.calendar_version != p.calendar_version()
+                    || run.calendar_sha256 != p.calendar_sha256()
+                {
+                    return Err(DomainError::ValidationError(format!(
+                        "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: strategy run '{}' metadata does not match PreregisteredForwardOriginProof",
+                        run.run_id
+                    )));
+                }
+                p.provenance_digest_hex()
+            }
+        };
+        if run.provenance_digest_sha256 != expected_prov_hex {
             return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: strategy run '{}' has data_origin '{}', expected synthetic_fixture (K-56)",
-                run.run_id,
-                run.data_origin.as_str()
-            )));
-        }
-        if run.provenance_digest_sha256 != proof.digest_hex() {
-            return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: strategy run '{}' provenance_digest_sha256 does not match SyntheticOriginProof (P0B-06-A10)",
+                "{REASON_NON_SYNTHETIC_INPUT}: strategy run '{}' provenance_digest_sha256 does not match origin proof (P0B-06-A10)",
                 run.run_id
             )));
         }
@@ -954,7 +1223,14 @@ impl SqliteMarketStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage_err)?;
 
-        verify_synthetic_db_metadata_against_proof_in_tx(&tx, proof)?;
+        match proof {
+            StrategyOriginProof::Synthetic(p) => {
+                verify_synthetic_db_metadata_against_proof_in_tx(&tx, p)?;
+            }
+            StrategyOriginProof::RealForward(p) => {
+                verify_real_db_metadata_against_proof_in_tx(&tx, p)?;
+            }
+        }
 
         // Enforce single calendar SHA per (strategy_id, instrument) across runs & decisions (K-46).
         let existing_cal: Option<String> = tx
@@ -1064,23 +1340,152 @@ impl SqliteMarketStore {
         report: &ReportContract,
         now: DateTime<Utc>,
     ) -> DomainResult<FinishOutcome> {
+        let wrapped = provenance.cloned().map(StrategyOriginProof::Synthetic);
+        self.commit_strategy_run_and_succeed_job_with_proof(
+            job_id,
+            attempt_number,
+            &commit.run_id,
+            &commit.strategy_id,
+            &commit.instrument,
+            &commit.calendar_sha256,
+            &commit.trial_hash_sha256,
+            commit.data_origin,
+            &commit.provenance_digest_sha256,
+            &commit.decisions,
+            &commit.account_decisions,
+            &commit.counts,
+            &commit.decisions_digest_sha256,
+            &commit.summary_reason,
+            &commit.proof.digest_hex(),
+            None,
+            wrapped.as_ref(),
+            result_ref,
+            report,
+            now,
+        )
+    }
+
+    /// Commits a preregistered real forward-only strategy run atomically with
+    /// `jobs.status = 'SUCCEEDED'` (`P0B-05`, `K-41`, `K-56`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_real_forward_strategy_run_and_succeed_job(
+        &mut self,
+        job_id: &JobId,
+        attempt_number: u32,
+        commit: &RealForwardStrategyRunCommit,
+        provenance: Option<&PreregisteredForwardOriginProof>,
+        result_ref: Option<String>,
+        report: &ReportContract,
+        now: DateTime<Utc>,
+    ) -> DomainResult<FinishOutcome> {
+        let wrapped = provenance.cloned().map(StrategyOriginProof::RealForward);
+        self.commit_strategy_run_and_succeed_job_with_proof(
+            job_id,
+            attempt_number,
+            &commit.run_id,
+            &commit.strategy_id,
+            &commit.instrument,
+            &commit.calendar_sha256,
+            &commit.trial_hash_sha256,
+            commit.data_origin,
+            &commit.provenance_digest_sha256,
+            &commit.decisions,
+            &commit.account_decisions,
+            &commit.counts,
+            &commit.decisions_digest_sha256,
+            &commit.summary_reason,
+            &commit.proof.provenance_digest_hex(),
+            Some(&commit.activation_roles),
+            wrapped.as_ref(),
+            result_ref,
+            report,
+            now,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_strategy_run_and_succeed_job_with_proof(
+        &mut self,
+        job_id: &JobId,
+        attempt_number: u32,
+        commit_run_id: &str,
+        commit_strategy_id: &str,
+        commit_instrument: &str,
+        commit_calendar_sha256: &str,
+        commit_trial_hash_sha256: &str,
+        commit_data_origin: DataOriginClass,
+        commit_provenance_digest_sha256: &str,
+        commit_decisions: &[EwmacDecisionRecord],
+        commit_account_decisions: &[EwmacAccountDecisionRecord],
+        commit_counts: &EwmacReportCounts,
+        commit_decisions_digest_sha256: &str,
+        commit_summary_reason: &str,
+        embedded_proof_digest_hex: &str,
+        commit_activation_roles: Option<&BTreeMap<String, String>>,
+        provenance: Option<&StrategyOriginProof>,
+        result_ref: Option<String>,
+        report: &ReportContract,
+        now: DateTime<Utc>,
+    ) -> DomainResult<FinishOutcome> {
+        let commit = StrategyCommitView {
+            run_id: commit_run_id,
+            strategy_id: commit_strategy_id,
+            instrument: commit_instrument,
+            calendar_sha256: commit_calendar_sha256,
+            trial_hash_sha256: commit_trial_hash_sha256,
+            data_origin: commit_data_origin,
+            provenance_digest_sha256: commit_provenance_digest_sha256,
+            decisions: commit_decisions,
+            account_decisions: commit_account_decisions,
+            counts: commit_counts,
+            decisions_digest_sha256: commit_decisions_digest_sha256,
+            summary_reason: commit_summary_reason,
+            activation_roles: commit_activation_roles,
+        };
         let Some(proof) = provenance else {
             return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: strategy commit requires verified SyntheticOriginProof (K-56, P0B-06-A10)"
+                "{REASON_NON_SYNTHETIC_INPUT}: strategy commit requires verified SyntheticOriginProof or PreregisteredForwardOriginProof (K-56, P0B-06-A10, P0B-05)"
             )));
         };
-        if commit.data_origin != DataOriginClass::SyntheticFixture {
-            return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: strategy commit '{}' has data_origin '{}'",
-                commit.run_id,
-                commit.data_origin.as_str()
-            )));
-        }
-        if commit.provenance_digest_sha256 != proof.digest_hex()
-            || commit.proof.digest_hex() != proof.digest_hex()
+        let proof_digest_hex = match proof {
+            StrategyOriginProof::Synthetic(p) => {
+                if commit.data_origin != DataOriginClass::SyntheticFixture {
+                    return Err(DomainError::ValidationError(format!(
+                        "{REASON_NON_SYNTHETIC_INPUT}: strategy commit '{}' has data_origin '{}'",
+                        commit.run_id,
+                        commit.data_origin.as_str()
+                    )));
+                }
+                p.digest_hex()
+            }
+            StrategyOriginProof::RealForward(p) => {
+                if p.purpose() != EwmacDataPurpose::Forward {
+                    return Err(DomainError::ValidationError(format!(
+                        "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: commit '{}' proof purpose is not forward",
+                        commit.run_id
+                    )));
+                }
+                if commit.data_origin != p.effective_data_origin()
+                    || !matches!(
+                        commit.data_origin,
+                        DataOriginClass::ReconstructedHistorical | DataOriginClass::ForwardRecorded
+                    )
+                {
+                    return Err(DomainError::ValidationError(format!(
+                        "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: strategy commit '{}' has data_origin '{}', expected '{}'",
+                        commit.run_id,
+                        commit.data_origin.as_str(),
+                        p.effective_data_origin().as_str()
+                    )));
+                }
+                p.provenance_digest_hex()
+            }
+        };
+        if commit.provenance_digest_sha256 != proof_digest_hex
+            || embedded_proof_digest_hex != proof_digest_hex
         {
             return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: provenance digest in StrategyRunCommit does not match SyntheticOriginProof (P0B-06-A10)"
+                "{REASON_NON_SYNTHETIC_INPUT}: provenance digest in commit does not match origin proof (P0B-06-A10)"
             )));
         }
         if report.job_id != *job_id {
@@ -1092,16 +1497,49 @@ impl SqliteMarketStore {
         report.validate()?;
         reject_legacy_option_a_report(report)?;
 
-        for dec in &commit.decisions {
+        let mut replay_signal_ids = BTreeSet::new();
+        for dec in commit.decisions {
             dec.validate()?;
-            if dec.data_origin != DataOriginClass::SyntheticFixture {
-                return Err(DomainError::ValidationError(format!(
-                    "{REASON_NON_SYNTHETIC_INPUT}: decision '{}' has non-synthetic data_origin",
-                    dec.signal_id
-                )));
+            match proof {
+                StrategyOriginProof::Synthetic(_) => {
+                    if dec.data_origin != DataOriginClass::SyntheticFixture {
+                        return Err(DomainError::ValidationError(format!(
+                            "{REASON_NON_SYNTHETIC_INPUT}: decision '{}' has non-synthetic data_origin",
+                            dec.signal_id
+                        )));
+                    }
+                }
+                StrategyOriginProof::RealForward(p) => {
+                    if dec.data_origin != p.effective_data_origin() {
+                        return Err(DomainError::ValidationError(format!(
+                            "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: decision '{}' has data_origin '{}', expected '{}'",
+                            dec.signal_id,
+                            dec.data_origin.as_str(),
+                            p.effective_data_origin().as_str()
+                        )));
+                    }
+                    let role = commit
+                        .activation_roles
+                        .and_then(|m| m.get(&dec.signal_id))
+                        .map(String::as_str);
+                    if dec.decision_time < p.forward_start() {
+                        if role != Some(DECISION_ROLE_PRE_ACTIVATION_REPLAY) {
+                            return Err(DomainError::ValidationError(format!(
+                                "decision '{}' before forward_start must carry activation_role='{DECISION_ROLE_PRE_ACTIVATION_REPLAY}' (P0B-05)",
+                                dec.signal_id
+                            )));
+                        }
+                        replay_signal_ids.insert(dec.signal_id.as_str());
+                    } else if role != Some(DECISION_ROLE_FORWARD) {
+                        return Err(DomainError::ValidationError(format!(
+                            "decision '{}' at/after forward_start must carry activation_role='{DECISION_ROLE_FORWARD}' (P0B-05)",
+                            dec.signal_id
+                        )));
+                    }
+                }
             }
             if dec.strategy_id != commit.strategy_id
-                || !dec.instrument.eq_ignore_ascii_case(&commit.instrument)
+                || !dec.instrument.eq_ignore_ascii_case(commit.instrument)
             {
                 return Err(DomainError::ValidationError(format!(
                     "decision '{}' does not match run ({}, {})",
@@ -1109,19 +1547,60 @@ impl SqliteMarketStore {
                 )));
             }
             validate_single_calendar_sha(
-                &commit.strategy_id,
-                &commit.instrument,
-                &commit.calendar_sha256,
+                commit.strategy_id,
+                commit.instrument,
+                commit.calendar_sha256,
                 &dec.calendar_sha256,
             )?;
         }
-        for acct in &commit.account_decisions {
+        for acct in commit.account_decisions {
             acct.validate()?;
-            if acct.data_origin != DataOriginClass::SyntheticFixture {
-                return Err(DomainError::ValidationError(format!(
-                    "{REASON_NON_SYNTHETIC_INPUT}: account decision '{}'/'{}' has non-synthetic data_origin",
-                    acct.signal_id, acct.account_id
-                )));
+            match proof {
+                StrategyOriginProof::Synthetic(_) => {
+                    if acct.data_origin != DataOriginClass::SyntheticFixture {
+                        return Err(DomainError::ValidationError(format!(
+                            "{REASON_NON_SYNTHETIC_INPUT}: account decision '{}'/'{}' has non-synthetic data_origin",
+                            acct.signal_id, acct.account_id
+                        )));
+                    }
+                }
+                StrategyOriginProof::RealForward(p) => {
+                    if acct.data_origin != p.effective_data_origin() {
+                        return Err(DomainError::ValidationError(format!(
+                            "{REASON_MIXED_OR_INVALID_REAL_ORIGIN}: account decision '{}'/'{}' has data_origin '{}', expected '{}'",
+                            acct.signal_id,
+                            acct.account_id,
+                            acct.data_origin.as_str(),
+                            p.effective_data_origin().as_str()
+                        )));
+                    }
+                    if replay_signal_ids.contains(acct.signal_id.as_str()) {
+                        return Err(DomainError::ValidationError(format!(
+                            "pre_activation_replay decision '{}' must not have account decision for '{}' (P0B-05)",
+                            acct.signal_id, acct.account_id
+                        )));
+                    }
+                    match p.swap_mode() {
+                        SwapMode::Zero => {
+                            if acct.exploratory_label.as_deref()
+                                != Some(SWAP_ZERO_EXPLORATORY_LABEL)
+                            {
+                                return Err(DomainError::ValidationError(format!(
+                                    "real forward swap_mode=zero account decision '{}'/'{}' must carry exploratory_label='{SWAP_ZERO_EXPLORATORY_LABEL}' (P0B-05)",
+                                    acct.signal_id, acct.account_id
+                                )));
+                            }
+                        }
+                        SwapMode::Full => {
+                            if acct.decision != RiskDecision::Reject {
+                                return Err(DomainError::ValidationError(format!(
+                                    "real forward swap_mode=full account decision '{}'/'{}' must be REJECT while swap unit is unverified (P0B-05)",
+                                    acct.signal_id, acct.account_id
+                                )));
+                            }
+                        }
+                    }
+                }
             }
             if acct.trial_hash_sha256 != commit.trial_hash_sha256 {
                 return Err(DomainError::ValidationError(format!(
@@ -1131,7 +1610,7 @@ impl SqliteMarketStore {
             }
         }
         let expected_digest =
-            compute_ewmac_decisions_digest(&commit.decisions, &commit.account_decisions)?;
+            compute_ewmac_decisions_digest(commit.decisions, commit.account_decisions)?;
         if commit.decisions_digest_sha256 != expected_digest {
             return Err(DomainError::ValidationError(format!(
                 "decisions_digest_sha256 mismatch: declared {} != computed {}",
@@ -1239,11 +1718,15 @@ impl SqliteMarketStore {
                 commit.run_id, job_id, attempt_number
             )));
         };
+        let expected_run_origin = match proof {
+            StrategyOriginProof::Synthetic(_) => DataOriginClass::SyntheticFixture,
+            StrategyOriginProof::RealForward(p) => p.effective_data_origin(),
+        };
         if run_job_id != job_id.as_str()
             || run_trial != commit.trial_hash_sha256
             || run_sid != commit.strategy_id
-            || !run_inst.eq_ignore_ascii_case(&commit.instrument)
-            || run_origin != DataOriginClass::SyntheticFixture.as_str()
+            || !run_inst.eq_ignore_ascii_case(commit.instrument)
+            || run_origin != expected_run_origin.as_str()
             || run_cal_sha != commit.calendar_sha256
         {
             return Err(DomainError::ValidationError(format!(
@@ -1251,15 +1734,45 @@ impl SqliteMarketStore {
                 commit.run_id
             )));
         }
-        if run_prov_sha != proof.digest_hex() {
+        if run_prov_sha != proof_digest_hex {
             return Err(DomainError::ValidationError(format!(
-                "{REASON_NON_SYNTHETIC_INPUT}: provenance digest mismatch between run start ({run_prov_sha}) and commit ({}) (P0B-06-A10)",
-                proof.digest_hex()
+                "{REASON_NON_SYNTHETIC_INPUT}: provenance digest mismatch between run start ({run_prov_sha}) and commit ({proof_digest_hex}) (P0B-06-A10)"
             )));
         }
 
-        // Re-verify DB provenance metadata inside the commit IMMEDIATE transaction (A10).
-        verify_synthetic_db_metadata_against_proof_in_tx(&tx, proof)?;
+        // Re-verify DB provenance metadata inside the commit IMMEDIATE transaction (A10, P0B-05).
+        match proof {
+            StrategyOriginProof::Synthetic(p) => {
+                verify_synthetic_db_metadata_against_proof_in_tx(&tx, p)?;
+            }
+            StrategyOriginProof::RealForward(p) => {
+                verify_real_db_metadata_against_proof_in_tx(&tx, p)?;
+            }
+        }
+
+        // For RealForward commits, ensure no account decision attaches to an already-stored
+        // pre_activation_replay decision either.
+        if let StrategyOriginProof::RealForward(p) = proof {
+            for acct in commit.account_decisions {
+                let dec_time_raw: Option<String> = tx
+                    .query_row(
+                        "SELECT decision_time FROM strategy_decisions WHERE signal_id = ?1",
+                        params![acct.signal_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(storage_err)?;
+                if let Some(raw_dt) = dec_time_raw {
+                    let dt = utc_from_text(&raw_dt)?;
+                    if dt < p.forward_start() {
+                        return Err(DomainError::ValidationError(format!(
+                            "pre_activation_replay decision '{}' ({raw_dt}) must not receive account decision for '{}' (P0B-05)",
+                            acct.signal_id, acct.account_id
+                        )));
+                    }
+                }
+            }
+        }
 
         // Single calendar SHA check across any existing stored decisions (K-46).
         let existing_dec_cal: Option<String> = tx
@@ -1274,17 +1787,36 @@ impl SqliteMarketStore {
             .map_err(storage_err)?;
         if let Some(prev_sha) = existing_dec_cal {
             validate_single_calendar_sha(
-                &commit.strategy_id,
-                &commit.instrument,
+                commit.strategy_id,
+                commit.instrument,
                 &prev_sha,
-                &commit.calendar_sha256,
+                commit.calendar_sha256,
             )?;
         }
 
         // 1. Insert strategy_decisions (same key + same content = 0 new rows; different = error & rollback).
         let mut inserted_decisions = 0usize;
-        for dec in &commit.decisions {
-            let (payload_json, payload_hash) = canonical_sha256_of_serializable(dec)?;
+        for dec in commit.decisions {
+            let (payload_json, payload_hash) = match commit
+                .activation_roles
+                .and_then(|m| m.get(&dec.signal_id))
+            {
+                None => canonical_sha256_of_serializable(dec)?,
+                Some(role) => {
+                    let mut v = serde_json::to_value(dec).map_err(|e| {
+                        DomainError::ValidationError(format!("decision serialization failed: {e}"))
+                    })?;
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.insert(
+                            "activation_role".to_string(),
+                            serde_json::Value::String(role.clone()),
+                        );
+                    }
+                    let json = canonical_json_string(&v)?;
+                    let hash = hex::encode(Sha256::digest(json.as_bytes()));
+                    (json, hash)
+                }
+            };
             let existing: Option<(String, String)> = tx
                 .query_row(
                     "SELECT payload_hash_sha256, payload_json
@@ -1401,10 +1933,10 @@ impl SqliteMarketStore {
         }
 
         // 2. Record strategy exit events (via domain validate_exit_event) & failure records.
-        for dec in &commit.decisions {
+        for dec in commit.decisions {
             if let Some(ev) = &dec.exit_event {
                 let outcome =
-                    record_strategy_exit_event_in_tx(&tx, Some(&commit.run_id), ev, ev.issued_at)?;
+                    record_strategy_exit_event_in_tx(&tx, Some(commit.run_id), ev, ev.issued_at)?;
                 match outcome.disposition {
                     ExitEventDisposition::Applied | ExitEventDisposition::IgnoredDuplicate => {}
                     other => {
@@ -1462,7 +1994,7 @@ impl SqliteMarketStore {
 
         // 3. Insert strategy_account_decisions (idempotent on identical content; conflict = error & rollback).
         let mut inserted_accounts = 0usize;
-        for acct in &commit.account_decisions {
+        for acct in commit.account_decisions {
             let (payload_json, payload_hash) = canonical_sha256_of_serializable(acct)?;
             let existing: Option<(String, String)> = tx
                 .query_row(
@@ -1622,7 +2154,7 @@ impl SqliteMarketStore {
                 inserted_decisions as i64,
                 inserted_accounts as i64,
                 counts_json,
-                proof.digest_hex(),
+                proof_digest_hex,
                 now_txt,
             ],
         )
@@ -1960,6 +2492,39 @@ impl SqliteMarketStore {
 
     /// Loads all stored strategy decisions for `(strategy_id, instrument)` in `decision_time ASC`
     /// order from `strategy_decisions` (NEVER from `job_reports`).
+    /// Reads `activation_role` (`pre_activation_replay` / `forward`) recorded in
+    /// `strategy_decisions.payload_json` for real forward-only runs (`P0B-05`).
+    pub fn load_strategy_decision_activation_roles(
+        &self,
+        strategy_id: &str,
+        instrument: &str,
+    ) -> DomainResult<BTreeMap<String, String>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT signal_id, payload_json FROM strategy_decisions
+                 WHERE strategy_id = ?1 AND instrument = ?2
+                 ORDER BY decision_time ASC, signal_id ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![strategy_id, instrument], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(storage_err)?;
+        let mut out = BTreeMap::new();
+        for item in rows {
+            let (signal_id, json_s) = item.map_err(storage_err)?;
+            let v: serde_json::Value = serde_json::from_str(&json_s).map_err(|e| {
+                storage_err(format!("invalid strategy_decisions payload_json: {e}"))
+            })?;
+            if let Some(role) = v.get("activation_role").and_then(|x| x.as_str()) {
+                out.insert(signal_id, role.to_string());
+            }
+        }
+        Ok(out)
+    }
+
     pub fn load_strategy_decisions(
         &self,
         strategy_id: &str,

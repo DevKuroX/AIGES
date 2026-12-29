@@ -37,6 +37,8 @@ windows-service = "0.8"
 
 [dev-dependencies]
 aiges-data = { path = "../../crates/data", features = ["test-tls-extra-root"] }
+aiges-domain = { path = "../../crates/domain", features = ["test-support"] }
+aiges-storage = { path = "../../crates/storage", features = ["test-support"] }
 hex.workspace = true
 rusqlite.workspace = true
 rcgen.workspace = true

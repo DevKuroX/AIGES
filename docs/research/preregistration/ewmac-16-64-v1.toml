@@ -1,0 +1,206 @@
+# Pra-registrasi EWMAC 16/64 harian v1 (B-11, P0B-05).
+# Sumber mesin terkunci: perubahan satu byte apa pun mengubah SHA-256 dan ditolak gerbang kode.
+# Histori harga asli (in-sample dan holdout) BELUM dibuka. Ambang OD-08 BELUM DITETAPKAN.
+
+schema_version = "preregistration-v1"
+preregistration_id = "ewmac-16-64-v1-p0b05"
+status = "locked_forward_only_historical_closed"
+strategy_id = "ewmac-16-64"
+strategy_version = "v1"
+strategy_spec_path = "docs/research/strategies/ewmac-16-64-v1.md"
+strategy_spec_sha256 = "ff63c46db41ec07c5e0b46c7148e264b4b1f70aa4a7145c8f0abc9470251c745"
+
+[hypothesis]
+primary = "Arah tren harian forex major cenderung bertahan cukup lama sehingga posisi searah EMA(16) - EMA(64) menghasilkan rata-rata return positif sesudah seluruh biaya."
+null_hypothesis = "Hasil rata-rata sesudah biaya nol atau negatif, atau tidak lebih baik dari benchmark acak dan benchmark pasif / tanpa trading (SP-03)."
+inconclusive_is_valid = true
+
+[parameters]
+ema_fast = "16"
+ema_slow = "64"
+vol_ewma_span = "32"
+atr_period = "20"
+forecast_scalar = "4.1"
+forecast_scale_min = "-20"
+forecast_scale_max = "20"
+abstain_threshold = "0.000001"
+entry_atr_mult = "0.25"
+sl_atr_mult = "4"
+warmup_bars = "300"
+timeout_trading_days = "250"
+expiry_hours = "24"
+max_quote_age_seconds = "3600"
+cost_atr_max_ratio = "0.2"
+swap_expected_nights = "70"
+exit_kind = "signal_reversal"
+signal_family = "trend_following"
+
+[universe]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+provider = "exness"
+venue = "EXNESS_OTC"
+data_timeframe = "H1"
+allowed_real_origins = ["reconstructed_historical", "forward_recorded"]
+
+[[universe.instrument_specs]]
+canonical_instrument = "EURUSD"
+base_currency = "EUR"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[universe.instrument_specs]]
+canonical_instrument = "GBPUSD"
+base_currency = "GBP"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[universe.instrument_specs]]
+canonical_instrument = "USDJPY"
+base_currency = "USD"
+quote_currency = "JPY"
+contract_size = "100000"
+tick_size = "0.001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[universe.instrument_specs]]
+canonical_instrument = "AUDUSD"
+base_currency = "AUD"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[universe.instrument_specs]]
+canonical_instrument = "USDCAD"
+base_currency = "USD"
+quote_currency = "CAD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[universe.instrument_specs]]
+canonical_instrument = "USDCHF"
+base_currency = "USD"
+quote_currency = "CHF"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[universe.instrument_specs]]
+canonical_instrument = "NZDUSD"
+base_currency = "NZD"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[bar_definition]
+day_boundary_utc = "00:00"
+weekend_rule = "merge_sunday_into_monday"
+derived_daily_algorithm = "derived_daily_h1_v2"
+price_basis = "mid_from_bid_ask_h1"
+eligible_quality = "FRESH"
+quote_sources = ["FRESH", "GAP"]
+pit_policy = "K-27_observation_id_ordered"
+
+[calendar]
+version = "exness_calendar_v0.4"
+sha256 = "f4a6b16183c2906b91488393a7cdcc54993b5f67dfe9a16b46faef43d96a61bf"
+note = "Terkunci ke config/venue_calendar.exness_v0_4.toml (2025-10-01..=2028-01-31) hasil PR #137 (301bdec)."
+
+[periods]
+in_sample_start = "2019-03-25T00:00:00Z"
+in_sample_end = "2021-12-31T23:59:59Z"
+in_sample_status = "LOCKED_UNOPENED"
+holdout_start = "2022-01-01T00:00:00Z"
+holdout_end = "2026-12-18T22:00:00Z"
+holdout_status = "LOCKED_UNOPENED"
+historical_evaluation_allowed = false
+historical_evaluation_lock_reason = "historical_evaluation_locked: OD-08 thresholds undecided and SAKSI forex simulator not implemented"
+forward_start = "2027-01-04T00:00:00Z"
+pre_activation_label = "pre_activation_replay"
+pre_activation_account_eval = false
+pre_activation_counted_as_result = false
+
+[configs.forecast_combination]
+path = "config/forecast_combination.ewmac_v1.toml"
+version = "forecast-combination-ewmac-v1.0"
+sha256 = "d7ea2249af216c7dd644af23b4142d366bd2d349306d8f6c1bf44c1c8ba81cff"
+
+[configs.cost_model]
+path = "config/cost_model.fx_exploratory_v0_1.toml"
+version = "fx-cost-synthetic-v0.1"
+sha256 = "7152cdcb6092e134ef5c7a66d93ea3f99cdcbe5f9d1141705029216ec650780c"
+
+[configs.master_rules]
+path = "config/master_rules.tier1_exploratory_v0_2.toml"
+version = "master-rules-tier1-exploratory-v0.2"
+sha256 = "932a26cfd364cf5e51e59e3fa5930f5ec743facf0ecf7ed4407ad6c4826dfb37"
+
+[configs.gap_profile]
+path = "config/gap_profile.exness_fx_h1_v0_2.toml"
+version = "gap-profile-exness-fx-h1-v0.2"
+status = "calibrated_exploratory_od22"
+sha256 = "67d034a921bf0898719f01fc4886fbc8b346aa6d89d1a2ca06e21b633a3b74b8"
+source = "exness_trader_api_h1_bid_ask"
+data_cutoff = "2026-12-18T22:00:00.000000Z"
+valid_from = "2026-12-18T22:00:00.000000Z"
+valid_to = "2027-12-18T22:00:00.000000Z"
+recorded_at = "2026-12-26T16:14:03.865110Z"
+
+[swap_policy]
+historical_swap_available = false
+unit_status = "UNVERIFIED_NOT_PROVEN"
+research_note = "Riset 29 Des 2026: dokumentasi Exness menyebut pip tanpa uji silang angka. Satuan pip maupun point tidak boleh diasumsikan."
+full_swap_behavior = "REJECT_UNKNOWN_COST"
+zero_swap_behavior = "EXPLORATORY_SEPARATE_TRIAL"
+zero_swap_label = "exploratory_zero_swap_not_real_cost_evidence"
+
+[null_benchmarks]
+random_entry = "SP-03 matched timing, direction, exposure, risk, and costs"
+passive_forex = "SP-03 carry or no-trade"
+buy_and_hold_applicable = false
+
+[statistical_methodology]
+confidence_interval = "block_bootstrap_on_return_series_with_block_length_sensitivity"
+multiple_testing = "deflated_sharpe_or_equivalent_across_all_unique_real_trials_including_failed"
+stability = "walk_forward_subperiod_reporting"
+holdout_rule = "holdout_viewed_means_burned_and_recorded_in_trial_registry"
+synthetic_trials_counted_in_sp03 = false
+failed_real_trials_counted_in_sp03 = true
+
+[od08_thresholds]
+sp01_min_trades = "BELUM DITETAPKAN"
+sp01_min_trades_per_regime_session = "BELUM DITETAPKAN"
+sp02_confidence_level = "BELUM DITETAPKAN"
+sp04_max_subperiod_profit_share_pct = "BELUM DITETAPKAN"
+sp05_max_oos_degradation_pct = "BELUM DITETAPKAN"
+sp06_max_drawdown_r = "BELUM DITETAPKAN"
+
+[[trials]]
+trial_label = "primary_swap_full"
+swap_mode = "full"
+role = "primary_unknown_swap_reject"
+
+[[trials]]
+trial_label = "exploratory_swap_zero"
+swap_mode = "zero"
+role = "exploratory_not_real_cost_evidence"

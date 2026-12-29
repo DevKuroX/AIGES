@@ -25,8 +25,10 @@ pub const EWMAC_STRATEGY_ID: &str = "ewmac-16-64";
 pub const EWMAC_STRATEGY_VERSION: &str = "v1";
 pub const STRATEGY_STORAGE_PROFILE_V1: &str = "strategy_tables_v1";
 pub const INSTRUMENT_SPECS_DEMO_VERSION: &str = "instrument-specs-demo-synthetic-v0.1";
+pub const INSTRUMENT_SPECS_EXNESS_MAJOR_VERSION: &str = "instrument-specs-exness-fx-major-v0.1";
 pub const EWMAC_RUN_CONFIG_VERSION: &str = "ewmac-run-config-v1";
 pub const EWMAC_STATUS_SYNTHETIC_TEST_ONLY: &str = "synthetic_test_only";
+pub const EWMAC_STATUS_PREREGISTERED_FORWARD_V1: &str = "preregistered_forward_v1";
 
 /// Explicit status for any numeric or optional field that may be inapplicable or unknown (`K-56`, `M38`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,9 +358,14 @@ impl EwmacDecisionRecord {
         self.volatility.validate()?;
         self.forecast.validate()?;
         self.atr20.validate()?;
-        if self.data_origin != DataOriginClass::SyntheticFixture {
+        if !matches!(
+            self.data_origin,
+            DataOriginClass::SyntheticFixture
+                | DataOriginClass::ReconstructedHistorical
+                | DataOriginClass::ForwardRecorded
+        ) {
             return Err(DomainError::ValidationError(format!(
-                "non_synthetic_input: decision '{}' has data_origin '{}'",
+                "non_synthetic_input: decision '{}' has invalid data_origin '{}'",
                 self.signal_id,
                 self.data_origin.as_str()
             )));
@@ -434,6 +441,10 @@ pub struct EwmacAccountDecisionRecord {
     pub portfolio_risk: AuditedValue<Decimal>,
     pub signal_card_json: Option<String>,
     pub proposal_json: Option<String>,
+    /// Set on exploratory real-data runs such as `swap_mode = zero` (`P0B-05`); omitted when `None`
+    /// so synthetic demo digests remain unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exploratory_label: Option<String>,
 }
 
 impl EwmacAccountDecisionRecord {
@@ -453,9 +464,14 @@ impl EwmacAccountDecisionRecord {
         ] {
             v.validate()?;
         }
-        if self.data_origin != DataOriginClass::SyntheticFixture {
+        if !matches!(
+            self.data_origin,
+            DataOriginClass::SyntheticFixture
+                | DataOriginClass::ReconstructedHistorical
+                | DataOriginClass::ForwardRecorded
+        ) {
             return Err(DomainError::ValidationError(format!(
-                "non_synthetic_input: account decision '{}'/'{}' has data_origin '{}'",
+                "non_synthetic_input: account decision '{}'/'{}' has invalid data_origin '{}'",
                 self.signal_id,
                 self.account_id,
                 self.data_origin.as_str()
@@ -491,7 +507,11 @@ impl EwmacTrialIdentity {
     }
 }
 
-/// Summary counts stored per strategy run outcome (`P0B-16`, `K-56`).
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+/// Summary counts stored per strategy run outcome (`P0B-16`, `K-56`, `P0B-05`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct EwmacReportCounts {
     pub by_decision: BTreeMap<String, usize>,
@@ -500,6 +520,8 @@ pub struct EwmacReportCounts {
     pub exit_events_created: usize,
     pub exit_events_failed_timeout_within_24h: usize,
     pub exit_events_failed_timeout_passed: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub pre_activation_replay_decisions: usize,
 }
 
 /// Computes deterministic digest strictly from logical decisions, exit events/failures, and
@@ -606,16 +628,15 @@ pub fn load_instrument_spec_config_from_str(content: &str) -> DomainResult<Instr
     let raw: RawInstrumentSpecConfig = toml::from_str(content)
         .map_err(|e| DomainError::ValidationError(format!("invalid instrument specs TOML: {e}")))?;
     let version = req_non_empty(raw.version, "version")?;
-    if version != INSTRUMENT_SPECS_DEMO_VERSION {
-        return Err(DomainError::ValidationError(format!(
-            "unsupported instrument specs version '{version}' (expected '{INSTRUMENT_SPECS_DEMO_VERSION}')"
-        )));
-    }
     let status = req_non_empty(raw.status, "status")?;
-    if status != EWMAC_STATUS_SYNTHETIC_TEST_ONLY {
-        return Err(DomainError::ValidationError(format!(
-            "instrument specs status must be '{EWMAC_STATUS_SYNTHETIC_TEST_ONLY}', got '{status}'"
-        )));
+    match (version.as_str(), status.as_str()) {
+        (INSTRUMENT_SPECS_DEMO_VERSION, EWMAC_STATUS_SYNTHETIC_TEST_ONLY)
+        | (INSTRUMENT_SPECS_EXNESS_MAJOR_VERSION, EWMAC_STATUS_PREREGISTERED_FORWARD_V1) => {}
+        _ => {
+            return Err(DomainError::ValidationError(format!(
+                "unsupported instrument specs (version='{version}', status='{status}'); expected ('{INSTRUMENT_SPECS_DEMO_VERSION}', '{EWMAC_STATUS_SYNTHETIC_TEST_ONLY}') or ('{INSTRUMENT_SPECS_EXNESS_MAJOR_VERSION}', '{EWMAC_STATUS_PREREGISTERED_FORWARD_V1}')"
+            )));
+        }
     }
     let raw_items = req_field(raw.instruments, "instruments")?;
     if raw_items.is_empty() {
@@ -677,6 +698,7 @@ pub struct EwmacRunConfig {
     pub version: String,
     pub sha256: String,
     pub status: String,
+    pub data_purpose: crate::preregistration::EwmacDataPurpose,
     pub swap_mode: SwapMode,
     pub calendar_path: String,
     pub forecast_config_path: String,
@@ -701,6 +723,7 @@ struct RawEwmacAccountConfig {
 struct RawEwmacRunConfig {
     version: Option<String>,
     status: Option<String>,
+    data_purpose: Option<String>,
     swap_mode: Option<String>,
     calendar_path: Option<String>,
     forecast_config_path: Option<String>,
@@ -721,10 +744,32 @@ pub fn load_ewmac_run_config_from_str(content: &str) -> DomainResult<EwmacRunCon
         )));
     }
     let status = req_non_empty(raw.status, "status")?;
-    if status != EWMAC_STATUS_SYNTHETIC_TEST_ONLY {
+    let data_purpose = match raw.data_purpose {
+        None => crate::preregistration::EwmacDataPurpose::Synthetic,
+        Some(raw_p) => crate::preregistration::EwmacDataPurpose::parse(&raw_p).ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "unsupported data_purpose '{raw_p}' (expected synthetic|forward|historical_evaluation)"
+            ))
+        })?,
+    };
+    if data_purpose == crate::preregistration::EwmacDataPurpose::HistoricalEvaluation {
         return Err(DomainError::ValidationError(format!(
-            "EWMAC run config status must be '{EWMAC_STATUS_SYNTHETIC_TEST_ONLY}', got '{status}'"
+            "{}: historical backtesting is closed until OD-08 thresholds and SAKSI forex simulator exist (P0B-05)",
+            crate::preregistration::REASON_HISTORICAL_EVALUATION_LOCKED
         )));
+    }
+    match (data_purpose, status.as_str()) {
+        (crate::preregistration::EwmacDataPurpose::Synthetic, EWMAC_STATUS_SYNTHETIC_TEST_ONLY)
+        | (
+            crate::preregistration::EwmacDataPurpose::Forward,
+            EWMAC_STATUS_PREREGISTERED_FORWARD_V1,
+        ) => {}
+        _ => {
+            return Err(DomainError::ValidationError(format!(
+                "EWMAC run config (data_purpose='{}', status='{status}') is invalid; synthetic requires '{EWMAC_STATUS_SYNTHETIC_TEST_ONLY}' and forward requires '{EWMAC_STATUS_PREREGISTERED_FORWARD_V1}'",
+                data_purpose.as_str()
+            )));
+        }
     }
     let swap_raw = req_non_empty(raw.swap_mode, "swap_mode")?;
     let swap_mode = match swap_raw.as_str() {
@@ -777,6 +822,7 @@ pub fn load_ewmac_run_config_from_str(content: &str) -> DomainResult<EwmacRunCon
         version,
         sha256: config_sha256(content),
         status,
+        data_purpose,
         swap_mode,
         calendar_path: req_non_empty(raw.calendar_path, "calendar_path")?,
         forecast_config_path: req_non_empty(raw.forecast_config_path, "forecast_config_path")?,
