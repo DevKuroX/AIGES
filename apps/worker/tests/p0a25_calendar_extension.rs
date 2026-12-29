@@ -25,7 +25,7 @@ use aiges_domain::{
     VENUE_CALENDAR_EXNESS_VERSION,
 };
 use aiges_research::ewmac::{compute_timeout_utc, is_trading_day};
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use rust_decimal_macros::dec;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -747,51 +747,173 @@ fn poc_friday_winter_v04_full_slots_is_fresh() {
     );
 }
 
-// ── FIX-A1: CLI binary menerima v0.4 ─────────────────────────────────────────
-// Test ini memanggil binary asli derive-daily-bars dengan kalender v0.4.
-// Diharapkan: exit 0.
+// ── A1: biner asli memakai v0.4 (data dibuat test ini sendiri, tidak pernah dilewati) ────────
 
-#[test]
-fn a1_cli_derive_daily_bars_accepts_v04_calendar() {
-    let bin = env!("CARGO_BIN_EXE_aiges-worker");
-    // Salin DB demo sintetis ke tmpdir
-    let tmp = std::env::temp_dir().join("p0a25_fix_a1_test");
-    std::fs::create_dir_all(&tmp).unwrap();
-    let src_db = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../")
-        .join("../../demo/p0b06-main-1/ewmac_demo.sqlite");
-    if !src_db.exists() {
-        // DB tidak ada: skip test ini (tidak memblokir CI)
-        eprintln!("SKIP a1_cli: demo DB not found at {}", src_db.display());
-        return;
+/// Seeds synthetic H1 bid/ask for whole UTC days `from..=to` (weekdays, every hour the v0.4
+/// calendar keeps open), then runs the real `derive-daily-bars` binary with the v0.4 file.
+fn derive_with_v04(db: &std::path::Path, from: &str, to: &str) -> std::process::Output {
+    use aiges_domain::{
+        BarObservation, BarPeriod, BarPeriodUnit, CanonicalInstrument, CanonicalInstrumentId,
+        ContractType, CurrencyCode, DataOriginClass, InstrumentRegistration, Listing, Observation,
+        ObservationKind, ObservationValue, PriceAdjustmentBasis, ProviderId, RawArtifact, Symbol,
+        TimestampSet, VenueId,
+    };
+    let (sym, lid) = aiges_data::providers::exness::exness_listing_id("EURUSD").unwrap();
+    let cid = CanonicalInstrumentId::new(&format!("forex:{sym}")).unwrap();
+    let usd = || CurrencyCode::new("USD").unwrap();
+    let reg = InstrumentRegistration {
+        instrument: CanonicalInstrument {
+            canonical_instrument_id: cid.clone(),
+            market_class: MarketClass::Forex,
+            underlying: None,
+            external_ids: vec![],
+        },
+        listing: Listing {
+            listing_id: lid.clone(),
+            canonical_instrument_id: cid,
+            venue_id: VenueId::new("EXNESS").unwrap(),
+            provider_id: ProviderId::new("exness").unwrap(),
+            symbol: Symbol::new(&sym).unwrap(),
+            segment: None,
+            price_currency: usd(),
+            settlement_currency: usd(),
+            contract_type: ContractType::Cfd,
+            valid_from: None,
+            valid_to: None,
+        },
+        name: None,
+        equity: None,
+        delisting_or_maturity_date: None,
+        source_product: "bars_h1".into(),
+    };
+    let mut bars = Vec::new();
+    let mut day = d(from);
+    while day <= d(to) {
+        let hours = match day.weekday() {
+            Weekday::Sat | Weekday::Sun => 0..0,
+            Weekday::Fri => 0..21, // summer close 20:58:59
+            _ => 0..24,
+        };
+        for h in hours {
+            let start = day.and_hms_opt(h, 0, 0).unwrap().and_utc();
+            let end = start + Duration::hours(1);
+            let mut t = TimestampSet::received(end);
+            t.event_time = Some(start);
+            t.valid_from = Some(start);
+            t.valid_to = Some(end);
+            t.available_at = Some(end);
+            for (basis, px) in [
+                (BarPriceBasis::Bid, dec!(1.10000)),
+                (BarPriceBasis::Ask, dec!(1.10010)),
+            ] {
+                bars.push(Observation {
+                    listing_id: lid.clone(),
+                    kind: ObservationKind::Bar(BarObservation {
+                        period: BarPeriod::new(BarPeriodUnit::Hour, 1).unwrap(),
+                        price_basis: ObservationValue::present(basis),
+                        adjustment_basis: ObservationValue::present(
+                            PriceAdjustmentBasis::RawUnadjusted,
+                        ),
+                        open: ObservationValue::present(px),
+                        high: ObservationValue::present(px),
+                        low: ObservationValue::present(px),
+                        close: ObservationValue::present(px),
+                        volume: ObservationValue::present(dec!(1)),
+                        volume_kind: ObservationValue::present(VolumeKind::Tick),
+                        turnover: ObservationValue::not_applicable("fx"),
+                        trade_count: ObservationValue::not_applicable("fx"),
+                    }),
+                    unit: ObservationValue::present(usd()),
+                    availability: None,
+                    availability_note: None,
+                    data_quality: DataQuality::Fresh,
+                    timestamps: t.clone(),
+                    raw_reference: ObservationValue::missing("synthetic_p0a25"),
+                });
+            }
+        }
+        day += Duration::days(1);
     }
-    let db = tmp.join("test_a1.sqlite");
-    std::fs::copy(&src_db, &db).unwrap();
-
-    // Jalur ke kalender v0.4 dari repo root
-    let cal = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../config/venue_calendar.exness_v0_4.toml");
-
-    let out = Command::new(bin)
-        .args([
-            "derive-daily-bars",
-            "--db",
-            db.to_str().unwrap(),
-            "--calendar-config",
-            cal.to_str().unwrap(),
-            "--instrument",
-            "EURUSD",
-        ])
+    let received = ts("2025-12-01T00:00:00Z");
+    let mut store = aiges_storage::SqliteMarketStore::open(db).unwrap();
+    store
+        .persist_intraday_page(
+            "run-p0a25",
+            "p0a25",
+            DataOriginClass::SyntheticFixture,
+            received,
+            &RawArtifact {
+                artifact_id: "art-p0a25".into(),
+                provider: "exness".into(),
+                source_product: "bars_h1".into(),
+                file_name: "p0a25.json".into(),
+                file_size_bytes: 2,
+                sha256_hex: "0".repeat(64),
+                origin_class: DataOriginClass::SyntheticFixture,
+                schema_version: "1".into(),
+                received_at: received,
+                limitations: vec![],
+            },
+            &reg,
+            "H1",
+            &bars,
+            &[],
+            None,
+        )
+        .unwrap();
+    drop(store);
+    Command::new(env!("CARGO_BIN_EXE_aiges-worker"))
+        .args(["derive-daily-bars", "--provider", "exness"])
+        .args(["--instrument", "EURUSD", "--day-boundary-utc", "00:00"])
+        .args(["--weekend-rule", "merge_sunday_into_monday"])
+        .args(["--now-utc", "2025-12-02T00:00:00Z", "--calendar-config"])
+        .arg(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../config/venue_calendar.exness_v0_4.toml"),
+        )
+        .arg("--db")
+        .arg(db)
         .output()
-        .expect("binary must run");
+        .expect("binary must run")
+}
 
+/// The real CLI derives a v0.4 series: exit 0, v0.4 hash stored, complete summer Friday FRESH.
+#[test]
+fn a1_cli_derives_daily_bars_with_v04_calendar() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("a1.sqlite");
+    let out = derive_with_v04(&db, "2025-10-06", "2025-10-17");
     assert!(
         out.status.success(),
-        "FIX-A1: derive-daily-bars must succeed with v0.4 calendar. stderr: {}",
+        "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(
-        !String::from_utf8_lossy(&out.stderr).contains("unknown field `unverified_date`"),
-        "FIX-A1: v0.4 unknown field error must not appear"
-    );
+    let cal = load_venue_holidays_config_from_str(CALENDAR_V4_TOML).unwrap();
+    let (_, lid) = aiges_data::providers::exness::exness_listing_id("EURUSD").unwrap();
+    let bars = aiges_storage::SqliteMarketStore::open(&db)
+        .unwrap()
+        .load_derived_daily_bars(
+            &lid,
+            "00:00",
+            "merge_sunday_into_monday",
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            &cal.sha256,
+        )
+        .unwrap();
+    let friday: Vec<_> = bars
+        .iter()
+        .filter(|b| b.trade_date == d("2025-10-10"))
+        .collect();
+    assert_eq!(friday.len(), 2, "bid and ask bars under the v0.4 hash");
+    assert!(friday.iter().all(|b| b.data_quality == DataQuality::Fresh));
+}
+
+/// Data before the v0.4 window is refused with a non-zero exit instead of being guessed (K-47).
+#[test]
+fn a1_cli_refuses_data_outside_v04_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = derive_with_v04(&dir.path().join("a1b.sqlite"), "2025-09-29", "2025-10-03");
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("does not cover"), "stderr: {err}");
 }

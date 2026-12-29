@@ -144,7 +144,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0A-22](batches/P0A-22-backfill-calendar-required.md) | Backfill forex wajib memakai kalender, dan DB baseline berlabel benar (`P0A-16-F2`) | A-07 | High | Selesai | — |
 | [P0A-23](batches/P0A-23-calendar-mapping-guard.md) | Tolak pair tanpa kalender valid di backfill dan bar harian (K-47) | A-10 | High | Selesai | [`P0A-23-audit.md`](../reports/P0A-23-audit.md). `P0A-23-A1` (Low, celah test) ditutup di #128 |
 | [P0A-24](batches/P0A-24-daily-bar-versions.md) | Versi bar harian yang benar: identitas kalender, koreksi sebelum H1 telat, dan jam mundur (`P0A-21-A5`, `-A7`, `-A9`) | A-06 | Critical | Selesai | PR #131 ([`P0A-24.md`](../reports/P0A-24.md), [`P0A-24-audit.md`](../reports/P0A-24-audit.md)). `P0A-24-A1` (Low) terbuka |
-| [P0A-25](batches/P0A-25-calendar-extension.md) | Perluasan kalender Exness FX ke v0.4: 2025-10-01..=2028-01-31, jam musiman DST, `[[unverified_date]]`, fungsi `unverified_dates_between` (K-54 D-1) | A-07 | Critical | Review | Branch `feat/p0a-25-calendar-extension`. FIX A1–A8 (sesi ini). 38 test PASS. PoC CLI A1 PROVEN. Menunggu audit |
+| [P0A-25](batches/P0A-25-calendar-extension.md) | Perluasan kalender Exness FX ke v0.4: 2025-10-01..=2028-01-31, jam musiman DST, `[[unverified_date]]` (K-54 D-1) | A-07 | Critical | Selesai | PR #137 ([`P0A-25.md`](../reports/P0A-25.md), [audit](../reports/P0A-25-audit.md)). `P0A-25-A2` dikerjakan P0B-05 |
 
 **P0-B Research Baseline**
 
@@ -275,7 +275,6 @@ Tindakan owner yang ditunggu batch. Keputusan produk (`OD-*`) ada di tabel berik
 | P0A-13 bagian B | Hadir, hak Administrator, dan izin restart OS | Wajib sebelum mulai bagian B; tidak menahan bagian A |
 | P0A-08 | Izin rekaman Exness dari VPS | Wajib sebelum mulai |
 | P0A-05 | PoC histori H1 saham lewat MT5 di laptop, tanpa order (K-29): [`research/poc/mt5-history/README.md`](../../research/poc/mt5-history/README.md). Sesudahnya owner memutuskan sumber data dan adapter saham di P0. Jalur kedua: [PoC Alpaca](../../research/poc/alpaca-history/README.md) (K-39) | Wajib sebelum mulai |
-| [P0A-25](batches/P0A-25-calendar-extension.md) (K-54 D-1) | Kalender v0.4 mencakup timeout 250 hari bursa — `Review`, menunggu audit | Tidak menahan demo sintetis P0B-06, tetapi menahan sinyal dengan kalender asli |
 | Opsi B penyimpanan (belum punya batch) | Desain tabel, migrasi, dan batchnya: [opsi penyimpanan](../dev-notes/2026-12-28-p0b-06-opsi-penyimpanan.md) Bab 4 (K-56) | Wajib sebelum data historis asli dipakai; tidak menahan demo sintetis |
 | P0B-09 | Ambang shock untuk forex dan crypto. Angka sekarang (15% dan 18%) dibuat untuk saham IDX | Wajib sebelum mulai |
 | P0C-01 | O-13: dua cacat evaluator referensi (`AUD-P0-SAKSI-14`) | Wajib sebelum mulai |
