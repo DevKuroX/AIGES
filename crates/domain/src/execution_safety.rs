@@ -1,7 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "storage-mint")]
 use sha2::{Digest, Sha256};
 
 use crate::error::{DomainError, DomainResult};
@@ -20,6 +19,40 @@ pub const REASON_TOKEN_NOT_CONSUMED: &str = "token_not_consumed";
 pub const REASON_TOKEN_ALREADY_BOUND_TO_ORDER: &str = "token_already_bound_to_order";
 pub const REASON_TOKEN_ISSUED_BEFORE_KILL_SWITCH: &str = "token_issued_before_kill_switch";
 pub const REASON_ORDER_MISMATCH: &str = "order_consumption_mismatch";
+pub const REASON_UNPROTECTED_POSITION_MISSING_SL: &str = "unprotected_position_missing_sl";
+pub const REASON_BROKER_REJECTED: &str = "broker_rejected";
+pub const REASON_BROKER_OUTCOME_UNKNOWN: &str = "broker_outcome_unknown";
+pub const REASON_OPERATION_POLL_TIMEOUT: &str = "operation_poll_timeout";
+pub const REASON_REAL_ACCOUNT_REJECTED: &str = "real_account_rejected";
+pub const REASON_AUTHORIZATION_MISMATCH: &str = "authorization_mismatch";
+pub const REASON_RECONCILE_ZERO_MATCHES: &str = "reconcile_zero_matches_requires_user";
+pub const REASON_RECONCILE_AMBIGUOUS_MATCHES: &str = "reconcile_ambiguous_matches_requires_user";
+pub const REASON_RECONCILE_FILLED: &str = "reconcile_verified_filled";
+pub const REASON_RECONCILE_REJECTED: &str = "reconcile_verified_rejected";
+pub const REASON_CLOSE_SUBMITTED: &str = "close_submitted";
+pub const REASON_CLOSE_CONFIRMED: &str = "close_confirmed";
+pub const REASON_CLOSE_REJECTED: &str = "close_rejected";
+pub const REASON_CLOSE_UNKNOWN: &str = "close_outcome_unknown";
+pub const REASON_PRE_SEND_SNAPSHOT_FAILED: &str = "pre_send_snapshot_failed";
+pub const REASON_UNRESOLVED_CLOSE_BLOCKS_ACCOUNT: &str = "unresolved_close_blocks_account";
+pub const REASON_BLOCKING_CLOSE_FOR_POSITION: &str = "blocking_close_for_position";
+pub const REASON_STALE_POSITION_SNAPSHOT: &str = "stale_position_snapshot";
+pub const REASON_POSITION_NOT_FOUND_IN_SNAPSHOT: &str = "position_not_found_in_snapshot";
+pub const REASON_CLOSE_VOLUME_EXCEEDS_POSITION: &str = "close_volume_exceeds_position";
+pub const REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN: &str = "startup_recovery_close_to_unknown";
+pub const REASON_RECONCILE_CLOSE_POSITION_GONE: &str = "reconcile_close_position_gone";
+pub const REASON_RECONCILE_CLOSE_VOLUME_REDUCED: &str = "reconcile_close_volume_reduced";
+pub const REASON_RECONCILE_CLOSE_AMBIGUOUS: &str = "reconcile_close_ambiguous_requires_user";
+pub const REASON_RECONCILE_UNPROTECTED_NO_OP_ID: &str =
+    "reconcile_unprotected_no_op_id_requires_user";
+pub const REASON_USER_RESOLVED_FILLED: &str = "user_resolved_filled";
+pub const REASON_USER_RESOLVED_NOT_FILLED: &str = "user_resolved_not_filled";
+pub const REASON_USER_RESOLVED_CLOSED: &str = "user_resolved_closed";
+pub const REASON_USER_RESOLVED_NOT_CLOSED: &str = "user_resolved_not_closed";
+pub const REASON_STALE_SNAPSHOT: &str = "stale_snapshot";
+pub const REASON_SNAPSHOT_CONTRADICTS_CHOICE: &str = "snapshot_contradicts_choice";
+pub const REASON_MIN_ELAPSED_NOT_MET: &str = "min_elapsed_since_submit_not_met";
+pub const MAX_USER_RESOLUTION_SNAPSHOT_AGE_SECS: i64 = 30;
 pub const REASON_TOKEN_ALREADY_CONSUMED: &str = "token_already_consumed";
 pub const REASON_TOKEN_REVOKED: &str = "token_revoked";
 pub const REASON_CLOCK_ROLLBACK: &str = "clock_rollback";
@@ -649,8 +682,9 @@ pub fn verify_token_consumption_bounds(
 /// 1. `PROPOSED -> AUTHORIZED` requires a committed `authorization_token_consumptions` row
 ///    whose bound fields match `order_requests`, enforced inside the same transaction.
 /// 2. Partial unique index + trigger restrict each consumed token to at most one order.
-/// 3. [`audit_proof_mint_boundaries`] scans `crates/` and `apps/` to forbid calling
-///    `seal_after_storage_commit` or enabling `storage-mint` outside `aiges-storage`.
+/// 3. The test-only source-code boundary guard in `apps/worker/tests/` forbids calling
+///    `seal_after_storage_commit` or enabling `storage-mint` outside `aiges-storage`
+///    (moved out of production `crates/domain` per `P15-01-A7`).
 ///
 /// Direct construction must fail to compile:
 /// ```compile_fail
@@ -765,11 +799,8 @@ pub struct OrderAuthorizationProof {
 }
 
 impl OrderAuthorizationProof {
-    /// Internal constructor enabled ONLY by `aiges-storage` (`storage-mint` feature)
-    /// and called exclusively after the `authorization_token_consumptions` row has
-    /// been durably committed in SQLite.
-    #[cfg(feature = "storage-mint")]
-    pub fn seal_after_storage_commit(
+    #[cfg(any(feature = "storage-mint", feature = "test-support"))]
+    fn build_sealed(
         token: &IssuedAuthorizationToken,
         req: &ConsumeAuthorizationTokenRequest,
         consumed_at: DateTime<Utc>,
@@ -833,6 +864,29 @@ impl OrderAuthorizationProof {
             consumed_at,
             proof_digest_sha256,
         })
+    }
+
+    /// Internal constructor enabled ONLY by `aiges-storage` (`storage-mint` feature)
+    /// and called exclusively after the `authorization_token_consumptions` row has
+    /// been durably committed in SQLite.
+    #[cfg(feature = "storage-mint")]
+    pub fn seal_after_storage_commit(
+        token: &IssuedAuthorizationToken,
+        req: &ConsumeAuthorizationTokenRequest,
+        consumed_at: DateTime<Utc>,
+    ) -> DomainResult<Self> {
+        Self::build_sealed(token, req, consumed_at)
+    }
+
+    /// Test-only constructor enabled solely under the non-default `test-support` feature
+    /// (used in `crates/execution` unit tests and `exness_demo_order_probe` example).
+    #[cfg(feature = "test-support")]
+    pub fn mint_for_test(
+        token: &IssuedAuthorizationToken,
+        req: &ConsumeAuthorizationTokenRequest,
+        consumed_at: DateTime<Utc>,
+    ) -> DomainResult<Self> {
+        Self::build_sealed(token, req, consumed_at)
     }
 
     pub fn token_id(&self) -> &str {
@@ -1273,85 +1327,277 @@ pub fn verify_order_matches_consumption(
     Ok(())
 }
 
-/// Scans all `.rs` and `Cargo.toml` files under `<workspace_root>/crates` and
-/// `<workspace_root>/apps` to ensure `seal_after_storage_commit` and `storage-mint`
-/// are never referenced outside their sanctioned definition and `aiges-storage` (`P15-01-A1`).
-pub fn audit_proof_mint_boundaries(workspace_root: &std::path::Path) -> Result<(), Vec<String>> {
-    const ALLOWED_SEAL_CALLERS: &[&str] = &[
-        "crates/domain/src/execution_safety.rs",
-        "crates/storage/src/execution_safety.rs",
-    ];
-    const ALLOWED_FEATURE_REFS: &[&str] = &[
-        "crates/domain/Cargo.toml",
-        "crates/domain/src/execution_safety.rs",
-        "crates/storage/Cargo.toml",
-    ];
+/// Derives a deterministic, provider-safe idempotency key from an `order_id`
+/// (`5..=128` chars from `[A-Za-z0-9._-~]`, `P21-02`).
+pub fn derive_order_idempotency_key(order_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"aiges-order-idem-v1\0");
+    hasher.update(order_id.as_bytes());
+    let hex_digest = hex::encode(hasher.finalize());
+    format!("aiges-ord-{}", &hex_digest[..32])
+}
 
-    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
-            if path.is_dir() {
-                if name == "target" || name == ".git" {
-                    continue;
-                }
-                walk(&path, root, out);
-                continue;
-            }
-            let is_rs = path.extension().and_then(|e| e.to_str()) == Some("rs");
-            let is_cargo_toml = name == "Cargo.toml";
-            if !is_rs && !is_cargo_toml {
-                continue;
-            }
-            let Ok(rel_path) = path.strip_prefix(root) else {
-                continue;
-            };
-            let rel_norm = rel_path
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let Ok(contents) = std::fs::read_to_string(&path) else {
-                out.push(format!("{rel_norm}:0: unreadable source file"));
-                continue;
-            };
-            for (idx, line) in contents.lines().enumerate() {
-                let line_no = idx + 1;
-                if line.contains("seal_after_storage_commit")
-                    && !ALLOWED_SEAL_CALLERS.contains(&rel_norm.as_str())
-                {
-                    out.push(format!(
-                        "{rel_norm}:{line_no}: forbidden reference to seal_after_storage_commit"
-                    ));
-                }
-                if line.contains("storage-mint")
-                    && !ALLOWED_FEATURE_REFS.contains(&rel_norm.as_str())
-                {
-                    out.push(format!(
-                        "{rel_norm}:{line_no}: forbidden reference to storage-mint"
-                    ));
-                }
-            }
+/// Derives a deterministic, provider-safe idempotency key from a `close_id` (`P21-02`).
+pub fn derive_close_idempotency_key(close_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"aiges-close-idem-v1\0");
+    hasher.update(close_id.as_bytes());
+    let hex_digest = hex::encode(hasher.finalize());
+    format!("aiges-cls-{}", &hex_digest[..32])
+}
+
+/// Protection status recorded after verifying a filled position against a broker snapshot (`FR-RISK-21`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ProtectionStatus {
+    Protected,
+    Unprotected,
+    Unknown,
+    NotApplicable,
+}
+
+impl ProtectionStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Protected => "PROTECTED",
+            Self::Unprotected => "UNPROTECTED",
+            Self::Unknown => "UNKNOWN",
+            Self::NotApplicable => "NOT_APPLICABLE",
         }
     }
 
-    let mut violations = Vec::new();
-    for top in ["crates", "apps"] {
-        let dir = workspace_root.join(top);
-        if dir.is_dir() {
-            walk(&dir, workspace_root, &mut violations);
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "PROTECTED" => Some(Self::Protected),
+            "UNPROTECTED" => Some(Self::Unprotected),
+            "UNKNOWN" => Some(Self::Unknown),
+            "NOT_APPLICABLE" => Some(Self::NotApplicable),
+            _ => None,
         }
     }
-    violations.sort();
-    if violations.is_empty() {
+}
+
+/// Event kind stored in append-only `order_broker_updates` (`P21-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum OrderBrokerUpdateKind {
+    OperationAccepted,
+    OperationStatus,
+    SnapshotVerified,
+    ProtectionAlarm,
+    ReconcileNote,
+}
+
+impl OrderBrokerUpdateKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::OperationAccepted => "OPERATION_ACCEPTED",
+            Self::OperationStatus => "OPERATION_STATUS",
+            Self::SnapshotVerified => "SNAPSHOT_VERIFIED",
+            Self::ProtectionAlarm => "PROTECTION_ALARM",
+            Self::ReconcileNote => "RECONCILE_NOTE",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "OPERATION_ACCEPTED" => Some(Self::OperationAccepted),
+            "OPERATION_STATUS" => Some(Self::OperationStatus),
+            "SNAPSHOT_VERIFIED" => Some(Self::SnapshotVerified),
+            "PROTECTION_ALARM" => Some(Self::ProtectionAlarm),
+            "RECONCILE_NOTE" => Some(Self::ReconcileNote),
+            _ => None,
+        }
+    }
+}
+
+/// Durable pre-send submission record stored in `order_submissions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderSubmissionRecord {
+    pub order_id: String,
+    pub account_id: String,
+    pub token_id: String,
+    pub idempotency_key: String,
+    pub baseline_position_ids: Vec<String>,
+    pub submitted_at: DateTime<Utc>,
+}
+
+/// Durable broker update / protection alarm record stored in `order_broker_updates`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderBrokerUpdateRecord {
+    pub update_seq: i64,
+    pub order_id: String,
+    pub update_kind: OrderBrokerUpdateKind,
+    pub operation_id: Option<String>,
+    pub client_request_id: Option<String>,
+    pub broker_position_id: Option<String>,
+    pub broker_order_id: Option<String>,
+    pub protection_status: ProtectionStatus,
+    pub alarm_code: Option<String>,
+    pub kill_switch_event_seq: Option<i64>,
+    pub detail: String,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Lifecycle state for explicit position closing requests (`FR-BOT-29` c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PositionCloseState {
+    Submitted,
+    Acknowledged,
+    Closed,
+    Rejected,
+    Unknown,
+}
+
+impl PositionCloseState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Submitted => "SUBMITTED",
+            Self::Acknowledged => "ACKNOWLEDGED",
+            Self::Closed => "CLOSED",
+            Self::Rejected => "REJECTED",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "SUBMITTED" => Some(Self::Submitted),
+            "ACKNOWLEDGED" => Some(Self::Acknowledged),
+            "CLOSED" => Some(Self::Closed),
+            "REJECTED" => Some(Self::Rejected),
+            "UNKNOWN" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Closed | Self::Rejected)
+    }
+}
+
+/// Immutable request to close an open broker position (`FR-BOT-29` c).
+/// Intentionally does not require an authorization token or inactive kill switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PositionCloseRequest {
+    pub close_id: String,
+    pub account_id: String,
+    pub broker_position_id: String,
+    pub requested_volume: Option<Decimal>,
+    pub actor: String,
+}
+
+impl PositionCloseRequest {
+    pub fn validate(&self) -> DomainResult<()> {
+        validate_safe_id("close_id", &self.close_id)?;
+        validate_safe_id("account_id", &self.account_id)?;
+        validate_non_empty_text("broker_position_id", &self.broker_position_id)?;
+        if let Some(vol) = self.requested_volume {
+            if vol <= Decimal::ZERO {
+                return Err(DomainError::ValidationError(
+                    "requested_volume must be strictly positive when specified".to_string(),
+                ));
+            }
+        }
+        validate_non_empty_text("actor", &self.actor)?;
         Ok(())
-    } else {
-        Err(violations)
     }
+}
+
+/// Append-only event row from `position_close_events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PositionCloseEventRecord {
+    pub event_seq: i64,
+    pub close_id: String,
+    pub from_state: Option<PositionCloseState>,
+    pub to_state: PositionCloseState,
+    pub event_kind: OrderEventKind,
+    pub operation_id: Option<String>,
+    pub reason_code: String,
+    pub reason_detail: String,
+    pub actor: String,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Persisted row from `position_close_requests` including pre-send baseline volume (`P21-02-A2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PositionCloseRecord {
+    pub close_id: String,
+    pub account_id: String,
+    pub broker_position_id: String,
+    pub requested_volume: Option<Decimal>,
+    pub baseline_position_volume: Decimal,
+    pub idempotency_key: String,
+    pub actor: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Explicit human resolution choice for an `UNKNOWN` open order (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserUnknownOrderChoice {
+    Filled { broker_position_id: String },
+    NotFilled,
+}
+
+/// Explicit human resolution choice for an `UNKNOWN` position close (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserUnknownCloseChoice {
+    Closed,
+    NotClosed,
+}
+
+/// Validated request for a human operator to resolve an `UNKNOWN` open order (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveUnknownOrderByUserRequest {
+    pub order_id: String,
+    pub choice: UserUnknownOrderChoice,
+    pub reason_detail: String,
+    pub actor: String,
+    pub actor_origin: AuthorizationOrigin,
+    pub snapshot_observed_at: DateTime<Utc>,
+    pub min_elapsed_since_submit_secs: i64,
+}
+
+/// Validated request for a human operator to resolve an `UNKNOWN` close request (`P21-02-A4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveUnknownCloseByUserRequest {
+    pub close_id: String,
+    pub choice: UserUnknownCloseChoice,
+    pub reason_detail: String,
+    pub actor: String,
+    pub actor_origin: AuthorizationOrigin,
+    pub snapshot_observed_at: DateTime<Utc>,
+    pub min_elapsed_since_submit_secs: i64,
+}
+
+/// Ensures only a human operator (`MANUAL` origin and non-automated actor label) may resolve
+/// an `UNKNOWN` order or position close (`P21-02-A4`).
+pub fn validate_human_resolution_actor(
+    origin: AuthorizationOrigin,
+    actor: &str,
+) -> DomainResult<String> {
+    if origin != AuthorizationOrigin::Manual {
+        return Err(DomainError::ValidationError(format!(
+            "{REASON_FORBIDDEN_ORIGIN}: origin '{}' cannot resolve UNKNOWN orders or closes",
+            origin.as_str()
+        )));
+    }
+    let trimmed = validate_non_empty_text("actor", actor)?;
+    let lower = trimmed.to_ascii_lowercase();
+    for banned in ["bot", "worker", "ai", "mcp"] {
+        if lower == banned
+            || lower.starts_with(&format!("{banned}:"))
+            || lower.starts_with(&format!("{banned}-"))
+            || lower.starts_with(&format!("{banned}_"))
+            || lower.starts_with(&format!("{banned}/"))
+        {
+            return Err(DomainError::ValidationError(format!(
+                "{REASON_FORBIDDEN_ORIGIN}: automated actor '{trimmed}' cannot resolve UNKNOWN orders or closes"
+            )));
+        }
+    }
+    Ok(trimmed)
 }
 
 #[cfg(test)]

@@ -5,12 +5,13 @@ edition.workspace = true
 
 [features]
 default = []
-# Test-only OrderAuthorization constructor. Never enabled in normal dependencies of production
-# binaries. P15-01 supplies the real Risk Engine token builder.
-test-support = []
+# Test-only proof constructor and probe_cleanup helper. Never enabled in normal dependencies
+# of production binaries (`P21-01-A5`).
+test-support = ["aiges-domain/test-support", "aiges-data/test-tls-extra-root"]
 
 [dependencies]
 aiges-data.workspace = true
+aiges-domain.workspace = true
 base64.workspace = true
 chrono.workspace = true
 ed25519-dalek.workspace = true
@@ -23,6 +24,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 aiges-data = { path = "../data", features = ["test-tls-extra-root"] }
+aiges-domain = { path = "../domain", features = ["test-support"] }
 rcgen.workspace = true
 rustls.workspace = true
 

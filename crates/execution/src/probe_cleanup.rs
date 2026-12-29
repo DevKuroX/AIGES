@@ -291,6 +291,7 @@ mod tests {
 
     fn adapter_for(server: &MockServer) -> ExnessExecutionAdapter {
         ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            "acc-demo",
             test_credentials(&server.base_url),
             &server.cert_pem,
             Duration::from_secs(2),

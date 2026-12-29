@@ -25,9 +25,51 @@ use aiges_execution::exness::ExnessExecutionAdapter;
 use aiges_execution::probe_cleanup::{cleanup_exit_status, cleanup_opened_positions};
 use aiges_execution::{
     ExecutionAdapter, MutationOutcome, OpenPositionRequest, OperationState, OperationStatus,
-    OrderAmendment, OrderAuthorization, OrderSnapshot, OrderState, OrderType, PositionSnapshot,
-    PositionState, Side, TradingSnapshot,
+    OrderAmendment, OrderAuthorizationProof, OrderSnapshot, OrderState, OrderType,
+    PositionSnapshot, PositionState, Side, TradingSnapshot,
 };
+
+fn probe_test_proof(req: &OpenPositionRequest) -> OrderAuthorizationProof {
+    let now = chrono::Utc::now();
+    let h = "0".repeat(64);
+    let dir = match req.side() {
+        Side::Buy => aiges_domain::OrderDirection::Long,
+        Side::Sell => aiges_domain::OrderDirection::Short,
+    };
+    let token = aiges_domain::IssuedAuthorizationToken {
+        token_id: "tok-probe".to_string(),
+        request_hash_sha256: h.clone(),
+        account_id: "acc-demo-probe".to_string(),
+        symbol: req.instrument().to_string(),
+        direction: dir,
+        max_volume: req.volume(),
+        worst_price: req.reference_price(),
+        stop_loss: req.stop_loss_price(),
+        origin: aiges_domain::AuthorizationOrigin::Manual,
+        verdict_hash_sha256: h.clone(),
+        warnings_hash_sha256: h.clone(),
+        actor: "probe".to_string(),
+        issued_at: now,
+        expires_at: now + chrono::Duration::seconds(60),
+        issued_after_ks_event_seq: 0,
+    };
+    let consume = aiges_domain::ConsumeAuthorizationTokenRequest {
+        token_id: "tok-probe".to_string(),
+        consumption_id: "cons-probe".to_string(),
+        request_hash_sha256: h.clone(),
+        account_id: "acc-demo-probe".to_string(),
+        symbol: req.instrument().to_string(),
+        direction: dir,
+        requested_volume: req.volume(),
+        requested_price: req.reference_price(),
+        requested_stop_loss: req.stop_loss_price(),
+        origin: aiges_domain::AuthorizationOrigin::Manual,
+        verdict_hash_sha256: h.clone(),
+        warnings_hash_sha256: h,
+        actor: "probe".to_string(),
+    };
+    OrderAuthorizationProof::mint_for_test(&token, &consume, now).expect("probe test proof")
+}
 use rust_decimal::Decimal;
 
 const INSTRUMENT: &str = "EURUSD";
@@ -88,7 +130,7 @@ fn main() {
         }
     };
 
-    let adapter = match ExnessExecutionAdapter::new(credentials) {
+    let adapter = match ExnessExecutionAdapter::new("acc-demo-probe", credentials) {
         Ok(adapter) => adapter,
         Err(err) => {
             eprintln!("adapter creation rejected: {err}");
@@ -247,11 +289,8 @@ fn step1_open(
         constraints,
     );
 
-    let outcome = match adapter.open_position(
-        request.clone(),
-        OrderAuthorization::new_for_test(),
-        key_open,
-    ) {
+    let outcome = match adapter.open_position(request.clone(), probe_test_proof(&request), key_open)
+    {
         Ok(outcome) => outcome,
         Err(err) => {
             return (
@@ -367,7 +406,7 @@ fn step2_same_key(
     const NAME: &str = "test 2 (same idempotency key returns original operation_id)";
     let outcome = match adapter.open_position(
         state.request.clone(),
-        OrderAuthorization::new_for_test(),
+        probe_test_proof(&state.request),
         key_open,
     ) {
         Ok(outcome) => outcome,
@@ -410,7 +449,7 @@ fn step3_same_key_different_volume(
         state.request.reference_price(),
         state.request.constraints(),
     );
-    let outcome = match adapter.open_position(request, OrderAuthorization::new_for_test(), key_open)
+    let outcome = match adapter.open_position(request.clone(), probe_test_proof(&request), key_open)
     {
         Ok(outcome) => outcome,
         Err(err) => return StepResult::fail(NAME, format!("request error: {err}")),
@@ -460,10 +499,10 @@ fn step4_move_sl(
         );
     };
     let new_sl = current_sl - TEN_PIPS;
-    let outcome = match adapter.amend(
+    let outcome = match adapter.amend_for_test(
         order_id,
         OrderAmendment::set_stop_loss(new_sl),
-        OrderAuthorization::new_for_test(),
+        probe_test_proof(&state.request),
         key,
     ) {
         Ok(outcome) => outcome,
@@ -536,10 +575,10 @@ fn step5_remove_sl(adapter: &ExnessExecutionAdapter, key: &str, state: &OpenStat
     let Some(order_id) = state.sl_order_id.as_deref() else {
         return StepResult::fail(NAME, "no sltp order found for the opened position");
     };
-    let outcome = match adapter.amend(
+    let outcome = match adapter.amend_for_test(
         order_id,
         OrderAmendment::remove_stop_loss(),
-        OrderAuthorization::new_for_test(),
+        probe_test_proof(&state.request),
         key,
     ) {
         Ok(outcome) => outcome,

@@ -259,7 +259,7 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 
 | ID | Epic | Prioritas | Ukuran | Dependensi | Status |
 |---|---|---|---|---|---|
-| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (`FR-BOT-29`) | Critical | XL | P1-E5, PoC-05 | Sebagian — P21-01 adapter eksekusi Exness demo (Review, `docs/reports/P21-01.md`) dan P21-05 penilaian order manual (Review, `docs/reports/P21-05.md`); sisa P21-02..04 belum mulai |
+| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (`FR-BOT-29`) | Critical | XL | P1-E5, PoC-05 | Sebagian — P21-01 adapter Exness demo (Review, `docs/reports/P21-01.md`), P21-02 pengirim order/gerbang pra-kirim/pemulihan/rekonsiliasi (Review, `docs/reports/P21-02.md`), dan P21-05 penilaian order manual (Review, `docs/reports/P21-05.md`); sisa P21-03..04 belum mulai |
 | P2-E2 | Bridge MT4/MT5 (opsional), manajemen akun MT5 Managed/Attach (`FR-BOT-28`) | Medium | XL | P2-E1, PoC-06, PoC-07, PoC-11 | Belum mulai |
 | P2-E3 | Level otomasi L2–L3 dan full-auto | High | XL | P2-E1 | Belum mulai |
 | P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High | XL | P1-E4, `OD-20` | Belum mulai |
