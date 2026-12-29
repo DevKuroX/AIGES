@@ -138,6 +138,24 @@ pub struct VenueHolidayEntry {
 /// Alias emphasizing that v0.3 entries represent full-day or early-close venue closures.
 pub type VenueClosureEntry = VenueHolidayEntry;
 
+/// One `[[unverified_date]]` entry: a date that is not a declared closure but whose trading
+/// status has not been confirmed by the provider. Callers should surface this as a warning,
+/// never silently treat it as a normal day without data (`K-54`, P0A-25).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnverifiedDateEntry {
+    pub instruments: Vec<String>,
+    pub date: NaiveDate,
+    pub reason: String,
+    pub source: String,
+}
+
+impl UnverifiedDateEntry {
+    pub fn covers_instrument(&self, instrument: &str) -> bool {
+        let norm = instrument.trim().to_ascii_uppercase();
+        self.instruments.iter().any(|s| s == &norm)
+    }
+}
+
 /// Versioned, SHA-256-hashed per-instrument venue calendar configuration (`K-25`, `F-34`, P0A-17).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VenueHolidayConfig {
@@ -152,6 +170,16 @@ pub struct VenueHolidayConfig {
     pub valid_to: NaiveDate,
     pub regular_weeks: Vec<VenueRegularWeekEntry>,
     pub holidays: Vec<VenueHolidayEntry>,
+    /// Dates whose trading status has not been confirmed by the provider.
+    /// Not closures — the instrument is assumed to trade normally on these dates.
+    /// Consumers may surface a warning. Populated only by v0.4 and later loaders (P0A-25).
+    #[serde(default)]
+    pub unverified_dates: Vec<UnverifiedDateEntry>,
+    /// When `true`, `HistoricalGapCalendar::explain_gap` does not apply ±1 h DST tolerance
+    /// because every seasonal window is declared explicitly in `[[regular_week]]` (P0A-25-FIX A2).
+    /// v0.3 leaves this `false` (default) to preserve existing gap classification.
+    #[serde(default)]
+    pub disable_dst_shift: bool,
 }
 
 impl VenueHolidayConfig {
@@ -194,6 +222,36 @@ impl VenueHolidayConfig {
     pub fn covers_date(&self, date: NaiveDate) -> bool {
         self.valid_from <= date && date <= self.valid_to
     }
+}
+
+/// Returns all dates in `[start, end]` that are listed as `[[unverified_date]]` for `instrument`
+/// in `config`, sorted ascending. Pure: no I/O, no system clock (P0A-25, K-54).
+///
+/// A date is included only when it falls inside `config.valid_from..=config.valid_to`,
+/// making the result empty-and-safe outside the config window.
+pub fn unverified_dates_between(
+    config: &VenueHolidayConfig,
+    instrument: &str,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Vec<NaiveDate> {
+    if end < start {
+        return vec![];
+    }
+    let norm = instrument.trim().to_ascii_uppercase();
+    let mut dates: Vec<NaiveDate> = config
+        .unverified_dates
+        .iter()
+        .filter(|u| {
+            u.instruments.iter().any(|s| s == &norm)
+                && u.date >= start
+                && u.date <= end
+                && config.covers_date(u.date)
+        })
+        .map(|u| u.date)
+        .collect();
+    dates.sort_unstable();
+    dates
 }
 
 /// Output of Market Clock for one listing or venue at a decision instant (`ARCHITECTURE 10.4`).
