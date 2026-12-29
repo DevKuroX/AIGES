@@ -5,7 +5,7 @@
 | PR | [#137](https://github.com/DevKuroX/AIGES/pull/137) (`feat/p0a-25-calendar-extension` → `main`) |
 | SHA dasar | `8048f33` |
 | Commit diaudit | `260a4a3` (putaran 1, dikembalikan), `d104e87` (putaran 2) |
-| Perubahan auditor | Test (`apps/worker/tests/p0a25_calendar_extension.rs`) dan dokumen. Kode produksi dan kalender tidak diubah |
+| Perubahan auditor | Test (`apps/worker/tests/p0a25_calendar_extension.rs`), dokumen, dan satu pengecualian pemindai secret untuk pesan commit #136 (`P0B-16-A2`, Bab 4). Kode kalender tidak diubah |
 | Auditor | Claude Opus 5.6, sesi terpisah dari pelaksana (sesi `debug`, lewat IBM Bob) |
 | Tanggal | 29 Des 2026 |
 | Keputusan | **PASS; merge (squash)** setelah CI hijau di SHA kepala |
@@ -38,3 +38,7 @@ Sembilan temuan, `P0A-25-A1` s.d. `-A9`, di [`bug_finding.md`](bug_finding.md). 
 - Pergantian jam yang punya sumber resmi hanya November 2026; lainnya pola yang sama dan diberi sumber pola.
 - Tiga belas tanggal, termasuk Good Friday dan Easter Monday 2027, belum diumumkan Exness untuk FX. Semuanya dihitung sebagai hari biasa dan tercatat di `[[unverified_date]]`. Bila dua hari libur penuh ternyata berlaku di 2027, timeout bergeser paling banyak dua hari bursa. Pengumuman resmi menjadi versi kalender baru (K-46).
 - Belum dijalankan pada data harga asli.
+
+## 4. Pengecualian pemindai (`P0B-16-A2`)
+
+Bukan bagian kalender, dititipkan di PR ini karena tanpa itu CI semua PR merah. Pesan squash #136 memuat SHA commit yang terbaca sebagai kunci. Pengecualiannya hanya berlaku untuk commit `72b5cc608688` dan nilai itu; aturan pemindai tidak berubah. Diverifikasi sesi lain sebelum merge (AUDIT Bab 1): @VER@

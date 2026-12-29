@@ -4,7 +4,7 @@
 |---|---|
 | ID | P0A-25 |
 | Status | Selesai |
-| Task | A-07 (terkait) |
+| Task | A-07 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
