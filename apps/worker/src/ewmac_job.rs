@@ -961,6 +961,75 @@ pub(super) fn run_ewmac_strategy(
         output_json: summary_json,
         report,
         result_ref: report_id,
-        ewmac_commit: Some((payload, final_provenance)),
     })
+}
+
+/// Independently re-verifies synthetic provenance over the exact DB + read H1 set and commits
+/// the Option A EWMAC report via `finish_ewmac_job_attempt` (keeps `JobRunOutput` unchanged so
+/// `daemon.rs` stays untouched outside `Touches`).
+pub(super) fn commit_ewmac_job_output(
+    store: &mut SqliteMarketStore,
+    job: &aiges_domain::JobContract,
+    attempt_number: u32,
+    output: &JobRunOutput,
+    now: chrono::DateTime<chrono::Utc>,
+) -> aiges_domain::DomainResult<aiges_storage::FinishOutcome> {
+    let Some(payload) = EwmacJobReportPayload::decode_from_findings(&output.report.findings)?
+    else {
+        return Err(aiges_domain::DomainError::ValidationError(format!(
+            "{REASON_NON_SYNTHETIC_INPUT}: EWMAC job report missing structured payload"
+        )));
+    };
+    let (_, listing_id) = exness_listing_id(&payload.instrument)?;
+    let all_derived = store.load_derived_daily_bars(
+        &listing_id,
+        "00:00",
+        "merge_sunday_into_monday",
+        DERIVED_DAILY_ALGORITHM_VERSION,
+        &payload.calendar_sha256,
+    )?;
+    let mut read_ids: BTreeSet<i64> = BTreeSet::new();
+    for db in &all_derived {
+        read_ids.extend(db.input_observation_ids.iter().copied());
+    }
+    let end_quotes = store.load_intraday_bars_as_of_with_origin(
+        &listing_id,
+        "H1",
+        output.report.decision_time,
+    )?;
+    read_ids.extend(end_quotes.iter().map(|b| b.observation_id));
+    for dec in &payload.decisions {
+        let daily_as_of = store.load_derived_daily_bars_as_of(
+            &listing_id,
+            "00:00",
+            "merge_sunday_into_monday",
+            DERIVED_DAILY_ALGORITHM_VERSION,
+            &payload.calendar_sha256,
+            dec.decision_time,
+        )?;
+        for db in &daily_as_of {
+            read_ids.extend(db.input_observation_ids.iter().copied());
+        }
+        let q_bars =
+            store.load_intraday_bars_as_of_with_origin(&listing_id, "H1", dec.decision_time)?;
+        read_ids.extend(q_bars.iter().map(|b| b.observation_id));
+    }
+    let ids_vec: Vec<i64> = read_ids.into_iter().collect();
+    let proof = store.verify_synthetic_only_db_and_h1_bars(&ids_vec)?;
+    if proof.digest_hex() != payload.provenance_digest_sha256 {
+        return Err(aiges_domain::DomainError::ValidationError(format!(
+            "{REASON_NON_SYNTHETIC_INPUT}: provenance digest changed between evaluation ({}) and commit ({})",
+            payload.provenance_digest_sha256,
+            proof.digest_hex()
+        )));
+    }
+    store.finish_ewmac_job_attempt(
+        &job.job_id,
+        attempt_number,
+        Some(output.result_ref.clone()),
+        &payload,
+        &output.report,
+        Some(&proof),
+        now,
+    )
 }

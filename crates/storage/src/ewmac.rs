@@ -36,9 +36,7 @@ pub struct StoredIntradayBarWithOrigin {
     pub origin_class: Option<DataOriginClass>,
 }
 
-fn map_intraday_with_origin(
-    r: &rusqlite::Row<'_>,
-) -> rusqlite::Result<(
+type IntradayOriginRow = (
     i64,
     String,
     String,
@@ -52,7 +50,9 @@ fn map_intraday_with_origin(
     String,
     String,
     Option<String>,
-)> {
+);
+
+fn map_intraday_with_origin(r: &rusqlite::Row<'_>) -> rusqlite::Result<IntradayOriginRow> {
     Ok((
         r.get(0)?,
         r.get(1)?,
@@ -71,21 +71,7 @@ fn map_intraday_with_origin(
 }
 
 fn decode_intraday_with_origin(
-    raw: (
-        i64,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-    ),
+    raw: IntradayOriginRow,
 ) -> DomainResult<StoredIntradayBarWithOrigin> {
     let (obs_id, ps_s, pe_s, basis_s, o_s, h_s, l_s, c_s, dq_s, rec_s, run_id, art_id, orig_s) =
         raw;
@@ -133,7 +119,7 @@ pub fn validate_ewmac_reports_consistency(
     let mut seen_signals: BTreeMap<String, String> = BTreeMap::new();
     let mut seen_accounts: BTreeMap<(String, String, String), String> = BTreeMap::new();
 
-    for rep in existing.iter().chain(incoming.into_iter()) {
+    for rep in existing.iter().chain(incoming) {
         rep.validate()?;
         let key = (
             rep.strategy_id.as_str(),

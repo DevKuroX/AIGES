@@ -2794,3 +2794,142 @@ fn criterion14_demo_example_runs_twice_identically_and_refuses_existing_db() {
     assert!(!o_refuse.status.success());
     assert!(String::from_utf8_lossy(&o_refuse.stderr).contains("existing database"));
 }
+
+#[test]
+fn criterion3_m2_late_h1_correction_not_leaked_in_ewmac_job() {
+    // Seed full EURUSD DB with on-time H1 bars, derive daily v1 at 2025-01-06T00:00:00Z.
+    // Then append a correction (received 2025-01-05T00:00:00Z -> visible at 2025-01-06 as_of
+    // via load_intraday_bars_as_of_with_origin, while derived daily bar v1 links the ORIGINAL
+    // observation_id with wild price NOT present in v1!).
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("m2_late.sqlite");
+    let lid = seed_demo_db(&db, DataOriginClass::SyntheticFixture, "EURUSD");
+    let cal_path = ws_root().join("config/venue_calendar.exness_demo_synthetic_v0_3.toml");
+    let derive_at = |now: &str| {
+        let out = Command::new(bin_path())
+            .args([
+                "derive-daily-bars",
+                "--db",
+                db.to_str().unwrap(),
+                "--provider",
+                "exness",
+                "--instrument",
+                "EURUSD",
+                "--day-boundary-utc",
+                "00:00",
+                "--weekend-rule",
+                "merge_sunday_into_monday",
+                "--algorithm-version",
+                DERIVED_DAILY_ALGORITHM_VERSION,
+                "--calendar-config",
+                cal_path.to_str().unwrap(),
+                "--now-utc",
+                now,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    derive_at("2025-01-06T00:00:00Z");
+
+    let cfg_zero = ws_root().join("config/ewmac_demo_swap_zero.toml");
+    // Baseline decision at 2025-01-06 before late H1 exists.
+    let db_base = dir.path().join("m2_base.sqlite");
+    std::fs::copy(&db, &db_base).unwrap();
+    assert!(
+        run_ewmac_cli(&db_base, &cfg_zero, "EURUSD", "2025-01-06T00:00:00Z", &[])
+            .status
+            .success()
+    );
+    let base_rep = SqliteMarketStore::open(&db_base)
+        .unwrap()
+        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+
+    // Insert a correction for 2025-01-03T12:00:00Z received 2025-01-05T12:00:00Z with extreme price 9.9999.
+    // Because derived daily bar v1 links the original obs_id, `load_intraday_bars_by_observation_ids`
+    // does NOT see 9.9999; replacing it with `load_intraday_bars_as_of_with_origin` WOULD leak 9.9999!
+    {
+        let (_l, reg) = fx_reg("EURUSD", "USD");
+        let start = ts("2025-01-03T12:00:00Z");
+        let end = start + Duration::hours(1);
+        let corr_rec = ts("2025-01-05T12:00:00Z");
+        let mut tset = TimestampSet::received(corr_rec);
+        tset.event_time = Some(start);
+        tset.valid_from = Some(start);
+        tset.valid_to = Some(end);
+        tset.available_at = Some(end);
+        let mk = |basis, px| Observation {
+            listing_id: lid.clone(),
+            kind: ObservationKind::Bar(BarObservation {
+                period: BarPeriod::new(BarPeriodUnit::Hour, 1).unwrap(),
+                price_basis: ObservationValue::present(basis),
+                adjustment_basis: ObservationValue::present(PriceAdjustmentBasis::RawUnadjusted),
+                open: ObservationValue::present(px),
+                high: ObservationValue::present(px),
+                low: ObservationValue::present(px),
+                close: ObservationValue::present(px),
+                volume: ObservationValue::present(dec!(10)),
+                volume_kind: ObservationValue::present(VolumeKind::Tick),
+                turnover: ObservationValue::not_applicable("fx"),
+                trade_count: ObservationValue::not_applicable("fx"),
+            }),
+            unit: ObservationValue::present(CurrencyCode::new("USD").unwrap()),
+            availability: None,
+            availability_note: None,
+            data_quality: DataQuality::Fresh,
+            timestamps: tset.clone(),
+            raw_reference: ObservationValue::missing("synth-corr"),
+        };
+        let art = RawArtifact {
+            artifact_id: "art-m2-corr".into(),
+            provider: "exness".into(),
+            source_product: "bars_h1".into(),
+            file_name: "m2_corr.json".into(),
+            file_size_bytes: 2,
+            sha256_hex: "c".repeat(64),
+            origin_class: DataOriginClass::SyntheticFixture,
+            schema_version: "1".into(),
+            received_at: corr_rec,
+            limitations: vec![],
+        };
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        store
+            .persist_intraday_page(
+                "run-m2-corr",
+                "m2",
+                DataOriginClass::SyntheticFixture,
+                corr_rec,
+                &art,
+                &reg,
+                "H1",
+                &[
+                    mk(BarPriceBasis::Bid, dec!(9.99990)),
+                    mk(BarPriceBasis::Ask, dec!(10.00010)),
+                ],
+                &[],
+                None,
+            )
+            .unwrap();
+    }
+    assert!(
+        run_ewmac_cli(&db, &cfg_zero, "EURUSD", "2025-01-06T00:00:00Z", &[])
+            .status
+            .success()
+    );
+    let after_rep = SqliteMarketStore::open(&db)
+        .unwrap()
+        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(after_rep.decisions, base_rep.decisions);
+}

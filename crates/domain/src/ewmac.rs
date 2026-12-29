@@ -52,6 +52,7 @@ struct RawAuditedValue<T> {
 /// Invariant enforced on BOTH construction/validation AND deserialization:
 /// - `status == Known` iff `value.is_some()`
 /// - `status != Known` requires a non-empty `reason`
+///
 /// Zero is only ever `Known(0)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(

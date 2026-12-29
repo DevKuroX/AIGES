@@ -206,7 +206,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             output_dir = Some(PathBuf::from(&args[i + 1]));
             i += 2;
         } else {
-            return Err(format!("usage: ewmac_synthetic_demo --output-dir <new-dir>").into());
+            return Err("usage: ewmac_synthetic_demo --output-dir <new-dir>".into());
         }
     }
     let out_dir = output_dir

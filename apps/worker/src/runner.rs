@@ -154,10 +154,6 @@ pub struct JobRunOutput {
     pub output_json: String,
     pub report: ReportContract,
     pub result_ref: String,
-    pub ewmac_commit: Option<(
-        aiges_domain::EwmacJobReportPayload,
-        aiges_domain::SyntheticOriginProof,
-    )>,
 }
 
 #[derive(Debug, Clone)]
@@ -393,7 +389,6 @@ fn output_for(report: ReportContract, output_json: String) -> JobRunOutput {
         output_json,
         report,
         result_ref,
-        ewmac_commit: None,
     }
 }
 
@@ -2193,21 +2188,7 @@ pub fn finish_job_result(
     let attempt_number = job.attempt_count;
     let outcome = match result {
         Ok(output) if job.job_type == JobType::RunEwmacStrategy => {
-            let Some((payload, proof)) = output.ewmac_commit.as_ref() else {
-                return Err(format!(
-                    "{}: EWMAC job finished without EwmacJobReportPayload / SyntheticOriginProof",
-                    aiges_domain::REASON_NON_SYNTHETIC_INPUT
-                ));
-            };
-            store.finish_ewmac_job_attempt(
-                &job.job_id,
-                attempt_number,
-                Some(output.result_ref),
-                payload,
-                &output.report,
-                Some(proof),
-                now,
-            )
+            ewmac_job::commit_ewmac_job_output(store, job, attempt_number, &output, now)
         }
         Ok(output) => store.finish_attempt(
             &job.job_id,
