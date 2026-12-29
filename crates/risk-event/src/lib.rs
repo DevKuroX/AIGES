@@ -7,6 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal_macros::dec;
 
 pub mod gapcal;
+pub mod manual_order;
 pub mod portfolio;
 pub mod signal_card;
 pub mod tier1;
@@ -16,6 +17,12 @@ pub use gapcal::{
     calibrate_instrument, nearest_rank_quantile, render_gap_profile_v2_toml, CalibrationBar,
     CalibrationInput, CalibrationOutcome, CROSS_CLOSE_MIN_GAP_SECONDS,
     GAP_CALIBRATION_MIN_OBSERVATIONS,
+};
+pub use manual_order::{
+    assess_manual_order, ConditionState, EventContext, LimitCode, ManualAccountState,
+    ManualMarketContext, ManualOrderAssessment, ManualOrderDecision, ManualOrderKind,
+    ManualOrderRejection, ManualOrderTicket, ManualOrderWarning, ManualPosition, ManualQuote,
+    NearestEvent, OrderConditions, RejectionCode, WarningKind,
 };
 pub use portfolio::{
     cluster_keys_for, evaluate_daily_loss, evaluate_open_position, evaluate_portfolio_risk,
