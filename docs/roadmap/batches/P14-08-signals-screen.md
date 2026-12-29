@@ -68,7 +68,7 @@ K-19, K-20, K-22. OD-07 per lead: plain HTML/CSS/ES module tanpa framework/build
 | A — Requirement | Lima kriteria terima P14-08 dipetakan ke test atau bukti | PASS |
 | B — Design | Salinan prototipe, tanpa perubahan kontrak/ADR/Rust | PASS |
 | D — Implementation | Test UI 5/5 lulus; tidak ada perubahan Rust | PASS |
-| E — System | Suite Rust penuh dijalankan CI, bukan lokal; batch tidak menyentuh Rust | NOT RUN (menunggu CI) |
+| E — System | Suite Rust penuh dijalankan CI, bukan lokal; batch tidak menyentuh Rust | PASS — CI 4/4 (run `52551564634`) |
 | F — Evidence | `roadmap-status` dan `secret-scan` lulus; screenshot dan skill evidence terlampir | PASS |
 
 ## 7. Selesai bila
