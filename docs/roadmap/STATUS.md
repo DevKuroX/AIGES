@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu P1 dan P2. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, dan P21-05 = **84 = 37 `Selesai` + 3 `Review` + 1 `Siap` + 0 `Berjalan` + 43 `Draft`**. Per fase: P0 50, P1 21, P2 12. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 31, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, dan P14-10 = **85 = 37 `Selesai` + 3 `Review` + 1 `Siap` + 0 `Berjalan` + 44 `Draft`**. Per fase: P0 50, P1 22, P2 12. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -227,6 +227,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P14-04](batches/P14-04-p1e4-user-modes.md) | P1.4 koreksi per tahap, level otomasi L0–L1, mode belajar, replay keputusan | P1-E4 | High | Draft | P14-06; keputusan: prototipe layarnya disetujui (K-20) |
 | [P14-08](batches/P14-08-signals-screen.md) | Demo layar Signals baca-saja dari `GET /v1/signals` | P1-E4 | High | Selesai | PR #138 ([`P14-08.md`](../reports/P14-08.md)). Tampil dari API nyata dibuktikan di P14-07 |
 | [P14-09](batches/P14-09-signals-readable.md) | Layar Signals terbaca di data asli: tren, peran, asal data | P1-E4 | High | Selesai | PR #143 ([`P14-09.md`](../reports/P14-09.md)); diperiksa dan dilengkapi lead |
+| [P14-10](batches/P14-10-api-auth-killswitch.md) | Autentikasi device token, sesi browser, guard perintah, kill switch lewat API | P1-E4 | High | Review | PR #149 (`feat/p14-10-api-auth-killswitch`), di-rebase ke `667ad38` (#148). 22/22 test P14-10, 23/23 P14-07, 22/22 P21-02, 145/145 `aiges-storage`, 3/3 mutasi rebase KILLED, PoC upgrade & Chromium `GAGAL 0`. Merge oleh lead sesudah audit |
 
 **P1.5 Dry-run safety**
 
@@ -405,7 +406,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | P1-E1 | P1.1 Adapter coverage | High · Paralel · B | Belum mulai | P11-01, P11-02 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builde… | High · Single · A | Belum mulai | P12-01, P12-02, P12-03, P12-04 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | High · Paralel · B | Belum mulai | P13-01, P13-02, P13-03 | — | Belum bisa mulai: menunggu M-P0-D |
-| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-07, P14-08, P14-09, P0B-19 | `docs/reports/P14-07.md`; `docs/reports/P14-08.md`; `docs/reports/P14-09.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review, merge menunggu lead) dan P14-09 perbaikan keterbacaan (Review); sisa P1.4 belum mulai, menunggu M-P0-D |
+| P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-07, P14-08, P14-09, P14-10, P0B-19 | `docs/reports/P14-07.md`; `docs/reports/P14-08.md`; `docs/reports/P14-09.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review, merge menunggu lead) dan P14-09 perbaikan keterbacaan (Review); sisa P1.4 belum mulai, menunggu M-P0-D |
 | P1-E5 | P1.5 Dry-run safety | Critical · Single · A | Sebagian | P15-01, P15-02, P15-03 | `docs/reports/P15-01.md` | Sebagian: P15-01 menambah migrasi `0017`, kill switch persisten fail-closed global/per-akun, token otorisasi sekali pakai (`OrderAuthorizationProof`), order log minimal Bab 12.4, dan CLI `kill-switch`; sisa: emergency exit (`FR-RISK-12`), pembatalan order entry broker-side (`FR-RISK-11`, `NOT PROVEN` untuk P21-02), P15-02, dan P15-03 belum mulai |
 
 ### P2 — Execution

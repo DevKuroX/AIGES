@@ -35,6 +35,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, ToSql, Transact
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod api_auth;
 pub mod api_read;
 mod derived_bars;
 mod ewmac;
@@ -47,6 +48,12 @@ mod raw_payloads;
 mod saksi_versions;
 mod teams;
 mod tick_segments;
+pub use api_auth::{
+    add_api_device, api_device_is_revoked, append_api_command_event, authenticate_api_device_token,
+    hash_api_device_token, list_api_command_events, list_api_devices,
+    list_kill_switch_account_scopes_from_path, open_api_write_store, revoke_api_device,
+    ApiCommandEventRecord, ApiDeviceRecord, ApiDeviceSummary,
+};
 pub use derived_bars::{
     DerivedDailyPersistOutcome, NewDerivedDailyBar, StoredDerivedDailyBar,
     StoredIntradayBarVersion, DERIVED_CALENDAR_NOT_APPLICABLE, DERIVED_CALENDAR_UNKNOWN,
@@ -3616,7 +3623,8 @@ mod tests {
                 (15, "derived_daily_bar_versions".to_string()),
                 (16, "strategy_storage".to_string()),
                 (17, "execution_safety".to_string()),
-                (18, "order_execution".to_string())
+                (18, "order_execution".to_string()),
+                (19, "api_auth".to_string())
             ]
         );
 
@@ -3629,7 +3637,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 18);
+        assert_eq!(count, 19);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3663,7 +3671,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 19, "rejected database must keep its version rows");
+        assert_eq!(rows, 20, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }
