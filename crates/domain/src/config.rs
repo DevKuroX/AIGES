@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::calendar::{
-    RegularWeekSession, VenueClosureKind, VenueHolidayConfig, VenueHolidayEntry,
-    VenueRegularWeekEntry,
+    RegularWeekSession, UnverifiedDateEntry, VenueClosureKind, VenueHolidayConfig,
+    VenueHolidayEntry, VenueRegularWeekEntry,
 };
 use crate::decision::{
     CommissionCostModel, ComponentRate, CostModel, EventGateConfig, GapProfileConfig,
@@ -74,6 +74,12 @@ pub const VENUE_CALENDAR_EXNESS_DEFAULT_PATH: &str = "config/venue_calendar.exne
 pub const VENUE_CALENDAR_MAX_WINDOW_DAYS: i64 = 366;
 pub const VENUE_HOLIDAYS_EXNESS_FX_VENUE_ID: &str = "EXNESS_FX";
 pub const VENUE_HOLIDAYS_OWNER_SOURCE: &str = "owner_config_unverified";
+
+/// Extended venue calendar v0.4 (P0A-25, K-54): covers 2025-10-01..=2028-01-31 (853 days).
+/// Maximum window is 1100 days; v0.3 loaders still enforce their 366-day limit.
+pub const VENUE_CALENDAR_EXNESS_V4_VERSION: &str = "exness_calendar_v0.4";
+pub const VENUE_CALENDAR_EXNESS_V4_DEFAULT_PATH: &str = "config/venue_calendar.exness_v0_4.toml";
+pub const VENUE_CALENDAR_MAX_WINDOW_DAYS_V4: i64 = 1100;
 
 /// Canonical text of a config document: LF line endings, no trailing whitespace,
 /// exactly one trailing newline. Hashing this form keeps the SHA-256 identical
@@ -1103,12 +1109,299 @@ pub fn load_venue_holidays_config_from_str(content: &str) -> DomainResult<VenueH
         valid_to,
         regular_weeks,
         holidays: closures,
+        unverified_dates: vec![],
     })
 }
 
 /// Loads a versioned venue holiday TOML file fail-closed (`F-34`).
 pub fn load_venue_holidays_config(path: &Path) -> DomainResult<VenueHolidayConfig> {
     load_venue_holidays_config_from_str(&read_config_file(path)?)
+}
+
+// ── v0.4 raw types ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawUnverifiedDateEntry {
+    instruments: Option<Vec<String>>,
+    date: Option<String>,
+    reason: Option<String>,
+    source: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVenueCalendarConfigV4 {
+    version: Option<String>,
+    venue_id: Option<String>,
+    source: Option<String>,
+    source_url: Option<String>,
+    accessed_utc: Option<String>,
+    valid_from: Option<String>,
+    valid_to: Option<String>,
+    regular_week: Option<Vec<RawRegularWeekEntry>>,
+    closure: Option<Vec<RawVenueClosureEntry>>,
+    unverified_date: Option<Vec<RawUnverifiedDateEntry>>,
+}
+
+/// Parses and validates a versioned v0.4 venue calendar TOML document fail-closed (P0A-25, K-54).
+///
+/// Differences from v0.3 loader:
+/// - Accepts version `exness_calendar_v0.4` only.
+/// - Maximum window is 1100 days (not 366).
+/// - `[[closure]]` is optional (may be empty or absent).
+/// - Accepts `[[unverified_date]]` entries.
+pub fn load_venue_holidays_config_v4_from_str(content: &str) -> DomainResult<VenueHolidayConfig> {
+    let raw: RawVenueCalendarConfigV4 = toml::from_str(content).map_err(|err| {
+        DomainError::ValidationError(format!("invalid calendar v0.4 TOML: {err}"))
+    })?;
+    let version = required(raw.version, "version")?;
+    if version != VENUE_CALENDAR_EXNESS_V4_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unsupported venue calendar config version '{version}' (expected '{VENUE_CALENDAR_EXNESS_V4_VERSION}')"
+        )));
+    }
+    let venue_id = required(raw.venue_id, "venue_id")?;
+    if venue_id != VENUE_HOLIDAYS_EXNESS_FX_VENUE_ID {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'venue_id' must be '{VENUE_HOLIDAYS_EXNESS_FX_VENUE_ID}', got '{venue_id}'"
+        )));
+    }
+    let source = require_non_empty_text(raw.source, "source")?;
+    let source_url = required(raw.source_url, "source_url")?;
+    if !source_url.starts_with("https://") {
+        return Err(DomainError::ValidationError(
+            "config field 'source_url' must be an https:// URL".to_string(),
+        ));
+    }
+    let accessed_utc = required(raw.accessed_utc, "accessed_utc")?;
+    if chrono::NaiveDate::parse_from_str(accessed_utc.trim(), "%Y-%m-%d").is_err() {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'accessed_utc' must be YYYY-MM-DD, got '{accessed_utc}'"
+        )));
+    }
+    let parse_date = |field: &str, value: Option<String>| -> DomainResult<chrono::NaiveDate> {
+        let text = required(value, field)?;
+        chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").map_err(|err| {
+            DomainError::ValidationError(format!(
+                "config field '{field}' must be YYYY-MM-DD, got '{text}': {err}"
+            ))
+        })
+    };
+    let valid_from = parse_date("valid_from", raw.valid_from)?;
+    let valid_to = parse_date("valid_to", raw.valid_to)?;
+    if valid_to < valid_from {
+        return Err(DomainError::ValidationError(format!(
+            "config field 'valid_to' ({valid_to}) must not be before 'valid_from' ({valid_from})"
+        )));
+    }
+    let window_days = (valid_to - valid_from).num_days() + 1;
+    if window_days > VENUE_CALENDAR_MAX_WINDOW_DAYS_V4 {
+        return Err(DomainError::ValidationError(format!(
+            "config window {valid_from}..={valid_to} spans {window_days} days, exceeding maximum {VENUE_CALENDAR_MAX_WINDOW_DAYS_V4} days"
+        )));
+    }
+
+    // Parse [[regular_week]] entries — identical logic to v0.3.
+    let raw_weeks = raw.regular_week.unwrap_or_default();
+    let mut regular_weeks = Vec::with_capacity(raw_weeks.len());
+    let mut intervals_by_instrument: std::collections::HashMap<
+        String,
+        Vec<(chrono::NaiveDate, Option<chrono::NaiveDate>)>,
+    > = std::collections::HashMap::new();
+    for (idx, item) in raw_weeks.into_iter().enumerate() {
+        let prefix = format!("regular_week[{idx}]");
+        let instruments =
+            parse_explicit_instruments(item.instruments, &format!("{prefix}.instruments"))?;
+        let rw_valid_from = parse_date(&format!("{prefix}.valid_from"), item.valid_from)?;
+        let rw_valid_to = match item.valid_to {
+            Some(s) => {
+                let d = parse_date(&format!("{prefix}.valid_to"), Some(s))?;
+                if d < rw_valid_from {
+                    return Err(DomainError::ValidationError(format!(
+                        "{prefix}.valid_to ({d}) must not be before {prefix}.valid_from ({rw_valid_from})"
+                    )));
+                }
+                Some(d)
+            }
+            None => None,
+        };
+        let evidence_from = parse_date(&format!("{prefix}.evidence_from"), item.evidence_from)?;
+        let rw_source = require_non_empty_text(item.source, &format!("{prefix}.source"))?;
+        let observed_utc =
+            validate_observed_utc(item.observed_utc, &format!("{prefix}.observed_utc"))?;
+        let raw_sessions = required(item.sessions, &format!("{prefix}.sessions"))?;
+        if raw_sessions.is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "{prefix}.sessions must not be empty"
+            )));
+        }
+        let mut sessions = Vec::with_capacity(raw_sessions.len());
+        for (s_idx, s) in raw_sessions.into_iter().enumerate() {
+            let sp = format!("{prefix}.sessions[{s_idx}]");
+            let wd = validate_weekday_label(
+                &required(s.weekday, &format!("{sp}.weekday"))?,
+                &format!("{sp}.weekday"),
+            )?;
+            let open_s = require_non_empty_text(s.open_utc, &format!("{sp}.open_utc"))?;
+            let close_s = require_non_empty_text(s.close_utc, &format!("{sp}.close_utc"))?;
+            let open_t = validate_hms(&open_s, &format!("{sp}.open_utc"))?;
+            let close_t = validate_hms(&close_s, &format!("{sp}.close_utc"))?;
+            if close_t < open_t {
+                return Err(DomainError::ValidationError(format!(
+                    "{sp}.close_utc ({close_s}) must not be before open_utc ({open_s})"
+                )));
+            }
+            sessions.push(RegularWeekSession {
+                weekday: wd,
+                open_utc: open_s,
+                close_utc: close_s,
+            });
+        }
+        let new_end = rw_valid_to.unwrap_or(chrono::NaiveDate::MAX);
+        for inst in &instruments {
+            let existing = intervals_by_instrument.entry(inst.clone()).or_default();
+            for &(prev_start, prev_to) in existing.iter() {
+                let prev_end = prev_to.unwrap_or(chrono::NaiveDate::MAX);
+                if rw_valid_from <= prev_end && prev_start <= new_end {
+                    return Err(DomainError::ValidationError(format!(
+                        "overlapping regular_week entries for instrument '{inst}': \
+                         {prev_start}..={prev_to:?} overlaps {rw_valid_from}..={rw_valid_to:?}"
+                    )));
+                }
+            }
+            existing.push((rw_valid_from, rw_valid_to));
+        }
+        regular_weeks.push(VenueRegularWeekEntry {
+            instruments,
+            valid_from: rw_valid_from,
+            valid_to: rw_valid_to,
+            evidence_from,
+            source: rw_source,
+            observed_utc,
+            sessions,
+        });
+    }
+
+    // Parse [[closure]] entries — optional in v0.4; duplicates still rejected.
+    let raw_closures = raw.closure.unwrap_or_default();
+    let mut closures = Vec::with_capacity(raw_closures.len());
+    let mut seen_closure_pairs: std::collections::HashSet<(String, chrono::NaiveDate)> =
+        std::collections::HashSet::new();
+    for (idx, item) in raw_closures.into_iter().enumerate() {
+        let prefix = format!("closure[{idx}]");
+        let instruments =
+            parse_explicit_instruments(item.instruments, &format!("{prefix}.instruments"))?;
+        let date = parse_date(&format!("{prefix}.date"), item.date)?;
+        if date < valid_from || date > valid_to {
+            return Err(DomainError::ValidationError(format!(
+                "{prefix}.date {date} is outside the config window {valid_from}..={valid_to}"
+            )));
+        }
+        let kind_s = require_non_empty_text(item.kind, &format!("{prefix}.kind"))?;
+        let (kind, close_utc) = match kind_s.as_str() {
+            "full_day" => {
+                if let Some(extra_close) = item.close_utc {
+                    return Err(DomainError::ValidationError(format!(
+                        "{prefix}.close_utc ('{extra_close}') must not be set when kind = 'full_day'"
+                    )));
+                }
+                (VenueClosureKind::FullDay, None)
+            }
+            "early_close" => {
+                let close_s =
+                    require_non_empty_text(item.close_utc, &format!("{prefix}.close_utc"))?;
+                validate_hms(&close_s, &format!("{prefix}.close_utc"))?;
+                (VenueClosureKind::EarlyClose, Some(close_s))
+            }
+            other => {
+                return Err(DomainError::ValidationError(format!(
+                    "{prefix}.kind must be 'full_day' or 'early_close', got '{other}'"
+                )));
+            }
+        };
+        let name = require_non_empty_text(item.name, &format!("{prefix}.name"))?;
+        let c_source = require_non_empty_text(item.source, &format!("{prefix}.source"))?;
+        let observed_utc =
+            validate_observed_utc(item.observed_utc, &format!("{prefix}.observed_utc"))?;
+        let status = require_non_empty_text(item.status, &format!("{prefix}.status"))?;
+        let reason = require_non_empty_text(item.reason, &format!("{prefix}.reason"))?;
+        for inst in &instruments {
+            if !seen_closure_pairs.insert((inst.clone(), date)) {
+                return Err(DomainError::ValidationError(format!(
+                    "duplicate closure entry for instrument '{inst}' on date {date}"
+                )));
+            }
+        }
+        closures.push(VenueHolidayEntry {
+            instruments,
+            date,
+            kind,
+            close_utc,
+            name,
+            source: c_source,
+            observed_utc,
+            status,
+            reason,
+        });
+    }
+
+    // Parse [[unverified_date]] entries — duplicates rejected.
+    let raw_unverified = raw.unverified_date.unwrap_or_default();
+    let mut unverified_dates = Vec::with_capacity(raw_unverified.len());
+    let mut seen_unverified_pairs: std::collections::HashSet<(String, chrono::NaiveDate)> =
+        std::collections::HashSet::new();
+    for (idx, item) in raw_unverified.into_iter().enumerate() {
+        let prefix = format!("unverified_date[{idx}]");
+        let instruments =
+            parse_explicit_instruments(item.instruments, &format!("{prefix}.instruments"))?;
+        let date = parse_date(&format!("{prefix}.date"), item.date)?;
+        if date < valid_from || date > valid_to {
+            return Err(DomainError::ValidationError(format!(
+                "{prefix}.date {date} is outside the config window {valid_from}..={valid_to}"
+            )));
+        }
+        // A date cannot be both a closure and an unverified_date.
+        for inst in &instruments {
+            if seen_closure_pairs.contains(&(inst.clone(), date)) {
+                return Err(DomainError::ValidationError(format!(
+                    "{prefix}: instrument '{inst}' on {date} is already listed as a closure"
+                )));
+            }
+            if !seen_unverified_pairs.insert((inst.clone(), date)) {
+                return Err(DomainError::ValidationError(format!(
+                    "duplicate unverified_date entry for instrument '{inst}' on date {date}"
+                )));
+            }
+        }
+        let reason = require_non_empty_text(item.reason, &format!("{prefix}.reason"))?;
+        let ud_source = require_non_empty_text(item.source, &format!("{prefix}.source"))?;
+        unverified_dates.push(UnverifiedDateEntry {
+            instruments,
+            date,
+            reason,
+            source: ud_source,
+        });
+    }
+
+    Ok(VenueHolidayConfig {
+        version,
+        sha256: config_sha256(content),
+        venue_id,
+        source,
+        source_url,
+        accessed_utc,
+        valid_from,
+        valid_to,
+        regular_weeks,
+        holidays: closures,
+        unverified_dates,
+    })
+}
+
+/// Loads a versioned v0.4 venue calendar TOML file fail-closed (P0A-25).
+pub fn load_venue_holidays_config_v4(path: &Path) -> DomainResult<VenueHolidayConfig> {
+    load_venue_holidays_config_v4_from_str(&read_config_file(path)?)
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,0 +1,401 @@
+# Versioned per-instrument venue calendar config for Exness FX (K-25, F-34, P0A-25).
+#
+# Covers 2025-10-01..=2028-01-31 (853 days). Window max: 1100 days.
+# Version exness_calendar_v0.4 — generasi kalender baru per K-46/K-53.
+# File v0.3 (exness_v0_3.toml dan versi sintetis) tidak diubah (K-54).
+#
+# Jam sesi mingguan mengikuti DST AS (Second Sunday March / First Sunday November):
+#   Summer: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC (AUDUSD 20:57:59)
+#   Winter: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC (AUDUSD 21:57:59)
+# Sumber DST: https://get.exness.help/hc/fr/articles/31342732737180 (artikel Nov 2026)
+#
+# Pergantian DST dalam rentang:
+#   2025-11-02: summer→winter (bukti gap DB P0A-22 #232: 2025-10-31T20:00Z→2025-11-02T22:00Z)
+#   2026-03-08: winter→summer (pola DST AS)
+#   2026-11-01: summer→winter (bukti gap DB P0A-22 #235: 2026-10-30T20:00Z→2026-11-01T22:00Z)
+#   2027-03-14: winter→summer (pola DST AS)
+#   2027-11-07: summer→winter (pola DST AS)
+
+version = "exness_calendar_v0.4"
+venue_id = "EXNESS_FX"
+source = "exness_provider_trade_sessions"
+source_url = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+accessed_utc = "2026-12-29"
+valid_from = "2025-10-01"
+valid_to = "2028-01-31"
+
+# ── 2025-10-01 s.d. 2025-11-01: SUMMER ──────────────────────────────────────
+# (US DST aktif: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC)
+
+[[regular_week]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
+valid_from = "2025-10-01"
+valid_to = "2025-11-01"
+evidence_from = "2025-10-01"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "20:58:59" },
+]
+
+[[regular_week]]
+instruments = ["AUDUSD"]
+valid_from = "2025-10-01"
+valid_to = "2025-11-01"
+evidence_from = "2025-10-01"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "20:57:59" },
+]
+
+# ── 2025-11-02 s.d. 2026-03-07: WINTER ─────────────────────────────────────
+# (US DST nonaktif: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC)
+# Bukti transisi: gap P0A-22 #232 (2025-10-31T20:00Z → 2025-11-02T22:00Z)
+
+[[regular_week]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
+valid_from = "2025-11-02"
+valid_to = "2026-03-07"
+evidence_from = "2026-12-20"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-20T03:41:04Z"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:58:59" },
+]
+
+[[regular_week]]
+instruments = ["AUDUSD"]
+valid_from = "2025-11-02"
+valid_to = "2026-03-07"
+evidence_from = "2026-12-20"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-20T03:41:04Z"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:57:59" },
+]
+
+# ── 2026-03-08 s.d. 2026-10-31: SUMMER ──────────────────────────────────────
+# (US DST aktif: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC)
+
+[[regular_week]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
+valid_from = "2026-03-08"
+valid_to = "2026-10-31"
+evidence_from = "2026-03-08"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "20:58:59" },
+]
+
+[[regular_week]]
+instruments = ["AUDUSD"]
+valid_from = "2026-03-08"
+valid_to = "2026-10-31"
+evidence_from = "2026-03-08"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "20:57:59" },
+]
+
+# ── 2026-11-01 s.d. 2027-03-13: WINTER ─────────────────────────────────────
+# (US DST nonaktif: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC)
+# Bukti transisi: gap P0A-22 #235 (2026-10-30T20:00Z → 2026-11-01T22:00Z)
+# Bukti jam: artikel Exness DST end Nov 2026 (https://get.exness.help/hc/fr/articles/31342732737180)
+
+[[regular_week]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
+valid_from = "2026-11-01"
+valid_to = "2027-03-13"
+evidence_from = "2026-11-01"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:58:59" },
+]
+
+[[regular_week]]
+instruments = ["AUDUSD"]
+valid_from = "2026-11-01"
+valid_to = "2027-03-13"
+evidence_from = "2026-11-01"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:57:59" },
+]
+
+# ── 2027-03-14 s.d. 2027-11-06: SUMMER ──────────────────────────────────────
+# (US DST aktif: Minggu buka 21:05 UTC, Jumat tutup 20:58:59 UTC)
+
+[[regular_week]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
+valid_from = "2027-03-14"
+valid_to = "2027-11-06"
+evidence_from = "2027-03-14"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "20:58:59" },
+]
+
+[[regular_week]]
+instruments = ["AUDUSD"]
+valid_from = "2027-03-14"
+valid_to = "2027-11-06"
+evidence_from = "2027-03-14"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "21:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "20:57:59" },
+]
+
+# ── 2027-11-07 s.d. 2028-01-31: WINTER ─────────────────────────────────────
+# (US DST nonaktif: Minggu buka 22:05 UTC, Jumat tutup 21:58:59 UTC)
+
+[[regular_week]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF", "NZDUSD"]
+valid_from = "2027-11-07"
+valid_to = "2028-01-31"
+evidence_from = "2027-11-07"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:58:59" },
+]
+
+[[regular_week]]
+instruments = ["AUDUSD"]
+valid_from = "2027-11-07"
+valid_to = "2028-01-31"
+evidence_from = "2027-11-07"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29"
+sessions = [
+  { weekday = "Sun", open_utc = "22:05:00", close_utc = "23:59:59" },
+  { weekday = "Mon", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Tue", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Wed", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Thu", open_utc = "00:00:00", close_utc = "23:59:59" },
+  { weekday = "Fri", open_utc = "00:00:00", close_utc = "21:57:59" },
+]
+
+# ── CLOSURES ─────────────────────────────────────────────────────────────────
+# Hanya tanggal yang punya bukti eksplisit (gap DB atau provider_verified).
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2025-12-24"
+kind = "early_close"
+close_utc = "21:00:00"
+name = "Christmas Eve 2025"
+source = "gap_db_p0a22"
+observed_utc = "2026-12-29"
+status = "provider_pattern"
+reason = "early_close_provider_pattern"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2025-12-25"
+kind = "full_day"
+name = "Christmas Day 2025"
+source = "gap_db_p0a22"
+observed_utc = "2026-12-29"
+status = "provider_pattern"
+reason = "holiday_provider_pattern"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2025-12-31"
+kind = "early_close"
+close_utc = "21:00:00"
+name = "New Year's Eve 2025"
+source = "gap_db_p0a22"
+observed_utc = "2026-12-29"
+status = "provider_pattern"
+reason = "early_close_provider_pattern"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-01-01"
+kind = "full_day"
+name = "New Year's Day 2026"
+source = "gap_db_p0a22"
+observed_utc = "2026-12-29"
+status = "provider_pattern"
+reason = "holiday_provider_pattern"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-12-24"
+kind = "early_close"
+close_utc = "21:58:59"
+name = "Christmas Eve 2026"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-25T00:00:00Z"
+status = "provider_verified"
+reason = "early_close_provider_trade_sessions"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-12-25"
+kind = "full_day"
+name = "Christmas Day 2026"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-25T00:00:00Z"
+status = "provider_verified"
+reason = "holiday_provider_trade_sessions"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-12-31"
+kind = "early_close"
+close_utc = "21:58:59"
+name = "New Year's Eve 2026"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29T00:00:00Z"
+status = "provider_verified"
+reason = "early_close_provider_trade_sessions"
+
+[[closure]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-01-01"
+kind = "full_day"
+name = "New Year's Day 2027"
+source = "exness_provider_trade_sessions"
+observed_utc = "2026-12-29T00:00:00Z"
+status = "provider_verified"
+reason = "holiday_provider_trade_sessions"
+
+# ── UNVERIFIED DATES ─────────────────────────────────────────────────────────
+# Hari yang belum dikonfirmasi provider sebagai libur FX.
+# Dihitung sebagai hari bursa biasa; hanya untuk peringatan/dokumentasi (K-54 D-1, P0A-25).
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-04-03"
+reason = "Good Friday 2026 (Jumat sebelum Easter 5 Apr 2026): tercantum di daftar holiday Exness, cakupan FX belum dikonfirmasi; tidak ada GAP di DB P0A-22"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-04-06"
+reason = "Easter Monday 2026 (Senin setelah Easter 5 Apr 2026): tercantum di daftar holiday Exness, cakupan FX belum dikonfirmasi; tidak ada GAP di DB P0A-22"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-05-25"
+reason = "Memorial Day 2026 (Senin terakhir Mei): pola dari tahun sebelumnya, belum ada pengumuman resmi Exness untuk FX"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-07-03"
+reason = "Independence Day substitute 2026 (pengganti 4 Jul yang jatuh Sabtu): pola, belum ada pengumuman resmi Exness untuk FX"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2026-11-26"
+reason = "Thanksgiving Day 2026 (Kamis ke-4 November): pola, belum ada pengumuman resmi Exness untuk FX"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-03-26"
+reason = "Good Friday 2027 (Jumat sebelum Easter 28 Mar 2027): pola dari 2026, belum ada pengumuman resmi Exness"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-03-29"
+reason = "Easter Monday 2027 (Senin setelah Easter 28 Mar 2027): pola dari 2026, belum ada pengumuman resmi Exness"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-05-31"
+reason = "Memorial Day 2027 (Senin terakhir Mei): pola, belum ada pengumuman resmi Exness"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-07-05"
+reason = "Independence Day substitute 2027 (pengganti 4 Jul yang jatuh Minggu, pengganti Senin 5 Jul): pola, belum ada pengumuman resmi Exness"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-11-25"
+reason = "Thanksgiving Day 2027 (Kamis ke-4 November): pola, belum ada pengumuman resmi Exness"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-12-24"
+reason = "Christmas Eve 2027 (Jumat): pola dari 2025/2026 early close, belum ada pengumuman resmi Exness"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
+
+[[unverified_date]]
+instruments = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"]
+date = "2027-12-31"
+reason = "New Year's Eve 2027 (Jumat): pola dari 2025/2026 early close, belum ada pengumuman resmi Exness"
+source = "https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours"
