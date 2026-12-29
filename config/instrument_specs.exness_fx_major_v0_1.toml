@@ -1,0 +1,79 @@
+# AIGES instrument specification config for Exness FX majors (P0B-19, K-49).
+#
+# Values are copied verbatim from the locked preregistration
+# docs/research/preregistration/ewmac-16-64-v1.toml ([[universe.instrument_specs]]).
+# The version/status pair is the one accepted by the P0B-05 forward loader
+# (instrument-specs-exness-fx-major-v0.1 + preregistered_forward_v1).
+# This is configuration metadata, not provider account metadata.
+version = "instrument-specs-exness-fx-major-v0.1"
+status = "preregistered_forward_v1"
+
+[[instruments]]
+canonical_instrument = "EURUSD"
+base_currency = "EUR"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[instruments]]
+canonical_instrument = "GBPUSD"
+base_currency = "GBP"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[instruments]]
+canonical_instrument = "USDJPY"
+base_currency = "USD"
+quote_currency = "JPY"
+contract_size = "100000"
+tick_size = "0.001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[instruments]]
+canonical_instrument = "AUDUSD"
+base_currency = "AUD"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[instruments]]
+canonical_instrument = "USDCAD"
+base_currency = "USD"
+quote_currency = "CAD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[instruments]]
+canonical_instrument = "USDCHF"
+base_currency = "USD"
+quote_currency = "CHF"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
+
+[[instruments]]
+canonical_instrument = "NZDUSD"
+base_currency = "NZD"
+quote_currency = "USD"
+contract_size = "100000"
+tick_size = "0.00001"
+lot_min = "0.01"
+lot_step = "0.01"
+margin_requirement_rate = "0.01"
