@@ -240,7 +240,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
-| [P21-01](batches/P21-01-p2e1-exness-adapter.md) | P2-E1 adapter eksekusi Exness Trader API + contract test | P2-E1 | Critical | Review | P1-E5, PoC-05; keputusan: OD-10, OD-23 (protective order) |
+| [P21-01](batches/P21-01-p2e1-exness-adapter.md) | P2-E1 adapter eksekusi Exness Trader API + contract test | P2-E1 | Critical | Review | PR #145 ([`P21-01.md`](../reports/P21-01.md), [audit](../reports/P21-01-audit.md) lulus). Menunggu contract test di akun demo (`FR-BOT-22`) |
 | [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Draft | P21-01; keputusan: OD-10 |
 | [P21-03](batches/P21-03-p2e1-execution-report.md) | P2-E1 rapor kualitas eksekusi vs SAKSI | P2-E1 | Critical | Draft | P21-02 |
 | [P21-04](batches/P21-04-p2e1-manual-order.md) | P2-E1 pengiriman order manual dari UI | P2-E1 | Critical | Draft | P21-02, P14-03 |
