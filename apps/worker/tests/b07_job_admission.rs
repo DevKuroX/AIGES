@@ -716,6 +716,7 @@ fn cli_submit_job_derives_scope_market_and_instruments_and_rejects_team_on_non_r
             from: "2026-12-01T00:00:00Z".to_string(),
             to: "2026-12-02T00:00:00Z".to_string(),
             count_per_page: 100,
+            calendar_config_path: None,
         })
         .unwrap()
     };

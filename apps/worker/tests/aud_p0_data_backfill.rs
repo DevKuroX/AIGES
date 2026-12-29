@@ -46,6 +46,7 @@ fn params(provider: &str, tf: &str, from: &str, to: &str, n: u32) -> BackfillPro
         from: from.into(),
         to: to.into(),
         count_per_page: n,
+        calendar_config_path: None,
     }
 }
 

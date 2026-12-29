@@ -544,6 +544,7 @@ fn criterion1_3_6_backfill_unregistered_eurgbp_fails_permanently_before_request(
         from: "2026-12-11T21:00:00Z".to_string(),
         to: "2026-12-14T01:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let job = submit_and_claim(&mut store, "p0a23-bf-eurgbp", "forex", &params, &clock);
     let src = CountingSource::new(weekend_monday_candles(85_000, 5));
@@ -656,6 +657,7 @@ fn criterion2_3_6_backfill_out_of_validity_full_and_partial_fail_before_request(
             from: from.to_string(),
             to: to.to_string(),
             count_per_page: 10,
+            calendar_config_path: None,
         };
         let job = submit_and_claim(
             &mut store,
@@ -1007,6 +1009,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             from: "2026-12-11T21:00:00Z".to_string(),
             to: "2026-12-14T23:00:00Z".to_string(),
             count_per_page: 50,
+            calendar_config_path: None,
         };
         let job = submit_and_claim(
             &mut store,
@@ -1158,6 +1161,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             from: "2019-03-25T00:00:00Z".to_string(),
             to: "2019-03-25T23:00:00Z".to_string(),
             count_per_page: 50,
+            calendar_config_path: None,
         };
         let job = submit_and_claim(&mut store, "p0a23-eurusd-bday", "forex", &params, &clock);
         let rows: Vec<Value> = (0..24)
@@ -1210,6 +1214,7 @@ fn criterion7_seven_registered_forex_pairs_match_pre_change_baseline() {
             from: "2023-12-22T21:00:00Z".to_string(),
             to: "2023-12-26T01:00:00Z".to_string(),
             count_per_page: 50,
+            calendar_config_path: None,
         };
         let job = submit_and_claim(&mut store, "p0a23-eurusd-x23", "forex", &params, &clock);
         let src = CountingSource::new(vec![json!({
@@ -1276,6 +1281,7 @@ fn criterion8_crypto_succeeds_without_calendar_in_backfill_and_derive() {
         from: "2026-12-13T00:00:00Z".to_string(),
         to: "2026-12-14T23:00:00Z".to_string(),
         count_per_page: 100,
+        calendar_config_path: None,
     };
     let job = submit_and_claim(&mut store, "p0a23-crypto-btc", "crypto", &params, &clock);
     let mut candles = Vec::new();
@@ -1523,6 +1529,7 @@ fn valid_to_boundary_is_inclusive_in_backfill_and_derive() {
             from: "2025-12-29T00:00:00Z".to_string(),
             to: to.to_string(),
             count_per_page: 100,
+            calendar_config_path: None,
         };
         let key = format!("p0a23-edge-{label}");
         let job = submit_and_claim(&mut store, &key, "forex", &params, &clock);

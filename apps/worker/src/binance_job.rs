@@ -25,11 +25,21 @@ use super::{
     JobRunOutput, JobRuntime,
 };
 
+fn reject_calendar_config_path(params: &BackfillProviderBarsParams) -> Result<(), ExecError> {
+    if params.calendar_config_path.is_some() {
+        return Err(ExecError::Failed(
+            "calendar_config_path is only supported for provider 'exness'; provider 'binance' does not use a venue calendar".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Live Binance backfill entry point (called from `run_backfill_provider_bars`).
 pub(super) fn run_binance_backfill_live(
     rt: &mut JobRuntime<'_>,
     params: &BackfillProviderBarsParams,
 ) -> Result<JobRunOutput, ExecError> {
+    reject_calendar_config_path(params)?;
     let client = BinanceBlockingClient::new().map_err(|e| ExecError::Failed(e.to_string()))?;
     // Loads REQUEST_WEIGHT quota from exchangeInfo and configures the <= 0.75 headroom limiter.
     let exchange_info = client
@@ -100,6 +110,7 @@ fn run_binance_backfill_inner(
             params.provider
         )));
     }
+    reject_calendar_config_path(params)?;
     let (timeframe, _period, step_dur) = binance_interval_to_timeframe(&params.timeframe)?;
     let binance_interval = binance_interval_for_timeframe(&params.timeframe)?;
     let from_utc = utc_from_text(&params.from)?;
@@ -485,6 +496,7 @@ mod tests {
             from: "2026-12-20T00:00:00Z".to_string(),
             to: "2026-12-20T02:00:00Z".to_string(),
             count_per_page: 2,
+            calendar_config_path: None,
         }
     }
 
@@ -708,6 +720,7 @@ mod tests {
             from: "2026-12-21T23:00:00Z".to_string(),
             to: "2026-12-22T01:00:00Z".to_string(),
             count_per_page: 10,
+            calendar_config_path: None,
         };
         let info = eth_symbol_info();
         let reg = binance_spot_registration("ETHUSDT", &info).unwrap();

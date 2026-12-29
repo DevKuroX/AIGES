@@ -576,6 +576,7 @@ fn binance_params() -> aiges_worker::runner::BackfillProviderBarsParams {
         from: "2026-01-01T00:00:00Z".into(),
         to: "2026-12-01T00:00:00Z".into(),
         count_per_page: 2,
+        calendar_config_path: None,
     }
 }
 

@@ -277,6 +277,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T02:00:00Z".to_string(),
         count_per_page: 2,
+        calendar_config_path: None,
     };
     let ex_clock = FixedClock::new(utc_from_text("2026-12-14T02:30:00Z").unwrap());
     let ex_job = submit_and_claim(&mut store, "p0a11-exness-1", &ex_params, &ex_clock);
@@ -331,6 +332,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
         from: "2024-06-01T00:00:00Z".to_string(),
         to: "2024-06-01T01:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let bn_rest_clock = FixedClock::new(utc_from_text("2024-06-01T01:30:00Z").unwrap());
     let bn_rest_job = submit_and_claim(
@@ -369,6 +371,7 @@ fn exness_and_binance_json_and_zip_raw_payloads_verify_sha256_and_rebuild_identi
         from: "2024-12-31T23:00:00Z".to_string(),
         to: "2025-01-01T01:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let bn_zip_clock = FixedClock::new(utc_from_text("2025-01-02T00:00:00Z").unwrap());
     let bn_zip_job = submit_and_claim(
@@ -513,6 +516,7 @@ fn crash_between_file_write_and_db_commit_resumes_cleanly_without_duplicates_or_
             from: "2026-12-14T00:00:00Z".to_string(),
             to: "2026-12-14T00:00:00Z".to_string(),
             count_per_page: 2,
+            calendar_config_path: None,
         };
         let job = submit_and_claim(&mut store, "m1-exness", &params, &clock);
         let page0 = json!({
@@ -561,6 +565,7 @@ fn crash_between_file_write_and_db_commit_resumes_cleanly_without_duplicates_or_
             from: "2024-06-01T00:00:00Z".to_string(),
             to: "2024-06-01T00:00:00Z".to_string(),
             count_per_page: 2,
+            calendar_config_path: None,
         };
         let bn_job = submit_and_claim(&mut store, "m1-binance", &bn_params, &clock);
         let t0 = utc_from_text("2024-06-01T00:00:00Z")
@@ -607,6 +612,7 @@ fn crash_between_file_write_and_db_commit_resumes_cleanly_without_duplicates_or_
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T02:00:00Z".to_string(),
         count_per_page: 2,
+        calendar_config_path: None,
     };
     let page0 = json!({
         "candles": [
@@ -732,6 +738,7 @@ fn corrupted_single_byte_or_missing_payload_file_fails_rebuild_and_names_page() 
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T00:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let job = submit_and_claim(&mut store, "corrupt-test", &params, &clock);
     let body = json!({
@@ -872,6 +879,7 @@ fn dummy_account_number_never_appears_in_db_or_filenames() {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T01:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let job = submit_and_claim(&mut store, "mask-check", &params, &clock);
     // Include one valid candle + one crossed candle so quarantine_records is also exercised.
@@ -957,6 +965,7 @@ fn in_memory_store_without_data_dir_fails_closed_for_exness_and_binance() {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T00:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let ex_job = submit_and_claim(&mut store, "inmem-ex", &ex_params, &clock);
     let ex_src = MultiPageExness::new(vec![json!({"candles": []})], "***0001", None);
@@ -983,6 +992,7 @@ fn in_memory_store_without_data_dir_fails_closed_for_exness_and_binance() {
         from: "2026-12-14T00:00:00Z".to_string(),
         to: "2026-12-14T00:00:00Z".to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let bn_job = submit_and_claim(&mut store, "inmem-bn", &bn_params, &clock);
     let bn_src = ScriptedBinanceSource::new(vec![]);
@@ -1020,6 +1030,7 @@ fn exness_backfill(store: &mut SqliteMarketStore, key: &str, from: &str, to: &st
         from: from.to_string(),
         to: to.to_string(),
         count_per_page: 10,
+        calendar_config_path: None,
     };
     let job = submit_and_claim(store, key, &params, &clock);
     let src = MultiPageExness::new(vec![body], "***0001", None);
@@ -1266,6 +1277,7 @@ fn rebuild_applies_the_same_page_limits_as_the_backfill() {
         from: "2025-01-01T00:00:00Z".to_string(),
         to: "2025-01-01T02:00:00Z".to_string(),
         count_per_page: 2,
+        calendar_config_path: None,
     };
     let start = utc_from_text(&params.from).unwrap().timestamp_millis();
     let rows: Vec<(i64, &str)> = ["1.0", "2.0", "3.0", "4.0"]
