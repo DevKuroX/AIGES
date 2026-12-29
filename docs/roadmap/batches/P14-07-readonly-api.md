@@ -1,12 +1,20 @@
-# P14-07: Engine API baca-saja untuk demo
+# Batch P14-07 — Engine API baca-saja untuk demo
 
-**Batch:** P14-07  
-**Branch:** `feat/p14-07-readonly-api`  
-**Irisan dari:** P14-02  
-**Dibuka:** 29 Des 2026  
-**Severity:** High  
-**Mode:** Single  
-**Kelas agen:** B  
+| Field | Nilai |
+|---|---|
+| ID | P14-07 |
+| Status | Selesai |
+| Task | P1-E4 |
+| Risiko | High |
+| Mode | Single |
+| Kelas agen | B |
+| Touches | Cargo.toml, Cargo.lock, apps/worker/, crates/domain/, crates/storage/, docs/reports/P14-07.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md |
+| Migrasi | tidak |
+| Paralel dengan | — |
+| Branch | feat/p14-07-readonly-api |
+| Laporan | docs/reports/P14-07.md |
+
+> Irisan kecil dari P14-02, dibuka 29 Des 2026 untuk demo.
 
 ## Tujuan
 

@@ -678,6 +678,30 @@ fn k4_db_sha256_unchanged_after_100_requests() {
 
 // ── Kriteria 5: error saat startup ───────────────────────────────────────
 
+/// P14-07-A10: a read-write open would migrate an empty file; the API must refuse and leave it alone.
+#[test]
+fn audit_api_refuses_and_never_migrates_a_replaced_db() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = setup_demo_db(tmp.path());
+    let port = free_port();
+    let mut srv = start_server(&db, port);
+    let before = get(port, "/v1/status").status;
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", db.display()));
+    }
+    std::fs::write(&db, b"").unwrap();
+    let after = [
+        get(port, "/v1/status").status,
+        get(port, "/v1/signals").status,
+    ];
+    srv.kill().unwrap();
+    let _ = srv.wait();
+
+    assert_eq!(before, 200);
+    assert_eq!(after, [503, 503]);
+    assert_eq!(std::fs::metadata(&db).unwrap().len(), 0);
+}
+
 #[test]
 fn k5_missing_db_exits_nonzero() {
     let tmp = tempfile::tempdir().unwrap();

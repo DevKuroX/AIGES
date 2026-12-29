@@ -1373,6 +1373,7 @@ fn criterion9_rebuild_from_raw_accepts_null_and_empty_historical_calendar() {
                 config_version: "exness_calendar_v0.3".to_string(),
                 regular_weeks: vec![],
                 closures: vec![],
+                disable_dst_shift: false,
             })
             .unwrap(),
         ),

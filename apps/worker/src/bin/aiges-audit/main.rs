@@ -159,6 +159,12 @@ const ALLOWLIST: &[AllowlistEntry] = &[
         reason: "Commit messages of #56 and #57 name the synthetic dummy account id",
     },
     AllowlistEntry {
+        rule_id: "hex_64_key_material",
+        path_contains: "git:72b5cc608688:<message>",
+        line_contains: "746f0fd104e0ce166dcf7a4c",
+        reason: "Squash message of #136 names the audited head commit (a SHA-256 git object id)",
+    },
+    AllowlistEntry {
         rule_id: "credential_assignment",
         path_contains: "docs/dev-notes/2026-12-18-project-audit.md",
         line_contains: "",
@@ -1073,6 +1079,20 @@ mod tests {
                 "allowlist must not hide a non-dummy account id in {path}"
             );
         }
+    }
+
+    /// The #136 squash message is excused by commit and value, never the rule as a whole.
+    #[test]
+    fn allowlisted_commit_message_covers_only_that_commit_and_value() {
+        let at = |path: &str, hex: &str| {
+            let mut out = Vec::new();
+            scan_line(path, 0, &format!("Kepala: {hex}"), &mut out);
+            out.len()
+        };
+        let known = format!("746f0fd104e0ce166dcf7a4c{}", "0".repeat(40));
+        assert_eq!(at("git:72b5cc608688:<message>", &known), 0);
+        assert_eq!(at("git:72b5cc608689:<message>", &known), 1);
+        assert_eq!(at("git:72b5cc608688:<message>", &"a".repeat(64)), 1);
     }
 
     #[test]
