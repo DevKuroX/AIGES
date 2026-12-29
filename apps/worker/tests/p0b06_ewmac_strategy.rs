@@ -3170,3 +3170,86 @@ fn audit_a6_a7_missing_schedule_and_duplicate_account_fail_closed() {
     let err = aiges_domain::load_ewmac_run_config_from_str(&dup).unwrap_err();
     assert!(err.to_string().contains("duplicate account_id"));
 }
+
+/// Audit gap tests X1, X4, X5: exact indicator seeds, and the ask side of both quality gates.
+#[test]
+fn audit_gaps_indicator_seeds_and_ask_side_quality() {
+    // 22 bars, close = 1 + n, high = close + 1, low = close - 1: TR is 2 on every bar except the
+    // last, whose high adds 8. First ATR = mean of 20 TR = 2; next = 2 + (10 - 2) / 20 = 2.4.
+    let day = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let bars: Vec<EligibleMidDailyBar> = (0..22i64)
+        .map(|n| {
+            let close = Decimal::from(1 + n);
+            let high = if n == 21 {
+                close + dec!(9)
+            } else {
+                close + dec!(1)
+            };
+            EligibleMidDailyBar {
+                trade_date: day + Duration::days(n),
+                open: close,
+                high,
+                low: close - dec!(1),
+                close,
+                hour_count: 24,
+            }
+        })
+        .collect();
+    assert_eq!(compute_ewmac_indicators(&bars[..20]).atr20, None);
+    assert_eq!(compute_ewmac_indicators(&bars[..21]).atr20, Some(dec!(2)));
+    let ind = compute_ewmac_indicators(&bars);
+    assert_eq!(ind.atr20, Some(dec!(2.4)));
+    // Every close difference is 1, so the EWMA variance and volatility stay 1.
+    assert!((ind.volatility.unwrap() - dec!(1)).abs() < dec!(0.00000000000000000001));
+
+    let start = ts("2025-01-06T22:00:00Z");
+    let h1 =
+        |id: i64, basis: BarPriceBasis, hour: i64, close: Decimal, q: DataQuality| H1BarInput {
+            observation_id: id,
+            period_start: start + Duration::hours(hour),
+            period_end: start + Duration::hours(hour + 1),
+            price_basis: basis,
+            open: Some(close),
+            high: Some(close),
+            low: Some(close),
+            close,
+            data_quality: q,
+            received_at: start + Duration::hours(hour + 1),
+        };
+    let fresh = DataQuality::Fresh;
+    let map: BTreeMap<i64, H1BarInput> = [
+        h1(1, BarPriceBasis::Bid, 0, dec!(1.1), fresh),
+        h1(2, BarPriceBasis::Ask, 0, dec!(1.2), fresh),
+    ]
+    .into_iter()
+    .map(|b| (b.observation_id, b))
+    .collect();
+    let eligible = |bid: DataQuality, ask: DataQuality| {
+        let daily = [(BarPriceBasis::Bid, bid, 1), (BarPriceBasis::Ask, ask, 2)].map(
+            |(price_basis, data_quality, id)| DerivedDailyBarInput {
+                trade_date: day,
+                price_basis,
+                data_quality,
+                input_observation_ids: vec![id],
+            },
+        );
+        build_eligible_mid_daily_bars(&daily, &map).len()
+    };
+    assert_eq!(eligible(fresh, fresh), 1);
+    for bad in [DataQuality::Gap, DataQuality::Invalid] {
+        assert_eq!(eligible(bad, fresh), 0, "bid {bad:?}");
+        assert_eq!(eligible(fresh, bad), 0, "ask {bad:?}");
+    }
+
+    let at = start + Duration::hours(1);
+    let quote = |bid: DataQuality, ask: DataQuality| {
+        let bars = [
+            h1(1, BarPriceBasis::Bid, 0, dec!(1.1), bid),
+            h1(2, BarPriceBasis::Ask, 0, dec!(1.2), ask),
+        ];
+        select_quote_from_h1(&bars, at).is_some()
+    };
+    assert!(quote(fresh, DataQuality::Gap));
+    assert!(!quote(DataQuality::Invalid, fresh));
+    assert!(!quote(fresh, DataQuality::Invalid));
+}
