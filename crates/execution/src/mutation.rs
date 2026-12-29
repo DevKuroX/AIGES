@@ -1,26 +1,94 @@
-//! Single-attempt signed mutation transport for Exness Trader API (`P21-01`, `FR-BOT-22`).
+//! Private single-attempt signed mutation transport for Exness Trader API (`P21-01`, `FR-BOT-22`).
 //!
 //! Every call to [`ExnessMutationClient::send_signed_mutation_once`] performs **at most one**
-//! network request. It never retries on timeout, disconnect, HTTP 5xx, HTTP 429, or response
-//! body read failure; those cases return [`MutationOutcome::Unknown`] so the caller reconciles
-//! instead of placing the order again (`ARCHITECTURE` 12.2 "Tidak ada retry order").
+//! network request. It never retries on timeout, disconnect, HTTP 5xx, HTTP 429, response body
+//! read failure, or any other failure; those cases return [`MutationOutcome::Unknown`] so the
+//! caller reconciles instead of placing the order again (`ARCHITECTURE` 12.2 "Tidak ada retry
+//! order"). A clear 4xx response (including HTTP 429 with a valid `code`/`error_message` body)
+//! returns [`MutationOutcome::Rejected`]; HTTP 429 without a clear error body returns `Unknown`.
+//!
+//! The transport type and this module are private to `aiges-execution` (`pub(crate)`); only
+//! [`MutationOutcome`] and [`MutationRequestError`] are re-exported. No Cargo feature gates this
+//! visibility (`P21-01-A1`).
 
 use std::time::Duration;
 
+use aiges_data::providers::exness::ExnessCredentials;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use chrono::Utc;
+use ed25519_dalek::{Signer, SigningKey};
 use reqwest::blocking::Client as BlockingHttpClient;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE, USER_AGENT as HDR_USER_AGENT};
 use reqwest::redirect::Policy;
 use reqwest::Method;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::providers::exness::credentials::ExnessCredentials;
-use crate::providers::exness::signing::build_mutation_signed_headers;
+pub(crate) const MUTATION_USER_AGENT: &str = "AIGES-Execution/0.1";
+pub(crate) const DEFAULT_MUTATION_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const MIN_IDEMPOTENCY_KEY_LEN: usize = 5;
+pub(crate) const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
+#[cfg(test)]
+pub(crate) const EMPTY_BODY_HASH: &str = "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU";
 
-pub const MUTATION_USER_AGENT: &str = "AIGES-Execution/0.1";
-pub const DEFAULT_MUTATION_TIMEOUT: Duration = Duration::from_secs(10);
-pub const MIN_IDEMPOTENCY_KEY_LEN: usize = 5;
-pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
+#[derive(Serialize)]
+struct ExnDataPayload<'a> {
+    api_key: &'a str,
+    idempotency_key: &'a str,
+    timestamp: i64,
+    sign_version: u8,
+    method: &'a str,
+    path: &'a str,
+    body_hash: &'a str,
+}
+
+struct SignedHeaders {
+    api_key: String,
+    idempotency_key: String,
+    timestamp: String,
+    sign_version: String,
+    data: String,
+    sign: String,
+}
+
+pub(crate) fn sha256_b64url(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
+}
+
+fn build_mutation_signed_headers(
+    api_key: &str,
+    signing_key: &SigningKey,
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+    idempotency_key: &str,
+    timestamp_ms: i64,
+) -> SignedHeaders {
+    let body_hash = sha256_b64url(body);
+    let payload = ExnDataPayload {
+        api_key,
+        idempotency_key,
+        timestamp: timestamp_ms,
+        sign_version: 1u8,
+        method,
+        path: path_and_query,
+        body_hash: &body_hash,
+    };
+    let raw_json = serde_json::to_vec(&payload).expect("static payload serialization");
+    let data_b64 = URL_SAFE_NO_PAD.encode(&raw_json);
+    let sig = signing_key.sign(&raw_json);
+    let sign_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+    SignedHeaders {
+        api_key: api_key.to_string(),
+        idempotency_key: idempotency_key.to_string(),
+        timestamp: timestamp_ms.to_string(),
+        sign_version: "1".to_string(),
+        data: data_b64,
+        sign: sign_b64,
+    }
+}
 
 /// Errors detected before any network request is attempted.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -57,7 +125,7 @@ pub enum MutationOutcome {
 
 /// Validates an idempotency key against the Exness specification: 5..=128 characters
 /// from `A-Z a-z 0-9 . _ - ~`. The caller supplies the key; the adapter never generates one.
-pub fn validate_idempotency_key(key: &str) -> Result<(), MutationRequestError> {
+pub(crate) fn validate_idempotency_key(key: &str) -> Result<(), MutationRequestError> {
     let len = key.len();
     if !(MIN_IDEMPOTENCY_KEY_LEN..=MAX_IDEMPOTENCY_KEY_LEN).contains(&len) {
         return Err(MutationRequestError::InvalidIdempotencyKey);
@@ -80,30 +148,20 @@ pub(crate) fn is_uint64_string(raw: &str) -> bool {
 }
 
 /// Blocking HTTPS client that sends exactly one signed mutation per call.
-pub struct ExnessMutationClient {
+pub(crate) struct ExnessMutationClient {
     creds: ExnessCredentials,
     http: BlockingHttpClient,
 }
 
 impl ExnessMutationClient {
     /// Production constructor. Uses the default mutation timeout and keeps no idle connections.
-    pub fn new(creds: ExnessCredentials) -> Result<Self, MutationRequestError> {
+    pub(crate) fn new(creds: ExnessCredentials) -> Result<Self, MutationRequestError> {
         Self::build(creds, DEFAULT_MUTATION_TIMEOUT, None)
     }
 
-    /// Test-only constructor trusting one extra root certificate for a local HTTPS mock server
-    /// (non-default feature `test-tls-extra-root`, enabled only in dev-dependencies).
-    #[cfg(feature = "test-tls-extra-root")]
-    pub fn new_with_extra_root_cert_pem(
-        creds: ExnessCredentials,
-        root_cert_pem: &[u8],
-    ) -> Result<Self, MutationRequestError> {
-        Self::build(creds, DEFAULT_MUTATION_TIMEOUT, Some(root_cert_pem))
-    }
-
     /// Test-only constructor with explicit timeout and extra root certificate.
-    #[cfg(feature = "test-tls-extra-root")]
-    pub fn new_with_extra_root_cert_pem_and_timeout(
+    #[cfg(test)]
+    pub(crate) fn new_with_extra_root_cert_pem_and_timeout(
         creds: ExnessCredentials,
         root_cert_pem: &[u8],
         timeout: Duration,
@@ -134,16 +192,12 @@ impl ExnessMutationClient {
         Ok(Self { creds, http })
     }
 
-    pub fn credentials(&self) -> &ExnessCredentials {
-        &self.creds
-    }
-
     /// Sends one signed mutation request to `base_url` + `path_and_query`.
     ///
     /// Validation errors return `Err` before any network call. Any transport failure,
     /// timeout, disconnect after send, 5xx response, broken body, or unexpected status
     /// returns `Ok(MutationOutcome::Unknown { .. })` without retrying.
-    pub fn send_signed_mutation_once(
+    pub(crate) fn send_signed_mutation_once(
         &self,
         base_url: &str,
         method: &str,
@@ -356,7 +410,6 @@ fn parse_rejection(bytes: &[u8], creds: &ExnessCredentials) -> MutationOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::exness::signing::{sha256_b64url, EMPTY_BODY_HASH};
     use std::collections::HashMap;
 
     fn creds() -> ExnessCredentials {

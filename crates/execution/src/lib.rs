@@ -4,13 +4,32 @@
 //! It does not depend on `aiges-storage`, `aiges-research`, or `aiges-risk-event`.
 //!
 //! Opening a position requires an [`OrderAuthorization`] value that production builds cannot
-//! construct; P15-01 supplies the real Risk Engine token builder.
+//! construct; P15-01 supplies the real Risk Engine token builder. The value is consumed by value
+//! so one authorization cannot be used twice (`FR-RISK-10`).
+//!
+//! The signed mutation transport is a private module (`pub(crate)`) of this crate. From another
+//! crate, no symbol can send an Exness mutation except the [`ExecutionAdapter`] methods:
+//!
+//! ```compile_fail
+//! use aiges_execution::mutation::ExnessMutationClient;
+//! ```
+//!
+//! ```compile_fail
+//! use aiges_execution::ExnessMutationClient;
+//! ```
+//!
+//! ```compile_fail
+//! let _ = aiges_execution::mutation::ExnessMutationClient::new;
+//! ```
 
-use aiges_data::providers::exness::{MutationOutcome, MutationRequestError};
 use rust_decimal::Decimal;
 use thiserror::Error;
 
 pub mod exness;
+mod mutation;
+pub mod probe_cleanup;
+
+pub use mutation::{MutationOutcome, MutationRequestError};
 
 #[cfg(test)]
 mod poc_tests;
@@ -42,6 +61,22 @@ use aiges_execution::OrderAuthorization;
 let _ = OrderAuthorization::new_for_test;
 ```"#
 )]
+///
+/// The token is consumed by value and is neither `Clone` nor `Copy`; using one token for two
+/// orders does not compile:
+///
+/// ```compile_fail
+/// use aiges_execution::{ExecutionAdapter, OpenPositionRequest, OrderAuthorization};
+/// fn use_twice<A: ExecutionAdapter>(
+///     adapter: &A,
+///     first: OpenPositionRequest,
+///     second: OpenPositionRequest,
+///     token: OrderAuthorization,
+/// ) {
+///     let _ = adapter.open_position(first, token, "key-00001");
+///     let _ = adapter.open_position(second, token, "key-00002");
+/// }
+/// ```
 #[derive(Debug)]
 pub struct OrderAuthorization {
     _private: (),
@@ -102,7 +137,7 @@ pub trait ExecutionAdapter {
     fn open_position(
         &self,
         request: OpenPositionRequest,
-        authorization: &OrderAuthorization,
+        authorization: OrderAuthorization,
         idempotency_key: &str,
     ) -> Result<MutationOutcome, ExecutionError>;
 
@@ -112,7 +147,7 @@ pub trait ExecutionAdapter {
         &self,
         order_id: &str,
         amendment: OrderAmendment,
-        authorization: &OrderAuthorization,
+        authorization: OrderAuthorization,
         idempotency_key: &str,
     ) -> Result<MutationOutcome, ExecutionError>;
 

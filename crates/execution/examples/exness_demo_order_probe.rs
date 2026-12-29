@@ -20,12 +20,13 @@ use std::collections::{HashMap, HashSet};
 use std::process;
 use std::time::Duration;
 
-use aiges_data::providers::exness::{ExnessCredentials, MutationOutcome};
+use aiges_data::providers::exness::ExnessCredentials;
 use aiges_execution::exness::ExnessExecutionAdapter;
+use aiges_execution::probe_cleanup::{cleanup_exit_status, cleanup_opened_positions};
 use aiges_execution::{
-    ExecutionAdapter, OpenPositionRequest, OperationState, OperationStatus, OrderAmendment,
-    OrderAuthorization, OrderSnapshot, OrderState, OrderType, PositionSnapshot, PositionState,
-    Side, TradingSnapshot,
+    ExecutionAdapter, MutationOutcome, OpenPositionRequest, OperationState, OperationStatus,
+    OrderAmendment, OrderAuthorization, OrderSnapshot, OrderState, OrderType, PositionSnapshot,
+    PositionState, Side, TradingSnapshot,
 };
 use rust_decimal::Decimal;
 
@@ -96,7 +97,6 @@ fn main() {
     };
 
     let run_id = format!("p2101probe{}", chrono::Utc::now().timestamp());
-    let auth = OrderAuthorization::new_for_test();
 
     let baseline_ids: HashSet<String> = match adapter.snapshot() {
         Ok(snapshot) => snapshot
@@ -115,8 +115,9 @@ fn main() {
         adapter.masked_account_id()
     );
 
-    let mut results = run_probe(&adapter, &auth, &run_id, &baseline_ids);
-    let cleanup_notes = cleanup_opened_positions(&adapter, &baseline_ids, &run_id);
+    let results = run_probe(&adapter, &run_id, &baseline_ids);
+    let cleanup_result = cleanup_opened_positions(&adapter, &baseline_ids, &run_id);
+    let (cleanup_code, cleanup_line) = cleanup_exit_status(&cleanup_result);
 
     for result in &results {
         println!(
@@ -126,12 +127,18 @@ fn main() {
             result.detail
         );
     }
-    for note in &cleanup_notes {
-        println!("[CLEANUP] {note}");
+    if let Ok(report) = &cleanup_result {
+        for note in &report.notes {
+            println!("[CLEANUP] {note}");
+        }
+    }
+
+    if let Some(line) = cleanup_line {
+        eprintln!("{line}");
+        process::exit(cleanup_code);
     }
 
     let failed = results.iter().filter(|r| !r.ok).count();
-    results.clear();
     if failed > 0 {
         eprintln!("probe finished with {failed} failed step(s)");
         process::exit(1);
@@ -158,7 +165,6 @@ fn load_credentials_from_env() -> Result<ExnessCredentials, String> {
 
 fn run_probe(
     adapter: &ExnessExecutionAdapter,
-    auth: &OrderAuthorization,
     run_id: &str,
     baseline_ids: &HashSet<String>,
 ) -> Vec<StepResult> {
@@ -171,7 +177,7 @@ fn run_probe(
     let key_partial = format!("{run_id}-partial");
     let key_full = format!("{run_id}-full");
 
-    let (step1, state) = step1_open(adapter, auth, &key_open, baseline_ids);
+    let (step1, state) = step1_open(adapter, &key_open, baseline_ids);
     results.push(step1);
 
     let Some(state) = state else {
@@ -193,24 +199,17 @@ fn run_probe(
         return results;
     };
 
-    results.push(step2_same_key(
-        adapter,
-        auth,
-        &key_open,
-        &state,
-        baseline_ids,
-    ));
+    results.push(step2_same_key(adapter, &key_open, &state, baseline_ids));
     results.push(step3_same_key_different_volume(
         adapter,
-        auth,
         &key_open,
         &state,
         baseline_ids,
     ));
 
-    let (step4, state) = step4_move_sl(adapter, auth, &key_modify, &state);
+    let (step4, state) = step4_move_sl(adapter, &key_modify, &state);
     results.push(step4);
-    results.push(step5_remove_sl(adapter, auth, &key_remove_sl, &state));
+    results.push(step5_remove_sl(adapter, &key_remove_sl, &state));
     results.push(step6_invalid_step(adapter, &state, &key_bad_volume));
     results.push(step7_partial_close(adapter, &state, &key_partial));
     results.push(step8_full_close(adapter, &state, &key_full));
@@ -220,7 +219,6 @@ fn run_probe(
 
 fn step1_open(
     adapter: &ExnessExecutionAdapter,
-    auth: &OrderAuthorization,
     key_open: &str,
     baseline_ids: &HashSet<String>,
 ) -> (StepResult, Option<OpenState>) {
@@ -249,7 +247,11 @@ fn step1_open(
         constraints,
     );
 
-    let outcome = match adapter.open_position(request.clone(), auth, key_open) {
+    let outcome = match adapter.open_position(
+        request.clone(),
+        OrderAuthorization::new_for_test(),
+        key_open,
+    ) {
         Ok(outcome) => outcome,
         Err(err) => {
             return (
@@ -358,13 +360,16 @@ fn step1_open(
 
 fn step2_same_key(
     adapter: &ExnessExecutionAdapter,
-    auth: &OrderAuthorization,
     key_open: &str,
     state: &OpenState,
     baseline_ids: &HashSet<String>,
 ) -> StepResult {
     const NAME: &str = "test 2 (same idempotency key returns original operation_id)";
-    let outcome = match adapter.open_position(state.request.clone(), auth, key_open) {
+    let outcome = match adapter.open_position(
+        state.request.clone(),
+        OrderAuthorization::new_for_test(),
+        key_open,
+    ) {
         Ok(outcome) => outcome,
         Err(err) => return StepResult::fail(NAME, format!("request error: {err}")),
     };
@@ -392,7 +397,6 @@ fn step2_same_key(
 
 fn step3_same_key_different_volume(
     adapter: &ExnessExecutionAdapter,
-    auth: &OrderAuthorization,
     key_open: &str,
     state: &OpenState,
     baseline_ids: &HashSet<String>,
@@ -406,7 +410,8 @@ fn step3_same_key_different_volume(
         state.request.reference_price(),
         state.request.constraints(),
     );
-    let outcome = match adapter.open_position(request, auth, key_open) {
+    let outcome = match adapter.open_position(request, OrderAuthorization::new_for_test(), key_open)
+    {
         Ok(outcome) => outcome,
         Err(err) => return StepResult::fail(NAME, format!("request error: {err}")),
     };
@@ -431,7 +436,6 @@ fn step3_same_key_different_volume(
 
 fn step4_move_sl(
     adapter: &ExnessExecutionAdapter,
-    auth: &OrderAuthorization,
     key: &str,
     state: &OpenState,
 ) -> (StepResult, OpenState) {
@@ -456,7 +460,12 @@ fn step4_move_sl(
         );
     };
     let new_sl = current_sl - TEN_PIPS;
-    let outcome = match adapter.amend(order_id, OrderAmendment::set_stop_loss(new_sl), auth, key) {
+    let outcome = match adapter.amend(
+        order_id,
+        OrderAmendment::set_stop_loss(new_sl),
+        OrderAuthorization::new_for_test(),
+        key,
+    ) {
         Ok(outcome) => outcome,
         Err(err) => {
             return (
@@ -522,17 +531,17 @@ fn step4_move_sl(
     }
 }
 
-fn step5_remove_sl(
-    adapter: &ExnessExecutionAdapter,
-    auth: &OrderAuthorization,
-    key: &str,
-    state: &OpenState,
-) -> StepResult {
+fn step5_remove_sl(adapter: &ExnessExecutionAdapter, key: &str, state: &OpenState) -> StepResult {
     const NAME: &str = "test 5 (PATCH SL null removes SL)";
     let Some(order_id) = state.sl_order_id.as_deref() else {
         return StepResult::fail(NAME, "no sltp order found for the opened position");
     };
-    let outcome = match adapter.amend(order_id, OrderAmendment::remove_stop_loss(), auth, key) {
+    let outcome = match adapter.amend(
+        order_id,
+        OrderAmendment::remove_stop_loss(),
+        OrderAuthorization::new_for_test(),
+        key,
+    ) {
         Ok(outcome) => outcome,
         Err(err) => return StepResult::fail(NAME, format!("request error: {err}")),
     };
@@ -732,57 +741,6 @@ fn step10_limits(adapter: &ExnessExecutionAdapter) -> StepResult {
             "global_account_rate.limit or window_seconds missing/non-numeric",
         ),
     }
-}
-
-fn cleanup_opened_positions(
-    adapter: &ExnessExecutionAdapter,
-    baseline_ids: &HashSet<String>,
-    run_id: &str,
-) -> Vec<String> {
-    let mut notes = Vec::new();
-    let snapshot = match adapter.snapshot() {
-        Ok(snapshot) => snapshot,
-        Err(err) => {
-            notes.push(format!("cleanup snapshot failed: {err}"));
-            return notes;
-        }
-    };
-    for (index, position) in snapshot
-        .positions
-        .iter()
-        .filter(|p| p.state == PositionState::Open && !baseline_ids.contains(&p.position_id))
-        .enumerate()
-    {
-        let key = format!("{run_id}-cleanup-{index}");
-        match adapter.close_position(&position.position_id, None, &key) {
-            Ok(MutationOutcome::Accepted { operation_id, .. }) => {
-                match await_operation(adapter, &operation_id) {
-                    Ok(status) => notes.push(format!(
-                        "position_id={} close operation {}",
-                        position.position_id,
-                        op_summary(&status)
-                    )),
-                    Err(err) => notes.push(format!(
-                        "position_id={} close accepted operation_id={operation_id}; status error: {err}",
-                        position.position_id
-                    )),
-                }
-            }
-            Ok(other) => notes.push(format!(
-                "position_id={} close outcome {}",
-                position.position_id,
-                describe_outcome(&other)
-            )),
-            Err(err) => notes.push(format!(
-                "position_id={} close error: {err}",
-                position.position_id
-            )),
-        }
-    }
-    if notes.is_empty() {
-        notes.push("no opened position remained to close".to_string());
-    }
-    notes
 }
 
 fn await_operation(

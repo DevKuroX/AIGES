@@ -1,4 +1,4 @@
-//! Ed25519 request signing for Exness Trader API read and mutating endpoints.
+//! Ed25519 request signing for Exness Trader API read (GET) endpoints.
 //!
 //! `sign_version` inside `EXN-DATA` JSON MUST be an integer (`1`), while the
 //! `EXN-SIGN-VERSION` HTTP header carries `"1"`.
@@ -97,28 +97,6 @@ pub fn build_get_signed_headers(
     )
 }
 
-/// Builds the six `EXN-*` signing headers for a mutating request
-/// (`POST`, `PATCH`, `DELETE`) with a caller-supplied idempotency key.
-pub fn build_mutation_signed_headers(
-    api_key: &str,
-    signing_key: &SigningKey,
-    method: &str,
-    path_and_query: &str,
-    body: &[u8],
-    idempotency_key: &str,
-    timestamp_ms: i64,
-) -> SignedHeaders {
-    build_signed_headers_inner(
-        api_key,
-        signing_key,
-        method,
-        path_and_query,
-        body,
-        idempotency_key,
-        timestamp_ms,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,32 +120,5 @@ mod tests {
         assert_eq!(parsed["method"], "GET");
         assert_eq!(parsed["sign_version"], 1);
         assert_eq!(parsed["body_hash"], EMPTY_BODY_HASH);
-    }
-
-    #[test]
-    fn mutation_signature_hashes_body_and_signs_exact_path_and_query() {
-        let sk = SigningKey::from_bytes(&[12u8; 32]);
-        let body = br#"{"instrument":"EURUSD","side":"buy","volume":"0.01"}"#;
-        let hdrs = build_mutation_signed_headers(
-            "exnsk-test",
-            &sk,
-            "POST",
-            "/v1/trading/accounts/123456/positions?x=1",
-            body,
-            "order-key-0001",
-            1_766_000_000_123,
-        );
-        let raw = URL_SAFE_NO_PAD.decode(&hdrs.data).unwrap();
-        let sig_bytes = URL_SAFE_NO_PAD.decode(&hdrs.sign).unwrap();
-        let sig = Signature::from_slice(&sig_bytes).unwrap();
-        sk.verifying_key().verify(&raw, &sig).unwrap();
-
-        let parsed: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-        assert_eq!(parsed["method"], "POST");
-        assert_eq!(parsed["idempotency_key"], "order-key-0001");
-        assert_eq!(parsed["path"], "/v1/trading/accounts/123456/positions?x=1");
-        assert_eq!(parsed["body_hash"], sha256_b64url(body));
-        assert_eq!(hdrs.idempotency_key, "order-key-0001");
-        assert_eq!(hdrs.timestamp, "1766000000123");
     }
 }

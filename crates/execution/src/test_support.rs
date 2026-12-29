@@ -7,7 +7,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aiges_data::providers::exness::{ExnessCredentials, ExnessMutationClient};
+use aiges_data::providers::exness::ExnessCredentials;
+
+use crate::mutation::ExnessMutationClient;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ed25519_dalek::{Signature, SigningKey, Verifier, VerifyingKey};

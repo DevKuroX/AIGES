@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aiges_data::providers::exness::MutationOutcome;
+use crate::MutationOutcome;
 
 use crate::test_support::{test_mutation_client, MockAction, MockServer, TEST_API_KEY};
 

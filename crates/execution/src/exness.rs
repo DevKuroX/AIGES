@@ -13,8 +13,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use aiges_data::providers::exness::{
-    validate_idempotency_key, AccountSummary, ExnessBlockingClient, ExnessCandleSource,
-    ExnessClientError, ExnessCredentials, ExnessMutationClient, MutationOutcome,
+    AccountSummary, ExnessBlockingClient, ExnessCandleSource, ExnessClientError, ExnessCredentials,
 };
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -22,6 +21,7 @@ use serde::ser::Serializer;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::mutation::{validate_idempotency_key, ExnessMutationClient, MutationOutcome};
 use crate::{ExecutionAdapter, ExecutionError, OrderAuthorization};
 
 #[cfg(test)]
@@ -1195,7 +1195,7 @@ impl ExecutionAdapter for ExnessExecutionAdapter {
     fn open_position(
         &self,
         request: OpenPositionRequest,
-        _authorization: &OrderAuthorization,
+        _authorization: OrderAuthorization,
         idempotency_key: &str,
     ) -> Result<MutationOutcome, ExecutionError> {
         validate_idempotency_key(idempotency_key)
@@ -1218,7 +1218,7 @@ impl ExecutionAdapter for ExnessExecutionAdapter {
         &self,
         order_id: &str,
         amendment: OrderAmendment,
-        _authorization: &OrderAuthorization,
+        _authorization: OrderAuthorization,
         idempotency_key: &str,
     ) -> Result<MutationOutcome, ExecutionError> {
         validate_idempotency_key(idempotency_key)
@@ -1432,7 +1432,7 @@ mod tests {
             MockAction::json(404, r#"{"code":3000,"error_message":"REQUEST_INVALID"}"#)
         });
         let adapter = adapter_with_timeout(&server, timeout);
-        let outcome = adapter.open_position(valid_request(), &auth(), "key-00001");
+        let outcome = adapter.open_position(valid_request(), auth(), "key-00001");
         let mutations = server.mutation_count();
         let total = server.requests().len();
         (outcome, mutations, total)
@@ -1679,7 +1679,7 @@ mod tests {
         assert_eq!(account_calls.load(Ordering::SeqCst), 1);
         server.clear_requests();
         let err = adapter
-            .open_position(valid_request(), &auth(), "key-00001")
+            .open_position(valid_request(), auth(), "key-00001")
             .expect_err("account changed to live must be rejected");
         assert!(
             matches!(err, ExecutionError::RealAccountRejected),
@@ -1709,12 +1709,12 @@ mod tests {
         });
         let adapter = adapter_for(&server);
         let first = adapter
-            .open_position(valid_request(), &auth(), "key-00001")
+            .open_position(valid_request(), auth(), "key-00001")
             .expect("first order");
         assert!(matches!(first, MutationOutcome::Accepted { .. }));
         assert_eq!(server.mutation_count(), 1);
         let err = adapter
-            .open_position(valid_request(), &auth(), "key-00002")
+            .open_position(valid_request(), auth(), "key-00002")
             .expect_err("second order after live switch must be rejected");
         assert!(
             matches!(err, ExecutionError::RealAccountRejected),
@@ -1758,7 +1758,7 @@ mod tests {
             let adapter = adapter_for(&server);
             server.clear_requests();
             let err = adapter
-                .open_position(valid_request(), &auth(), "key-00001")
+                .open_position(valid_request(), auth(), "key-00001")
                 .expect_err("unreadable or missing is_demo before open must be rejected");
             if name == "missing" {
                 assert!(
@@ -1790,7 +1790,7 @@ mod tests {
         let adapter = adapter_for(&server);
         let request = valid_request().with_take_profit(dec("1.09500"));
         let outcome = adapter
-            .open_position(request, &auth(), "order-key-0001")
+            .open_position(request, auth(), "order-key-0001")
             .expect("open position");
         assert_eq!(
             outcome,
@@ -1839,7 +1839,7 @@ mod tests {
         let amendment =
             OrderAmendment::set_stop_loss(dec("1.08100")).with_take_profit(PriceChange::Remove);
         let outcome = adapter
-            .amend("2001", amendment, &auth(), "amend-key-001")
+            .amend("2001", amendment, auth(), "amend-key-001")
             .expect("amend");
         assert!(matches!(outcome, MutationOutcome::Accepted { .. }));
         let mutations = server.mutation_requests();
@@ -2103,7 +2103,7 @@ mod tests {
         for (name, request) in cases {
             server.clear_requests();
             let err = adapter
-                .open_position(request, &auth(), "key-00001")
+                .open_position(request, auth(), "key-00001")
                 .expect_err("invalid request must be rejected");
             assert!(
                 matches!(err, ExecutionError::InvalidRequest(_)),
@@ -2117,7 +2117,7 @@ mod tests {
         }
         server.clear_requests();
         let err = adapter
-            .open_position(valid_request(), &auth(), "bad key")
+            .open_position(valid_request(), auth(), "bad key")
             .expect_err("invalid idempotency key must be rejected");
         assert!(
             matches!(err, ExecutionError::InvalidIdempotencyKey),
@@ -2276,7 +2276,7 @@ mod tests {
         }
 
         let outcome = adapter
-            .open_position(valid_request(), &auth(), "key-00001")
+            .open_position(valid_request(), auth(), "key-00001")
             .expect("rejected response is an outcome");
         match &outcome {
             MutationOutcome::Rejected { message, .. } => {
@@ -2331,7 +2331,7 @@ mod tests {
                     dec("1.08500"),
                     constraints(),
                 ),
-                &auth(),
+                auth(),
                 "key-00001",
             )
             .expect_err("invalid instrument");
