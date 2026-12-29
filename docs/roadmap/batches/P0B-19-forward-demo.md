@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-19 |
-| Status | Review |
+| Status | Selesai |
 | Task | P1-E4 |
 | Risiko | High |
 | Mode | Single |

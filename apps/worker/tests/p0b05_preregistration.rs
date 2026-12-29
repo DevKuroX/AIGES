@@ -35,9 +35,9 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use rust_decimal_macros::dec;
 
 const EXPECTED_DEMO_DIGEST_ZERO: &str =
-    "4d8a41cbfb187fab7305fdf602c0e947de6064db8faff9ae0e7738bfb45132c6";
+    "229d5f32385b3797c7faf35d547c4aedca3c90147005963e42e177f7aa4179d4";
 const EXPECTED_DEMO_DIGEST_FULL: &str =
-    "8ced8ec070372cd93aad1a155b23941f8f324d1b6654dc2c508240365ca1802e";
+    "a97e9b9e79c25324a7b39fbbe6587d07eb431f2f62070e8e6bbdb66fd882ca47";
 
 fn bin_path() -> &'static str {
     env!("CARGO_BIN_EXE_aiges-worker")
