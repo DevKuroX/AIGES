@@ -1,4 +1,4 @@
-//! Runnable end-to-end synthetic demo for EWMAC 16/64 daily v1 (`B-02` / `P0B-06`, `K-56`).
+//! Runnable end-to-end synthetic demo for EWMAC 16/64 daily v1 (`B-02` / `P0B-16`, `K-56` Option B).
 //!
 //! Creates a brand-new SQLite database (refusing any existing DB file — Boundary 1), seeds
 //! deterministic synthetic H1 bid/ask bars (fixed math formula, `DataOriginClass::SyntheticFixture`,
@@ -7,9 +7,9 @@
 //!   2. `run-ewmac` (`config/ewmac_demo_swap_zero.toml`)
 //!   3. `run-ewmac` (`config/ewmac_demo_swap_full.toml`)
 //!
-//! Outputs counts, sample decisions (Long, Short, ABSTAIN, ExitEvent, ALLOW/REDUCE, REJECT),
-//! synthetic provenance tags, and deterministic `decisions_digest_sha256` for both trials.
-//! NEVER prints PnL or winrate. NOT evidence of edge.
+//! Reads back trials, runs, outcomes, decisions, exit events, and account decisions strictly
+//! from the Option B append-only strategy tables (`strategy_*`), verifies deterministic
+//! `decisions_digest_sha256` for both trials, and NEVER prints PnL or winrate. NOT evidence of edge.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,15 +17,16 @@ use std::process::Command;
 use aiges_data::derived_bars::DERIVED_DAILY_ALGORITHM_VERSION;
 use aiges_data::providers::exness::exness_listing_id;
 use aiges_domain::{
-    calendar::VenueClosureKind, load_venue_holidays_config, BarObservation, BarPeriod,
-    BarPeriodUnit, BarPriceBasis, CanonicalInstrument, CanonicalInstrumentId, ContractType,
-    CurrencyCode, DataOriginClass, DataQuality, Decimal, EwmacDecisionKind, EwmacJobReportPayload,
+    calendar::VenueClosureKind, compute_ewmac_decisions_digest, load_venue_holidays_config,
+    BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, CanonicalInstrument,
+    CanonicalInstrumentId, ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal,
+    EwmacAccountDecisionRecord, EwmacDecisionKind, EwmacDecisionRecord, EwmacReportCounts,
     InstrumentRegistration, JobId, Listing, MarketClass, Observation, ObservationKind,
     ObservationValue, PriceAdjustmentBasis, ProviderId, RawArtifact, Symbol, TeamPermission,
     TimestampSet, VenueHolidayConfig, VenueId, VolumeKind, EWMAC_STRATEGY_ID,
-    EWMAC_TRIAL_MUTABILITY_DISCLAIMER,
+    STRATEGY_STORAGE_PROFILE_V1,
 };
-use aiges_storage::SqliteMarketStore;
+use aiges_storage::{SqliteMarketStore, StoredStrategyRun};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use rust_decimal_macros::dec;
 
@@ -136,24 +137,41 @@ fn run_worker(bin: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn summarize_report(label: &str, rep: &EwmacJobReportPayload) {
-    println!("\n=== TRIAL: {label} ===");
-    println!("data_origin: {}", rep.data_origin.as_str());
-    println!("storage_profile: {}", rep.storage_profile);
-    println!("trial_hash_sha256: {}", rep.trial_hash_sha256);
-    println!("decisions_digest_sha256: {}", rep.decisions_digest_sha256);
-    println!("trial_disclaimer: {}", rep.trial_mutability_disclaimer);
-    println!("counts_by_decision: {:?}", rep.counts.by_decision);
-    println!(
-        "counts_by_abstain_reason: {:?}",
-        rep.counts.by_abstain_reason
+fn summarize_run(
+    label: &str,
+    run: &StoredStrategyRun,
+    decisions: &[EwmacDecisionRecord],
+    account_decisions: &[EwmacAccountDecisionRecord],
+) -> Result<String, Box<dyn std::error::Error>> {
+    let outcome = run
+        .outcome
+        .as_ref()
+        .ok_or("expected succeeded outcome on demo run")?;
+    let stored_digest = outcome
+        .decisions_digest_sha256
+        .as_deref()
+        .ok_or("missing decisions_digest_sha256")?;
+    let recomputed = compute_ewmac_decisions_digest(decisions, account_decisions)?;
+    assert_eq!(
+        stored_digest, recomputed,
+        "stored outcome digest must match recomputed Option B table digest"
     );
+    let counts: EwmacReportCounts = serde_json::from_str(&outcome.counts_json)?;
+
+    println!("\n=== TRIAL: {label} ===");
+    println!("run_id: {}", run.run_id);
+    println!("data_origin: {}", run.data_origin.as_str());
+    println!("storage_profile: {STRATEGY_STORAGE_PROFILE_V1}");
+    println!("trial_hash_sha256: {}", run.trial_hash_sha256);
+    println!("decisions_digest_sha256: {stored_digest}");
+    println!("counts_by_decision: {:?}", counts.by_decision);
+    println!("counts_by_abstain_reason: {:?}", counts.by_abstain_reason);
     println!(
         "counts_by_account_decision: {:?}",
-        rep.counts.by_account_decision
+        counts.by_account_decision
     );
-    println!("exit_events_created: {}", rep.counts.exit_events_created);
-    for dec in &rep.decisions {
+    println!("exit_events_created: {}", counts.exit_events_created);
+    for dec in decisions {
         if dec.decision == EwmacDecisionKind::SignalCandidate
             || dec.reason.as_deref() == Some("timeout_calendar_not_covered")
             || dec.reason.as_deref() == Some("initial_direction")
@@ -179,7 +197,7 @@ fn summarize_report(label: &str, rep: &EwmacJobReportPayload) {
             );
         }
     }
-    for acct in &rep.account_decisions {
+    for acct in account_decisions {
         println!(
             "  account {} | {} | {} | codes={:?} | requires_closed={:?} | origin={}",
             acct.signal_id,
@@ -190,12 +208,15 @@ fn summarize_report(label: &str, rep: &EwmacJobReportPayload) {
             acct.data_origin.as_str()
         );
     }
+    Ok(stored_digest.to_string())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("================================================================");
     println!("PERINGATAN: DATA SINTETIS SAJA — BUKAN BUKTI EDGE ATAU PROFIT.");
-    println!("{EWMAC_TRIAL_MUTABILITY_DISCLAIMER}");
+    println!(
+        "Penyimpanan: Option B append-only strategy tables ({STRATEGY_STORAGE_PROFILE_V1}, K-56)."
+    );
     println!("================================================================");
 
     let args: Vec<String> = std::env::args().collect();
@@ -356,7 +377,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             registered_at: rec,
             updated_at: rec,
         };
-        store.register_team(&team, "demo", "synthetic demo P0B-06")?;
+        store.register_team(&team, "demo", "synthetic demo P0B-16")?;
         let _ = JobId::new("demo-init");
     }
 
@@ -419,22 +440,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     let store = SqliteMarketStore::open(&db_path)?;
-    let reps = store.load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")?;
+    let trials = store.load_strategy_trials(Some(EWMAC_STRATEGY_ID))?;
+    let runs = store.load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")?;
+    let sp03_trials = store.count_sp03_unique_trials(Some(EWMAC_STRATEGY_ID))?;
+    assert_eq!(trials.len(), 2, "expected 2 unique demo trials");
+    assert_eq!(runs.len(), 2, "expected 2 demo strategy runs");
     assert_eq!(
-        reps.len(),
-        2,
-        "expected 2 demo trial reports (swap zero + swap full)"
+        sp03_trials, 0,
+        "synthetic demo trials must NOT be counted in SP-03 unique trial count"
     );
-    summarize_report("swap_zero", &reps[0]);
-    summarize_report("swap_full", &reps[1]);
-    println!(
-        "\nCOMBINED_DEMO_DIGEST_ZERO={}",
-        reps[0].decisions_digest_sha256
-    );
-    println!(
-        "COMBINED_DEMO_DIGEST_FULL={}",
-        reps[1].decisions_digest_sha256
-    );
+
+    let decs_zero = store.load_strategy_decisions_for_run(&runs[0].run_id)?;
+    let accts_zero = store.load_strategy_account_decisions_for_run(&runs[0].run_id)?;
+    let decs_full = store.load_strategy_decisions_for_run(&runs[1].run_id)?;
+    let accts_full = store.load_strategy_account_decisions_for_run(&runs[1].run_id)?;
+
+    let d_zero = summarize_run("swap_zero", &runs[0], &decs_zero, &accts_zero)?;
+    let d_full = summarize_run("swap_full", &runs[1], &decs_full, &accts_full)?;
+    println!("\nCOMBINED_DEMO_DIGEST_ZERO={d_zero}");
+    println!("COMBINED_DEMO_DIGEST_FULL={d_full}");
+    println!("SP03_UNIQUE_TRIALS={sp03_trials}");
     println!("DEMO_DB={}", db_path.display());
     Ok(())
 }

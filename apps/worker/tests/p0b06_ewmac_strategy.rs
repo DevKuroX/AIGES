@@ -18,12 +18,11 @@ use aiges_domain::{
     load_forecast_combination_config, utc_from_text, AuditedValue, BarObservation, BarPeriod,
     BarPeriodUnit, BarPriceBasis, CanonicalInstrument, CanonicalInstrumentId, ContractType,
     CurrencyCode, DataOriginClass, DataQuality, Decimal, Direction, EventDecision,
-    EwmacDecisionKind, EwmacJobReportPayload, ExitEventSequenceState, ExitKind,
-    InstrumentRegistration, JobType, Listing, MarketClass, Observation, ObservationKind,
-    ObservationValue, PositionState, PriceAdjustmentBasis, PriorExitEventStatus, ProviderId,
-    RawArtifact, RecordedQuote, Symbol, TeamLifecycle, TeamPermission, TeamRecord, TeamRole,
-    TimestampSet, VenueHolidayConfig, VenueId, VolumeKind, EWMAC_STRATEGY_ID,
-    EWMAC_TRIAL_MUTABILITY_DISCLAIMER, REASON_NON_SYNTHETIC_INPUT,
+    EwmacDecisionKind, ExitEventSequenceState, ExitKind, InstrumentRegistration, JobType, Listing,
+    MarketClass, Observation, ObservationKind, ObservationValue, PositionState,
+    PriceAdjustmentBasis, PriorExitEventStatus, ProviderId, RawArtifact, RecordedQuote, Symbol,
+    TeamLifecycle, TeamPermission, TeamRecord, TeamRole, TimestampSet, VenueHolidayConfig, VenueId,
+    VolumeKind, EWMAC_STRATEGY_ID, REASON_NON_SYNTHETIC_INPUT,
 };
 use aiges_research::{
     build_eligible_mid_daily_bars, compute_ewmac_indicators, compute_timeout_utc,
@@ -37,7 +36,7 @@ use aiges_risk_event::{
     REASON_SYNTHETIC_GAP_PROFILE_REJECTED,
 };
 use aiges_storage::{
-    sha256_hex_bytes, validate_ewmac_reports_consistency, RawPayloadPageRecord, RawPayloadRecord,
+    sha256_hex_bytes, validate_single_calendar_sha, RawPayloadPageRecord, RawPayloadRecord,
     SqliteMarketStore,
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
@@ -468,34 +467,48 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
 
     let store1 = SqliteMarketStore::open(&db1).unwrap();
     let store2 = SqliteMarketStore::open(&db2).unwrap();
-    let reps1 = store1
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+    let runs1 = store1
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
-    let reps2 = store2
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+    let runs2 = store2
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
-    assert_eq!(reps1.len(), 1);
-    assert_eq!(reps2.len(), 1);
+    assert_eq!(runs1.len(), 1);
+    assert_eq!(runs2.len(), 1);
     assert_eq!(
-        reps1[0].decisions_digest_sha256,
-        reps2[0].decisions_digest_sha256
+        runs1[0].outcome.as_ref().unwrap().decisions_digest_sha256,
+        runs2[0].outcome.as_ref().unwrap().decisions_digest_sha256
     );
-    assert_eq!(reps1[0].storage_profile, "demo_synthetic_v1");
-    assert_eq!(
-        reps1[0].trial_mutability_disclaimer,
-        EWMAC_TRIAL_MUTABILITY_DISCLAIMER
-    );
-    assert_eq!(reps1[0].data_origin, DataOriginClass::SyntheticFixture);
+    assert_eq!(runs1[0].data_origin, DataOriginClass::SyntheticFixture);
+    let decs1 = store1
+        .load_strategy_decisions_for_run(&runs1[0].run_id)
+        .unwrap();
+    let accts1 = store1
+        .load_strategy_account_decisions_for_run(&runs1[0].run_id)
+        .unwrap();
 
     // Criterion 10 / M20: re-running same trial yields 0 new decisions & 0 new exit events.
     let rerun = run_ewmac_cli(&db1, &cfg_zero, "EURUSD", "2025-01-24T00:00:00Z", &[]);
     assert!(rerun.status.success());
-    let reps_after_rerun = store1
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+    let runs_after_rerun = store1
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
-    assert_eq!(reps_after_rerun.len(), 2);
-    assert!(reps_after_rerun[1].decisions.is_empty());
-    assert!(reps_after_rerun[1].account_decisions.is_empty());
+    assert_eq!(runs_after_rerun.len(), 2);
+    assert_eq!(
+        store1
+            .load_strategy_trials(Some(EWMAC_STRATEGY_ID))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(store1
+        .load_strategy_decisions_for_run(&runs_after_rerun[1].run_id)
+        .unwrap()
+        .is_empty());
+    assert!(store1
+        .load_strategy_account_decisions_for_run(&runs_after_rerun[1].run_id)
+        .unwrap()
+        .is_empty());
 
     // Criterion 12 / M22: swap_full is a DIFFERENT trial reusing stored signals!
     let out_full = run_ewmac_cli(&db1, &cfg_full, "EURUSD", "2025-01-24T00:00:00Z", &[]);
@@ -504,27 +517,40 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
         "run-ewmac swap_full failed:\n{}",
         String::from_utf8_lossy(&out_full.stderr)
     );
-    let reps_after_full = store1
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+    let runs_after_full = store1
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
-    assert_eq!(reps_after_full.len(), 3);
-    let full_rep = &reps_after_full[2];
-    assert_ne!(full_rep.trial_hash_sha256, reps1[0].trial_hash_sha256);
+    assert_eq!(runs_after_full.len(), 3);
+    assert_eq!(
+        store1
+            .load_strategy_trials(Some(EWMAC_STRATEGY_ID))
+            .unwrap()
+            .len(),
+        2
+    );
+    let full_run = &runs_after_full[2];
+    assert_ne!(full_run.trial_hash_sha256, runs1[0].trial_hash_sha256);
     assert!(
-        full_rep.decisions.is_empty(),
+        store1
+            .load_strategy_decisions_for_run(&full_run.run_id)
+            .unwrap()
+            .is_empty(),
         "signals must be reused across trials"
     );
-    assert!(!full_rep.account_decisions.is_empty());
-    assert!(full_rep.account_decisions.iter().all(|a| a
+    let full_accts = store1
+        .load_strategy_account_decisions_for_run(&full_run.run_id)
+        .unwrap();
+    assert!(!full_accts.is_empty());
+    assert!(full_accts.iter().all(|a| a
         .reason_codes
         .contains(&REASON_SWAP_UNIT_UNVERIFIED.to_string())));
 
-    // Criterion 13 / M39: zero rows written to legacy tables, schema version unchanged (15).
+    // Criterion 13 / M39: zero rows written to legacy tables, schema version is 16 (Option B).
     let legacy = store1.ewmac_legacy_table_counts().unwrap();
     for (table, count) in legacy {
         assert_eq!(count, 0, "EWMAC must never write to {table}");
     }
-    assert_eq!(store1.current_schema_version().unwrap(), 15);
+    assert_eq!(store1.current_schema_version().unwrap(), 16);
 
     // Criterion 1: Compare EVERY decision date's indicator values, direction, levels & timeout
     // against independent Python reference oracle (`tests/ewmac_reference/ewmac_ref.py`).
@@ -585,8 +611,7 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
             })
         })
         .collect();
-    let decs_json: Vec<Value> = reps1[0]
-        .decisions
+    let decs_json: Vec<Value> = decs1
         .iter()
         .map(|d| {
             json!({
@@ -607,14 +632,14 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
         "decisions": decs_json,
     }));
     let py_arr = py_out.as_array().unwrap();
-    assert_eq!(py_arr.len(), reps1[0].decisions.len());
+    assert_eq!(py_arr.len(), decs1.len());
     let mut saw_long = false;
     let mut saw_short = false;
     let mut saw_exit = false;
     let mut saw_abstain_no_setup = false;
     let mut saw_abstain_insuff = false;
     let mut saw_allow_or_reduce = false;
-    for (rust_d, py_d) in reps1[0].decisions.iter().zip(py_arr.iter()) {
+    for (rust_d, py_d) in decs1.iter().zip(py_arr.iter()) {
         assert_eq!(rust_d.decision.as_str(), py_d["decision"].as_str().unwrap());
         assert_eq!(rust_d.reason.as_deref(), py_d["reason"].as_str());
         assert_eq!(
@@ -672,7 +697,7 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
             saw_abstain_insuff = true;
         }
     }
-    for acct in &reps1[0].account_decisions {
+    for acct in &accts1 {
         if matches!(
             acct.decision,
             aiges_domain::RiskDecision::Allow | aiges_domain::RiskDecision::Reduce
@@ -690,8 +715,8 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
     );
 
     // Ensure no TP field exists anywhere in serialized EWMAC signal candidate (M30, D-3a).
-    let raw_rep_json = serde_json::to_string(&reps1[0]).unwrap();
-    assert!(!raw_rep_json.contains("\"take_profit\""));
+    let raw_decs_json = serde_json::to_string(&decs1).unwrap();
+    assert!(!raw_decs_json.contains("\"take_profit\""));
 
     // Criterion 10: Step-by-step vs all-at-once gives identical decisions.
     let dir_step = tempfile::tempdir().unwrap();
@@ -709,11 +734,10 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
             .success()
     );
     let store_step = SqliteMarketStore::open(&db_step).unwrap();
-    let reps_step = store_step
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+    let combined_decs = store_step
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
-    let combined_decs: Vec<_> = reps_step.iter().flat_map(|r| r.decisions.clone()).collect();
-    assert_eq!(combined_decs, reps1[0].decisions);
+    assert_eq!(combined_decs, decs1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1706,7 +1730,7 @@ fn criterion15_rejects_mixed_real_h1_and_unread_real_raw_artifacts_and_pages() {
     );
     let store = SqliteMarketStore::open(&db).unwrap();
     assert!(store
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap()
         .is_empty());
 
@@ -1836,11 +1860,15 @@ fn criterion15_storage_writer_rejects_without_proof_and_demo_refuses_existing_db
     );
 
     let mut store = SqliteMarketStore::open(&db).unwrap();
-    let rep: EwmacJobReportPayload = store
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+    let run = store
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap()
         .into_iter()
         .next()
+        .unwrap();
+    let decs = store.load_strategy_decisions_for_run(&run.run_id).unwrap();
+    let accts = store
+        .load_strategy_account_decisions_for_run(&run.run_id)
         .unwrap();
     let jid = aiges_domain::job_id_for_idempotency_key("dummy-ewmac-writer").unwrap();
     let fake_report = aiges_domain::ReportContract {
@@ -1859,7 +1887,7 @@ fn criterion15_storage_writer_rejects_without_proof_and_demo_refuses_existing_db
         },
         generated_at: ts("2025-02-01T00:00:00Z"),
         decision_time: ts("2025-01-24T00:00:00Z"),
-        findings: vec![rep.encode_finding().unwrap()],
+        findings: vec!["storage_profile=strategy_tables_v1".into()],
         supporting_evidence: vec![],
         opposing_evidence: vec![],
         limitations: vec![],
@@ -1870,31 +1898,49 @@ fn criterion15_storage_writer_rejects_without_proof_and_demo_refuses_existing_db
     }
     .with_computed_payload_hash()
     .unwrap();
+    let commit = aiges_storage::StrategyRunCommit {
+        run_id: run.run_id.clone(),
+        strategy_id: EWMAC_STRATEGY_ID.to_string(),
+        instrument: "EURUSD".to_string(),
+        calendar_sha256: run.calendar_sha256.clone(),
+        trial_hash_sha256: run.trial_hash_sha256.clone(),
+        data_origin: DataOriginClass::SyntheticFixture,
+        provenance_digest_sha256: run.provenance_digest_sha256.clone(),
+        decisions: decs,
+        account_decisions: accts,
+        counts: aiges_domain::EwmacReportCounts::default(),
+        decisions_digest_sha256: run
+            .outcome
+            .as_ref()
+            .unwrap()
+            .decisions_digest_sha256
+            .clone()
+            .unwrap(),
+        summary_reason: "test".into(),
+        proof: make_proof_for_test(),
+    };
     let err = store
-        .finish_ewmac_job_attempt(
+        .commit_strategy_run_and_succeed_job(
             &jid,
             1,
+            &commit,
             None,
-            &rep,
+            None,
             &fake_report,
-            None,
             ts("2025-02-01T00:00:00Z"),
         )
         .unwrap_err();
     assert!(err.to_string().contains(REASON_NON_SYNTHETIC_INPUT));
 
-    // Missing disclaimer rejected (M40)
-    let rep_ok = rep.clone();
-    let mut bad_rep = rep;
-    bad_rep.trial_mutability_disclaimer = String::new();
-    assert!(bad_rep.validate().is_err());
-
     // Direct storage consistency check for M23 calendar conflict
-    let mut rep_other_cal = rep_ok.clone();
-    rep_other_cal.calendar_sha256 = "f".repeat(64);
-    let m23_storage_err = validate_ewmac_reports_consistency(&[rep_ok], Some(&rep_other_cal))
-        .unwrap_err()
-        .to_string();
+    let m23_storage_err = validate_single_calendar_sha(
+        EWMAC_STRATEGY_ID,
+        "EURUSD",
+        &run.calendar_sha256,
+        &"f".repeat(64),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         m23_storage_err.contains("calendar conflict"),
         "expected calendar conflict from storage consistency check, got: {m23_storage_err}"
@@ -1962,14 +2008,10 @@ fn signal_card_m7_jpy_threshold_m10_m11_rounding_and_t1_double_flip() {
             .success()
     );
     let store = SqliteMarketStore::open(&db).unwrap();
-    let rep = store
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
-        .unwrap()
-        .into_iter()
-        .next()
+    let accts = store
+        .load_strategy_account_decisions(EWMAC_STRATEGY_ID, "EURUSD", None)
         .unwrap();
-    let acct_with_card = rep
-        .account_decisions
+    let acct_with_card = accts
         .iter()
         .find(|a| a.signal_card_json.is_some())
         .expect("expected signal card JSON");
@@ -2401,17 +2443,13 @@ fn jpy_full_cli_pipeline_and_mixed_real_h1_in_eurusd_and_unknown_origin() {
         String::from_utf8_lossy(&out.stderr)
     );
     let store = SqliteMarketStore::open(&db_jpy).unwrap();
-    let rep = store
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "USDJPY")
-        .unwrap()
-        .into_iter()
-        .next()
+    let decs = store
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "USDJPY")
         .unwrap();
-    assert!(rep
-        .decisions
+    assert!(decs
         .iter()
         .any(|d| d.decision == EwmacDecisionKind::SignalCandidate));
-    for cand in rep.decisions.iter().filter_map(|d| d.candidate.as_ref()) {
+    for cand in decs.iter().filter_map(|d| d.candidate.as_ref()) {
         assert_eq!(
             (cand.entry_limit_price / dec!(0.001)).fract(),
             Decimal::ZERO
@@ -2488,7 +2526,7 @@ fn jpy_full_cli_pipeline_and_mixed_real_h1_in_eurusd_and_unknown_origin() {
     assert!(String::from_utf8_lossy(&out_mix.stderr).contains(REASON_NON_SYNTHETIC_INPUT));
     assert!(SqliteMarketStore::open(&db_mix)
         .unwrap()
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap()
         .is_empty());
 
@@ -2582,10 +2620,14 @@ fn criterion11_12_m21_trial_recorded_before_run_and_crash_recovery() {
     );
     let ref_digest = SqliteMarketStore::open(&db_ref)
         .unwrap()
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+        .load_strategy_runs(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap()[0]
+        .outcome
+        .as_ref()
+        .unwrap()
         .decisions_digest_sha256
-        .clone();
+        .clone()
+        .unwrap();
 
     let mut child = Command::new(bin_path())
         .args([
@@ -2616,15 +2658,13 @@ fn criterion11_12_m21_trial_recorded_before_run_and_crash_recovery() {
         "recovery run failed:\n{}",
         String::from_utf8_lossy(&rec_out.stderr)
     );
-    let reps = SqliteMarketStore::open(&db)
-        .unwrap()
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+    let rec_store = SqliteMarketStore::open(&db).unwrap();
+    let all_decs = rec_store
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
-    let all_decs: Vec<_> = reps.iter().flat_map(|r| r.decisions.clone()).collect();
-    let all_accts: Vec<_> = reps
-        .iter()
-        .flat_map(|r| r.account_decisions.clone())
-        .collect();
+    let all_accts = rec_store
+        .load_strategy_account_decisions(EWMAC_STRATEGY_ID, "EURUSD", None)
+        .unwrap();
     assert_eq!(
         aiges_domain::compute_ewmac_decisions_digest(&all_decs, &all_accts).unwrap(),
         ref_digest
@@ -2861,12 +2901,9 @@ fn criterion3_m2_late_h1_correction_not_leaked_in_ewmac_job() {
             .status
             .success()
     );
-    let base_rep = SqliteMarketStore::open(&db_base)
+    let base_decs = SqliteMarketStore::open(&db_base)
         .unwrap()
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
-        .unwrap()
-        .into_iter()
-        .next()
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
 
     // Insert a correction for 2025-01-03T12:00:00Z received 2025-01-05T12:00:00Z with extreme price 9.9999.
@@ -2940,14 +2977,11 @@ fn criterion3_m2_late_h1_correction_not_leaked_in_ewmac_job() {
             .status
             .success()
     );
-    let after_rep = SqliteMarketStore::open(&db)
+    let after_decs = SqliteMarketStore::open(&db)
         .unwrap()
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
-        .unwrap()
-        .into_iter()
-        .next()
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap();
-    assert_eq!(after_rep.decisions, base_rep.decisions);
+    assert_eq!(after_decs, base_decs);
 }
 
 // ---------------------------------------------------------------------------
@@ -3001,10 +3035,10 @@ fn audit_a1_a2_a5_first_direction_exit_sequence_and_state_order() {
     let steps = dir.path().join("steps.sqlite");
     std::fs::copy(&seeded, &once).unwrap();
     std::fs::copy(&seeded, &steps).unwrap();
-    let reports = |db: &Path| {
+    let load_decs = |db: &Path| {
         SqliteMarketStore::open(db)
             .unwrap()
-            .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+            .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
             .unwrap()
     };
 
@@ -3015,7 +3049,7 @@ fn audit_a1_a2_a5_first_direction_exit_sequence_and_state_order() {
         |_| {},
     )
     .unwrap();
-    let decisions = reports(&once).remove(0).decisions;
+    let decisions = load_decs(&once);
 
     let initial: Vec<_> = decisions
         .iter()
@@ -3052,11 +3086,7 @@ fn audit_a1_a2_a5_first_direction_exit_sequence_and_state_order() {
     ] {
         run_ewmac_with_clock(&steps, end, clock, |_| {}).unwrap();
     }
-    let mut stepped: Vec<_> = reports(&steps)
-        .into_iter()
-        .flat_map(|r| r.decisions)
-        .collect();
-    stepped.sort_by_key(|d| d.decision_time);
+    let stepped = load_decs(&steps);
     assert_eq!(stepped, decisions);
 }
 
@@ -3095,7 +3125,7 @@ fn audit_a1_a4_rejects_skipping_start_and_false_trial_parameters() {
     }
     assert!(SqliteMarketStore::open(&db)
         .unwrap()
-        .load_ewmac_reports(EWMAC_STRATEGY_ID, "EURUSD")
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, "EURUSD")
         .unwrap()
         .is_empty());
 }
