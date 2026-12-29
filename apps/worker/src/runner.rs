@@ -65,7 +65,9 @@ pub mod binance_job;
 #[path = "ewmac_job.rs"]
 pub mod ewmac_job;
 
-pub use ewmac_job::{build_ewmac_job_params, RunEwmacStrategyParams};
+pub use ewmac_job::{
+    build_ewmac_job_params, build_ewmac_job_params_with_purpose, RunEwmacStrategyParams,
+};
 pub const EXNESS_VENUE: &str = "EXNESS";
 
 pub fn resolve_research_venue(job_type: JobType) -> &'static str {

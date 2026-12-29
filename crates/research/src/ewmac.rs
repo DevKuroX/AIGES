@@ -9,11 +9,11 @@ use aiges_domain::{
     decimal_to_canonical_text, round_down_to_increment, round_up_to_increment, utc_to_text,
     validate_exit_event, AuditedValue, BarPriceBasis, CombinedDecision, DataOriginClass,
     DataQuality, Decimal, Direction, DomainError, DomainResult, EventDecision, EvidenceItem,
-    EwmacDecisionKind, EwmacDecisionRecord, EwmacLegSpec, EwmacSignalCandidate, ExitEvent,
-    ExitEventDisposition, ExitEventFailureRecord, ExitEventSequenceState, ExitKind,
-    ForecastCombinationConfig, ForecastValue, PositionState, PriorExitEventStatus, RecordedQuote,
-    SourceDeclaration, SourceOutputContract, VenueHolidayConfig, EWMAC_STRATEGY_ID,
-    EWMAC_STRATEGY_VERSION,
+    EwmacDataPurpose, EwmacDecisionKind, EwmacDecisionRecord, EwmacLegSpec, EwmacSignalCandidate,
+    ExitEvent, ExitEventDisposition, ExitEventFailureRecord, ExitEventSequenceState, ExitKind,
+    ForecastCombinationConfig, ForecastValue, PositionState, PreregisteredForwardOriginProof,
+    PriorExitEventStatus, RecordedQuote, SourceDeclaration, SourceOutputContract,
+    VenueHolidayConfig, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use rust_decimal::MathematicalOps;
@@ -646,6 +646,9 @@ fn build_evidence_items(
 }
 
 /// Evaluates one decision date according to `ewmac-16-64-v1.md` Bab 6 and `P0B-06` Bab 4.4 (`T1`–`T7`).
+///
+/// Synthetic-only entrypoint (`K-56`): always rejects non-synthetic `data_origin` when no
+/// [`PreregisteredForwardOriginProof`] is supplied.
 pub fn evaluate_ewmac_decision(
     input: &EwmacDecisionInput<'_>,
 ) -> DomainResult<EwmacDecisionStepOutcome> {
@@ -656,6 +659,70 @@ pub fn evaluate_ewmac_decision(
             input.data_origin.as_str()
         )));
     }
+    evaluate_ewmac_decision_core(input)
+}
+
+/// Evaluates one real-data forward decision date gated by a verified
+/// [`PreregisteredForwardOriginProof`] (`P0B-05`, `K-55`, `K-56`).
+///
+/// Shares the exact same [`evaluate_ewmac_decision_core`] implementation as
+/// [`evaluate_ewmac_decision`]: zero changes to formulas, thresholds, ordering, reasons, or evidence.
+pub fn evaluate_ewmac_decision_with_proof(
+    input: &EwmacDecisionInput<'_>,
+    proof: &PreregisteredForwardOriginProof,
+) -> DomainResult<EwmacDecisionStepOutcome> {
+    validate_ewmac_calendar_instrument(input.calendar, input.instrument)?;
+    if proof.purpose() != EwmacDataPurpose::Forward {
+        return Err(DomainError::ValidationError(format!(
+            "non_synthetic_input: EWMAC proof purpose '{}' is not forward",
+            proof.purpose().as_str()
+        )));
+    }
+    if !matches!(
+        input.data_origin,
+        DataOriginClass::ReconstructedHistorical | DataOriginClass::ForwardRecorded
+    ) || input.data_origin != proof.effective_data_origin()
+    {
+        return Err(DomainError::ValidationError(format!(
+            "non_synthetic_input: EWMAC input data_origin '{}' does not match verified proof origin '{}'",
+            input.data_origin.as_str(),
+            proof.effective_data_origin().as_str()
+        )));
+    }
+    if !input.instrument.eq_ignore_ascii_case(proof.instrument()) {
+        return Err(DomainError::ValidationError(format!(
+            "preregistration_mismatch: EWMAC input instrument '{}' does not match proof instrument '{}'",
+            input.instrument,
+            proof.instrument()
+        )));
+    }
+    if input.calendar.version != proof.calendar_version()
+        || input.calendar.sha256 != proof.calendar_sha256()
+    {
+        return Err(DomainError::ValidationError(format!(
+            "preregistration_mismatch: EWMAC input calendar ({}:{}) does not match proof calendar ({}:{})",
+            input.calendar.version,
+            input.calendar.sha256,
+            proof.calendar_version(),
+            proof.calendar_sha256()
+        )));
+    }
+    if input.decision_time < proof.allowed_decision_start()
+        || input.decision_time > proof.allowed_decision_end()
+    {
+        return Err(DomainError::ValidationError(format!(
+            "preregistration_mismatch: EWMAC decision_time '{}' outside proof window [{}, {}]",
+            input.decision_time,
+            proof.allowed_decision_start(),
+            proof.allowed_decision_end()
+        )));
+    }
+    evaluate_ewmac_decision_core(input)
+}
+
+fn evaluate_ewmac_decision_core(
+    input: &EwmacDecisionInput<'_>,
+) -> DomainResult<EwmacDecisionStepOutcome> {
     let ind = compute_ewmac_indicators(input.eligible_bars_up_to_prev);
     let signal_id = compute_signal_id(
         EWMAC_STRATEGY_ID,

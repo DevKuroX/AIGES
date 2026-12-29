@@ -17,6 +17,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, ToSql, Transact
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod api_read;
 mod derived_bars;
 mod ewmac;
 mod exit_events;
@@ -35,8 +36,9 @@ pub use derived_bars::{
 };
 pub use ewmac::{
     seed_legacy_v15_option_a_db_for_test, validate_single_calendar_sha, IntradayH1RunCache,
-    NewStrategyRun, NewStrategyTrial, StoredIntradayBarWithOrigin, StoredStrategyRun,
-    StoredStrategyRunOutcome, StoredStrategyTrial, StrategyRunCommit,
+    NewStrategyRun, NewStrategyTrial, RealForwardStrategyRunCommit, StagedStrategyCommit,
+    StoredIntradayBarWithOrigin, StoredStrategyRun, StoredStrategyRunOutcome, StoredStrategyTrial,
+    StrategyRunCommit,
 };
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
@@ -473,7 +475,7 @@ pub struct SqliteMarketStore {
     conn: Connection,
     data_dir: Option<PathBuf>,
     h1_read_queries: Cell<usize>,
-    pending_strategy_commits: BTreeMap<(aiges_domain::JobId, u32), StrategyRunCommit>,
+    pending_strategy_commits: BTreeMap<(aiges_domain::JobId, u32), StagedStrategyCommit>,
 }
 
 impl SqliteMarketStore {

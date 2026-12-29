@@ -1656,23 +1656,30 @@ impl TestOnlyGapProfileToken {
     }
 }
 
-/// Evaluation mode passed to the production risk path (F-75, K-55, K-56): production rejects
+/// Evaluation mode passed to the production risk path (F-75, K-55, K-56, P0B-05): production rejects
 /// `synthetic_test_only` gap profiles; `TestOnly` is only constructible from `#[cfg(test)]`;
-/// `SyntheticFixtureVerified` carries proof that the DB and all read H1 bars are synthetic.
+/// `SyntheticFixtureVerified` carries proof that the DB and all read H1 bars are synthetic;
+/// `PreregisteredRealForward` carries proof that the run passed the locked forward preregistration
+/// and still enforces `F-75` (rejects `synthetic_test_only` gap profiles).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum GapProfileAccessMode {
     Production,
     TestOnly(TestOnlyGapProfileToken),
     SyntheticFixtureVerified(crate::provenance::SyntheticOriginProof),
+    PreregisteredRealForward(crate::preregistration::PreregisteredForwardOriginProof),
 }
 
-/// Fail-closed mode check for a gap profile status (F-75, AUD-P0-RISK-17).
+/// Fail-closed mode check for a gap profile status (F-75, AUD-P0-RISK-17, P0B-05).
 pub fn validate_gap_profile_mode(
     profile_status: &str,
     mode: GapProfileAccessMode,
 ) -> DomainResult<()> {
     if profile_status == GAP_PROFILE_STATUS_SYNTHETIC_TEST
-        && matches!(mode, GapProfileAccessMode::Production)
+        && matches!(
+            mode,
+            GapProfileAccessMode::Production | GapProfileAccessMode::PreregisteredRealForward(_)
+        )
     {
         return Err(DomainError::ValidationError(format!(
             "gap profile status '{GAP_PROFILE_STATUS_SYNTHETIC_TEST}' is rejected on the production path (F-75)"
@@ -2005,6 +2012,44 @@ impl GapProfileConfigV2 {
         } else {
             None
         }
+    }
+
+    /// Converts this conditional gap profile v0.2 into a conservative flat [`GapProfileConfig`]
+    /// for Tier-1 single-trade screening (`G = max(cross_close.p99, intra_session.p99)`), preserving
+    /// `version`, `sha256`, `status`, `data_cutoff`, `valid_from`, `valid_to`, and `recorded_at`
+    /// (`P0B-05`, `F-75`, `K-41`).
+    pub fn to_conservative_tier1_gap_profile(&self) -> DomainResult<GapProfileConfig> {
+        let mut instruments = Vec::with_capacity(self.instruments.len());
+        for inst in &self.instruments {
+            let g_cross = inst.cross_close.as_ref().map(|q| q.p99_price);
+            let g_intra = inst.intra_session.as_ref().map(|q| q.p99_price);
+            let Some(gap_price) = g_cross.into_iter().chain(g_intra).max() else {
+                continue;
+            };
+            instruments.push(GapProfileEntry {
+                canonical_instrument: inst.canonical_instrument.clone(),
+                gap_price,
+                methodology: format!(
+                    "conservative max(cross_close_p99, intra_session_p99) from {} (data_cutoff={})",
+                    self.version, self.data_cutoff
+                ),
+            });
+        }
+        if instruments.is_empty() {
+            return Err(DomainError::ValidationError(format!(
+                "gap profile v2 '{}' contains no usable p99 gap entries",
+                self.version
+            )));
+        }
+        Ok(GapProfileConfig {
+            version: self.version.clone(),
+            sha256: self.sha256.clone(),
+            status: self.status.clone(),
+            valid_from: self.valid_from,
+            valid_to: self.valid_to,
+            recorded_at: self.recorded_at,
+            instruments,
+        })
     }
 }
 

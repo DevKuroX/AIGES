@@ -1,3 +1,4 @@
+pub mod api;
 pub mod calendar;
 pub mod config;
 pub mod decision;
@@ -10,6 +11,7 @@ pub mod job;
 pub mod market;
 pub mod numeric;
 pub mod observation;
+pub mod preregistration;
 pub mod profile;
 pub mod provenance;
 pub mod quality;
@@ -57,8 +59,9 @@ pub use ewmac::{
     EwmacLegSpec, EwmacReportCounts, EwmacRunConfig, EwmacSignalCandidate, EwmacTrialIdentity,
     ExitEventFailureRecord, InstrumentSpecConfig, InstrumentSpecEntry, PriorExitEventStatus,
     RecordedQuote, SwapCostInput, SwapMode, ValueStatus, EWMAC_RUN_CONFIG_VERSION,
-    EWMAC_STATUS_SYNTHETIC_TEST_ONLY, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
-    INSTRUMENT_SPECS_DEMO_VERSION, STRATEGY_STORAGE_PROFILE_V1,
+    EWMAC_STATUS_PREREGISTERED_FORWARD_V1, EWMAC_STATUS_SYNTHETIC_TEST_ONLY, EWMAC_STRATEGY_ID,
+    EWMAC_STRATEGY_VERSION, INSTRUMENT_SPECS_DEMO_VERSION, INSTRUMENT_SPECS_EXNESS_MAJOR_VERSION,
+    STRATEGY_STORAGE_PROFILE_V1,
 };
 pub use exit_event::{
     validate_exit_event, ExitEvent, ExitEventDisposition, ExitEventRejection,
@@ -96,6 +99,17 @@ pub use observation::{
     BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, InstrumentEventObservation,
     InstrumentEventType, Observation, ObservationKind, ObservationValue, PriceSemantic,
     QuoteObservation, TradeObservation, VolumeKind,
+};
+pub use preregistration::{
+    parse_preregistration_document_from_str, preregistration_sha256_lf, EwmacDataPurpose,
+    PreregisteredForwardOriginProof, PreregistrationDocument, RealForwardAuditInput,
+    RealProvenanceAuditInput, StrategyOriginProof, CALENDAR_SHA256_PENDING_P0A25,
+    DECISION_ROLE_FORWARD, DECISION_ROLE_PRE_ACTIVATION_REPLAY, EWMAC_V1_FORWARD_START_UTC,
+    OD08_UNDECIDED_MARKER, PREREGISTRATION_EWMAC_V1_ID, PREREGISTRATION_EWMAC_V1_PATH,
+    PREREGISTRATION_EWMAC_V1_SHA256, PREREGISTRATION_SCHEMA_VERSION_V1,
+    REASON_HISTORICAL_EVALUATION_LOCKED, REASON_MIXED_OR_INVALID_REAL_ORIGIN,
+    REASON_PREREGISTRATION_HASH_MISMATCH, REASON_PREREGISTRATION_MISMATCH,
+    SWAP_ZERO_EXPLORATORY_LABEL,
 };
 pub use profile::{
     DataWindow, DerivedMarketMetrics, DerivedMetric, MarketProfile, MarketProfileDerivation,
