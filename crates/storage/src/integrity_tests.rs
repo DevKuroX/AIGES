@@ -1416,6 +1416,120 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             params![first_derived_id, first_in_id],
         )
         .unwrap();
+    // Seed one valid row in each of the 8 migration-0016 strategy tables so UPDATE / DELETE /
+    // INSERT OR REPLACE are exercised against real rows on all 32 append-only tables.
+    let h64 = "1".repeat(64);
+    let h64_b = "2".repeat(64);
+    let h64_c = "3".repeat(64);
+    s.conn
+        .execute_batch(&format!(
+            "INSERT INTO strategy_trials
+             (trial_hash_sha256, strategy_id, strategy_version, identity_json, recorded_at)
+             VALUES ('{h64}', 'ewmac-16-64', 'v1', '{{}}', '2026-12-29T00:00:00.000000Z');
+             INSERT INTO jobs
+             (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+              idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+              max_attempts, attempt_count, status)
+             VALUES ('job-strat-ao', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]',
+                     'idem-strat-ao', '{h64}', '{{}}', '2026-12-29T00:00:00.000000Z', 60, 1, 1, 'RUNNING');
+             INSERT INTO job_attempts (job_id, attempt_number, started_at)
+             VALUES ('job-strat-ao', 1, '2026-12-29T00:00:00.000000Z');
+             INSERT INTO strategy_runs
+             (run_id, trial_hash_sha256, job_id, attempt_number, strategy_id, strategy_version,
+              engine_version, instrument, data_origin, calendar_version, calendar_sha256,
+              config_versions_json, range_start_utc, range_end_utc, warm_up_status,
+              provenance_digest_sha256, started_at)
+             VALUES ('srun-ao-1', '{h64}', 'job-strat-ao', 1, 'ewmac-16-64', 'v1', 'eng-1',
+                     'EURUSD', 'synthetic_fixture', 'cal-v1', '{h64}', '{{}}', NULL,
+                     '2025-01-24T00:00:00.000000Z', 'not_configured', '{h64}',
+                     '2026-12-29T00:00:00.000000Z');
+             INSERT INTO strategy_run_outcomes
+             (run_id, status, reason, decisions_digest_sha256, new_decisions_count,
+              new_account_decisions_count, counts_json, final_provenance_digest_sha256, recorded_at)
+             VALUES ('srun-ao-1', 'succeeded', 'ok', '{h64}', 2, 1, '{{}}', '{h64}',
+                     '2026-12-29T00:00:01.000000Z');
+             INSERT INTO strategy_decisions
+             (signal_id, first_run_id, decision_time, strategy_id, strategy_version, engine_version,
+              instrument, calendar_version, calendar_sha256, config_versions_json, decision, reason,
+              eligible_bar_count, forecast_value, forecast_status, forecast_reason,
+              volatility_value, volatility_status, volatility_reason,
+              atr_value, atr_status, atr_reason,
+              take_profit_value, take_profit_status, take_profit_reason,
+              direction_before, direction_after, direction, reversal_id, exit_kind,
+              mid_signal, entry_limit_price, entry_zone_low, entry_zone_high, stop_loss,
+              expiry_utc, timeout_utc, prior_signal_exit_status, data_origin, event_status,
+              warm_up_status, signal_quote_json, candidate_json, payload_json,
+              payload_hash_sha256, recorded_at)
+             VALUES
+             ('sig-ao-1', 'srun-ao-1', '2025-01-02T00:00:00.000000Z', 'ewmac-16-64', 'v1', 'eng-1',
+              'EURUSD', 'cal-v1', '{h64}', '{{}}', 'SIGNAL_CANDIDATE', NULL, 300,
+              '1.5', 'known', NULL, '0.01', 'known', NULL, '0.02', 'known', NULL,
+              NULL, 'not_applicable', 'signal_reversal_no_tp',
+              'SHORT', 'LONG', 'LONG', 'rev-1', 'signal_reversal',
+              '1.1', '1.105', '1.095', '1.105', '1.06',
+              '2025-01-03T00:00:00.000000Z', '2025-12-19T00:00:00.000000Z', 'not_applicable',
+              'synthetic_fixture', 'WARNING', 'not_configured', NULL, '{{}}', '{{}}',
+              '{h64}', '2026-12-29T00:00:01.000000Z'),
+             ('sig-ao-2', 'srun-ao-1', '2025-01-06T00:00:00.000000Z', 'ewmac-16-64', 'v1', 'eng-1',
+              'EURUSD', 'cal-v1', '{h64}', '{{}}', 'SIGNAL_CANDIDATE', NULL, 302,
+              '-1.5', 'known', NULL, '0.01', 'known', NULL, '0.02', 'known', NULL,
+              NULL, 'not_applicable', 'signal_reversal_no_tp',
+              'LONG', 'SHORT', 'SHORT', 'rev-2', 'signal_reversal',
+              '1.08', '1.075', '1.075', '1.085', '1.12',
+              '2025-01-07T00:00:00.000000Z', '2025-12-23T00:00:00.000000Z', 'created',
+              'synthetic_fixture', 'WARNING', 'not_configured', NULL, '{{}}', '{{}}',
+              '{h64_b}', '2026-12-29T00:00:01.000000Z');
+             INSERT INTO strategy_account_decisions
+             (signal_id, account_id, trial_hash_sha256, first_run_id, reversal_id,
+              account_currency, account_eval_time, requires_closed_signal_id, data_origin,
+              event_decision, risk_decision, cost_accepted,
+              spread_cost, spread_cost_status, spread_cost_reason,
+              slippage_cost, slippage_cost_status, slippage_cost_reason,
+              commission_cost, commission_cost_status, commission_cost_reason,
+              swap_cost, swap_cost_status, swap_cost_reason,
+              total_cost, total_cost_status, total_cost_reason,
+              cost_atr_ratio, cost_atr_ratio_status, cost_atr_ratio_reason,
+              lot_size, lot_size_status, lot_size_reason,
+              margin_required, margin_required_status, margin_required_reason,
+              planned_risk, planned_risk_status, planned_risk_reason,
+              stressed_risk, stressed_risk_status, stressed_risk_reason,
+              portfolio_risk, portfolio_risk_status, portfolio_risk_reason,
+              net_tp, net_tp_status, net_tp_reason,
+              net_rr, net_rr_status, net_rr_reason,
+              reason_codes_json, reasons_json, payload_json, payload_hash_sha256, recorded_at)
+             VALUES
+             ('sig-ao-1', 'acct-1', '{h64}', 'srun-ao-1', 'rev-1', 'USD',
+              '2025-01-02T00:00:00.000000Z', NULL, 'synthetic_fixture', 'WARNING', 'ALLOW', 1,
+              '0.0001', 'known', NULL, '0.0001', 'known', NULL, '0', 'known', NULL,
+              '0', 'known', NULL, '0.0002', 'known', NULL, '0.01', 'known', NULL,
+              '0.5', 'known', NULL, '500', 'known', NULL, '100', 'known', NULL,
+              '120', 'known', NULL, NULL, 'not_applicable', 'no_portfolio',
+              NULL, 'not_applicable', 'signal_reversal_no_tp',
+              NULL, 'not_applicable', 'signal_reversal_no_tp',
+              '[]', '[]', '{{}}', '{h64}', '2026-12-29T00:00:01.000000Z');
+             INSERT INTO strategy_exit_events
+             (signal_id, event_seq, event_id, first_run_id, contract_version, issued_at,
+              valid_until, reason, event_json, payload_hash_sha256, received_at)
+             VALUES
+             ('sig-ao-1', 1, 'evt-ao-1', 'srun-ao-1', 'exit-event-v1',
+              '2025-01-06T00:00:00.000000Z', '2025-12-19T00:00:00.000000Z', 'reversal',
+              '{{}}', '{h64}', '2025-01-06T00:00:00.000000Z');
+             INSERT INTO strategy_exit_event_journal
+             (run_id, signal_id, event_id, event_seq, contract_version, event_json,
+              payload_hash_sha256, disposition, rejection_reason, rejection_expected,
+              rejection_actual, detail, received_at)
+             VALUES
+             ('srun-ao-1', 'sig-ao-1', 'evt-ao-1', 1, 'exit-event-v1', '{{}}', '{h64}',
+              'applied', NULL, NULL, NULL, 'exit event applied', '2025-01-06T00:00:00.000000Z');
+             INSERT INTO strategy_exit_event_failures
+             (prior_signal_id, new_signal_id, first_run_id, reason, prior_timeout_utc,
+              remaining_seconds_at_issue, issued_at, payload_json, payload_hash_sha256, recorded_at)
+             VALUES
+             ('sig-ao-1', 'sig-ao-2', 'srun-ao-1', 'failed_timeout_within_24h',
+              '2025-01-06T12:00:00.000000Z', 43200, '2025-01-06T00:00:00.000000Z',
+              '{{}}', '{h64_c}', '2026-12-29T00:00:01.000000Z');"
+        ))
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
@@ -1460,6 +1574,14 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "saksi_run_price_versions",
             "saksi_runs",
             "shared_team_reports",
+            "strategy_account_decisions",
+            "strategy_decisions",
+            "strategy_exit_event_failures",
+            "strategy_exit_event_journal",
+            "strategy_exit_events",
+            "strategy_run_outcomes",
+            "strategy_runs",
+            "strategy_trials",
             "team_lifecycle_events",
             "trading_state_events",
         ]
@@ -2747,6 +2869,8 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
         let mut v11 = SqliteMarketStore {
             conn,
             data_dir: None,
+            h1_read_queries: std::cell::Cell::new(0),
+            pending_strategy_commits: BTreeMap::new(),
         };
         ingest(
             &mut v11,
@@ -2808,7 +2932,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 15);
+    assert_eq!(max_v, 16);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -4184,7 +4308,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 15);
+    assert_eq!(max_v, 16);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4460,7 +4584,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 24);
+        assert_eq!(tables.len(), 32);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -4542,6 +4666,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                 if [
                     "exit_event_journal",
                     "job_admission_audit",
+                    "strategy_exit_event_journal",
                     "team_lifecycle_events",
                 ]
                 .contains(&table.as_str())
@@ -5299,7 +5424,7 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 15);
+    assert_eq!(max_v, 16);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
@@ -5418,7 +5543,7 @@ fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_o
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 15);
+    assert_eq!(max_v, 16);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
     assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
@@ -5775,4 +5900,784 @@ fn p0a24_calendar_and_quality_constraints() {
         Some("received_order_untrusted")
     );
     assert!(latest[0].has_data_quality_block());
+}
+
+/// Helper: computes a deterministic per-table snapshot (row count + SHA-256 of every row) for all
+/// existing user tables in `conn` (excluding `schema_migrations` and `sqlite_%`).
+fn snapshot_all_user_tables(conn: &Connection) -> BTreeMap<String, (i64, String)> {
+    let tables: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT name FROM sqlite_master
+                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations'
+                 ORDER BY name ASC",
+            )
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let mut out = BTreeMap::new();
+    for tbl in tables {
+        let sql = format!("SELECT * FROM \"{tbl}\" ORDER BY rowid ASC");
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let col_count = stmt.column_count();
+        let mut hasher = Sha256::new();
+        let mut row_count = 0i64;
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            row_count += 1;
+            for i in 0..col_count {
+                let v = row.get_ref(i).unwrap();
+                match v {
+                    rusqlite::types::ValueRef::Null => hasher.update(b"N|"),
+                    rusqlite::types::ValueRef::Integer(n) => {
+                        hasher.update(format!("I:{n}|").as_bytes())
+                    }
+                    rusqlite::types::ValueRef::Real(f) => {
+                        hasher.update(format!("R:{f:?}|").as_bytes())
+                    }
+                    rusqlite::types::ValueRef::Text(b) => {
+                        hasher.update(format!("T:{}:", b.len()).as_bytes());
+                        hasher.update(b);
+                        hasher.update(b"|");
+                    }
+                    rusqlite::types::ValueRef::Blob(b) => {
+                        hasher.update(format!("B:{}:", b.len()).as_bytes());
+                        hasher.update(b);
+                        hasher.update(b"|");
+                    }
+                }
+            }
+            hasher.update(b"\n");
+        }
+        out.insert(tbl, (row_count, hex::encode(hasher.finalize())));
+    }
+    out
+}
+
+/// P0B-16 PoC (Bab 8 & Criterion 1): upgrading a populated schema-15 database containing BEI,
+/// SAKSI, and legacy Option A EWMAC synthetic data preserves every single legacy table bit-for-bit,
+/// and an injected failure mid-migration rolls back completely leaving the DB intact at v15.
+#[test]
+fn poc_p0b16_upgrade_v15_to_v16_and_rollback_on_failure() {
+    let dir = TempDir::new("poc-mig-0016");
+    let db = dir.db();
+    let before_snap: BTreeMap<String, (i64, String)>;
+    let new_tables = [
+        "strategy_trials",
+        "strategy_runs",
+        "strategy_run_outcomes",
+        "strategy_decisions",
+        "strategy_account_decisions",
+        "strategy_exit_events",
+        "strategy_exit_event_journal",
+        "strategy_exit_event_failures",
+    ];
+
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;
+             PRAGMA recursive_triggers = ON;",
+        )
+        .unwrap();
+        let applied = migrations::migrate(&mut conn, &migrations::MIGRATIONS[..15]).unwrap();
+        assert_eq!(applied, (1..=15).collect::<Vec<_>>());
+
+        // 1. Seed BEI + SAKSI + legacy exit_events + EWMAC Option A job_reports data at schema v15.
+        conn.execute_batch(
+            "INSERT INTO ingestion_runs
+                (run_id, pipeline_version, origin_class, started_at, artifact_count,
+                 canonical_digest_sha256, limitations_json)
+             VALUES
+                ('run-bei-1', 'v1', 'official_schema_sample', '2026-12-20T00:00:00.000000Z', 1, 'd-bei', '[]'),
+                ('run-fx-synth-1', 'v1', 'synthetic_fixture', '2026-12-20T00:00:00.000000Z', 1, 'd-fx', '[]');
+
+             INSERT INTO raw_artifacts
+                (run_id, artifact_id, provider, source_product, file_name, file_size_bytes,
+                 sha256_hex, origin_class, schema_version, received_at, limitations_json)
+             VALUES
+                ('run-bei-1', 'art-bei-1', 'bei', 'daily', 'bei.csv', 100, 'a1', 'official_schema_sample', '1', '2026-12-20T00:00:00.000000Z', '[]'),
+                ('run-fx-synth-1', 'art-fx-1', 'exness', 'bars_h1', 'fx.json', 100, 'a2', 'synthetic_fixture', '1', '2026-12-20T00:00:00.000000Z', '[]');
+
+             INSERT INTO venues (venue_id) VALUES ('IDX'), ('EXNESS');
+             INSERT INTO providers (provider_id) VALUES ('bei'), ('exness');
+
+             INSERT INTO canonical_instruments (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
+             VALUES
+                ('equity:ID:BBCA', 'equity', NULL, NULL, '[]'),
+                ('forex:EURUSD', 'forex', NULL, NULL, '[]');
+
+             INSERT INTO listings
+                (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
+                 price_currency, settlement_currency, contract_type, source_product)
+             VALUES
+                ('bei:IDX:BBCA:MB', 'equity:ID:BBCA', 'IDX', 'bei', 'BBCA', 'main_board', 'IDR', 'IDR', 'spot', 'daily'),
+                ('exness:EXNESS:EURUSD', 'forex:EURUSD', 'EXNESS', 'exness', 'EURUSD', '', 'USD', 'USD', 'cfd', 'bars_h1');
+
+             INSERT INTO daily_bars
+                (listing_id, symbol, venue_segment, trade_date, close, adjustment_basis,
+                 data_quality, source_product, source_file, received_at, recorded_at)
+             VALUES
+                ('bei:IDX:BBCA:MB', 'BBCA', 'main_board', '2021-01-18', '34000', 'raw_unadjusted',
+                 'FRESH', 'daily', 'bei.csv', '2026-12-20T00:00:00.000000Z', '2026-12-20T00:00:00.000000Z');
+
+             INSERT INTO evaluated_research_records
+                (signal_id, decision_date, listing_id, symbol, venue_segment, engine_version,
+                 pattern_id, pattern_version, profile_version, research_decision, risk_decision,
+                 event_decision, eligible_for_saksi_primary, counterfactual_eligible,
+                 planned_risk_idr, stressed_risk_idr, allocated_capital_idr, net_tp_idr, net_rr, payload_json)
+             VALUES
+                ('idx-sig-1', '2021-01-18', 'bei:IDX:BBCA:MB', 'BBCA', 'main_board', 'eng-1',
+                 'pat-1', 'v1', 'prof-1', 'SIGNAL_CANDIDATE', 'ALLOW', 'CLEAR', 1, 0,
+                 '1000000', '1200000', '3400000', '2000000', '2', '{\"signal_id\":\"idx-sig-1\"}');
+
+             INSERT INTO research_decision_records
+                (record_id, signal_id, research_decision, risk_decision, event_decision,
+                 payload_json, payload_hash_sha256, recorded_at)
+             VALUES
+                ('rec-idx-1', 'idx-sig-1', 'SIGNAL_CANDIDATE', 'ALLOW', 'CLEAR',
+                 '{\"signal_id\":\"idx-sig-1\"}', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', '2026-12-20T00:00:00.000000Z');
+
+             INSERT INTO saksi_runs
+                (run_id, simulator_version, engine_version, rules_version, cost_model_version,
+                 data_origin_class, golden_replay_digest_sha256, manifest_json, report_json)
+             VALUES
+                ('saksi-run-1', 'sim-1', 'eng-1', 'rules-1', 'cost-1', 'official_schema_sample',
+                 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', '{}', '{}');
+
+             INSERT INTO saksi_evidence_ledger
+                (run_id, signal_id, cohort, lifecycle_final, listing_id, symbol, venue_segment,
+                 decision_date, outcome, is_ambiguous, exposure_retained_while_suspended, lots, shares,
+                 gross_pnl_idr, total_cost_idr, net_pnl_idr, planned_risk_idr,
+                 actual_simulated_risk_idr, bars_held, pre_signal_json, payload_json, decision_record_id)
+             VALUES
+                ('saksi-run-1', 'idx-sig-1', 'primary_portfolio_constrained', 'closed_tp',
+                 'bei:IDX:BBCA:MB', 'BBCA', 'main_board', '2021-01-18', 'tp_hit', 0, 0, 1, 100,
+                 '200000', '10000', '190000', '1000000', '1000000', 5, '{}', '{}', 'rec-idx-1');
+
+             INSERT INTO exit_events
+                (signal_id, event_seq, event_id, contract_version, issued_at, valid_until,
+                 reason, event_json, payload_hash_sha256, received_at)
+             VALUES
+                ('idx-sig-1', 1, 'evt-idx-1', 'exit-event-v1', '2021-01-19T00:00:00.000000Z',
+                 '2021-01-25T00:00:00.000000Z', 'legacy exit', '{}',
+                 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd', '2021-01-19T00:00:00.000000Z');
+
+             INSERT INTO intraday_bars
+                (listing_id, canonical_instrument_id, provider_id, venue_id, symbol, timeframe,
+                 period_start, period_end, price_basis, open, high, low, close, volume, volume_kind,
+                 data_quality, raw_run_id, raw_artifact_id, received_at, available_at, recorded_at, source_product)
+             VALUES
+                ('exness:EXNESS:EURUSD', 'forex:EURUSD', 'exness', 'EXNESS', 'EURUSD', 'H1',
+                 '2025-01-02T00:00:00.000000Z', '2025-01-02T01:00:00.000000Z', 'bid',
+                 '1.1', '1.11', '1.09', '1.105', '10', 'tick',
+                 'FRESH', 'run-fx-synth-1', 'art-fx-1', '2025-01-02T01:00:00.000000Z',
+                 '2025-01-02T01:00:00.000000Z', '2025-01-02T01:00:00.000000Z', 'bars_h1');
+
+             INSERT INTO jobs
+                (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+                 idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+                 max_attempts, attempt_count, status, result_ref)
+             VALUES
+                ('job-ewmac-opt-a', 'run_ewmac_strategy', 'job-contract-v2', '{}', 0, '[]',
+                 'idem-opt-a', 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+                 '{}', '2026-12-28T00:00:00.000000Z', 60, 1, 1, 'SUCCEEDED', 'rep-opt-a');
+
+             INSERT INTO job_attempts
+                (job_id, attempt_number, started_at, finished_at, outcome, result_ref)
+             VALUES
+                ('job-ewmac-opt-a', 1, '2026-12-28T00:00:00.000000Z', '2026-12-28T00:00:05.000000Z',
+                 'SUCCEEDED', 'rep-opt-a');
+
+             INSERT INTO job_reports
+                (report_id, job_id, producer, schema_version, scope_json, generated_at,
+                 decision_time, findings_json, supporting_evidence_json, opposing_evidence_json,
+                 limitations_json, source_refs_json, reason, payload_hash_sha256, report_json)
+             VALUES
+                ('rep-opt-a', 'job-ewmac-opt-a', 'aiges-worker-ewmac-v0.1.0', 'report-v1', '{}',
+                 '2026-12-28T00:00:05.000000Z', '2025-01-24T00:00:00.000000Z',
+                 '[\"EWMAC_REPORT_PAYLOAD_V1:{\\\"storage_profile\\\":\\\"demo_synthetic_v1\\\"}\"]',
+                 '[]', '[]', '[]', '[]', 'legacy option A synthetic report',
+                 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+                 '{\"report_id\":\"rep-opt-a\",\"storage_profile\":\"demo_synthetic_v1\"}');",
+        )
+        .unwrap();
+
+        before_snap = snapshot_all_user_tables(&conn);
+
+        // 2. Inject a failure in the middle of migration 16 after creating part of the new schema.
+        let mut bad = migrations::MIGRATIONS[..15].to_vec();
+        bad.push(migrations::Migration {
+            version: 16,
+            name: "strategy_storage",
+            sql: "CREATE TABLE strategy_trials (trial_hash_sha256 TEXT PRIMARY KEY);
+                  CREATE TABLE strategy_runs (run_id TEXT PRIMARY KEY);
+                  INSERT INTO strategy_trials VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+                  SELECT * FROM intentionally_missing_table_to_force_v16_rollback;",
+        });
+        let err = migrations::migrate(&mut conn, &bad).unwrap_err();
+        assert!(
+            matches!(err, migrations::MigrationError::Sql { version: 16, .. }),
+            "expected SQL failure on migration 16, got {err:?}"
+        );
+
+        // DB must remain cleanly at v15 with zero partial tables and identical legacy contents.
+        let max_v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_v, 15, "failed migration 16 must leave DB at v15");
+        for tbl in new_tables {
+            assert!(
+                !migrations::table_exists(&conn, tbl).unwrap(),
+                "table {tbl} must not survive rolled-back migration 16"
+            );
+        }
+        assert_eq!(snapshot_all_user_tables(&conn), before_snap);
+    }
+
+    // 3. Real upgrade 15 -> 16 via SqliteMarketStore::open.
+    let store = SqliteMarketStore::open(&db).unwrap();
+    let max_v: i64 = store
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(max_v, 16);
+    assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+    assert!(store.foreign_key_check().unwrap().is_empty());
+
+    let after_snap = snapshot_all_user_tables(&store.conn);
+    for (tbl, before_val) in &before_snap {
+        assert_eq!(
+            after_snap.get(tbl),
+            Some(before_val),
+            "legacy table '{tbl}' changed during v15 -> v16 upgrade"
+        );
+    }
+    for tbl in new_tables {
+        assert_eq!(
+            after_snap.get(tbl).map(|(c, _)| *c),
+            Some(0),
+            "new table '{tbl}' must exist with 0 rows after upgrade (Option A not migrated)"
+        );
+    }
+
+    // Re-opening is a no-op and keeps v16 + identical snapshots.
+    drop(store);
+    let reopened = SqliteMarketStore::open(&db).unwrap();
+    assert_eq!(reopened.current_schema_version().unwrap(), 16);
+    assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
+}
+
+/// P0B-16 Criterion 4: UPDATE, DELETE, and INSERT OR REPLACE (including `recursive_triggers = OFF`,
+/// unique constraints `(job_id, attempt_number)` and `event_id`, and implicit `rowid`) are refused
+/// on EVERY ONE of the 8 new strategy tables.
+#[test]
+fn p0b16_c4_all_strategy_tables_reject_update_delete_replace_triggers_off() {
+    let dir = TempDir::new("p0b16-c4");
+    let db = dir.db();
+    let h1 = "1".repeat(64);
+    let h2 = "2".repeat(64);
+    let h3 = "3".repeat(64);
+
+    {
+        let store = SqliteMarketStore::open(&db).unwrap();
+        store
+            .conn
+            .execute_batch(&format!(
+                "INSERT INTO strategy_trials
+                 (trial_hash_sha256, strategy_id, strategy_version, identity_json, recorded_at)
+                 VALUES ('{h1}', 'ewmac-16-64', 'v1', '{{}}', '2026-12-29T00:00:00.000000Z');
+                 INSERT INTO jobs
+                 (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+                  idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+                  max_attempts, attempt_count, status)
+                 VALUES ('job-c4', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]',
+                         'idem-c4', '{h1}', '{{}}', '2026-12-29T00:00:00.000000Z', 60, 1, 1, 'RUNNING');
+                 INSERT INTO job_attempts (job_id, attempt_number, started_at)
+                 VALUES ('job-c4', 1, '2026-12-29T00:00:00.000000Z');
+                 INSERT INTO strategy_runs
+                 (run_id, trial_hash_sha256, job_id, attempt_number, strategy_id, strategy_version,
+                  engine_version, instrument, data_origin, calendar_version, calendar_sha256,
+                  config_versions_json, range_start_utc, range_end_utc, warm_up_status,
+                  provenance_digest_sha256, started_at)
+                 VALUES ('srun-c4-1', '{h1}', 'job-c4', 1, 'ewmac-16-64', 'v1', 'eng-1', 'EURUSD',
+                         'synthetic_fixture', 'cal-v1', '{h1}', '{{}}', NULL,
+                         '2025-01-24T00:00:00.000000Z', 'not_configured', '{h1}',
+                         '2026-12-29T00:00:00.000000Z');
+                 INSERT INTO strategy_run_outcomes
+                 (run_id, status, reason, decisions_digest_sha256, new_decisions_count,
+                  new_account_decisions_count, counts_json, final_provenance_digest_sha256, recorded_at)
+                 VALUES ('srun-c4-1', 'succeeded', 'ok', '{h1}', 2, 1, '{{}}', '{h1}',
+                         '2026-12-29T00:00:01.000000Z');
+                 INSERT INTO strategy_decisions
+                 (signal_id, first_run_id, decision_time, strategy_id, strategy_version, engine_version,
+                  instrument, calendar_version, calendar_sha256, config_versions_json, decision, reason,
+                  eligible_bar_count, forecast_value, forecast_status, forecast_reason,
+                  volatility_value, volatility_status, volatility_reason,
+                  atr_value, atr_status, atr_reason,
+                  take_profit_value, take_profit_status, take_profit_reason,
+                  direction_before, direction_after, direction, reversal_id, exit_kind,
+                  mid_signal, entry_limit_price, entry_zone_low, entry_zone_high, stop_loss,
+                  expiry_utc, timeout_utc, prior_signal_exit_status, data_origin, event_status,
+                  warm_up_status, signal_quote_json, candidate_json, payload_json,
+                  payload_hash_sha256, recorded_at)
+                 VALUES
+                 ('sig-c4-1', 'srun-c4-1', '2025-01-02T00:00:00.000000Z', 'ewmac-16-64', 'v1', 'eng-1',
+                  'EURUSD', 'cal-v1', '{h1}', '{{}}', 'SIGNAL_CANDIDATE', NULL, 300,
+                  '1.5', 'known', NULL, '0.01', 'known', NULL, '0.02', 'known', NULL,
+                  NULL, 'not_applicable', 'signal_reversal_no_tp',
+                  'SHORT', 'LONG', 'LONG', 'rev-1', 'signal_reversal',
+                  '1.1', '1.105', '1.095', '1.105', '1.06',
+                  '2025-01-03T00:00:00.000000Z', '2025-12-19T00:00:00.000000Z', 'not_applicable',
+                  'synthetic_fixture', 'WARNING', 'not_configured', NULL, '{{}}', '{{}}',
+                  '{h1}', '2026-12-29T00:00:01.000000Z'),
+                 ('sig-c4-2', 'srun-c4-1', '2025-01-06T00:00:00.000000Z', 'ewmac-16-64', 'v1', 'eng-1',
+                  'EURUSD', 'cal-v1', '{h1}', '{{}}', 'SIGNAL_CANDIDATE', NULL, 302,
+                  '-1.5', 'known', NULL, '0.01', 'known', NULL, '0.02', 'known', NULL,
+                  NULL, 'not_applicable', 'signal_reversal_no_tp',
+                  'LONG', 'SHORT', 'SHORT', 'rev-2', 'signal_reversal',
+                  '1.08', '1.075', '1.075', '1.085', '1.12',
+                  '2025-01-07T00:00:00.000000Z', '2025-12-23T00:00:00.000000Z', 'created',
+                  'synthetic_fixture', 'WARNING', 'not_configured', NULL, '{{}}', '{{}}',
+                  '{h2}', '2026-12-29T00:00:01.000000Z');
+                 INSERT INTO strategy_account_decisions
+                 (signal_id, account_id, trial_hash_sha256, first_run_id, reversal_id,
+                  account_currency, account_eval_time, requires_closed_signal_id, data_origin,
+                  event_decision, risk_decision, cost_accepted,
+                  spread_cost, spread_cost_status, spread_cost_reason,
+                  slippage_cost, slippage_cost_status, slippage_cost_reason,
+                  commission_cost, commission_cost_status, commission_cost_reason,
+                  swap_cost, swap_cost_status, swap_cost_reason,
+                  total_cost, total_cost_status, total_cost_reason,
+                  cost_atr_ratio, cost_atr_ratio_status, cost_atr_ratio_reason,
+                  lot_size, lot_size_status, lot_size_reason,
+                  margin_required, margin_required_status, margin_required_reason,
+                  planned_risk, planned_risk_status, planned_risk_reason,
+                  stressed_risk, stressed_risk_status, stressed_risk_reason,
+                  portfolio_risk, portfolio_risk_status, portfolio_risk_reason,
+                  net_tp, net_tp_status, net_tp_reason,
+                  net_rr, net_rr_status, net_rr_reason,
+                  reason_codes_json, reasons_json, payload_json, payload_hash_sha256, recorded_at)
+                 VALUES
+                 ('sig-c4-1', 'acct-1', '{h1}', 'srun-c4-1', 'rev-1', 'USD',
+                  '2025-01-02T00:00:00.000000Z', NULL, 'synthetic_fixture', 'WARNING', 'ALLOW', 1,
+                  '0.0001', 'known', NULL, '0.0001', 'known', NULL, '0', 'known', NULL,
+                  '0', 'known', NULL, '0.0002', 'known', NULL, '0.01', 'known', NULL,
+                  '0.5', 'known', NULL, '500', 'known', NULL, '100', 'known', NULL,
+                  '120', 'known', NULL, NULL, 'not_applicable', 'no_portfolio',
+                  NULL, 'not_applicable', 'signal_reversal_no_tp',
+                  NULL, 'not_applicable', 'signal_reversal_no_tp',
+                  '[]', '[]', '{{}}', '{h1}', '2026-12-29T00:00:01.000000Z');
+                 INSERT INTO strategy_exit_events
+                 (signal_id, event_seq, event_id, first_run_id, contract_version, issued_at,
+                  valid_until, reason, event_json, payload_hash_sha256, received_at)
+                 VALUES
+                 ('sig-c4-1', 1, 'evt-c4-1', 'srun-c4-1', 'exit-event-v1',
+                  '2025-01-06T00:00:00.000000Z', '2025-12-19T00:00:00.000000Z', 'reversal',
+                  '{{}}', '{h1}', '2025-01-06T00:00:00.000000Z');
+                 INSERT INTO strategy_exit_event_journal
+                 (run_id, signal_id, event_id, event_seq, contract_version, event_json,
+                  payload_hash_sha256, disposition, rejection_reason, rejection_expected,
+                  rejection_actual, detail, received_at)
+                 VALUES
+                 ('srun-c4-1', 'sig-c4-1', 'evt-c4-1', 1, 'exit-event-v1', '{{}}', '{h1}',
+                  'applied', NULL, NULL, NULL, 'applied', '2025-01-06T00:00:00.000000Z');
+                 INSERT INTO strategy_exit_event_failures
+                 (prior_signal_id, new_signal_id, first_run_id, reason, prior_timeout_utc,
+                  remaining_seconds_at_issue, issued_at, payload_json, payload_hash_sha256, recorded_at)
+                 VALUES
+                 ('sig-c4-1', 'sig-c4-2', 'srun-c4-1', 'failed_timeout_within_24h',
+                  '2025-01-06T12:00:00.000000Z', 43200, '2025-01-06T00:00:00.000000Z',
+                  '{{}}', '{h3}', '2026-12-29T00:00:01.000000Z');"
+            ))
+            .unwrap();
+    }
+
+    // Open a raw connection with recursive_triggers = OFF (worst-case external client).
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = OFF;")
+        .unwrap();
+    let before = snapshot_all_user_tables(&conn);
+
+    let tables = [
+        "strategy_trials",
+        "strategy_runs",
+        "strategy_run_outcomes",
+        "strategy_decisions",
+        "strategy_account_decisions",
+        "strategy_exit_events",
+        "strategy_exit_event_journal",
+        "strategy_exit_event_failures",
+    ];
+    for table in tables {
+        let col: String = conn
+            .query_row(
+                &format!("SELECT name FROM pragma_table_info('{table}') LIMIT 1"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for sql in [
+            format!("UPDATE {table} SET {col} = {col}"),
+            format!("DELETE FROM {table}"),
+            format!("INSERT OR REPLACE INTO {table} SELECT * FROM {table}"),
+        ] {
+            let err = conn.execute(&sql, []).unwrap_err().to_string();
+            assert!(
+                err.contains("append-only"),
+                "expected append-only error on {sql}, got: {err}"
+            );
+        }
+    }
+
+    // Unique secondary keys: strategy_runs(job_id, attempt_number) and strategy_exit_events(event_id).
+    let err_run_uniq = conn
+        .execute(
+            &format!(
+                "INSERT OR REPLACE INTO strategy_runs
+                 (run_id, trial_hash_sha256, job_id, attempt_number, strategy_id, strategy_version,
+                  engine_version, instrument, data_origin, calendar_version, calendar_sha256,
+                  config_versions_json, range_start_utc, range_end_utc, warm_up_status,
+                  provenance_digest_sha256, started_at)
+                 VALUES ('srun-c4-DIFFERENT', '{h1}', 'job-c4', 1, 'ewmac-16-64', 'v1', 'eng-1', 'EURUSD',
+                         'synthetic_fixture', 'cal-v1', '{h1}', '{{}}', NULL,
+                         '2025-01-24T00:00:00.000000Z', 'not_configured', '{h1}',
+                         '2026-12-29T00:00:00.000000Z')"
+            ),
+            [],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err_run_uniq.contains("append-only"), "{err_run_uniq}");
+
+    let err_exit_uniq = conn
+        .execute(
+            &format!(
+                "INSERT OR REPLACE INTO strategy_exit_events
+                 (signal_id, event_seq, event_id, first_run_id, contract_version, issued_at,
+                  valid_until, reason, event_json, payload_hash_sha256, received_at)
+                 VALUES ('sig-c4-2', 1, 'evt-c4-1', 'srun-c4-1', 'exit-event-v1',
+                         '2025-01-06T00:00:00.000000Z', '2025-12-19T00:00:00.000000Z', 'tamper',
+                         '{{}}', '{h2}', '2025-01-06T00:00:00.000000Z')"
+            ),
+            [],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err_exit_uniq.contains("append-only"), "{err_exit_uniq}");
+
+    assert_eq!(snapshot_all_user_tables(&conn), before);
+}
+
+/// P0B-16 Criterion 5: DB CHECK constraints on ALL 17 nullable value+status+reason triples across
+/// `strategy_decisions` and `strategy_account_decisions`, plus `strategy_run_outcomes` CHECKs,
+/// reject every invalid combination and accept valid canonical combinations (including `known` `'0'`).
+#[test]
+fn p0b16_c5_check_constraints_reject_all_bad_value_status_reason_pairs() {
+    let store = SqliteMarketStore::open_in_memory().unwrap();
+    let h1 = "1".repeat(64);
+    store
+        .conn
+        .execute_batch(&format!(
+            "INSERT INTO strategy_trials
+             (trial_hash_sha256, strategy_id, strategy_version, identity_json, recorded_at)
+             VALUES ('{h1}', 'ewmac-16-64', 'v1', '{{}}', '2026-12-29T00:00:00.000000Z');
+             INSERT INTO jobs
+             (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+              idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+              max_attempts, attempt_count, status)
+             VALUES ('job-c5', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]',
+                     'idem-c5', '{h1}', '{{}}', '2026-12-29T00:00:00.000000Z', 60, 1, 1, 'RUNNING');
+             INSERT INTO job_attempts (job_id, attempt_number, started_at)
+             VALUES ('job-c5', 1, '2026-12-29T00:00:00.000000Z');
+             INSERT INTO strategy_runs
+             (run_id, trial_hash_sha256, job_id, attempt_number, strategy_id, strategy_version,
+              engine_version, instrument, data_origin, calendar_version, calendar_sha256,
+              config_versions_json, range_start_utc, range_end_utc, warm_up_status,
+              provenance_digest_sha256, started_at)
+             VALUES ('srun-c5-1', '{h1}', 'job-c5', 1, 'ewmac-16-64', 'v1', 'eng-1', 'EURUSD',
+                     'synthetic_fixture', 'cal-v1', '{h1}', '{{}}', NULL,
+                     '2025-01-24T00:00:00.000000Z', 'not_configured', '{h1}',
+                     '2026-12-29T00:00:00.000000Z');
+             INSERT INTO strategy_decisions
+             (signal_id, first_run_id, decision_time, strategy_id, strategy_version, engine_version,
+              instrument, calendar_version, calendar_sha256, config_versions_json, decision, reason,
+              eligible_bar_count, forecast_value, forecast_status, forecast_reason,
+              volatility_value, volatility_status, volatility_reason,
+              atr_value, atr_status, atr_reason,
+              take_profit_value, take_profit_status, take_profit_reason,
+              direction_before, direction_after, direction, reversal_id, exit_kind,
+              mid_signal, entry_limit_price, entry_zone_low, entry_zone_high, stop_loss,
+              expiry_utc, timeout_utc, prior_signal_exit_status, data_origin, event_status,
+              warm_up_status, signal_quote_json, candidate_json, payload_json,
+              payload_hash_sha256, recorded_at)
+             VALUES
+             ('sig-c5-base', 'srun-c5-1', '2025-01-02T00:00:00.000000Z', 'ewmac-16-64', 'v1', 'eng-1',
+              'EURUSD', 'cal-v1', '{h1}', '{{}}', 'SIGNAL_CANDIDATE', NULL, 300,
+              '0', 'known', NULL, '0.01', 'known', NULL, '0.02', 'known', NULL,
+              NULL, 'not_applicable', 'signal_reversal_no_tp',
+              'SHORT', 'LONG', 'LONG', 'rev-1', 'signal_reversal',
+              '1.1', '1.105', '1.095', '1.105', '1.06',
+              '2025-01-03T00:00:00.000000Z', '2025-12-19T00:00:00.000000Z', 'not_applicable',
+              'synthetic_fixture', 'WARNING', 'not_configured', NULL, '{{}}', '{{}}',
+              '{h1}', '2026-12-29T00:00:01.000000Z');
+             INSERT INTO strategy_account_decisions
+             (signal_id, account_id, trial_hash_sha256, first_run_id, reversal_id,
+              account_currency, account_eval_time, requires_closed_signal_id, data_origin,
+              event_decision, risk_decision, cost_accepted,
+              spread_cost, spread_cost_status, spread_cost_reason,
+              slippage_cost, slippage_cost_status, slippage_cost_reason,
+              commission_cost, commission_cost_status, commission_cost_reason,
+              swap_cost, swap_cost_status, swap_cost_reason,
+              total_cost, total_cost_status, total_cost_reason,
+              cost_atr_ratio, cost_atr_ratio_status, cost_atr_ratio_reason,
+              lot_size, lot_size_status, lot_size_reason,
+              margin_required, margin_required_status, margin_required_reason,
+              planned_risk, planned_risk_status, planned_risk_reason,
+              stressed_risk, stressed_risk_status, stressed_risk_reason,
+              portfolio_risk, portfolio_risk_status, portfolio_risk_reason,
+              net_tp, net_tp_status, net_tp_reason,
+              net_rr, net_rr_status, net_rr_reason,
+              reason_codes_json, reasons_json, payload_json, payload_hash_sha256, recorded_at)
+             VALUES
+             ('sig-c5-base', 'acct-base', '{h1}', 'srun-c5-1', 'rev-1', 'USD',
+              '2025-01-02T00:00:00.000000Z', NULL, 'synthetic_fixture', 'WARNING', 'ALLOW', 1,
+              '0', 'known', NULL, '0', 'known', NULL, '0', 'known', NULL,
+              '0', 'known', NULL, '0', 'known', NULL, '0', 'known', NULL,
+              '0.5', 'known', NULL, '500', 'known', NULL, '100', 'known', NULL,
+              '120', 'known', NULL, NULL, 'not_applicable', 'no_portfolio',
+              NULL, 'not_applicable', 'signal_reversal_no_tp',
+              NULL, 'not_applicable', 'signal_reversal_no_tp',
+              '[]', '[]', '{{}}', '{h1}', '2026-12-29T00:00:01.000000Z');"
+        ))
+        .unwrap();
+
+    // Every bad (value, status, reason) triple must fail CHECK on EVERY audited column triple!
+    let bad_triples = [
+        ("NULL", "'known'", "NULL"),
+        ("''", "'known'", "NULL"),
+        ("'not_applicable'", "'known'", "NULL"),
+        ("'abc'", "'known'", "NULL"),
+        ("'1e-5'", "'known'", "NULL"),
+        ("'1.5'", "'known'", "'unexpected_reason'"),
+        ("'0'", "'not_applicable'", "'valid_reason'"),
+        ("'0'", "'unknown'", "'valid_reason'"),
+        ("NULL", "'not_applicable'", "NULL"),
+        ("NULL", "'not_applicable'", "'   '"),
+        ("NULL", "'unknown'", "NULL"),
+        ("NULL", "'unknown'", "''"),
+        ("NULL", "'bogus_status'", "'r'"),
+    ];
+
+    // 1. All 4 triples in strategy_decisions
+    let dec_triples = [
+        ("forecast_value", "forecast_status", "forecast_reason"),
+        ("volatility_value", "volatility_status", "volatility_reason"),
+        ("atr_value", "atr_status", "atr_reason"),
+        (
+            "take_profit_value",
+            "take_profit_status",
+            "take_profit_reason",
+        ),
+    ];
+    let dec_cols: Vec<String> = store
+        .conn
+        .prepare("SELECT name FROM pragma_table_info('strategy_decisions') ORDER BY cid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let dec_col_list = dec_cols.join(", ");
+    let mut seq = 0usize;
+    for (vc, sc, rc) in dec_triples {
+        for (v_expr, s_expr, r_expr) in bad_triples {
+            seq += 1;
+            let select_exprs: Vec<String> = dec_cols
+                .iter()
+                .map(|c| {
+                    if c == "signal_id" {
+                        format!("'sig-c5-bad-{seq}'")
+                    } else if c == vc {
+                        v_expr.to_string()
+                    } else if c == sc {
+                        s_expr.to_string()
+                    } else if c == rc {
+                        r_expr.to_string()
+                    } else {
+                        c.clone()
+                    }
+                })
+                .collect();
+            let sql = format!(
+                "INSERT INTO strategy_decisions ({dec_col_list})
+                 SELECT {} FROM strategy_decisions WHERE signal_id = 'sig-c5-base'",
+                select_exprs.join(", ")
+            );
+            let err = store.conn.execute(&sql, []).unwrap_err().to_string();
+            assert!(
+                err.contains("CHECK constraint failed"),
+                "strategy_decisions ({vc},{sc},{rc}) with ({v_expr},{s_expr},{r_expr}) must fail CHECK, got: {err}"
+            );
+        }
+    }
+
+    // 2. All 13 triples in strategy_account_decisions
+    let acct_triples = [
+        ("spread_cost", "spread_cost_status", "spread_cost_reason"),
+        (
+            "slippage_cost",
+            "slippage_cost_status",
+            "slippage_cost_reason",
+        ),
+        (
+            "commission_cost",
+            "commission_cost_status",
+            "commission_cost_reason",
+        ),
+        ("swap_cost", "swap_cost_status", "swap_cost_reason"),
+        ("total_cost", "total_cost_status", "total_cost_reason"),
+        (
+            "cost_atr_ratio",
+            "cost_atr_ratio_status",
+            "cost_atr_ratio_reason",
+        ),
+        ("lot_size", "lot_size_status", "lot_size_reason"),
+        (
+            "margin_required",
+            "margin_required_status",
+            "margin_required_reason",
+        ),
+        ("planned_risk", "planned_risk_status", "planned_risk_reason"),
+        (
+            "stressed_risk",
+            "stressed_risk_status",
+            "stressed_risk_reason",
+        ),
+        (
+            "portfolio_risk",
+            "portfolio_risk_status",
+            "portfolio_risk_reason",
+        ),
+        ("net_tp", "net_tp_status", "net_tp_reason"),
+        ("net_rr", "net_rr_status", "net_rr_reason"),
+    ];
+    let acct_cols: Vec<String> = store
+        .conn
+        .prepare("SELECT name FROM pragma_table_info('strategy_account_decisions') ORDER BY cid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let acct_col_list = acct_cols.join(", ");
+    for (vc, sc, rc) in acct_triples {
+        for (v_expr, s_expr, r_expr) in bad_triples {
+            seq += 1;
+            let select_exprs: Vec<String> = acct_cols
+                .iter()
+                .map(|c| {
+                    if c == "account_id" {
+                        format!("'acct-bad-{seq}'")
+                    } else if c == vc {
+                        v_expr.to_string()
+                    } else if c == sc {
+                        s_expr.to_string()
+                    } else if c == rc {
+                        r_expr.to_string()
+                    } else {
+                        c.clone()
+                    }
+                })
+                .collect();
+            let sql = format!(
+                "INSERT INTO strategy_account_decisions ({acct_col_list})
+                 SELECT {} FROM strategy_account_decisions WHERE account_id = 'acct-base'",
+                select_exprs.join(", ")
+            );
+            let err = store.conn.execute(&sql, []).unwrap_err().to_string();
+            assert!(
+                err.contains("CHECK constraint failed"),
+                "strategy_account_decisions ({vc},{sc},{rc}) with ({v_expr},{s_expr},{r_expr}) must fail CHECK, got: {err}"
+            );
+        }
+    }
+
+    // 3. strategy_run_outcomes CHECKs
+    for bad_outcome in [
+        format!("INSERT INTO strategy_run_outcomes VALUES ('srun-c5-1', 'succeeded', 'ok', NULL, 0, 0, '{{}}', '{h1}', '2026-12-29T00:00:01Z')"),
+        format!("INSERT INTO strategy_run_outcomes VALUES ('srun-c5-1', 'failed', 'err', '{h1}', 0, 0, '{{}}', NULL, '2026-12-29T00:00:01Z')"),
+        "INSERT INTO strategy_run_outcomes VALUES ('srun-c5-1', 'failed', 'err', NULL, 1, 0, '{}', NULL, '2026-12-29T00:00:01Z')".to_string(),
+    ] {
+        let err = store.conn.execute(&bad_outcome, []).unwrap_err().to_string();
+        assert!(err.contains("CHECK constraint failed"), "{bad_outcome}: {err}");
+    }
+}
+
+/// P0B-16 Bab 5 #6 (SP-03): `count_sp03_unique_trials` counts ONLY unique trial configurations
+/// that have at least one non-synthetic run (`data_origin <> 'synthetic_fixture'`). Synthetic
+/// trials stay persisted in `strategy_trials` but do NOT increment the SP-03 count.
+#[test]
+fn p0b16_c3_sp03_unique_trials_counts_only_non_synthetic_runs() {
+    let store = SqliteMarketStore::open_in_memory().unwrap();
+    let t_synth = "1".repeat(64);
+    let t_real_a = "2".repeat(64);
+    let t_real_b = "3".repeat(64);
+    let h64 = "9".repeat(64);
+
+    store
+        .conn
+        .execute_batch(&format!(
+            "INSERT INTO strategy_trials VALUES
+             ('{t_synth}', 'ewmac-16-64', 'v1', '{{\"swap\":\"zero\"}}', '2026-12-29T00:00:00Z'),
+             ('{t_real_a}', 'ewmac-16-64', 'v1', '{{\"swap\":\"full\"}}', '2026-12-29T00:00:01Z'),
+             ('{t_real_b}', 'other-strat', 'v1', '{{\"k\":1}}', '2026-12-29T00:00:02Z');
+             INSERT INTO jobs
+             (job_id, job_type, contract_version, scope_json, priority, input_refs_json,
+              idempotency_key, payload_hash_sha256, payload_json, created_at, timeout_seconds,
+              max_attempts, attempt_count, status)
+             VALUES
+             ('j1', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]', 'k1', '{h64}', '{{}}', '2026-12-29T00:00:00Z', 60, 1, 1, 'SUCCEEDED'),
+             ('j2', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]', 'k2', '{h64}', '{{}}', '2026-12-29T00:00:01Z', 60, 1, 1, 'SUCCEEDED'),
+             ('j3', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]', 'k3', '{h64}', '{{}}', '2026-12-29T00:00:02Z', 60, 1, 1, 'SUCCEEDED'),
+             ('j4', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]', 'k4', '{h64}', '{{}}', '2026-12-29T00:00:03Z', 60, 1, 1, 'SUCCEEDED'),
+             ('j5', 'run_ewmac_strategy', 'job-contract-v2', '{{}}', 0, '[]', 'k5', '{h64}', '{{}}', '2026-12-29T00:00:04Z', 60, 1, 1, 'SUCCEEDED');
+             INSERT INTO job_attempts (job_id, attempt_number, started_at) VALUES
+             ('j1', 1, '2026-12-29T00:00:00Z'),
+             ('j2', 1, '2026-12-29T00:00:01Z'),
+             ('j3', 1, '2026-12-29T00:00:02Z'),
+             ('j4', 1, '2026-12-29T00:00:03Z'),
+             ('j5', 1, '2026-12-29T00:00:04Z');
+             INSERT INTO strategy_runs
+             (run_id, trial_hash_sha256, job_id, attempt_number, strategy_id, strategy_version,
+              engine_version, instrument, data_origin, calendar_version, calendar_sha256,
+              config_versions_json, range_start_utc, range_end_utc, warm_up_status,
+              provenance_digest_sha256, started_at)
+             VALUES
+             ('r-s1', '{t_synth}', 'j1', 1, 'ewmac-16-64', 'v1', 'eng', 'EURUSD', 'synthetic_fixture', 'c', '{h64}', '{{}}', NULL, '2025-01-24T00:00:00Z', 'nc', '{h64}', '2026-12-29T00:00:00Z'),
+             ('r-s2', '{t_synth}', 'j2', 1, 'ewmac-16-64', 'v1', 'eng', 'EURUSD', 'synthetic_fixture', 'c', '{h64}', '{{}}', NULL, '2025-01-24T00:00:00Z', 'nc', '{h64}', '2026-12-29T00:00:01Z'),
+             ('r-r1', '{t_real_a}', 'j3', 1, 'ewmac-16-64', 'v1', 'eng', 'EURUSD', 'reconstructed_historical', 'c', '{h64}', '{{}}', NULL, '2025-01-24T00:00:00Z', 'nc', '{h64}', '2026-12-29T00:00:02Z'),
+             ('r-r2', '{t_real_a}', 'j4', 1, 'ewmac-16-64', 'v1', 'eng', 'EURUSD', 'forward_recorded', 'c', '{h64}', '{{}}', NULL, '2025-01-24T00:00:00Z', 'nc', '{h64}', '2026-12-29T00:00:03Z'),
+             ('r-r3', '{t_real_b}', 'j5', 1, 'other-strat', 'v1', 'eng', 'USDJPY', 'official_schema_sample', 'c', '{h64}', '{{}}', NULL, '2025-01-24T00:00:00Z', 'nc', '{h64}', '2026-12-29T00:00:04Z');"
+        ))
+        .unwrap();
+
+    assert_eq!(store.load_strategy_trials(None).unwrap().len(), 3);
+    assert_eq!(store.count_sp03_unique_trials(None).unwrap(), 2);
+    assert_eq!(
+        store.count_sp03_unique_trials(Some("ewmac-16-64")).unwrap(),
+        1
+    );
+    assert_eq!(
+        store.count_sp03_unique_trials(Some("other-strat")).unwrap(),
+        1
+    );
 }
