@@ -56,7 +56,7 @@ const UNKNOWN_AUDIT_WINDOW_SECS: u64 = 60;
 /// A2: pelacak batas audit untuk penolakan UNKNOWN_DEVICE di memori.
 /// Perangkat yang sudah dikenal (device_id != "unknown") selalu dicatat, tidak terkena batas.
 #[derive(Debug)]
-struct AuditLimiter {
+pub(crate) struct AuditLimiter {
     /// Hitungan baris yang sudah ditulis per kode alasan dalam jendela aktif.
     counts: HashMap<String, u32>,
     /// Jumlah penolakan yang dibuang per kode alasan dalam jendela aktif (hanya untuk stderr).
@@ -65,7 +65,7 @@ struct AuditLimiter {
 }
 
 impl AuditLimiter {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             counts: HashMap::new(),
             dropped: HashMap::new(),
@@ -131,45 +131,54 @@ pub struct ApiState {
     pub db_path: Arc<PathBuf>,
     pub port: u16,
     pub web_dir: Option<Arc<PathBuf>>,
-    sessions: Arc<Mutex<SessionStore>>,
-    login_limiter: Arc<LoginRateLimiter>,
+    pub(crate) sessions: Arc<Mutex<SessionStore>>,
+    pub(crate) login_limiter: Arc<LoginRateLimiter>,
     /// A2: pembatas audit untuk penolakan UNKNOWN_DEVICE.
-    audit_limiter: Arc<Mutex<AuditLimiter>>,
-    session_idle_seconds: u64,
-    session_absolute_seconds: u64,
+    pub(crate) audit_limiter: Arc<Mutex<AuditLimiter>>,
+    pub(crate) session_idle_seconds: u64,
+    pub(crate) session_absolute_seconds: u64,
+    /// `None` in `serve-api` (strictly read-only + kill switch; cannot send orders).
+    /// `Some` only in `serve-trading` (`P21-04`).
+    pub(crate) trading: Option<Arc<crate::manual_ticket::ManualTradingEngine>>,
 }
 
 /// Request body already validated for the 16 KiB command limit.
 #[derive(Clone)]
-struct ValidatedBody(Vec<u8>);
+pub(crate) struct ValidatedBody(pub(crate) Vec<u8>);
 
 /// Identity attached to a request after session and CSRF validation.
 #[derive(Clone)]
-struct AuthenticatedDevice {
-    device_id: String,
-    session_id: String,
+pub(crate) struct AuthenticatedDevice {
+    pub(crate) device_id: String,
+    pub(crate) session_id: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum CommandKind {
     Login,
     Logout,
     Activate,
     Deactivate,
+    Trading(&'static crate::api::orders::CommandRouteSpec),
 }
 
 impl CommandKind {
-    fn label(self) -> &'static str {
+    fn label(&self) -> &'static str {
         match self {
             Self::Login => "POST /v1/session",
             Self::Logout => "DELETE /v1/session",
             Self::Activate => "POST /v1/kill-switch/activate",
             Self::Deactivate => "POST /v1/kill-switch/deactivate",
+            Self::Trading(spec) => spec.label,
         }
     }
 
-    fn requires_session(self) -> bool {
-        !matches!(self, Self::Login)
+    fn requires_session(&self) -> bool {
+        match self {
+            Self::Login => false,
+            Self::Trading(spec) => spec.requires_session,
+            _ => true,
+        }
     }
 }
 
@@ -227,6 +236,7 @@ pub async fn serve_with_session_limits(
         audit_limiter: Arc::new(Mutex::new(AuditLimiter::new())),
         session_idle_seconds,
         session_absolute_seconds,
+        trading: None,
     };
 
     let app = build_router(state);
@@ -246,6 +256,15 @@ pub async fn serve_with_session_limits(
 }
 
 fn build_router(state: ApiState) -> Router {
+    build_base_router()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            guard_middleware,
+        ))
+        .with_state(state)
+}
+
+pub(crate) fn build_base_router() -> Router<ApiState> {
     Router::new()
         .route("/v1/status", get(handle_status))
         .route("/v1/signals", get(handle_signals))
@@ -260,11 +279,6 @@ fn build_router(state: ApiState) -> Router {
             post(handle_deactivate).get(handle_fallback),
         )
         .fallback(handle_fallback)
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            guard_middleware,
-        ))
-        .with_state(state)
 }
 
 // ── Middleware: host guard + command guards ────────────────────────────────
@@ -283,17 +297,20 @@ fn host_header_ok(headers: &HeaderMap, port: u16) -> Option<String> {
     }
 }
 
-fn command_kind(method: &str, path: &str) -> Option<CommandKind> {
+fn command_kind(method: &str, path: &str, trading_enabled: bool) -> Option<CommandKind> {
     match (method, path) {
         ("POST", "/v1/session") => Some(CommandKind::Login),
         ("DELETE", "/v1/session") => Some(CommandKind::Logout),
         ("POST", "/v1/kill-switch/activate") => Some(CommandKind::Activate),
         ("POST", "/v1/kill-switch/deactivate") => Some(CommandKind::Deactivate),
+        _ if trading_enabled => {
+            crate::api::orders::match_trading_command_route(method, path).map(CommandKind::Trading)
+        }
         _ => None,
     }
 }
 
-async fn guard_middleware(
+pub(crate) async fn guard_middleware(
     State(state): State<ApiState>,
     req: Request<Body>,
     next: Next,
@@ -309,7 +326,7 @@ async fn guard_middleware(
         return resp;
     }
 
-    let Some(kind) = command_kind(&method, req.uri().path()) else {
+    let Some(kind) = command_kind(&method, req.uri().path(), state.trading.is_some()) else {
         return secure_response(
             StatusCode::METHOD_NOT_ALLOWED,
             Some((header::ALLOW, "GET, HEAD")),
@@ -515,7 +532,7 @@ fn parse_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
-fn audit(state: &ApiState, device_id: &str, command: &str, result: &str, reason: &str) {
+pub(crate) fn audit(state: &ApiState, device_id: &str, command: &str, result: &str, reason: &str) {
     // A2: penolakan dari perangkat TIDAK DIKENAL dibatasi ≤ UNKNOWN_AUDIT_LIMIT baris
     // per kode alasan per UNKNOWN_AUDIT_WINDOW_SECS. Perangkat dikenal selalu dicatat.
     if device_id == UNKNOWN_DEVICE {
@@ -709,7 +726,9 @@ fn serde_error_code(err: &serde_json::Error) -> &'static str {
     }
 }
 
-fn parse_command_json<T: DeserializeOwned>(body: &ValidatedBody) -> Result<T, &'static str> {
+pub(crate) fn parse_command_json<T: DeserializeOwned>(
+    body: &ValidatedBody,
+) -> Result<T, &'static str> {
     serde_json::from_slice::<T>(&body.0).map_err(|e| serde_error_code(&e))
 }
 
@@ -921,30 +940,29 @@ async fn handle_activate(
     };
 
     let actor = format!("user:{}", auth.device_id);
-    let mut store = match open_api_write_store(state.db_path.as_path(), KILL_SWITCH_WRITE_BUSY_MS) {
-        Ok(s) => s,
-        Err(_) => {
-            audit(
-                &state,
-                &auth.device_id,
-                CommandKind::Activate.label(),
-                "rejected",
-                "database_unavailable",
-            );
-            return status_unchanged_503();
-        }
-    };
+    let db_path = state.db_path.as_ref().clone();
+    let actor_bg = actor.clone();
+    let reason_bg = reason.clone();
+    let scope_bg = scope.clone();
+    let ks_res = tokio::task::spawn_blocking(move || {
+        let mut store =
+            open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS).map_err(|_| None)?;
+        let clock = SystemClock;
+        store
+            .activate_kill_switch(
+                &scope_bg,
+                KillSwitchTriggerSource::Manual,
+                REASON_MANUAL_ACTIVATION,
+                &reason_bg,
+                &actor_bg,
+                &clock,
+            )
+            .map_err(Some)
+    })
+    .await;
 
-    let clock = SystemClock;
-    match store.activate_kill_switch(
-        &scope,
-        KillSwitchTriggerSource::Manual,
-        REASON_MANUAL_ACTIVATION,
-        &reason,
-        &actor,
-        &clock,
-    ) {
-        Ok(report) => {
+    match ks_res {
+        Ok(Ok(report)) => {
             audit(
                 &state,
                 &auth.device_id,
@@ -962,7 +980,17 @@ async fn handle_activate(
                 }),
             )
         }
-        Err(err) => {
+        Ok(Err(None)) | Err(_) => {
+            audit(
+                &state,
+                &auth.device_id,
+                CommandKind::Activate.label(),
+                "rejected",
+                "database_unavailable",
+            );
+            status_unchanged_503()
+        }
+        Ok(Err(Some(err))) => {
             let code = if is_storage_failure(&err) {
                 "database_unavailable"
             } else {
@@ -1040,23 +1068,22 @@ async fn handle_deactivate(
     };
 
     let actor = format!("user:{}", auth.device_id);
-    let mut store = match open_api_write_store(state.db_path.as_path(), KILL_SWITCH_WRITE_BUSY_MS) {
-        Ok(s) => s,
-        Err(_) => {
-            audit(
-                &state,
-                &auth.device_id,
-                CommandKind::Deactivate.label(),
-                "rejected",
-                "database_unavailable",
-            );
-            return status_unchanged_503();
-        }
-    };
+    let db_path = state.db_path.as_ref().clone();
+    let actor_bg = actor.clone();
+    let reason_bg = reason.clone();
+    let scope_bg = scope.clone();
+    let ks_res = tokio::task::spawn_blocking(move || {
+        let mut store =
+            open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS).map_err(|_| None)?;
+        let clock = SystemClock;
+        store
+            .deactivate_kill_switch(&scope_bg, &reason_bg, &actor_bg, &clock)
+            .map_err(Some)
+    })
+    .await;
 
-    let clock = SystemClock;
-    match store.deactivate_kill_switch(&scope, &reason, &actor, &clock) {
-        Ok(report) => {
+    match ks_res {
+        Ok(Ok(report)) => {
             audit(
                 &state,
                 &auth.device_id,
@@ -1074,7 +1101,17 @@ async fn handle_deactivate(
                 }),
             )
         }
-        Err(err) => {
+        Ok(Err(None)) | Err(_) => {
+            audit(
+                &state,
+                &auth.device_id,
+                CommandKind::Deactivate.label(),
+                "rejected",
+                "database_unavailable",
+            );
+            status_unchanged_503()
+        }
+        Ok(Err(Some(err))) => {
             let code = if is_storage_failure(&err) {
                 "database_unavailable"
             } else {
@@ -1181,11 +1218,11 @@ fn serve_static(raw_path: &str, web_dir: &Arc<PathBuf>) -> Response {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-fn open_ro(state: &ApiState) -> Result<SqliteMarketStore, Response> {
+pub(crate) fn open_ro(state: &ApiState) -> Result<SqliteMarketStore, Response> {
     SqliteMarketStore::open_existing_read_only(&state.db_path).map_err(|_| db_err_503())
 }
 
-fn api_json<T: serde::Serialize>(body: T) -> Response {
+pub(crate) fn api_json<T: serde::Serialize>(body: T) -> Response {
     match serde_json::to_string(&body) {
         Ok(json) => (
             StatusCode::OK,
@@ -1200,7 +1237,7 @@ fn api_json<T: serde::Serialize>(body: T) -> Response {
     }
 }
 
-fn json_response(status: StatusCode, body: serde_json::Value) -> Response {
+pub(crate) fn json_response(status: StatusCode, body: serde_json::Value) -> Response {
     let text = serde_json::to_string(&body)
         .unwrap_or_else(|_| "{\"error\":\"serialization_error\"}".to_string());
     let mut resp = (
@@ -1239,7 +1276,7 @@ fn json_response_with_cookie(
     resp
 }
 
-fn json_error(status: StatusCode, code: &'static str) -> Response {
+pub(crate) fn json_error(status: StatusCode, code: &'static str) -> Response {
     json_response(status, serde_json::json!({ "error": code }))
 }
 
@@ -1255,7 +1292,7 @@ fn status_unchanged_503() -> Response {
 }
 
 /// A4: 503 selalu teks tetap — tidak pernah membocorkan path atau SQL.
-fn db_err_503() -> Response {
+pub(crate) fn db_err_503() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         "database temporarily unavailable",
@@ -1263,7 +1300,7 @@ fn db_err_503() -> Response {
         .into_response()
 }
 
-fn bad_request(msg: &str) -> Response {
+pub(crate) fn bad_request(msg: &str) -> Response {
     (StatusCode::BAD_REQUEST, msg.to_string()).into_response()
 }
 
@@ -1305,7 +1342,7 @@ fn add_security_headers(headers: &mut HeaderMap) {
 
 // ── Graceful shutdown ──────────────────────────────────────────────────────
 
-async fn shutdown_signal() {
+pub(crate) async fn shutdown_signal() {
     let ctrl_c = async {
         signal::ctrl_c()
             .await

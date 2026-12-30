@@ -213,6 +213,9 @@ enum Commands {
         #[arg(long, default_value_t = aiges_worker::api::DEFAULT_SESSION_ABSOLUTE_SECONDS)]
         session_absolute_seconds: u64,
     },
+    /// Runs the single-process trading Engine API (`serve-trading`, P21-04):
+    /// Engine API + periodic `account-safety` + `/ws/ticks` quote feed + order dispatcher.
+    ServeTrading(Box<aiges_worker::api::orders::ServeTradingArgs>),
     /// Manages API device tokens for the authenticated local Engine API (P14-10).
     ApiDevice(ApiDeviceArgs),
     /// Inspects or toggles the persistent kill switch (FR-RISK-11, FR-BOT-09, P15-01).
@@ -1277,6 +1280,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&updated)?);
             Ok(())
         }
+        Commands::ServeTrading(args) => aiges_worker::api::orders::run_serve_trading_cli(*args)
+            .map_err(|e| -> Box<dyn std::error::Error> { e }),
         Commands::ServeApi {
             db,
             port,

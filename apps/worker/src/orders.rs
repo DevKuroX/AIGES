@@ -2678,3 +2678,22 @@ pub fn resolve_unknown_close_by_user(
         }
     }
 }
+
+/// Thin production boundary forwarding stop-loss tightening to [`ExecutionAdapter::tighten_stop_loss`]
+/// so `apps/worker/src/orders.rs` remains the sole module invoking broker mutation methods (`P21-02` c10).
+pub fn tighten_manual_stop_loss(
+    adapter: &dyn ExecutionAdapter,
+    order_id: &str,
+    new_stop_loss: Decimal,
+    side: Side,
+    current_stop_loss: Decimal,
+    idempotency_key: &str,
+) -> Result<MutationOutcome, ExecutionError> {
+    adapter.tighten_stop_loss(
+        order_id,
+        new_stop_loss,
+        side,
+        current_stop_loss,
+        idempotency_key,
+    )
+}

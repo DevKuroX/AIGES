@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu akun live. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, P14-10, P15-04, dan P21-06 = **87 = 42 `Selesai` + 2 `Review` + 2 `Siap` + 0 `Berjalan` + 41 `Draft`**. Per fase: P0 50, P1 24, P2 13. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, P14-10, P15-04, dan P21-06 = **87 = 43 `Selesai` + 2 `Review` + 2 `Siap` + 0 `Berjalan` + 40 `Draft`**. Per fase: P0 50, P1 24, P2 13. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -245,7 +245,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P21-01](batches/P21-01-p2e1-exness-adapter.md) | P2-E1 adapter eksekusi Exness Trader API + contract test | P2-E1 | Critical | Selesai | PR #145, uji akun demo PR #151 ([`P21-01.md`](../reports/P21-01.md), [audit](../reports/P21-01-audit.md)). `P21-01-A6` terbuka (Medium) |
 | [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Selesai | PR #148, uji akun demo PR #151 ([`P21-02.md`](../reports/P21-02.md), [audit](../reports/P21-02-audit.md)) |
 | [P21-03](batches/P21-03-p2e1-execution-report.md) | P2-E1 rapor kualitas eksekusi vs SAKSI | P2-E1 | Critical | Draft | P21-02 |
-| [P21-04](batches/P21-04-p2e1-manual-order.md) | P2-E1 order manual lewat Engine API: preview, konfirmasi, kirim, tutup | P2-E1 | Critical | Draft | P15-02, P14-10 |
+| [P21-04](batches/P21-04-p2e1-manual-order.md) | P2-E1 order manual lewat Engine API: preview, konfirmasi, kirim, tutup | P2-E1 | Critical | Selesai | PR #158 ([`P21-04.md`](../reports/P21-04.md), [audit](../reports/P21-04-audit.md)); kontrak [`docs/api/manual-order-v1.md`](../api/manual-order-v1.md); alur penuh terbukti di akun demo |
 | [P21-06](batches/P21-06-p2e1-manual-order-ui.md) | P2-E1 layar order manual dan kill switch | P2-E1 | Critical | Draft | P21-04, P14-10, P14-09 |
 | [P21-05](batches/P21-05-manual-order-assessment.md) | P2-E1 penilaian order manual: peringatan batas risiko dan penolakan kondisi tidak aman | P2-E1 | Critical | Selesai | PR #147 ([`P21-05.md`](../reports/P21-05.md), [audit](../reports/P21-05-audit.md)) |
 
@@ -427,7 +427,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 
 | ID | Task | Risiko · Mode · Kelas | Status | Batch | Bukti | Alasan |
 |---|---|---|---|---|---|---|
-| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (FR… | Critical · Single · A | Sebagian | P21-01, P21-02, P21-03, P21-04, P21-05, P21-06 | `docs/reports/P21-01.md`; `docs/reports/P21-02.md`; `docs/reports/P21-05.md` | Sebagian: P21-01 adapter Exness demo (Review), P21-02 pengirim order/gerbang pra-kirim/pemulihan/rekonsiliasi migrasi `0018` (Review, `FR-RISK-11` pending cancel N/A), dan P21-05 penilaian order manual (Review); P21-03..04 belum mulai |
+| P2-E1 | Adapter Exness Trader API, state machine order, dan order manual (FR… | Critical · Single · A | Sebagian | P21-01, P21-02, P21-03, P21-04, P21-05, P21-06 | `docs/reports/P21-01.md`; `docs/reports/P21-02.md`; `docs/reports/P21-05.md`; `docs/reports/P21-04.md` | Sebagian: P21-01 adapter Exness demo (Selesai), P21-02 pengirim order/gerbang pra-kirim/pemulihan/rekonsiliasi migrasi `0018` (Selesai), P21-05 penilaian order manual (Selesai), dan P21-04 endpoint order manual `serve-trading` (`Review`, `docs/reports/P21-04.md`, menunggu audit & uji akun demo); P21-03 dan P21-06 belum selesai |
 | P2-E2 | Bridge MT4/MT5 (opsional), manajemen akun MT5 Managed/Attach (FR-BOT-… | Critical · Single · A | Belum mulai | P22-02 | — | Belum bisa mulai: menunggu P1 |
 | P2-E3 | Level otomasi L2–L3 dan full-auto | Critical · Single · A | Belum mulai | P23-01 | — | Belum bisa mulai: menunggu P1 |
 | P2-E4 | Server lisensi, rilis bertanda tangan, EULA | High · Single · A | Belum mulai | P24-01 | — | Belum bisa mulai: menunggu P1 |
