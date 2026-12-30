@@ -254,7 +254,7 @@ Gelombang P1 berukuran XL dan **wajib dipecah menjadi task** saat P1 dibuka. Req
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builder, router | High | XL | M-P0-D | Belum mulai |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | Medium | XL | M-P0-D | Belum mulai |
 | P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara pakai, profil koneksi (`FR-PLAT-06`); PoC-04 lebih dulu | High | XL | M-P0-D, PoC-04 | Sebagian — demo layar Signals baca-saja (P14-08, Review); demo EWMAC forward satu perintah (P0B-19, Review) siap dan teruji pada biner main; sisa P1.4 belum mulai |
-| P1-E5 | P1.5 Dry-run safety | Critical | XL | P1-E4 | Sebagian (P15-01 Review: token sekali pakai, kill switch persisten, order log minimal; emergency exit FR-RISK-12, broker-cancel FR-RISK-11, P15-02/P15-03 belum mulai) |
+| P1-E5 | P1.5 Dry-run safety | Critical | XL | P1-E4 | Sebagian (P15-01 Selesai: token sekali pakai, kill switch persisten, order log minimal; P15-02 Review: migrasi `0020` v20, startup fail-closed, rekonsiliasi berkala, drawdown K-11 tanpa default, CLI `account-safety`, `docs/reports/P15-02.md`; `FR-BOT-06/07/08` dipisah ke P15-04; emergency exit FR-RISK-12, broker-cancel FR-RISK-11, P15-03/P15-04 belum selesai) |
 
 ### 4.7 P2 — Execution dan produksi
 
