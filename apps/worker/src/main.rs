@@ -1271,10 +1271,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn parse_cli_origin(raw: &str) -> Result<AuthorizationOrigin, Box<dyn std::error::Error>> {
-    AuthorizationOrigin::parse(raw.trim()).ok_or_else(|| {
-        format!("invalid --origin '{raw}'; expected MANUAL, BOT, WORKER, AI, MCP, or L2_APPROVAL")
-            .into()
-    })
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "manual" => Ok(AuthorizationOrigin::Manual),
+        "bot" => Ok(AuthorizationOrigin::Bot),
+        "worker" => Ok(AuthorizationOrigin::Worker),
+        "ai" => Ok(AuthorizationOrigin::Ai),
+        "mcp" => Ok(AuthorizationOrigin::Mcp),
+        "l2_approval" => Ok(AuthorizationOrigin::L2Approval),
+        _ => Err(format!(
+            "invalid --origin '{raw}'; expected MANUAL, bot, worker, ai, mcp, or l2_approval"
+        )
+        .into()),
+    }
 }
 
 fn run_account_safety(
@@ -1336,10 +1344,10 @@ fn run_account_safety(
                 "external" => PositionAckKind::External,
                 "divergence" => PositionAckKind::Divergence,
                 other => {
-                    return Err(
-                        format!("invalid --kind '{other}'; expected 'external' or 'divergence'")
-                            .into(),
-                    );
+                    return Err(format!(
+                        "invalid --kind '{other}'; expected 'external' or 'divergence'"
+                    )
+                    .into());
                 }
             };
             let parsed_dir = OrderDirection::parse(&direction.trim().to_ascii_lowercase())

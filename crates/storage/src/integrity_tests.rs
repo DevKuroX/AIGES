@@ -7060,6 +7060,7 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
             .unwrap();
         assert!(versions.contains(&(18, "order_execution".to_string())));
         assert!(versions.contains(&(19, "api_auth".to_string())));
+        assert!(versions.contains(&(20, "account_safety".to_string())));
         assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
         assert!(store.foreign_key_check().unwrap().is_empty());
 
@@ -7093,7 +7094,7 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
 
         drop(store);
         let reopened = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(reopened.current_schema_version().unwrap(), 19);
+        assert_eq!(reopened.current_schema_version().unwrap(), 20);
         assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
     }
 }
@@ -7208,11 +7209,11 @@ fn p1501_fix_a4_atomic_mid_tx_abort_leaves_no_orphan_consumption() {
 }
 
 /// P15-02 Criterion 8: upgrading a schema-v18 DB containing populated execution tables
-/// (`order_requests`, `order_events`, `kill_switch_events`, `position_close_requests`) to v19
-/// (`0020_account_safety.sql`) preserves every existing row byte-for-byte, and all 6 new tables
-/// enforce append-only (no UPDATE, DELETE, or INSERT OR REPLACE).
+/// (`order_requests`, `order_events`, `kill_switch_events`, `position_close_requests`) to v20
+/// (`0019_api_auth.sql` + `0020_account_safety.sql`) preserves every existing row byte-for-byte,
+/// and all 6 new account safety tables enforce append-only (no UPDATE, DELETE, or INSERT OR REPLACE).
 #[test]
-fn p1502_c8_upgrade_v18_to_v19_preserves_rows_and_enforces_append_only() {
+fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
     let dir = TempDir::new("p1502-c8-upgrade");
     let db = dir.db();
     let t0 = "2027-01-12T03:00:00Z";
@@ -7278,7 +7279,7 @@ fn p1502_c8_upgrade_v18_to_v19_preserves_rows_and_enforces_append_only() {
         assert_eq!(
             after_snap.get(tbl),
             Some(before_val),
-            "existing table '{tbl}' changed during v18 -> v19 upgrade"
+            "existing table '{tbl}' changed during v18 -> v20 upgrade"
         );
     }
     for tbl in new_tables {

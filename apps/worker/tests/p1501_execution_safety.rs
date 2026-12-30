@@ -87,7 +87,9 @@ fn poc_worker_child() {
         let account_id = std::env::var("AIGES_P1501_ACCOUNT_ID").unwrap();
         let clock = FixedClock::new(base_time());
         let mut store = SqliteMarketStore::open(&db_path).unwrap();
-        store.seed_ready_entry_safety_for_test(&account_id, &clock).unwrap();
+        store
+            .seed_ready_entry_safety_for_test(&account_id, &clock)
+            .unwrap();
         store
             .issue_authorization_token(&make_issue_req(&token_id, &account_id, 60), &clock)
             .unwrap();
@@ -239,7 +241,9 @@ fn poc_concurrent_8_processes_50_rounds_and_random_sigkill() {
     let mut store = SqliteMarketStore::open(&db_path).unwrap();
     let issue_clock = FixedClock::new(base_time());
     let account_id = "acc-poc-01";
-    store.seed_ready_entry_safety_for_test(account_id, &issue_clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test(account_id, &issue_clock)
+        .unwrap();
 
     let mut total_normal_consumed = 0usize;
     let mut total_sigkill_zero = 0usize;
@@ -407,7 +411,9 @@ fn p1501_c1_single_use_rejects_reuse_and_logs() {
     let issue_clock = FixedClock::new(base_time());
     let consume_clock = FixedClock::new(base_time() + Duration::seconds(5));
 
-    store.seed_ready_entry_safety_for_test("acc-c1", &issue_clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-c1", &issue_clock)
+        .unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-c1", "acc-c1", 60), &issue_clock)
         .unwrap();
@@ -455,7 +461,9 @@ fn p1501_c2_expiry_boundary_and_clock_rollback_rejected() {
     let t0 = base_time();
     let issue_clock = FixedClock::new(t0);
 
-    store.seed_ready_entry_safety_for_test("acc-c2", &issue_clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-c2", &issue_clock)
+        .unwrap();
     // Zero and negative TTL must be rejected (no hidden default).
     assert!(store
         .issue_authorization_token(&make_issue_req("tok-ttl-0", "acc-c2", 0), &issue_clock)
@@ -546,7 +554,9 @@ fn p1501_c3_every_bound_parameter_mismatch_rejected_and_logged() {
     let issue_clock = FixedClock::new(t0);
     let consume_clock = FixedClock::new(t0 + Duration::seconds(5));
 
-    store.seed_ready_entry_safety_for_test("acc-c3", &issue_clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-c3", &issue_clock)
+        .unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-c3", "acc-c3", 60), &issue_clock)
         .unwrap();
@@ -656,9 +666,15 @@ fn p1501_c4_kill_switch_persistence_revocation_race_and_cli() {
 
     {
         let mut store = SqliteMarketStore::open(&db_path).unwrap();
-        store.seed_ready_entry_safety_for_test("acc-a", &issue_clock).unwrap();
-        store.seed_ready_entry_safety_for_test("acc-b", &issue_clock).unwrap();
-        store.seed_ready_entry_safety_for_test("acc-c", &issue_clock).unwrap();
+        store
+            .seed_ready_entry_safety_for_test("acc-a", &issue_clock)
+            .unwrap();
+        store
+            .seed_ready_entry_safety_for_test("acc-b", &issue_clock)
+            .unwrap();
+        store
+            .seed_ready_entry_safety_for_test("acc-c", &issue_clock)
+            .unwrap();
         store
             .issue_authorization_token(&make_issue_req("tok-a-1", "acc-a", 120), &issue_clock)
             .unwrap();
@@ -770,7 +786,9 @@ fn p1501_c4_kill_switch_persistence_revocation_race_and_cli() {
     for round in 0..30usize {
         let tok = format!("tok-race-{round:02}");
         let acc = format!("acc-race-{round:02}");
-        setup_store.seed_ready_entry_safety_for_test(&acc, &issue_clock).unwrap();
+        setup_store
+            .seed_ready_entry_safety_for_test(&acc, &issue_clock)
+            .unwrap();
         setup_store
             .issue_authorization_token(&make_issue_req(&tok, &acc, 120), &issue_clock)
             .unwrap();
@@ -994,7 +1012,9 @@ fn p1501_c6_forbidden_origins_rejected_and_logged() {
     let issue_clock = FixedClock::new(base_time());
     let consume_clock = FixedClock::new(base_time() + Duration::seconds(5));
 
-    store.seed_ready_entry_safety_for_test("acc-c6", &issue_clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-c6", &issue_clock)
+        .unwrap();
     // Seed one valid MANUAL token to test forbidden consume attempts against it.
     store
         .issue_authorization_token(&make_issue_req("tok-c6-valid", "acc-c6", 60), &issue_clock)
@@ -1061,8 +1081,12 @@ fn p1501_c7_unknown_order_blocks_only_affected_account_until_reconciled() {
     let t0 = base_time();
     let clock = FixedClock::new(t0);
 
-    store.seed_ready_entry_safety_for_test("acc-a", &clock).unwrap();
-    store.seed_ready_entry_safety_for_test("acc-b", &clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-a", &clock)
+        .unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-b", &clock)
+        .unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-c7-a1", "acc-a", 120), &clock)
         .unwrap();
@@ -1157,7 +1181,9 @@ fn p1501_c8_order_lifecycle_and_append_only_triggers_off() {
     let mut store = SqliteMarketStore::open(&db_path).unwrap();
     let clock = FixedClock::new(base_time());
 
-    store.seed_ready_entry_safety_for_test("acc-c8", &clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-c8", &clock)
+        .unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-c8", "acc-c8", 120), &clock)
         .unwrap();
@@ -1294,7 +1320,9 @@ fn p1501_c10_proof_consumable_with_domain_only_signature() {
     let db_path = dir.path().join("c10.sqlite");
     let mut store = SqliteMarketStore::open(&db_path).unwrap();
     let clock = FixedClock::new(base_time());
-    store.seed_ready_entry_safety_for_test("acc-c10", &clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-c10", &clock)
+        .unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-c10", "acc-c10", 60), &clock)
         .unwrap();
@@ -1418,7 +1446,8 @@ fn p1501_fix_c1_inverted_audit_proofs_all_rejected_and_logged() {
         "workspace source guard must pass"
     );
     let mut s_a1 = SqliteMarketStore::open(&dir.path().join("a1.sqlite")).unwrap();
-    s_a1.seed_ready_entry_safety_for_test("akun-1", &clock).unwrap();
+    s_a1.seed_ready_entry_safety_for_test("akun-1", &clock)
+        .unwrap();
     s_a1.issue_authorization_token(&make_issue_req("t-nocons", "akun-1", 60), &clock)
         .unwrap();
     s_a1.create_order_request(&make_order_req("o-nocons", "akun-1"), &clock)
@@ -1469,7 +1498,9 @@ fn p1501_fix_c1_inverted_audit_proofs_all_rejected_and_logged() {
     // at consume time with `token_issued_before_kill_switch`.
     let db_a2_def = dir.path().join("a2-def2.sqlite");
     let mut s_def = SqliteMarketStore::open(&db_a2_def).unwrap();
-    s_def.seed_ready_entry_safety_for_test("akun-1", &clock).unwrap();
+    s_def
+        .seed_ready_entry_safety_for_test("akun-1", &clock)
+        .unwrap();
     s_def
         .issue_authorization_token(&make_issue_req("t-pre", "akun-1", 120), &clock)
         .unwrap();
@@ -1519,7 +1550,8 @@ fn p1501_fix_c1_inverted_audit_proofs_all_rejected_and_logged() {
     // consumed token t1 cannot authorize a different order o2.
     let db_a34 = dir.path().join("a34.sqlite");
     let mut s = SqliteMarketStore::open(&db_a34).unwrap();
-    s.seed_ready_entry_safety_for_test("akun-1", &clock).unwrap();
+    s.seed_ready_entry_safety_for_test("akun-1", &clock)
+        .unwrap();
     s.issue_authorization_token(&make_issue_req("t1", "akun-1", 60), &clock)
         .unwrap();
     s.create_order_request(&make_order_req("o1", "akun-1"), &clock)
@@ -1619,7 +1651,8 @@ fn p1501_fix_a2_kill_switch_blocks_issue_and_race() {
         assert!(err.to_string().contains(REASON_KILL_SWITCH_ACTIVE));
         s.deactivate_kill_switch(&acc, "resume", "owner", &clock)
             .unwrap();
-        s.seed_ready_entry_safety_for_test("acc-norm", &clock).unwrap();
+        s.seed_ready_entry_safety_for_test("acc-norm", &clock)
+            .unwrap();
         s.issue_authorization_token(&make_issue_req("tok-fresh", "acc-norm", 60), &clock)
             .unwrap();
         s.consume_authorization_token(
@@ -1852,7 +1885,9 @@ fn p1501_fix_a4_authorize_field_match_single_order_and_atomic() {
     let mut store = SqliteMarketStore::open(&db_path).unwrap();
     let clock = FixedClock::new(base_time());
 
-    store.seed_ready_entry_safety_for_test("acc-a4", &clock).unwrap();
+    store
+        .seed_ready_entry_safety_for_test("acc-a4", &clock)
+        .unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-a4-1", "acc-a4", 120), &clock)
         .unwrap();

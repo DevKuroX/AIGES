@@ -39,15 +39,14 @@ use aiges_worker::account_safety::{
 };
 use aiges_worker::instance_lock::InstanceLock;
 use aiges_worker::orders::{
-    close_manual_position, submit_manual_order, OrderSubmissionOutcome, PositionCloseOutcome,
-    SubmitOrderConfig,
+    close_manual_position, submit_manual_order, PositionCloseOutcome, SubmitOrderConfig,
 };
 use chrono::{DateTime, Duration, Utc};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
 use rust_decimal_macros::dec;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
-use serde_json::{json, Value};
+use serde_json::json;
 use tempfile::TempDir;
 
 const TEST_ACCOUNT_NUM: &str = "123456";
@@ -83,9 +82,8 @@ fn make_open_req() -> OpenPositionRequest {
         dec!(0.01),
         dec!(1.09500),
         dec!(1.10000),
-        &constraints(),
+        constraints(),
     )
-    .unwrap()
 }
 
 fn make_issue_req(token_id: &str, account_id: &str, ttl: i64) -> IssueAuthorizationTokenRequest {
@@ -166,7 +164,10 @@ fn test_creds(base_url: &str) -> ExnessCredentials {
     ExnessCredentials::from_map(&map).unwrap()
 }
 
-fn make_snap(positions: Vec<(&str, Side, &str, Option<Decimal>)>, equity: Decimal) -> TradingSnapshot {
+fn make_snap(
+    positions: Vec<(&str, Side, &str, Option<Decimal>)>,
+    equity: Decimal,
+) -> TradingSnapshot {
     let mut pos_vec = Vec::new();
     let mut ord_vec = Vec::new();
     for (id, side, vol, sl) in positions {
@@ -193,10 +194,12 @@ fn make_snap(positions: Vec<(&str, Side, &str, Option<Decimal>)>, equity: Decima
                 order_type: OrderType::Sltp,
                 state: OrderState::Placed,
                 volume: None,
-                open_price: None,
+                price: None,
                 stop_loss_price: Some(sl_val),
                 take_profit_price: None,
-                create_time: Some(t0()),
+                create_time: t0(),
+                update_time: None,
+                reason: None,
             });
         }
     }
@@ -400,7 +403,12 @@ impl Drop for MockExnessServer {
     }
 }
 
-fn write_json(stream: &mut StreamOwned<ServerConnection, TcpStream>, status: u16, reason: &str, body: &str) {
+fn write_json(
+    stream: &mut StreamOwned<ServerConnection, TcpStream>,
+    status: u16,
+    reason: &str,
+    body: &str,
+) {
     let resp = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -409,10 +417,12 @@ fn write_json(stream: &mut StreamOwned<ServerConnection, TcpStream>, status: u16
     let _ = stream.flush();
 }
 
-fn read_http_req(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<(String, String)> {
+fn read_http_req(
+    stream: &mut StreamOwned<ServerConnection, TcpStream>,
+) -> Option<(String, String, String)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
-    let mut header_end = None;
+    let header_end;
     loop {
         let n = stream.read(&mut chunk).ok()?;
         if n == 0 {
@@ -420,11 +430,11 @@ fn read_http_req(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Optio
         }
         buf.extend_from_slice(&chunk[..n]);
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            header_end = Some(pos);
+            header_end = pos;
             break;
         }
     }
-    let pos = header_end?;
+    let pos = header_end;
     let head = String::from_utf8_lossy(&buf[..pos]);
     let mut lines = head.lines();
     let req_line = lines.next()?;
@@ -432,10 +442,13 @@ fn read_http_req(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Optio
     let method = parts.next()?.to_string();
     let target = parts.next()?.to_string();
     let mut content_len = 0usize;
+    let mut idem_key = String::new();
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 content_len = v.trim().parse().unwrap_or(0);
+            } else if k.trim().eq_ignore_ascii_case("exn-idempotency-key") {
+                idem_key = v.trim().to_string();
             }
         }
     }
@@ -446,7 +459,7 @@ fn read_http_req(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Optio
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    Some((method, target))
+    Some((method, target, idem_key))
 }
 
 fn handle_conn(
@@ -460,7 +473,7 @@ fn handle_conn(
         Err(_) => return,
     };
     let mut stream = StreamOwned::new(conn, tcp);
-    let Some((method, target)) = read_http_req(&mut stream) else {
+    let Some((method, target, idem_key)) = read_http_req(&mut stream) else {
         return;
     };
 
@@ -509,7 +522,11 @@ fn handle_conn(
                         }));
                     }
                 }
-                let eq = if st.equity.is_empty() { "10000.00" } else { st.equity.as_str() };
+                let eq = if st.equity.is_empty() {
+                    "10000.00"
+                } else {
+                    st.equity.as_str()
+                };
                 (
                     false,
                     json!({
@@ -550,7 +567,7 @@ fn handle_conn(
         let b = json!({
             "status": "accepted",
             "operation_id": "5501",
-            "client_request_id": "k1"
+            "client_request_id": idem_key
         })
         .to_string();
         write_json(&mut stream, 202, "Accepted", &b);
@@ -562,7 +579,7 @@ fn handle_conn(
         let b = json!({
             "status": "accepted",
             "operation_id": "6601",
-            "client_request_id": "kc1"
+            "client_request_id": idem_key
         })
         .to_string();
         write_json(&mut stream, 202, "Accepted", &b);
@@ -663,7 +680,10 @@ fn poc_p1502_child() {
             println!("TOKEN_OK:{}", tok_res.is_ok());
             if tok_res.is_ok() {
                 store
-                    .create_order_request(&make_order_req(&format!("ord-{rec_id}"), TEST_ACC), &probe_clock)
+                    .create_order_request(
+                        &make_order_req(&format!("ord-{rec_id}"), TEST_ACC),
+                        &probe_clock,
+                    )
                     .unwrap();
                 let out = submit_manual_order(
                     &mut store,
@@ -729,7 +749,11 @@ fn poc_p1502_two_process_sigkill_and_20_random_rounds() {
             id: "7001".into(),
             side: "buy".into(),
             volume: "1.00".into(),
-            sl: if idx == 4 { Some("0".into()) } else { Some("1.09500".into()) },
+            sl: if idx == 4 {
+                Some("0".into())
+            } else {
+                Some("1.09500".into())
+            },
             open: true,
         });
         let server = MockExnessServer::start(st);
@@ -739,7 +763,14 @@ fn poc_p1502_two_process_sigkill_and_20_random_rounds() {
             let mut s = SqliteMarketStore::open(&db).unwrap();
             if idx == 4 {
                 // Seed locally open AIGES position so SL=0 triggers AfterProtectionAlarmBeforeReconcileCommit.
-                seed_filled_aiges_position(&mut s, "ord-prot-seed", "7001", dec!(1.00), dec!(1.09500), &clock);
+                seed_filled_aiges_position(
+                    &mut s,
+                    "ord-prot-seed",
+                    "7001",
+                    dec!(1.00),
+                    dec!(1.09500),
+                    &clock,
+                );
             }
         }
 
@@ -783,10 +814,20 @@ fn poc_p1502_two_process_sigkill_and_20_random_rounds() {
             .env("AIGES_P1502_POS_ID", "7001")
             .output()
             .unwrap();
-        assert!(out_b.status.success(), "{}", String::from_utf8_lossy(&out_b.stderr));
+        assert!(
+            out_b.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out_b.stderr)
+        );
         let stdout_b = String::from_utf8_lossy(&out_b.stdout);
-        assert!(stdout_b.contains("TOKEN_OK:false"), "hook={hook} stdout={stdout_b}");
-        assert!(stdout_b.contains("CLOSE_OUT:Closed"), "hook={hook} stdout={stdout_b}");
+        assert!(
+            stdout_b.contains("TOKEN_OK:false"),
+            "hook={hook} stdout={stdout_b}"
+        );
+        assert!(
+            stdout_b.contains("CLOSE_OUT:Closed"),
+            "hook={hook} stdout={stdout_b}"
+        );
         let st = server.state.lock().unwrap();
         assert_eq!(st.post_positions_count, 0, "hook={hook} leaked open order");
         assert_eq!(st.post_close_count, 1, "hook={hook} failed to close");
@@ -807,7 +848,11 @@ fn poc_p1502_two_process_sigkill_and_20_random_rounds() {
         let hook = hooks[hook_idx];
         let fail_snap = scenario == 3;
         let eq = if scenario == 6 { "8900.00" } else { "10000.00" };
-        let sl = if scenario == 5 { Some("0".into()) } else { Some("1.09500".into()) };
+        let sl = if scenario == 5 {
+            Some("0".into())
+        } else {
+            Some("1.09500".into())
+        };
         let mut st = MockState {
             equity: eq.into(),
             fail_snapshot: fail_snap,
@@ -826,7 +871,14 @@ fn poc_p1502_two_process_sigkill_and_20_random_rounds() {
         {
             let mut s = SqliteMarketStore::open(&db).unwrap();
             if scenario == 5 {
-                seed_filled_aiges_position(&mut s, "ord-r-sl0", "8001", dec!(1.00), dec!(1.09500), &clock);
+                seed_filled_aiges_position(
+                    &mut s,
+                    "ord-r-sl0",
+                    "8001",
+                    dec!(1.00),
+                    dec!(1.09500),
+                    &clock,
+                );
             } else if scenario == 6 {
                 let _ = s.record_equity_and_check_drawdown(
                     TEST_ACC,
@@ -844,8 +896,14 @@ fn poc_p1502_two_process_sigkill_and_20_random_rounds() {
                 // Prior run was activated & clean; restart run A locks entry.
                 s.register_engine_run(&format!("run-old-{round}"), 999, "old", &clock)
                     .unwrap();
-                s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "old", &clock)
-                    .unwrap();
+                s.activate_entry(
+                    TEST_ACC,
+                    AuthorizationOrigin::Manual,
+                    "owner",
+                    "old",
+                    &clock,
+                )
+                .unwrap();
                 s.record_reconciliation_cycle_atomically(
                     &format!("rec-old-{round}"),
                     TEST_ACC,
@@ -903,13 +961,26 @@ fn poc_p1502_two_process_sigkill_and_20_random_rounds() {
             .env("AIGES_P1502_CLOCK_OFFSET_SECS", clock_offset)
             .output()
             .unwrap();
-        assert!(out_b.status.success(), "round={round} {}", String::from_utf8_lossy(&out_b.stderr));
+        assert!(
+            out_b.status.success(),
+            "round={round} {}",
+            String::from_utf8_lossy(&out_b.stderr)
+        );
         let stdout_b = String::from_utf8_lossy(&out_b.stdout);
-        assert!(stdout_b.contains("TOKEN_OK:false"), "round={round} scenario={scenario} hook={hook} out={stdout_b}");
+        assert!(
+            stdout_b.contains("TOKEN_OK:false"),
+            "round={round} scenario={scenario} hook={hook} out={stdout_b}"
+        );
         let st = server.state.lock().unwrap();
-        assert_eq!(st.post_positions_count, 0, "round={round} scenario={scenario} leaked order");
+        assert_eq!(
+            st.post_positions_count, 0,
+            "round={round} scenario={scenario} leaked order"
+        );
         if !fail_snap {
-            assert!(stdout_b.contains("CLOSE_OUT:Closed"), "round={round} close failed: {stdout_b}");
+            assert!(
+                stdout_b.contains("CLOSE_OUT:Closed"),
+                "round={round} close failed: {stdout_b}"
+            );
             assert_eq!(st.post_close_count, 1, "round={round}");
         }
         rounds_ok += 1;
@@ -925,19 +996,28 @@ fn seed_filled_aiges_position(
     sl: Decimal,
     clock: &dyn Clock,
 ) {
+    let tid = format!("tok-{order_id}");
+    let cid = format!("cons-{order_id}");
+    store
+        .seed_ready_entry_safety_for_test(TEST_ACC, clock)
+        .unwrap();
+    let mut issue = make_issue_req(&tid, TEST_ACC, 60);
+    issue.max_volume = volume;
+    issue.stop_loss = sl;
+    store.issue_authorization_token(&issue, clock).unwrap();
     let mut ord = make_order_req(order_id, TEST_ACC);
     ord.requested_volume = volume;
     ord.stop_loss = sl;
     store.create_order_request(&ord, clock).unwrap();
+    let mut cons = make_consume_req(&tid, &cid, TEST_ACC);
+    cons.requested_volume = volume;
+    cons.requested_stop_loss = sl;
     store
-        .record_order_event(
+        .consume_authorization_token_and_authorize_order(
+            &cons,
             order_id,
-            OrderLifecycleState::Authorized,
-            aiges_domain::OrderEventKind::Transition,
-            None,
-            "test_seed",
-            "seed authorized",
-            "owner",
+            "auth",
+            "seed auth",
             clock,
         )
         .unwrap();
@@ -1033,8 +1113,14 @@ fn c1_restart_locks_entry_and_requires_new_run_activation() {
     );
 
     // Even activating on run-2 still requires CLEAN reconciliation on run-2.
-    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "restart", &c2)
-        .unwrap();
+    s.activate_entry(
+        TEST_ACC,
+        AuthorizationOrigin::Manual,
+        "owner",
+        "restart",
+        &c2,
+    )
+    .unwrap();
     let err = s
         .issue_authorization_token(&make_issue_req("t5", TEST_ACC, 60), &c2)
         .unwrap_err();
@@ -1079,10 +1165,27 @@ fn c2_every_mismatch_type_blocks_entry_and_clears_when_resolved() {
         vec![("ext-1", Side::Buy, "0.20", Some(dec!(1.09)))],
         dec!(10000),
     ));
-    let r = run_reconciliation_cycle(&mut s, &a_ext, "rec-ext-1", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    let r = run_reconciliation_cycle(
+        &mut s,
+        &a_ext,
+        "rec-ext-1",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r.run.status, ReconciliationStatus::Mismatch);
-    assert_eq!(r.findings[0].finding_kind, ReconciliationFindingKind::UnknownBrokerPosition);
-    assert!(s.issue_authorization_token(&make_issue_req("t-ext", TEST_ACC, 60), &c).unwrap_err().to_string().contains(REASON_RECONCILIATION_MISMATCH));
+    assert_eq!(
+        r.findings[0].finding_kind,
+        ReconciliationFindingKind::UnknownBrokerPosition
+    );
+    assert!(s
+        .issue_authorization_token(&make_issue_req("t-ext", TEST_ACC, 60), &c)
+        .unwrap_err()
+        .to_string()
+        .contains(REASON_RECONCILIATION_MISMATCH));
 
     s.acknowledge_broker_position(
         &PositionAckRequest {
@@ -1099,27 +1202,71 @@ fn c2_every_mismatch_type_blocks_entry_and_clears_when_resolved() {
         &c,
     )
     .unwrap();
-    let r = run_reconciliation_cycle(&mut s, &a_ext, "rec-ext-2", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    let r = run_reconciliation_cycle(
+        &mut s,
+        &a_ext,
+        "rec-ext-2",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r.run.status, ReconciliationStatus::Clean);
-    s.issue_authorization_token(&make_issue_req("t-ext-ok", TEST_ACC, 60), &c).unwrap();
+    s.issue_authorization_token(&make_issue_req("t-ext-ok", TEST_ACC, 60), &c)
+        .unwrap();
 
     // External position volume changed -> new finding MISMATCH.
-    *a_ext.snap.borrow_mut() = make_snap(vec![("ext-1", Side::Buy, "0.35", Some(dec!(1.09)))], dec!(10000));
-    let r = run_reconciliation_cycle(&mut s, &a_ext, "rec-ext-3", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    *a_ext.snap.borrow_mut() = make_snap(
+        vec![("ext-1", Side::Buy, "0.35", Some(dec!(1.09)))],
+        dec!(10000),
+    );
+    let r = run_reconciliation_cycle(
+        &mut s,
+        &a_ext,
+        "rec-ext-3",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r.run.status, ReconciliationStatus::Mismatch);
-    assert_eq!(r.findings[0].finding_kind, ReconciliationFindingKind::UnknownBrokerPosition);
+    assert_eq!(
+        r.findings[0].finding_kind,
+        ReconciliationFindingKind::UnknownBrokerPosition
+    );
 
     // 2b. Tracked AIGES position: volume/SL mismatch -> ack divergence -> CLEAN.
     let db2 = dir.path().join("c2b.sqlite");
     let mut s2 = SqliteMarketStore::open(&db2).unwrap();
     s2.register_engine_run("run-1", 100, "engine", &c).unwrap();
-    s2.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c).unwrap();
+    s2.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c)
+        .unwrap();
     seed_filled_aiges_position(&mut s2, "ord-div", "p-div", dec!(0.10), dec!(1.09500), &c);
 
-    let a_div = FakeAdapter::new(make_snap(vec![("p-div", Side::Buy, "0.10", Some(dec!(1.09000)))], dec!(10000)));
-    let r = run_reconciliation_cycle(&mut s2, &a_div, "rec-div-1", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    let a_div = FakeAdapter::new(make_snap(
+        vec![("p-div", Side::Buy, "0.10", Some(dec!(1.09000)))],
+        dec!(10000),
+    ));
+    let r = run_reconciliation_cycle(
+        &mut s2,
+        &a_div,
+        "rec-div-1",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r.run.status, ReconciliationStatus::Mismatch);
-    assert_eq!(r.findings[0].finding_kind, ReconciliationFindingKind::VolumeOrSlMismatch);
+    assert_eq!(
+        r.findings[0].finding_kind,
+        ReconciliationFindingKind::VolumeOrSlMismatch
+    );
 
     s2.acknowledge_broker_position(
         &PositionAckRequest {
@@ -1136,50 +1283,129 @@ fn c2_every_mismatch_type_blocks_entry_and_clears_when_resolved() {
         &c,
     )
     .unwrap();
-    let r = run_reconciliation_cycle(&mut s2, &a_div, "rec-div-2", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    let r = run_reconciliation_cycle(
+        &mut s2,
+        &a_div,
+        "rec-div-2",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r.run.status, ReconciliationStatus::Clean);
 
     // 2c. Two-snapshot absence rule: 1st missing = MISMATCH; 2nd missing = CLOSED_AT_BROKER (CLEAN).
     *a_div.snap.borrow_mut() = make_snap(vec![], dec!(10000));
-    let r1 = run_reconciliation_cycle(&mut s2, &a_div, "rec-miss-1", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    let r1 = run_reconciliation_cycle(
+        &mut s2,
+        &a_div,
+        "rec-miss-1",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r1.run.status, ReconciliationStatus::Mismatch);
-    assert_eq!(r1.findings[0].finding_kind, ReconciliationFindingKind::LocalPositionMissingOnce);
+    assert_eq!(
+        r1.findings[0].finding_kind,
+        ReconciliationFindingKind::LocalPositionMissingOnce
+    );
     assert!(r1.closed_at_broker_positions.is_empty());
 
-    let r2 = run_reconciliation_cycle(&mut s2, &a_div, "rec-miss-2", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    let r2 = run_reconciliation_cycle(
+        &mut s2,
+        &a_div,
+        "rec-miss-2",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r2.run.status, ReconciliationStatus::Clean);
     assert_eq!(r2.closed_at_broker_positions, vec!["p-div".to_string()]);
-    assert_eq!(r2.findings[0].finding_kind, ReconciliationFindingKind::LocalPositionClosedAtBroker);
-    let evs = s2.list_position_reconciliation_events(TEST_ACC, "p-div").unwrap();
-    assert!(evs.iter().any(|e| e.event_kind == PositionReconciliationEventKind::ClosedAtBroker));
+    assert_eq!(
+        r2.findings[0].finding_kind,
+        ReconciliationFindingKind::LocalPositionClosedAtBroker
+    );
+    let evs = s2
+        .list_position_reconciliation_events(TEST_ACC, "p-div")
+        .unwrap();
+    assert!(evs
+        .iter()
+        .any(|e| e.event_kind == PositionReconciliationEventKind::ClosedAtBroker));
 
     // 2d. SL = 0 treated strictly as missing -> CRITICAL finding + atomic account kill switch!
     let db3 = dir.path().join("c2d.sqlite");
     let mut s3 = SqliteMarketStore::open(&db3).unwrap();
     s3.register_engine_run("run-1", 100, "engine", &c).unwrap();
-    s3.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c).unwrap();
+    s3.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c)
+        .unwrap();
     seed_filled_aiges_position(&mut s3, "ord-sl0", "p-sl0", dec!(0.10), dec!(1.09500), &c);
-    let snap_sl0 = make_snap(vec![("p-sl0", Side::Buy, "0.10", Some(dec!(0)))], dec!(10000));
+    let snap_sl0 = make_snap(
+        vec![("p-sl0", Side::Buy, "0.10", Some(dec!(0)))],
+        dec!(10000),
+    );
     assert_eq!(effective_broker_stop_loss(&snap_sl0, "p-sl0"), None);
     let a_sl0 = FakeAdapter::new(snap_sl0);
-    let r = run_reconciliation_cycle(&mut s3, &a_sl0, "rec-sl0", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    let r = run_reconciliation_cycle(
+        &mut s3,
+        &a_sl0,
+        "rec-sl0",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     assert_eq!(r.run.status, ReconciliationStatus::Mismatch);
     assert_eq!(r.protection_alarms_raised, 1);
-    assert_eq!(r.findings[0].finding_kind, ReconciliationFindingKind::UnprotectedAigesPosition);
-    assert!(s3.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into())).effective_active);
+    assert_eq!(
+        r.findings[0].finding_kind,
+        ReconciliationFindingKind::UnprotectedAigesPosition
+    );
+    assert!(
+        s3.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into()))
+            .effective_active
+    );
 
     // 2e. Stale (> 60s) and clock rollback (now < observed_at) both block entry.
     let db4 = dir.path().join("c2e.sqlite");
     let mut s4 = SqliteMarketStore::open(&db4).unwrap();
     s4.register_engine_run("run-1", 100, "engine", &c).unwrap();
-    s4.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c).unwrap();
+    s4.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c)
+        .unwrap();
     let a_clean = FakeAdapter::new(make_snap(vec![], dec!(10000)));
-    run_reconciliation_cycle(&mut s4, &a_clean, "rec-clean", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    run_reconciliation_cycle(
+        &mut s4,
+        &a_clean,
+        "rec-clean",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
 
     let c_stale = FixedClock::new(t0() + Duration::seconds(61));
-    assert!(s4.issue_authorization_token(&make_issue_req("t-stale", TEST_ACC, 60), &c_stale).unwrap_err().to_string().contains(REASON_RECONCILIATION_STALE));
+    assert!(s4
+        .issue_authorization_token(&make_issue_req("t-stale", TEST_ACC, 60), &c_stale)
+        .unwrap_err()
+        .to_string()
+        .contains(REASON_RECONCILIATION_STALE));
     let c_back = FixedClock::new(t0() - Duration::seconds(1));
-    assert!(s4.issue_authorization_token(&make_issue_req("t-back", TEST_ACC, 60), &c_back).unwrap_err().to_string().contains(REASON_RECONCILIATION_STALE));
+    assert!(s4
+        .issue_authorization_token(&make_issue_req("t-back", TEST_ACC, 60), &c_back)
+        .unwrap_err()
+        .to_string()
+        .contains(REASON_RECONCILIATION_STALE));
 }
 
 /// Criterion 3 (`FR-RISK-14`): mismatch/failure/stale appearing AFTER token issuance still
@@ -1192,16 +1418,42 @@ fn c3_mismatch_after_token_issued_blocks_consume_and_submit() {
     let c = FixedClock::new(t0());
     let limits = synthetic_limits();
     s.register_engine_run("run-1", 100, "engine", &c).unwrap();
-    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c).unwrap();
+    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c)
+        .unwrap();
 
     let a_clean = FakeAdapter::new(make_snap(vec![], dec!(10000)));
-    run_reconciliation_cycle(&mut s, &a_clean, "rec-ok", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    run_reconciliation_cycle(
+        &mut s,
+        &a_clean,
+        "rec-ok",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
 
     // Token 1 issued while CLEAN, then MISMATCH occurs before consume.
-    s.issue_authorization_token(&make_issue_req("tok-1", TEST_ACC, 120), &c).unwrap();
-    s.create_order_request(&make_order_req("ord-1", TEST_ACC), &c).unwrap();
-    let a_mis = FakeAdapter::new(make_snap(vec![("foreign-1", Side::Buy, "0.10", Some(dec!(1.09)))], dec!(10000)));
-    run_reconciliation_cycle(&mut s, &a_mis, "rec-mis", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+    s.issue_authorization_token(&make_issue_req("tok-1", TEST_ACC, 120), &c)
+        .unwrap();
+    s.create_order_request(&make_order_req("ord-1", TEST_ACC), &c)
+        .unwrap();
+    let a_mis = FakeAdapter::new(make_snap(
+        vec![("foreign-1", Side::Buy, "0.10", Some(dec!(1.09)))],
+        dec!(10000),
+    ));
+    run_reconciliation_cycle(
+        &mut s,
+        &a_mis,
+        "rec-mis",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
     let err = s
         .consume_authorization_token_and_authorize_order(
             &make_consume_req("tok-1", "cons-1", TEST_ACC),
@@ -1211,12 +1463,27 @@ fn c3_mismatch_after_token_issued_blocks_consume_and_submit() {
             &c,
         )
         .unwrap_err();
-    assert!(err.to_string().contains(REASON_RECONCILIATION_MISMATCH), "{err}");
+    assert!(
+        err.to_string().contains(REASON_RECONCILIATION_MISMATCH),
+        "{err}"
+    );
 
     // Token 2 issued and CONSUMED while CLEAN, then MISMATCH occurs before submit gate.
-    run_reconciliation_cycle(&mut s, &a_clean, "rec-ok-2", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
-    s.issue_authorization_token(&make_issue_req("tok-2", TEST_ACC, 120), &c).unwrap();
-    s.create_order_request(&make_order_req("ord-2", TEST_ACC), &c).unwrap();
+    run_reconciliation_cycle(
+        &mut s,
+        &a_clean,
+        "rec-ok-2",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
+    s.issue_authorization_token(&make_issue_req("tok-2", TEST_ACC, 120), &c)
+        .unwrap();
+    s.create_order_request(&make_order_req("ord-2", TEST_ACC), &c)
+        .unwrap();
     s.consume_authorization_token_and_authorize_order(
         &make_consume_req("tok-2", "cons-2", TEST_ACC),
         "ord-2",
@@ -1225,8 +1492,21 @@ fn c3_mismatch_after_token_issued_blocks_consume_and_submit() {
         &c,
     )
     .unwrap();
-    run_reconciliation_cycle(&mut s, &a_mis, "rec-mis-2", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
-    match s.begin_order_submission_with_baseline("ord-2", &[], "e", &c).unwrap() {
+    run_reconciliation_cycle(
+        &mut s,
+        &a_mis,
+        "rec-mis-2",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "w",
+        &c,
+    )
+    .unwrap();
+    match s
+        .begin_order_submission_with_baseline("ord-2", &[], "e", &c)
+        .unwrap()
+    {
         aiges_storage::SubmissionGateOutcome::RejectedBeforeSend { reason_code, .. } => {
             assert_eq!(reason_code, REASON_RECONCILIATION_MISMATCH);
         }
@@ -1259,14 +1539,36 @@ fn c4_close_position_succeeds_when_locked_mismatch_stale_or_kill_switch() {
             0 => FixedClock::new(t0()),
             1 => {
                 s.register_engine_run("run-1", 100, "e", &c).unwrap();
-                s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c).unwrap();
-                run_reconciliation_cycle(&mut s, &adapter, "rec-1", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+                s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c)
+                    .unwrap();
+                run_reconciliation_cycle(
+                    &mut s,
+                    &adapter,
+                    "rec-1",
+                    TEST_ACC,
+                    "run-1",
+                    Some(&limits),
+                    "w",
+                    &c,
+                )
+                .unwrap();
                 FixedClock::new(t0())
             }
             2 => {
                 s.register_engine_run("run-1", 100, "e", &c).unwrap();
-                s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c).unwrap();
-                run_reconciliation_cycle(&mut s, &adapter, "rec-1", TEST_ACC, "run-1", Some(&limits), "w", &c).unwrap();
+                s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c)
+                    .unwrap();
+                run_reconciliation_cycle(
+                    &mut s,
+                    &adapter,
+                    "rec-1",
+                    TEST_ACC,
+                    "run-1",
+                    Some(&limits),
+                    "w",
+                    &c,
+                )
+                .unwrap();
                 FixedClock::new(t0() + Duration::seconds(120))
             }
             _ => {
@@ -1296,7 +1598,10 @@ fn c4_close_position_succeeds_when_locked_mismatch_stale_or_kill_switch() {
             &close_clock,
         )
         .unwrap();
-        assert!(matches!(out, PositionCloseOutcome::Closed { .. }), "{label}: {out:?}");
+        assert!(
+            matches!(out, PositionCloseOutcome::Closed { .. }),
+            "{label}: {out:?}"
+        );
         assert_eq!(*adapter.closes.borrow(), 1, "{label}");
     }
 }
@@ -1314,16 +1619,56 @@ fn c5_three_horizon_drawdown_triggers_persistent_kill_switch_at_exact_boundary()
         let db = dir.path().join("c5-daily.sqlite");
         let mut s = SqliteMarketStore::open(&db).unwrap();
         let c = FixedClock::new("2027-01-12T01:00:00Z".parse().unwrap());
-        let o0 = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(10000), dec!(10000), dec!(0), c.now(), &limits, "w", &c).unwrap();
+        let o0 = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(10000),
+                dec!(10000),
+                dec!(0),
+                c.now(),
+                &limits,
+                "w",
+                &c,
+            )
+            .unwrap();
         assert!(o0.triggered_horizons.is_empty());
-        let o1 = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(9700.01), dec!(9700.01), dec!(0), c.now() + Duration::seconds(10), &limits, "w", &c).unwrap();
+        let o1 = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(9700.01),
+                dec!(9700.01),
+                dec!(0),
+                c.now() + Duration::seconds(10),
+                &limits,
+                "w",
+                &c,
+            )
+            .unwrap();
         assert!(o1.triggered_horizons.is_empty());
-        let o2 = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(9700.00), dec!(9700.00), dec!(0), c.now() + Duration::seconds(20), &limits, "w", &c).unwrap();
+        let o2 = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(9700.00),
+                dec!(9700.00),
+                dec!(0),
+                c.now() + Duration::seconds(20),
+                &limits,
+                "w",
+                &c,
+            )
+            .unwrap();
         assert_eq!(o2.triggered_horizons, vec![DrawdownHorizon::Daily]);
         assert!(o2.kill_switch_event_seq.is_some());
         drop(s);
         let reopened = SqliteMarketStore::open(&db).unwrap();
-        assert!(reopened.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into())).effective_active);
+        assert!(
+            reopened
+                .query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into()))
+                .effective_active
+        );
     }
 
     // 5b. Weekly exact boundary across K-11 day reset (Mon 10000 -> Tue 9800 [2% daily OK] -> Wed 9400 [6% weekly breach]).
@@ -1333,13 +1678,62 @@ fn c5_three_horizon_drawdown_triggers_persistent_kill_switch_at_exact_boundary()
         let mon: DateTime<Utc> = "2027-01-11T00:05:00Z".parse().unwrap();
         let tue: DateTime<Utc> = "2027-01-12T00:05:00Z".parse().unwrap();
         let wed: DateTime<Utc> = "2027-01-13T00:05:00Z".parse().unwrap();
-        s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(10000), dec!(10000), dec!(0), mon, &limits, "w", &FixedClock::new(mon)).unwrap();
-        let o_tue = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(9600), dec!(9600), dec!(0), tue, &limits, "w", &FixedClock::new(tue)).unwrap();
+        s.record_equity_and_check_drawdown(
+            TEST_ACC,
+            None,
+            dec!(10000),
+            dec!(10000),
+            dec!(0),
+            mon,
+            &limits,
+            "w",
+            &FixedClock::new(mon),
+        )
+        .unwrap();
+        let o_tue = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(9600),
+                dec!(9600),
+                dec!(0),
+                tue,
+                &limits,
+                "w",
+                &FixedClock::new(tue),
+            )
+            .unwrap();
         assert!(o_tue.triggered_horizons.is_empty()); // 4% from mon, wait: daily resets to 9600 on tue
-        let o_wed = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(9400.01), dec!(9400.01), dec!(0), wed, &limits, "w", &FixedClock::new(wed)).unwrap();
+        let o_wed = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(9400.01),
+                dec!(9400.01),
+                dec!(0),
+                wed,
+                &limits,
+                "w",
+                &FixedClock::new(wed),
+            )
+            .unwrap();
         assert!(o_wed.triggered_horizons.is_empty());
-        let o_breach = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(9400.00), dec!(9400.00), dec!(0), wed + Duration::seconds(5), &limits, "w", &FixedClock::new(wed + Duration::seconds(5))).unwrap();
-        assert!(o_breach.triggered_horizons.contains(&DrawdownHorizon::Weekly));
+        let o_breach = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(9400.00),
+                dec!(9400.00),
+                dec!(0),
+                wed + Duration::seconds(5),
+                &limits,
+                "w",
+                &FixedClock::new(wed + Duration::seconds(5)),
+            )
+            .unwrap();
+        assert!(o_breach
+            .triggered_horizons
+            .contains(&DrawdownHorizon::Weekly));
     }
 
     // 5c. Peak-to-trough exact boundary across K-11 week reset (Week1 peak 12000 -> Week2 starts 11000 -> 10800 = 10% from 12000 peak).
@@ -1349,11 +1743,57 @@ fn c5_three_horizon_drawdown_triggers_persistent_kill_switch_at_exact_boundary()
         let w1: DateTime<Utc> = "2027-01-05T10:00:00Z".parse().unwrap();
         let w2: DateTime<Utc> = "2027-01-11T00:05:00Z".parse().unwrap();
         let w2b: DateTime<Utc> = "2027-01-12T00:05:00Z".parse().unwrap();
-        s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(12000), dec!(12000), dec!(0), w1, &limits, "w", &FixedClock::new(w1)).unwrap();
-        s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(11000), dec!(11000), dec!(0), w2, &limits, "w", &FixedClock::new(w2)).unwrap();
-        let o_ok = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(10800.01), dec!(10800.01), dec!(0), w2b, &limits, "w", &FixedClock::new(w2b)).unwrap();
+        s.record_equity_and_check_drawdown(
+            TEST_ACC,
+            None,
+            dec!(12000),
+            dec!(12000),
+            dec!(0),
+            w1,
+            &limits,
+            "w",
+            &FixedClock::new(w1),
+        )
+        .unwrap();
+        s.record_equity_and_check_drawdown(
+            TEST_ACC,
+            None,
+            dec!(11000),
+            dec!(11000),
+            dec!(0),
+            w2,
+            &limits,
+            "w",
+            &FixedClock::new(w2),
+        )
+        .unwrap();
+        let o_ok = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(10800.01),
+                dec!(10800.01),
+                dec!(0),
+                w2b,
+                &limits,
+                "w",
+                &FixedClock::new(w2b),
+            )
+            .unwrap();
         assert!(o_ok.triggered_horizons.is_empty());
-        let o_hit = s.record_equity_and_check_drawdown(TEST_ACC, None, dec!(10800.00), dec!(10800.00), dec!(0), w2b + Duration::seconds(5), &limits, "w", &FixedClock::new(w2b + Duration::seconds(5))).unwrap();
+        let o_hit = s
+            .record_equity_and_check_drawdown(
+                TEST_ACC,
+                None,
+                dec!(10800.00),
+                dec!(10800.00),
+                dec!(0),
+                w2b + Duration::seconds(5),
+                &limits,
+                "w",
+                &FixedClock::new(w2b + Duration::seconds(5)),
+            )
+            .unwrap();
         assert_eq!(o_hit.triggered_horizons, vec![DrawdownHorizon::Peak]);
     }
 }
@@ -1368,16 +1808,33 @@ fn c6_broker_unreadable_and_missing_drawdown_config_fail_closed() {
 
     // 6a. Real CLI without --drawdown-config -> exit non-zero, FAILED recorded, entry locked.
     let out_no_dd = Command::new(bin)
-        .args(["account-safety", "run", "--db", db.to_str().unwrap(), "--account-id", TEST_ACC, "--once"])
+        .args([
+            "account-safety",
+            "run",
+            "--db",
+            db.to_str().unwrap(),
+            "--account-id",
+            TEST_ACC,
+            "--once",
+        ])
         .output()
         .unwrap();
-    assert!(!out_no_dd.status.success(), "missing drawdown config must fail non-zero");
+    assert!(
+        !out_no_dd.status.success(),
+        "missing drawdown config must fail non-zero"
+    );
     let mut s = SqliteMarketStore::open(&db).unwrap();
     let c = FixedClock::new(Utc::now());
-    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c).unwrap();
-    let status = s.query_account_safety_status(TEST_ACC, c.now(), 60).unwrap();
+    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "ok", &c)
+        .unwrap();
+    let status = s
+        .query_account_safety_status(TEST_ACC, c.now(), 60)
+        .unwrap();
     assert!(!status.entry_allowed);
-    assert_eq!(status.entry_block_reason.as_deref(), Some(REASON_DRAWDOWN_LIMITS_NOT_CONFIGURED));
+    assert_eq!(
+        status.entry_block_reason.as_deref(),
+        Some(REASON_DRAWDOWN_LIMITS_NOT_CONFIGURED)
+    );
 
     // 6b. Real CLI with drawdown config but unreachable broker env -> exit non-zero, FAILED recorded.
     let dd_path = dir.path().join("dd.toml");
@@ -1388,10 +1845,14 @@ fn c6_broker_unreadable_and_missing_drawdown_config_fail_closed() {
     .unwrap();
     let out_bad_broker = Command::new(bin)
         .args([
-            "account-safety", "run",
-            "--db", db.to_str().unwrap(),
-            "--account-id", TEST_ACC,
-            "--drawdown-config", dd_path.to_str().unwrap(),
+            "account-safety",
+            "run",
+            "--db",
+            db.to_str().unwrap(),
+            "--account-id",
+            TEST_ACC,
+            "--drawdown-config",
+            dd_path.to_str().unwrap(),
             "--once",
         ])
         .env_remove("EXN_DEMO_API_KEY")
@@ -1399,16 +1860,43 @@ fn c6_broker_unreadable_and_missing_drawdown_config_fail_closed() {
         .env_remove("EXN_APIKEY")
         .output()
         .unwrap();
-    assert!(!out_bad_broker.status.success(), "missing broker env creds must fail non-zero");
-    let status2 = s.query_account_safety_status(TEST_ACC, Utc::now(), 60).unwrap();
+    assert!(
+        !out_bad_broker.status.success(),
+        "missing broker env creds must fail non-zero"
+    );
+    s.activate_entry(
+        TEST_ACC,
+        AuthorizationOrigin::Manual,
+        "owner",
+        "re-activate on new run",
+        &FixedClock::new(Utc::now()),
+    )
+    .unwrap();
+    let status2 = s
+        .query_account_safety_status(TEST_ACC, Utc::now(), 60)
+        .unwrap();
     assert!(!status2.entry_allowed);
-    assert_eq!(status2.latest_reconciliation_status, Some(ReconciliationStatus::Failed));
-    assert_eq!(status2.entry_block_reason.as_deref(), Some(REASON_RECONCILIATION_FAILED));
+    assert_eq!(
+        status2.latest_reconciliation_status,
+        Some(ReconciliationStatus::Failed)
+    );
+    assert_eq!(
+        status2.entry_block_reason.as_deref(),
+        Some(REASON_RECONCILIATION_FAILED)
+    );
 
     // 6c. Single-instance lock refuses a second account-safety runner on the same DB dir.
     let _lock = InstanceLock::acquire(dir.path()).unwrap();
     let out_locked = Command::new(bin)
-        .args(["account-safety", "run", "--db", db.to_str().unwrap(), "--account-id", TEST_ACC, "--once"])
+        .args([
+            "account-safety",
+            "run",
+            "--db",
+            db.to_str().unwrap(),
+            "--account-id",
+            TEST_ACC,
+            "--once",
+        ])
         .output()
         .unwrap();
     assert!(!out_locked.status.success());
@@ -1431,8 +1919,16 @@ fn c6_broker_unreadable_and_missing_drawdown_config_fail_closed() {
     )
     .unwrap();
     assert_eq!(rep.run.status, ReconciliationStatus::Failed);
-    let err = s.issue_authorization_token(&make_issue_req("t-fail", TEST_ACC, 60), &FixedClock::new(Utc::now())).unwrap_err();
-    assert!(err.to_string().contains(REASON_RECONCILIATION_FAILED), "{err}");
+    let err = s
+        .issue_authorization_token(
+            &make_issue_req("t-fail", TEST_ACC, 60),
+            &FixedClock::new(Utc::now()),
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains(REASON_RECONCILIATION_FAILED),
+        "{err}"
+    );
     // Silence unused kill-switch warning check by verifying status remains readable.
     assert!(!err.to_string().contains(REASON_KILL_SWITCH_ACTIVE));
 
@@ -1486,9 +1982,13 @@ fn c7_non_human_activation_and_acknowledgement_rejected_and_logged() {
         AuthorizationOrigin::Mcp,
         AuthorizationOrigin::L2Approval,
     ] {
-        let e1 = s.activate_entry(TEST_ACC, origin, "owner", "nope", &c).unwrap_err();
+        let e1 = s
+            .activate_entry(TEST_ACC, origin, "owner", "nope", &c)
+            .unwrap_err();
         assert!(e1.to_string().contains(REASON_FORBIDDEN_ORIGIN), "{e1}");
-        let e2 = s.deactivate_entry(TEST_ACC, origin, "owner", "nope", &c).unwrap_err();
+        let e2 = s
+            .deactivate_entry(TEST_ACC, origin, "owner", "nope", &c)
+            .unwrap_err();
         assert!(e2.to_string().contains(REASON_FORBIDDEN_ORIGIN), "{e2}");
         let e3 = s
             .acknowledge_broker_position(
@@ -1540,7 +2040,9 @@ fn c7_non_human_activation_and_acknowledgement_rejected_and_logged() {
         e.action,
         EntryActivationAction::ActivateRejected | EntryActivationAction::DeactivateRejected
     )));
-    let ack_events = s.list_position_reconciliation_events(TEST_ACC, "pos-x").unwrap();
+    let ack_events = s
+        .list_position_reconciliation_events(TEST_ACC, "pos-x")
+        .unwrap();
     assert_eq!(ack_events.len(), 9);
     assert!(ack_events
         .iter()
@@ -1550,12 +2052,18 @@ fn c7_non_human_activation_and_acknowledgement_rejected_and_logged() {
     let bin = env!("CARGO_BIN_EXE_aiges-worker");
     let cli_out = Command::new(bin)
         .args([
-            "account-safety", "activate-entry",
-            "--db", db.to_str().unwrap(),
-            "--account-id", TEST_ACC,
-            "--actor", "owner",
-            "--reason", "bot try",
-            "--origin", "BOT",
+            "account-safety",
+            "activate-entry",
+            "--db",
+            db.to_str().unwrap(),
+            "--account-id",
+            TEST_ACC,
+            "--actor",
+            "owner",
+            "--reason",
+            "bot try",
+            "--origin",
+            "BOT",
         ])
         .output()
         .unwrap();

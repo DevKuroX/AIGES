@@ -24,7 +24,9 @@ use aiges_domain::{
     ReconciliationStatus, REASON_DRAWDOWN_LIMITS_NOT_CONFIGURED,
     REASON_UNPROTECTED_POSITION_MISSING_SL,
 };
-use aiges_execution::{ExecutionAdapter, OrderState, OrderType, PositionState, Side, TradingSnapshot};
+use aiges_execution::{
+    ExecutionAdapter, OrderState, OrderType, PositionState, Side, TradingSnapshot,
+};
 use aiges_storage::{NewReconciliationFinding, SqliteMarketStore};
 use serde::{Deserialize, Serialize};
 
@@ -77,7 +79,10 @@ fn side_to_direction(side: Side) -> OrderDirection {
 
 /// Returns the effective active stop loss for `position_id`, treating missing, `0`, or
 /// negative values strictly as `None` (Exness reports removed SL as `0`).
-pub fn effective_broker_stop_loss(snapshot: &TradingSnapshot, position_id: &str) -> Option<Decimal> {
+pub fn effective_broker_stop_loss(
+    snapshot: &TradingSnapshot,
+    position_id: &str,
+) -> Option<Decimal> {
     snapshot.orders.iter().find_map(|ord| {
         if ord.order_type == OrderType::Sltp
             && ord.position_id.as_deref() == Some(position_id)
@@ -105,6 +110,7 @@ pub fn resolve_drawdown_limits(
 
 /// Records a `FAILED` reconciliation run when the broker adapter cannot be constructed or read
 /// before entering the snapshot comparison loop (fail-closed, keeps entries blocked).
+#[allow(clippy::too_many_arguments)]
 pub fn record_failed_reconciliation_cycle(
     store: &mut SqliteMarketStore,
     reconcile_id: &str,
@@ -264,7 +270,9 @@ fn run_reconciliation_cycle_inner(
                 &engine_run_id,
                 false,
                 ReconciliationFindingKind::DrawdownLimitsNotConfigured,
-                &format!("{reason_code}: drawdown limits config is required before entries may open"),
+                &format!(
+                    "{reason_code}: drawdown limits config is required before entries may open"
+                ),
                 &actor,
                 clock,
             );
@@ -283,13 +291,19 @@ fn run_reconciliation_cycle_inner(
                 broker_position_id: None,
                 order_id: Some(entry.order_id),
                 severity: FindingSeverity::Mismatch,
-                detail: format!("unresolved UNKNOWN order/close: {} ({})", entry.reason_code, entry.detail),
+                detail: format!(
+                    "unresolved UNKNOWN order/close: {} ({})",
+                    entry.reason_code, entry.detail
+                ),
             });
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    hook.on_point(AccountSafetyCrashHookPoint::AfterUnknownOrdersReconciled, store);
+    hook.on_point(
+        AccountSafetyCrashHookPoint::AfterUnknownOrdersReconciled,
+        store,
+    );
 
     // 4. Read one broker snapshot; unreadable broker => FAILED (keeps entries blocked).
     let observed_at = clock.now();
@@ -462,9 +476,7 @@ fn run_reconciliation_cycle_inner(
         }
         let broker_dir = side_to_direction(broker_pos.direction);
         let ack_matches = match store.latest_external_ack_for_position(&account_id, pos_id)? {
-            Some(ack) => {
-                ack.direction == Some(broker_dir) && ack.volume == Some(broker_pos.volume)
-            }
+            Some(ack) => ack.direction == Some(broker_dir) && ack.volume == Some(broker_pos.volume),
             None => false,
         };
         if !ack_matches {
@@ -521,7 +533,10 @@ fn run_reconciliation_cycle_inner(
     )?;
 
     #[cfg(any(test, feature = "test-support"))]
-    hook.on_point(AccountSafetyCrashHookPoint::AfterReconciliationCommitted, store);
+    hook.on_point(
+        AccountSafetyCrashHookPoint::AfterReconciliationCommitted,
+        store,
+    );
 
     Ok(ReconciliationCycleReport {
         run,

@@ -3791,10 +3791,9 @@ fn latest_engine_run_in_conn(conn: &Connection) -> Result<Option<EngineRunRecord
     let Some((run_seq, run_id, pid_i64, actor, started_raw)) = row_opt else {
         return Ok(None);
     };
-    let pid = u32::try_from(pid_i64)
-        .map_err(|_| format!("invalid engine_runs.pid '{pid_i64}'"))?;
-    let started_at =
-        utc_from_text(&started_raw).map_err(|e| format!("invalid started_at '{started_raw}': {e}"))?;
+    let pid = u32::try_from(pid_i64).map_err(|_| format!("invalid engine_runs.pid '{pid_i64}'"))?;
+    let started_at = utc_from_text(&started_raw)
+        .map_err(|e| format!("invalid started_at '{started_raw}': {e}"))?;
     Ok(Some(EngineRunRecord {
         run_seq,
         run_id,
@@ -4495,8 +4494,16 @@ impl SqliteMarketStore {
         let mut evaluations = Vec::with_capacity(3);
         let mut triggered_horizons = Vec::new();
         for (horizon, ref_eq, limit_pct) in [
-            (DrawdownHorizon::Daily, day_start, limits.max_daily_drawdown_pct),
-            (DrawdownHorizon::Weekly, week_start, limits.max_weekly_drawdown_pct),
+            (
+                DrawdownHorizon::Daily,
+                day_start,
+                limits.max_daily_drawdown_pct,
+            ),
+            (
+                DrawdownHorizon::Weekly,
+                week_start,
+                limits.max_weekly_drawdown_pct,
+            ),
             (DrawdownHorizon::Peak, peak, limits.max_peak_drawdown_pct),
         ] {
             let drawdown_amount = (ref_eq - equity).max(Decimal::ZERO);
@@ -5073,8 +5080,9 @@ impl SqliteMarketStore {
             recorded_raw,
         ) in rows
         {
-            let action = EntryActivationAction::parse(&action_raw)
-                .ok_or_else(|| DomainError::StorageError(format!("corrupt action '{action_raw}'")))?;
+            let action = EntryActivationAction::parse(&action_raw).ok_or_else(|| {
+                DomainError::StorageError(format!("corrupt action '{action_raw}'"))
+            })?;
             out.push(EntryActivationEventRecord {
                 event_seq,
                 account_id,
@@ -5143,9 +5151,10 @@ impl SqliteMarketStore {
             recorded_raw,
         ) in rows
         {
-            let event_kind = PositionReconciliationEventKind::parse(&kind_raw).ok_or_else(|| {
-                DomainError::StorageError(format!("corrupt event_kind '{kind_raw}'"))
-            })?;
+            let event_kind =
+                PositionReconciliationEventKind::parse(&kind_raw).ok_or_else(|| {
+                    DomainError::StorageError(format!("corrupt event_kind '{kind_raw}'"))
+                })?;
             let direction = match dir_raw {
                 Some(ref s) => OrderDirection::parse(s),
                 None => None,
@@ -5183,13 +5192,16 @@ impl SqliteMarketStore {
         now: DateTime<Utc>,
         max_reconcile_age_secs: i64,
     ) -> DomainResult<AccountSafetyStatusReport> {
-        let latest_run = latest_engine_run_in_conn(&self.conn).map_err(DomainError::StorageError)?;
+        let latest_run =
+            latest_engine_run_in_conn(&self.conn).map_err(DomainError::StorageError)?;
         let latest_act = latest_effective_activation_in_conn(&self.conn, account_id)
             .map_err(DomainError::StorageError)?;
         let latest_rec = latest_reconciliation_run_in_conn(&self.conn, account_id)
             .map_err(DomainError::StorageError)?;
-        let kill_switch =
-            read_kill_switch_status_in_conn(&self.conn, &KillSwitchScope::Account(account_id.to_string()));
+        let kill_switch = read_kill_switch_status_in_conn(
+            &self.conn,
+            &KillSwitchScope::Account(account_id.to_string()),
+        );
 
         let latest_engine_run_id = latest_run.as_ref().map(|r| r.run_id.clone());
         let (latest_activation_action, latest_activation_run_id) = match latest_act {
@@ -5214,11 +5226,7 @@ impl SqliteMarketStore {
         };
         let (entry_allowed, entry_block_reason, entry_block_detail) = match gate_res {
             Ok(()) => (true, None, None),
-            Err(rej) => (
-                false,
-                Some(rej.reason_code.to_string()),
-                Some(rej.detail),
-            ),
+            Err(rej) => (false, Some(rej.reason_code.to_string()), Some(rej.detail)),
         };
 
         Ok(AccountSafetyStatusReport {
