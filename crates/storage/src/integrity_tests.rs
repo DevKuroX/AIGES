@@ -1675,6 +1675,8 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "job_reports",
             "kill_switch_events",
             "ledger_segment_refs",
+            "listing_registry_versions",
+            "market_profile_versions",
             "order_broker_updates",
             "order_events",
             "order_requests",
@@ -3052,7 +3054,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -4428,7 +4430,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4704,7 +4706,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 52);
+        assert_eq!(tables.len(), 54);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -5557,7 +5559,7 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
@@ -5676,7 +5678,7 @@ fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_o
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
     assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
@@ -7293,7 +7295,7 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
         "drawdown_peak_resets",
     ];
     let store = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(store.current_schema_version().unwrap(), 20);
+    assert_eq!(store.current_schema_version().unwrap(), 21);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 
