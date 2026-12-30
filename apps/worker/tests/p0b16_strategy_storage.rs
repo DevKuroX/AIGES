@@ -1915,7 +1915,7 @@ fn c11_legacy_option_a_db_opens_and_reports_not_read_as_state() {
     // migrate it into strategy_trials / strategy_decisions or count it for SP-03.
     {
         let store = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(store.current_schema_version().unwrap(), 20);
+        assert_eq!(store.current_schema_version().unwrap(), 21);
         assert!(store
             .load_report_json("rep-legacy-opt-a")
             .unwrap()

@@ -1,0 +1,60 @@
+# AIGES registry market profile — Exness crypto CFD (P0A-07 A-09, D1-D5 Opsi A).
+# Values are copied from the provider getInstrumentCondition capture taken by the lead
+# on 2026-12-30 (files exness_*.json); observed_at is the per-instrument capture time.
+# valid_from 2019-01-01 with observed_at/recorded_at December 2026 is a retrospective
+# static assumption (D1 Opsi A): StrictPointInTime rejects decisions before recorded_at.
+version = "registry-profile-v1"
+status = "p0a07_registry_market_profile_v1"
+source = "config/market_profile.exness_crypto_v0_1.toml"
+
+[[profiles]]
+listing_id = "exness:EXNESS_OTC:BTCUSD:SPOT"
+canonical_instrument_id = "BTCUSD"
+market_class = "crypto"
+venue_id = "EXNESS_OTC"
+provider_id = "exness"
+symbol = "BTCUSD"
+contract_type = "cfd"
+base_currency = "BTC"
+quote_currency = "USD"
+price_currency = "USD"
+settlement_currency = "USD"
+contract_size = "1"
+lot_min = "0.01"
+lot_step = "0.01"
+lot_max = "200"
+point_digits = 2
+tick_tiers = [{ min_price_inclusive = "0", tick_size = "0.01" }]
+session_timezone = "UTC"
+calendar_venue_id = "EXNESS_CRYPTO"
+profile_version = "market-profile-exness-crypto-v0.1"
+origin_mode = "retrospective_static_assumption"
+observed_at = "2026-12-30T02:05:24.460072176+00:00"
+recorded_at = "2026-12-30T02:06:00Z"
+valid_from = "2019-01-01T00:00:00Z"
+
+[[profiles]]
+listing_id = "exness:EXNESS_OTC:ETHUSD:SPOT"
+canonical_instrument_id = "ETHUSD"
+market_class = "crypto"
+venue_id = "EXNESS_OTC"
+provider_id = "exness"
+symbol = "ETHUSD"
+contract_type = "cfd"
+base_currency = "ETH"
+quote_currency = "USD"
+price_currency = "USD"
+settlement_currency = "USD"
+contract_size = "1"
+lot_min = "0.1"
+lot_step = "0.01"
+lot_max = "2000"
+point_digits = 2
+tick_tiers = [{ min_price_inclusive = "0", tick_size = "0.01" }]
+session_timezone = "UTC"
+calendar_venue_id = "EXNESS_CRYPTO"
+profile_version = "market-profile-exness-crypto-v0.1"
+origin_mode = "retrospective_static_assumption"
+observed_at = "2026-12-30T02:05:24.972842163+00:00"
+recorded_at = "2026-12-30T02:06:00Z"
+valid_from = "2019-01-01T00:00:00Z"

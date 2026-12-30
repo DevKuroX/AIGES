@@ -122,6 +122,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "account_safety",
         sql: include_str!("../migrations/0020_account_safety.sql"),
     },
+    Migration {
+        version: 21,
+        name: "versioned_registry_profiles",
+        sql: include_str!("../migrations/0021_versioned_registry_profiles.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]

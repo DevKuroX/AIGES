@@ -26,8 +26,14 @@ use crate::decision::{
     Tier1MasterRules,
 };
 use crate::error::{DomainError, DomainResult};
-use crate::identity::MarketClass;
-use crate::profile::{MarketProfileSpec, TickSizeTier};
+use crate::identity::{
+    CanonicalInstrumentId, ContractType, CurrencyCode, ListingId, MarketClass, ProviderId, Symbol,
+    VenueId,
+};
+use crate::profile::{
+    ListingMarketProfile, MarketProfileSpec, ProviderHealthThresholdPair,
+    ProviderHealthThresholdsSpec, RegistryProfileBundle, TickSizeTier,
+};
 
 pub const MASTER_RULES_EXPLORATORY_P0_VERSION: &str = "master-rules-exploratory-p0-v0.1";
 pub const MASTER_RULES_TIER1_EXPLORATORY_VERSION: &str = "master-rules-tier1-exploratory-v0.1";
@@ -715,6 +721,372 @@ pub fn load_market_profile_spec_from_str(content: &str) -> DomainResult<MarketPr
 /// Loads a Market Profile specification TOML file fail-closed.
 pub fn load_market_profile_spec(path: &Path) -> DomainResult<MarketProfileSpec> {
     load_market_profile_spec_from_str(&read_config_file(path)?)
+}
+
+/// Format version/status accepted by `load_registry_profile_bundle_from_str` (P0A-07).
+pub const REGISTRY_PROFILE_BUNDLE_VERSION: &str = "registry-profile-v1";
+pub const REGISTRY_PROFILE_BUNDLE_STATUS: &str = "p0a07_registry_market_profile_v1";
+/// Format version/status accepted by `load_provider_health_thresholds_from_str` (`FR-DATA-12` design).
+pub const PROVIDER_HEALTH_THRESHOLDS_VERSION: &str = "provider-health-thresholds-v0.1";
+pub const PROVIDER_HEALTH_THRESHOLDS_STATUS: &str = "exploratory_p0_design";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRegistryProfileBundle {
+    version: Option<String>,
+    status: Option<String>,
+    source: Option<String>,
+    profiles: Option<Vec<RawListingMarketProfile>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawListingMarketProfile {
+    listing_id: Option<String>,
+    canonical_instrument_id: Option<String>,
+    market_class: Option<String>,
+    venue_id: Option<String>,
+    provider_id: Option<String>,
+    symbol: Option<String>,
+    contract_type: Option<String>,
+    base_currency: Option<String>,
+    quote_currency: Option<String>,
+    price_currency: Option<String>,
+    settlement_currency: Option<String>,
+    contract_size: Option<String>,
+    lot_min: Option<String>,
+    lot_step: Option<String>,
+    lot_max: Option<String>,
+    min_notional: Option<String>,
+    point_digits: Option<u8>,
+    tick_tiers: Option<Vec<RawTickSizeTier>>,
+    session_timezone: Option<String>,
+    calendar_venue_id: Option<String>,
+    daily_price_limit_pct: Option<String>,
+    profile_version: Option<String>,
+    origin_mode: Option<String>,
+    observed_at: Option<String>,
+    recorded_at: Option<String>,
+    valid_from: Option<String>,
+    valid_to: Option<String>,
+}
+
+fn parse_registry_tick_tiers(
+    context: &str,
+    raw_tiers: Vec<RawTickSizeTier>,
+) -> DomainResult<Vec<TickSizeTier>> {
+    if raw_tiers.is_empty() {
+        return Err(DomainError::ValidationError(format!(
+            "{context}: tick_tiers must contain at least one tier"
+        )));
+    }
+    let mut tick_tiers = Vec::with_capacity(raw_tiers.len());
+    let total = raw_tiers.len();
+    for (idx, raw_tier) in raw_tiers.into_iter().enumerate() {
+        let field = |name: &str| format!("{context}.tick_tiers[{idx}].{name}");
+        let min_price_inclusive = parse_decimal(
+            &field("min_price_inclusive"),
+            &required(raw_tier.min_price_inclusive, &field("min_price_inclusive"))?,
+        )?;
+        let tick_size = parse_decimal(
+            &field("tick_size"),
+            &required(raw_tier.tick_size, &field("tick_size"))?,
+        )?;
+        let max_price_exclusive = match raw_tier.max_price_exclusive {
+            None => None,
+            Some(raw_max) => Some(parse_decimal(&field("max_price_exclusive"), &raw_max)?),
+        };
+        if min_price_inclusive < Decimal::ZERO {
+            return Err(DomainError::ValidationError(format!(
+                "{} must be >= 0, got {min_price_inclusive}",
+                field("min_price_inclusive")
+            )));
+        }
+        if tick_size <= Decimal::ZERO {
+            return Err(DomainError::ValidationError(format!(
+                "{} must be > 0, got {tick_size}",
+                field("tick_size")
+            )));
+        }
+        if let Some(max) = max_price_exclusive {
+            if max <= min_price_inclusive {
+                return Err(DomainError::ValidationError(format!(
+                    "{} ({max}) must be > {} ({min_price_inclusive})",
+                    field("max_price_exclusive"),
+                    field("min_price_inclusive")
+                )));
+            }
+        }
+        let is_last = idx + 1 == total;
+        if is_last && max_price_exclusive.is_some() {
+            return Err(DomainError::ValidationError(format!(
+                "{context}: last tick tier must be open-ended (max_price_exclusive absent)"
+            )));
+        }
+        if !is_last && max_price_exclusive.is_none() {
+            return Err(DomainError::ValidationError(format!(
+                "{} is missing but only the last tick tier may omit max_price_exclusive",
+                field("max_price_exclusive")
+            )));
+        }
+        tick_tiers.push(TickSizeTier {
+            min_price_inclusive,
+            max_price_exclusive,
+            tick_size,
+        });
+    }
+    if tick_tiers[0].min_price_inclusive != Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "{context}: the first tick tier must start at min_price_inclusive = 0"
+        )));
+    }
+    for pair in tick_tiers.windows(2) {
+        if pair[0].max_price_exclusive != Some(pair[1].min_price_inclusive) {
+            return Err(DomainError::ValidationError(format!(
+                "{context}: tick tiers must be contiguous and ascending: tier ending {:?} does not meet next tier starting {}",
+                pair[0].max_price_exclusive, pair[1].min_price_inclusive
+            )));
+        }
+    }
+    Ok(tick_tiers)
+}
+
+fn parse_contract_type(raw: &str) -> DomainResult<ContractType> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "spot" => Ok(ContractType::Spot),
+        "cfd" => Ok(ContractType::Cfd),
+        "future" => Ok(ContractType::Future),
+        other => Err(DomainError::ValidationError(format!(
+            "unknown contract_type '{other}' in registry market profile"
+        ))),
+    }
+}
+
+/// Parses and validates a multi-class registry market profile bundle TOML document.
+/// Fail-closed: unknown versions/fields, invalid contract grids, dishonest
+/// `observed_point_in_time` claims, and overlapping intervals for one listing are errors.
+pub fn load_registry_profile_bundle_from_str(content: &str) -> DomainResult<RegistryProfileBundle> {
+    let raw: RawRegistryProfileBundle = toml::from_str(content).map_err(|err| {
+        DomainError::ValidationError(format!("invalid registry market profile TOML: {err}"))
+    })?;
+    let version = required(raw.version, "version")?;
+    if version != REGISTRY_PROFILE_BUNDLE_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown registry market profile version '{version}' (known: {REGISTRY_PROFILE_BUNDLE_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != REGISTRY_PROFILE_BUNDLE_STATUS {
+        return Err(DomainError::ValidationError(format!(
+            "registry market profile status must be '{REGISTRY_PROFILE_BUNDLE_STATUS}', got '{status}'"
+        )));
+    }
+    let source = required(raw.source, "source")?;
+    let raw_profiles = required(raw.profiles, "profiles")?;
+    let mut profiles = Vec::with_capacity(raw_profiles.len());
+    for (idx, raw_profile) in raw_profiles.into_iter().enumerate() {
+        let ctx = format!("profiles[{idx}]");
+        let field = |name: &str| format!("{ctx}.{name}");
+        let listing_id = ListingId::new(&required(raw_profile.listing_id, &field("listing_id"))?)?;
+        let canonical_instrument_id = CanonicalInstrumentId::new(&required(
+            raw_profile.canonical_instrument_id,
+            &field("canonical_instrument_id"),
+        )?)?;
+        let market_class =
+            MarketClass::parse(&required(raw_profile.market_class, &field("market_class"))?)?;
+        let venue_id = VenueId::new(&required(raw_profile.venue_id, &field("venue_id"))?)?;
+        let provider_id =
+            ProviderId::new(&required(raw_profile.provider_id, &field("provider_id"))?)?;
+        let symbol = Symbol::new(&required(raw_profile.symbol, &field("symbol"))?)?;
+        let contract_type = parse_contract_type(&required(
+            raw_profile.contract_type,
+            &field("contract_type"),
+        )?)?;
+        let base_currency = CurrencyCode::new(&required(
+            raw_profile.base_currency,
+            &field("base_currency"),
+        )?)?;
+        let quote_currency = CurrencyCode::new(&required(
+            raw_profile.quote_currency,
+            &field("quote_currency"),
+        )?)?;
+        let price_currency = CurrencyCode::new(&required(
+            raw_profile.price_currency,
+            &field("price_currency"),
+        )?)?;
+        let settlement_currency = CurrencyCode::new(&required(
+            raw_profile.settlement_currency,
+            &field("settlement_currency"),
+        )?)?;
+        let contract_size = parse_decimal(
+            &field("contract_size"),
+            &required(raw_profile.contract_size, &field("contract_size"))?,
+        )?;
+        let lot_min = parse_decimal(
+            &field("lot_min"),
+            &required(raw_profile.lot_min, &field("lot_min"))?,
+        )?;
+        let lot_step = parse_decimal(
+            &field("lot_step"),
+            &required(raw_profile.lot_step, &field("lot_step"))?,
+        )?;
+        let lot_max = raw_profile
+            .lot_max
+            .map(|v| parse_decimal(&field("lot_max"), &v))
+            .transpose()?;
+        let min_notional = raw_profile
+            .min_notional
+            .map(|v| parse_decimal(&field("min_notional"), &v))
+            .transpose()?;
+        let tick_tiers = parse_registry_tick_tiers(
+            &ctx,
+            required(raw_profile.tick_tiers, &field("tick_tiers"))?,
+        )?;
+        let session_timezone = required(raw_profile.session_timezone, &field("session_timezone"))?;
+        let calendar_venue_id = VenueId::new(&required(
+            raw_profile.calendar_venue_id,
+            &field("calendar_venue_id"),
+        )?)?;
+        let daily_price_limit_pct = raw_profile
+            .daily_price_limit_pct
+            .map(|v| parse_decimal(&field("daily_price_limit_pct"), &v))
+            .transpose()?;
+        let profile_version = required(raw_profile.profile_version, &field("profile_version"))?;
+        let origin_mode = crate::profile::ProfileOriginMode::parse(&required(
+            raw_profile.origin_mode,
+            &field("origin_mode"),
+        )?)?;
+        let observed_at =
+            crate::utc_from_text(&required(raw_profile.observed_at, &field("observed_at"))?)?;
+        let recorded_at =
+            crate::utc_from_text(&required(raw_profile.recorded_at, &field("recorded_at"))?)?;
+        let valid_from =
+            crate::utc_from_text(&required(raw_profile.valid_from, &field("valid_from"))?)?;
+        let valid_to = raw_profile
+            .valid_to
+            .map(|v| crate::utc_from_text(&v))
+            .transpose()?;
+        profiles.push(ListingMarketProfile {
+            listing_id,
+            canonical_instrument_id,
+            market_class,
+            venue_id,
+            provider_id,
+            symbol,
+            contract_type,
+            base_currency,
+            quote_currency,
+            price_currency,
+            settlement_currency,
+            contract_size,
+            lot_min,
+            lot_step,
+            lot_max,
+            min_notional,
+            point_digits: raw_profile.point_digits,
+            tick_tiers,
+            session_timezone,
+            calendar_venue_id,
+            daily_price_limit_pct,
+            profile_version,
+            spec_sha256: config_sha256(content),
+            source: source.clone(),
+            origin_mode,
+            observed_at,
+            recorded_at,
+            valid_from,
+            valid_to,
+        });
+    }
+    let bundle = RegistryProfileBundle {
+        version,
+        status,
+        source,
+        sha256: config_sha256(content),
+        profiles,
+    };
+    bundle.validate()?;
+    Ok(bundle)
+}
+
+/// Loads a registry market profile bundle TOML file fail-closed.
+pub fn load_registry_profile_bundle(path: &Path) -> DomainResult<RegistryProfileBundle> {
+    load_registry_profile_bundle_from_str(&read_config_file(path)?)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProviderHealthThresholdPair {
+    degraded: Option<String>,
+    critical: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProviderHealthThresholds {
+    version: Option<String>,
+    status: Option<String>,
+    gap_rate_1h: Option<RawProviderHealthThresholdPair>,
+    gap_rate_6h: Option<RawProviderHealthThresholdPair>,
+    gap_rate_24h: Option<RawProviderHealthThresholdPair>,
+    staleness_rate: Option<RawProviderHealthThresholdPair>,
+    drift_mean_ms: Option<RawProviderHealthThresholdPair>,
+    drift_p95_ms: Option<RawProviderHealthThresholdPair>,
+}
+
+fn parse_threshold_pair(
+    field: &str,
+    raw: Option<RawProviderHealthThresholdPair>,
+) -> DomainResult<ProviderHealthThresholdPair> {
+    let raw = required(raw, field)?;
+    let degraded = parse_decimal(
+        &format!("{field}.degraded"),
+        &required(raw.degraded, &format!("{field}.degraded"))?,
+    )?;
+    let critical = parse_decimal(
+        &format!("{field}.critical"),
+        &required(raw.critical, &format!("{field}.critical"))?,
+    )?;
+    Ok(ProviderHealthThresholdPair { degraded, critical })
+}
+
+/// Parses and validates the versioned provider health thresholds TOML (`FR-DATA-12` design).
+pub fn load_provider_health_thresholds_from_str(
+    content: &str,
+) -> DomainResult<ProviderHealthThresholdsSpec> {
+    let raw: RawProviderHealthThresholds = toml::from_str(content).map_err(|err| {
+        DomainError::ValidationError(format!("invalid provider health thresholds TOML: {err}"))
+    })?;
+    let version = required(raw.version, "version")?;
+    if version != PROVIDER_HEALTH_THRESHOLDS_VERSION {
+        return Err(DomainError::ValidationError(format!(
+            "unknown provider health thresholds version '{version}' (known: {PROVIDER_HEALTH_THRESHOLDS_VERSION})"
+        )));
+    }
+    let status = required(raw.status, "status")?;
+    if status != PROVIDER_HEALTH_THRESHOLDS_STATUS {
+        return Err(DomainError::ValidationError(format!(
+            "provider health thresholds status must be '{PROVIDER_HEALTH_THRESHOLDS_STATUS}', got '{status}'"
+        )));
+    }
+    let spec = ProviderHealthThresholdsSpec {
+        version,
+        status,
+        sha256: config_sha256(content),
+        gap_rate_1h: parse_threshold_pair("gap_rate_1h", raw.gap_rate_1h)?,
+        gap_rate_6h: parse_threshold_pair("gap_rate_6h", raw.gap_rate_6h)?,
+        gap_rate_24h: parse_threshold_pair("gap_rate_24h", raw.gap_rate_24h)?,
+        staleness_rate: parse_threshold_pair("staleness_rate", raw.staleness_rate)?,
+        drift_mean_ms: parse_threshold_pair("drift_mean_ms", raw.drift_mean_ms)?,
+        drift_p95_ms: parse_threshold_pair("drift_p95_ms", raw.drift_p95_ms)?,
+    };
+    spec.validate()?;
+    Ok(spec)
+}
+
+/// Loads the provider health thresholds TOML file fail-closed.
+pub fn load_provider_health_thresholds(path: &Path) -> DomainResult<ProviderHealthThresholdsSpec> {
+    load_provider_health_thresholds_from_str(&read_config_file(path)?)
 }
 
 #[derive(Debug, Deserialize)]

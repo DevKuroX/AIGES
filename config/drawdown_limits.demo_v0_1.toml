@@ -1,0 +1,6 @@
+# Batas rugi yang menyalakan kill switch akun (FR-RISK-18). Keputusan owner K-58, 30 Des 2026.
+# HANYA untuk akun demo. Batas akun live diputuskan terpisah.
+# Pecahan dari equity acuan (termasuk floating): awal hari UTC, awal minggu (Senin UTC), dan puncak.
+max_daily_drawdown_pct = "0.03"
+max_weekly_drawdown_pct = "0.06"
+max_peak_drawdown_pct = "0.10"

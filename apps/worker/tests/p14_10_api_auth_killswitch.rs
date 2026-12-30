@@ -1723,7 +1723,7 @@ fn k_migration_v18_to_v19_data_intact() {
             .unwrap();
     }
 
-    // Simulasi DB v18: hapus entri migrasi v19–v20 dan drop tabel v19–v20
+    // Simulasi DB v18: hapus entri migrasi v19–v21 dan drop tabel v19–v21
     {
         let conn = db_conn(&db);
         conn.execute("DELETE FROM schema_migrations WHERE version >= 19", [])
@@ -1738,7 +1738,9 @@ fn k_migration_v18_to_v19_data_intact() {
              DROP TABLE IF EXISTS entry_activation_events;
              DROP TABLE IF EXISTS engine_runs;
              DROP TABLE IF EXISTS api_device_events;
-             DROP TABLE IF EXISTS api_command_events;",
+             DROP TABLE IF EXISTS api_command_events;
+             DROP TABLE IF EXISTS listing_registry_versions;
+             DROP TABLE IF EXISTS market_profile_versions;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1759,7 +1761,7 @@ fn k_migration_v18_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 20, "DB must be upgraded to latest version 20");
+    assert_eq!(ver, 21, "DB must be upgraded to latest version 21");
 
     let has_devices: i64 = conn
         .query_row(
@@ -1825,7 +1827,9 @@ fn k_migration_v17_to_v19_data_intact() {
              DROP TABLE IF EXISTS order_submissions;
              DROP TABLE IF EXISTS order_broker_updates;
              DROP TABLE IF EXISTS position_close_requests;
-             DROP TABLE IF EXISTS position_close_events;",
+             DROP TABLE IF EXISTS position_close_events;
+             DROP TABLE IF EXISTS listing_registry_versions;
+             DROP TABLE IF EXISTS market_profile_versions;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1845,7 +1849,7 @@ fn k_migration_v17_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 20, "DB must reach latest version 20 from v17");
+    assert_eq!(ver, 21, "DB must reach latest version 21 from v17");
 
     let has_orders: i64 = conn
         .query_row(

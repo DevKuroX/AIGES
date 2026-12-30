@@ -1092,7 +1092,7 @@ INSERT INTO ingestion_runs VALUES ('run','v','ReconstructedHistorical','2026-12-
 INSERT INTO raw_artifacts VALUES ('art','run','p','bars_h1','f',1,'sha','ReconstructedHistorical','v','2026-12-20T00:00:00.000000Z','[]');
 INSERT INTO venues VALUES ('EXNESS');
 INSERT INTO providers VALUES ('exness');
-INSERT INTO canonical_instruments VALUES ('FX:EURUSD','forex',NULL,NULL,'[]');
+INSERT OR IGNORE INTO canonical_instruments VALUES ('FX:EURUSD','forex',NULL,NULL,'[]');
 INSERT INTO listings (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
     price_currency, settlement_currency, contract_type, source_product)
 VALUES ('exness:EXNESS:EURUSD','FX:EURUSD','EXNESS','exness','EURUSD','','USD','USD','cfd','bars_h1');
@@ -1630,6 +1630,44 @@ fn append_only_tables_refuse_update_delete_and_replace() {
                      '2026-12-29T00:00:21.000000Z');"
         ))
         .unwrap();
+    // Seed one row in each migration-0021 registry/profile table (with its listing FK parent)
+    // so UPDATE / DELETE / INSERT OR REPLACE are exercised against real rows.
+    s.conn
+        .execute_batch(
+            "INSERT OR IGNORE INTO venues (venue_id) VALUES ('EXNESS_OTC');
+             INSERT OR IGNORE INTO providers (provider_id) VALUES ('exness');
+             INSERT INTO canonical_instruments
+             (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
+             VALUES ('EURUSD', 'forex', NULL, NULL, '[]');
+             INSERT OR IGNORE INTO listings
+             (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
+              price_currency, settlement_currency, contract_type, valid_from, valid_to, name,
+              isin, source_product)
+             VALUES ('exness:EXNESS_OTC:EURUSD:SPOT', 'EURUSD', 'EXNESS_OTC', 'exness', 'EURUSD',
+                     'SPOT', 'USD', 'USD', 'cfd', '2019-01-01', NULL, NULL, NULL, 'test');
+             INSERT INTO listing_registry_versions
+             (listing_id, canonical_instrument_id, market_class, venue_id, provider_id, symbol,
+              contract_type, base_currency, quote_currency, price_currency, settlement_currency,
+              profile_version, spec_sha256, source, origin_mode, observed_at, recorded_at,
+              valid_from, valid_to, payload_json)
+             VALUES ('exness:EXNESS_OTC:EURUSD:SPOT', 'EURUSD', 'forex', 'EXNESS_OTC', 'exness',
+                     'EURUSD', 'cfd', 'EUR', 'USD', 'USD', 'USD',
+                     'market-profile-exness-fx-v0.1', 'ab', 'test',
+                     'retrospective_static_assumption', '2026-12-30T02:05:20Z',
+                     '2026-12-30T02:06:00Z', '2019-01-01T00:00:00Z', NULL, '{}');
+             INSERT INTO market_profile_versions
+             (listing_id, profile_version, contract_size, lot_min, lot_step, lot_max,
+              min_notional, point_digits, tick_tiers_json, session_timezone, calendar_venue_id,
+              daily_price_limit_pct, origin_mode, observed_at, recorded_at, valid_from,
+              valid_to, spec_sha256, payload_json)
+             VALUES ('exness:EXNESS_OTC:EURUSD:SPOT', 'market-profile-exness-fx-v0.1',
+                     '100000', '0.01', '0.01', '200', NULL, 5,
+                     '[]',
+                     'UTC', 'EXNESS_FX', NULL, 'retrospective_static_assumption',
+                     '2026-12-30T02:05:20Z', '2026-12-30T02:06:00Z',
+                     '2019-01-01T00:00:00Z', NULL, 'ab', '{}');",
+        )
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
@@ -1675,6 +1713,8 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "job_reports",
             "kill_switch_events",
             "ledger_segment_refs",
+            "listing_registry_versions",
+            "market_profile_versions",
             "order_broker_updates",
             "order_events",
             "order_requests",
@@ -3052,7 +3092,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -4428,7 +4468,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4704,7 +4744,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 52);
+        assert_eq!(tables.len(), 54);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -5557,7 +5597,7 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
@@ -5676,7 +5716,7 @@ fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_o
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 20);
+    assert_eq!(max_v, 21);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
     assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
@@ -6951,14 +6991,14 @@ fn p1501_c9_migration_0017_upgrades_populated_v16_and_rolls_back_on_failure() {
         assert_eq!(
             after_snap.get(tbl),
             Some(before_val),
-            "existing table '{tbl}' changed during v16 -> v19 upgrade"
+            "existing table '{tbl}' changed during v16 -> v21 upgrade"
         );
     }
     for tbl in new_tables {
         assert_eq!(
             after_snap.get(tbl).map(|(c, _)| *c),
             Some(0),
-            "new table '{tbl}' must exist with 0 rows after v16 -> v19 upgrade"
+            "new table '{tbl}' must exist with 0 rows after v16 -> v21 upgrade"
         );
     }
 
@@ -7064,7 +7104,10 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
         }
 
         let store = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(store.current_schema_version().unwrap(), 20);
+        assert_eq!(
+            store.current_schema_version().unwrap(),
+            migrations::MIGRATIONS.len() as i64
+        );
         let versions: Vec<(i64, String)> = store
             .conn
             .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -7084,7 +7127,7 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
             assert_eq!(
                 after_snap.get(tbl),
                 Some(before_val),
-                "old table '{tbl}' changed during v{base_version} -> v19 upgrade"
+                "old table '{tbl}' changed during v{base_version} -> v21 upgrade"
             );
         }
         let new_tables: &[&str] = if base_version == 17 {
@@ -7103,13 +7146,16 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
             assert_eq!(
                 after_snap.get(*tbl).map(|(c, _)| *c),
                 Some(0),
-                "new table '{tbl}' must exist with 0 rows after v{base_version} -> v19 upgrade"
+                "new table '{tbl}' must exist with 0 rows after v{base_version} -> v21 upgrade"
             );
         }
 
         drop(store);
         let reopened = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(reopened.current_schema_version().unwrap(), 20);
+        assert_eq!(
+            reopened.current_schema_version().unwrap(),
+            migrations::MIGRATIONS.len() as i64
+        );
         assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
     }
 }
@@ -7287,7 +7333,7 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
         "drawdown_peak_resets",
     ];
     let store = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(store.current_schema_version().unwrap(), 20);
+    assert_eq!(store.current_schema_version().unwrap(), 21);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 

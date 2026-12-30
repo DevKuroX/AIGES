@@ -4,6 +4,7 @@ Hand derivations are written out in the comments so a reviewer can check the
 arithmetic without running code. Run:  python3 -m unittest -v test_ref
 """
 
+import copy
 import unittest
 from decimal import Decimal as D
 
@@ -14,7 +15,8 @@ import scenarios
 
 
 def run(sid):
-    sc = next(s for s in scenarios.execution() + scenarios.quality() if s["id"] == sid)
+    all_sc = scenarios.execution() + scenarios.quality() + scenarios.v12()
+    sc = next(s for s in all_sc if s["id"] == sid)
     return ref_core.simulate(sc)
 
 
@@ -109,8 +111,11 @@ class Execution(unittest.TestCase):
     def test_e21_conversion_sides(self):
         r = run("E-21")
         # +298 pts * 0.1 * 1 CHF = 29.80 CHF; gain sold at ask 0.90340 -> 32.9865 USD; -0.70 -> 32.29
+        # AUD-P0-SAKSI-14: entry fill quote at T0+600ms (seq=1) is bid 90020 / ask 90030;
+        # half spread = 5 pts * 0.10 * 1 CHF = 0.50 CHF cost converted at bid 0.90020 -> 0.55543 USD -> 0.56
         self.assertEqual(r.money["side"], "ask")
         self.assertEqual(r.money["total_pnl"], D("32.29"))
+        self.assertEqual(r.money["spread_cost_entry"], D("0.56"))
 
     def test_e22_latency_is_inclusive(self):
         self.assertEqual(run("E-22").fill_price, 110041)
@@ -124,6 +129,250 @@ class Execution(unittest.TestCase):
     def test_r_uses_sizing_budget(self):
         m = run("E-05").money
         self.assertEqual(m["R"], m["R_budget"])  # O-12
+
+
+class V12Contract(unittest.TestCase):
+    """Suite v1.2: K-51 (EWMAC §10), O-13 (K-58 item 1), short symmetry, AUD-P0-SAKSI-14."""
+
+    def test_k01_default_eval_t_and_activation_boundary(self):
+        rl = run("K-01L")
+        self.assertEqual((rl.fill_t, rl.fill_price, rl.fill_kind), (scenarios.at(500), 110041, "marketable_at_activation"))
+        rs = run("K-01S")
+        self.assertEqual((rs.fill_t, rs.fill_price, rs.fill_kind), (scenarios.at(500), 109960, "marketable_at_activation"))
+        # 3-point activation boundary: 499 ignored, 500 fills, 501 fills.
+        for offset, filled in [(-1, False), (0, True), (1, True)]:
+            sc = scenarios.base("T", ticks=[[scenarios.at(500 + offset), 0, 110030, 110040]])
+            r = ref_core.simulate(sc)
+            self.assertEqual(r.fill_t is not None, filled, offset)
+
+    def test_k02_delayed_account_eval_t_and_boundary(self):
+        rl = run("K-02L")
+        # account_eval_t = T0+700, latency = 500 -> active at T0+1200; quotes at 600 & 1199 ignored.
+        self.assertEqual((rl.fill_t, rl.fill_price, rl.fill_kind), (scenarios.at(1200), 110041, "marketable_at_activation"))
+        rs = run("K-02S")
+        self.assertEqual((rs.fill_t, rs.fill_price, rs.fill_kind), (scenarios.at(1200), 109960, "marketable_at_activation"))
+        for offset, filled in [(-1, False), (0, True), (1, True)]:
+            sig = copy.deepcopy(scenarios.SIG_L)
+            sig["account_eval_t"] = ref_core.iso(scenarios.at(700))
+            sc = scenarios.base("T", signal=sig, ticks=[[scenarios.at(1200 + offset), 0, 110030, 110040]])
+            r = ref_core.simulate(sc)
+            self.assertEqual(r.fill_t is not None, filled, offset)
+
+    def test_k04_expiry_boundaries(self):
+        # account_eval_t == expiry: latency 500 -> NOT_CREATED_EXPIRED; latency 0 -> fills at expiry.
+        self.assertEqual(run("K-04a").status, "NOT_CREATED_EXPIRED")
+        rl = run("K-04b")
+        self.assertEqual((rl.status, rl.fill_t, rl.fill_price), ("OPEN_AT_END", scenarios.at(scenarios.DAY), 110040))
+        rs = run("K-04bS")
+        self.assertEqual((rs.status, rs.fill_t, rs.fill_price), ("OPEN_AT_END", scenarios.at(scenarios.DAY), 109960))
+        self.assertEqual(run("K-04c").status, "EXPIRED_UNFILLED")
+
+        # 3-point: account_eval_t + latency vs expiry (-1, 0, +1 ms).
+        for delta, expect_status in [(-1, "OPEN_AT_END"), (0, "OPEN_AT_END"), (1, "NOT_CREATED_EXPIRED")]:
+            sig = copy.deepcopy(scenarios.SIG_L)
+            sig["account_eval_t"] = ref_core.iso(scenarios.at(scenarios.DAY - 500 + delta))
+            sc = scenarios.base("T", signal=sig, ticks=[[scenarios.at(scenarios.DAY), 0, 110030, 110040]])
+            self.assertEqual(ref_core.simulate(sc).status, expect_status, delta)
+
+        # 3-point: fill quote time vs expiry (-1, 0, +1 ms).
+        for delta, expect_status in [(-1, "OPEN_AT_END"), (0, "OPEN_AT_END"), (1, "EXPIRED_UNFILLED")]:
+            sc = scenarios.base("T", ticks=[[scenarios.at(scenarios.DAY + delta), 0, 110030, 110040]])
+            self.assertEqual(ref_core.simulate(sc).status, expect_status, delta)
+
+    def test_k08_lockout_before_or_at_activation(self):
+        self.assertEqual(run("K-08a").status, "NOT_CREATED_LOCKOUT")
+        self.assertEqual(run("K-08b").status, "NOT_CREATED_LOCKOUT")
+        self.assertEqual(run("K-08c").status, "NOT_CREATED_LOCKOUT")
+        # 3-point: LOCKOUT start vs activation=T0+1200 (-1, 0, +1 ms).
+        for delta, expect_status in [(-1, "NOT_CREATED_LOCKOUT"), (0, "NOT_CREATED_LOCKOUT"), (1, "OPEN_AT_END")]:
+            sig = copy.deepcopy(scenarios.SIG_L)
+            sig["account_eval_t"] = ref_core.iso(scenarios.at(700))
+            lo = [[ref_core.iso(scenarios.at(1200 + delta)), ref_core.iso(scenarios.at(2000))]]
+            sc = scenarios.base("T", signal=sig, lockouts=lo, ticks=[[scenarios.at(1200), 0, 110030, 110040]])
+            self.assertEqual(ref_core.simulate(sc).status, expect_status, delta)
+
+    def test_k09_lockout_cancellation_boundaries(self):
+        cancel_t = scenarios.at(10_500)
+        ra = run("K-09a")
+        self.assertEqual((ra.status, ra.fill_t, ra.fill_price, ra.fill_kind, ra.cancel_t),
+                         ("OPEN_AT_END", scenarios.at(10_499), 110050, "resting_crossed", None))
+        rb = run("K-09b")
+        self.assertEqual((rb.status, rb.fill_t, rb.cancel_t), ("CANCELLED", None, cancel_t))
+        rc = run("K-09c")
+        self.assertEqual((rc.status, rc.fill_t, rc.cancel_t), ("CANCELLED", None, cancel_t))
+
+        ras = run("K-09aS")
+        self.assertEqual((ras.status, ras.fill_t, ras.fill_price, ras.fill_kind),
+                         ("OPEN_AT_END", scenarios.at(10_499), 109950, "resting_crossed"))
+        rbs = run("K-09bS")
+        self.assertEqual((rbs.status, rbs.fill_t, rbs.cancel_t), ("CANCELLED", None, cancel_t))
+
+        # cancel_t vs expiry: == expiry -> CANCELLED; > expiry -> EXPIRED_UNFILLED (P0B-04-A16a).
+        rd = run("K-09d")
+        self.assertEqual((rd.status, rd.cancel_t), ("CANCELLED", scenarios.at(scenarios.DAY)))
+        re = run("K-09e")
+        self.assertEqual((re.status, re.cancel_t), ("EXPIRED_UNFILLED", None))
+        # Short LOCKOUT ending before cancel_t still cancels.
+        rf = run("K-09f")
+        self.assertEqual((rf.status, rf.cancel_t), ("CANCELLED", cancel_t))
+
+        # 3-point: cancel_t vs expiry (-1, 0, +1 ms) with waiting order and no fill before expiry.
+        wait_l = [scenarios.at(600), 0, 110070, 110080]
+        for delta, expect_status in [(-1, "CANCELLED"), (0, "CANCELLED"), (1, "EXPIRED_UNFILLED")]:
+            lo_start = scenarios.at(scenarios.DAY - 500 + delta)
+            lo = [[ref_core.iso(lo_start), ref_core.iso(lo_start + 1000)]]
+            sc = scenarios.base("T", lockouts=lo, ticks=[wait_l])
+            self.assertEqual(ref_core.simulate(sc).status, expect_status, delta)
+
+    def test_k10_lockout_after_fill_keeps_position(self):
+        rl = run("K-10L")
+        self.assertEqual((rl.status, rl.exit_reason, rl.exit_price, rl.money["total_pnl"]),
+                         ("FILLED_CLOSED", "SL", 109798, D("-24.90")))
+        rs = run("K-10S")
+        self.assertEqual((rs.status, rs.exit_reason, rs.exit_price, rs.money["total_pnl"]),
+                         ("FILLED_CLOSED", "SL", 110202, D("-24.90")))
+
+    def test_k11_and_k12_lockout_at_t0_vs_before_eval_t(self):
+        # Active at t0, even if ended before account_eval_t -> NOT_CREATED_LOCKOUT.
+        self.assertEqual(run("K-11").status, "NOT_CREATED_LOCKOUT")
+        # Started after t0 and ended before account_eval_t -> no effect.
+        r12 = run("K-12")
+        self.assertEqual((r12.status, r12.fill_t, r12.fill_price), ("OPEN_AT_END", scenarios.at(10_500), 110040))
+        # Half-open [start, end) boundary at t0: end == t0 not active, end == t0+1 active.
+        for end_off, expect_status in [(0, "OPEN_AT_END"), (1, "NOT_CREATED_LOCKOUT")]:
+            sc = scenarios.base(
+                "T",
+                lockouts=[[ref_core.iso(scenarios.at(-1000)), ref_core.iso(scenarios.at(end_off))]],
+                ticks=[[scenarios.at(600), 0, 110030, 110040]],
+            )
+            self.assertEqual(ref_core.simulate(sc).status, expect_status, end_off)
+        # Half-open boundary at account_eval_t: end == eval_t not active, end == eval_t+1 active.
+        for end_off, expect_status in [(0, "OPEN_AT_END"), (1, "NOT_CREATED_LOCKOUT")]:
+            sig = copy.deepcopy(scenarios.SIG_L)
+            sig["account_eval_t"] = ref_core.iso(scenarios.at(10_000))
+            lo = [[ref_core.iso(scenarios.at(2_000)), ref_core.iso(scenarios.at(10_000 + end_off))]]
+            sc = scenarios.base("T", signal=sig, lockouts=lo, ticks=[[scenarios.at(10_500), 0, 110030, 110040]])
+            self.assertEqual(ref_core.simulate(sc).status, expect_status, end_off)
+
+    def test_k13_unconfirmed_cancellation(self):
+        ra = run("K-13a")
+        self.assertEqual((ra.status, ra.cancel_t), ("CANCEL_UNCONFIRMED", None))
+        self.assertNotEqual(ra.status, "CANCELLED")
+        rb = run("K-13b")
+        # resting_crossed at 110050, SL at 109800-2=109798 -> -252*0.10 - 0.70 = -25.90
+        self.assertEqual((rb.status, rb.fill_price, rb.fill_kind, rb.exit_price, rb.money["total_pnl"]),
+                         ("FILLED_CLOSED", 110050, "resting_crossed", 109798, D("-25.90")))
+        rbs = run("K-13bS")
+        # resting_crossed at 109950, SL at 110200+2=110202 -> -252*0.10 - 0.70 = -25.90
+        self.assertEqual((rbs.status, rbs.fill_price, rbs.fill_kind, rbs.exit_price, rbs.money["total_pnl"]),
+                         ("FILLED_CLOSED", 109950, "resting_crossed", 110202, D("-25.90")))
+
+    def test_k19_exit_event_beats_timeout_on_same_quote(self):
+        rl = run("K-19L")
+        self.assertEqual((rl.exit_reason, rl.exit_price), ("EXIT_EVENT", 110098))
+        self.assertIn({"event_id": "X19L", "result": "executed"}, rl.events)
+        rs = run("K-19S")
+        self.assertEqual((rs.exit_reason, rs.exit_price), ("EXIT_EVENT", 109902))
+        self.assertIn({"event_id": "X19S", "result": "executed"}, rs.events)
+        # 3-point: exit_event effective time vs timeout horizon (-1, 0, +1 ms).
+        horizon = scenarios.at(20 * scenarios.DAY)
+        for delta, expect_reason in [(-1, "EXIT_EVENT"), (0, "EXIT_EVENT"), (1, "TIMEOUT")]:
+            ev = [{"event_id": "XT", "signal_id": "SIG-L", "seq": 1, "t": ref_core.iso(horizon - 500 + delta)}]
+            sc = scenarios.base("T", exit_events=ev, ticks=scenarios.TK_L + [[horizon, 3, 110100, 110110]])
+            self.assertEqual(ref_core.simulate(sc).exit_reason, expect_reason, delta)
+
+    def test_short_symmetry_sl_tp_gap_and_bar_only(self):
+        # K-S01: fill 109960 (bid), SL triggered at ask 110200 -> 110202; -242*0.10 - 0.70 = -24.90
+        r1 = run("K-S01")
+        self.assertEqual((r1.exit_reason, r1.exit_price, r1.money["total_pnl"], r1.money["R_at_fill"], r1.money["R_budget"]),
+                         ("SL", 110202, D("-24.90"), D("-1.0000"), D("-0.9614")))
+        # K-S02: fill 109960, TP 109500 triggered at ask 109499 -> 109500; +460*0.10 - 0.70 = 45.30
+        r2 = run("K-S02")
+        self.assertEqual((r2.exit_reason, r2.exit_price, r2.money["total_pnl"]), ("TP", 109500, D("45.30")))
+        # K-S03: gap through SL over weekend; prev.ask=110100, reopen ask=110500 -> 110502; -542*0.10 - 0.70 = -54.90
+        r3 = run("K-S03")
+        self.assertEqual((r3.exit_reason, r3.exit_price, r3.stale_mark, r3.money["total_pnl"]),
+                         ("SL", 110502, 110100, D("-54.90")))
+        # K-S04: gap through TP over weekend; capped at TP 109500; stale_mark=109700
+        r4 = run("K-S04")
+        self.assertEqual((r4.exit_reason, r4.exit_price, r4.stale_mark, r4.money["total_pnl"]),
+                         ("TP", 109500, 109700, D("45.30")))
+        # K-S05: bar-only SL + TP -> SL first, ambiguous=True, exit=110200+2=110202
+        r5 = run("K-S05")
+        self.assertEqual((r5.exit_reason, r5.exit_price, r5.ambiguous), ("SL", 110202, True))
+        # K-S06: bar-only gap-open SL (open=110250 >= 110200), no TP/exit event -> 110252, ambiguous=False
+        r6 = run("K-S06")
+        self.assertEqual((r6.exit_reason, r6.exit_price, r6.ambiguous), ("SL", 110252, False))
+        # Short exact-touch must NOT fill limit, TP, or SL (wrong side).
+        sc_no_limit = scenarios.base_s("T", ticks=[[scenarios.at(600), 0, 109950, 109960]])  # bid == lo (not lo+1)
+        self.assertEqual(ref_core.simulate(sc_no_limit).status, "EXPIRED_UNFILLED")
+        sc_no_tp = scenarios.base_s("T", signal=scenarios.sig_s_tp(),
+                                    ticks=scenarios.TK_S + [[scenarios.at(scenarios.H), 3, 109490, 109500]])
+        self.assertEqual(ref_core.simulate(sc_no_tp).status, "OPEN_AT_END")
+        # Valid quote with bid >= sl? Not possible when ask < sl; test valid bid=110189 ask=110199 (ask < SL)
+        sc_no_sl = scenarios.base_s("T", ticks=scenarios.TK_S + [[scenarios.at(scenarios.H), 3, 110189, 110199]])
+        self.assertEqual(ref_core.simulate(sc_no_sl).status, "OPEN_AT_END")
+
+    def test_o13_bar_only_ambiguous_rules(self):
+        # SL without TP and without exit event -> ambiguous=False
+        ra = run("K-O13a")
+        self.assertEqual((ra.exit_reason, ra.exit_price, ra.ambiguous), ("SL", 109798, False))
+        # SL with TP on same bar (E-08) -> ambiguous=True
+        re8 = run("E-08")
+        self.assertEqual((re8.exit_reason, re8.exit_price, re8.ambiguous), ("SL", 109798, True))
+        # SL without TP, with exit event already effective in that bar -> ambiguous=True
+        rb = run("K-O13b")
+        self.assertEqual((rb.exit_reason, rb.exit_price, rb.ambiguous), ("SL", 109798, True))
+        self.assertIn({"event_id": "XO13", "result": "not_applicable_closed"}, rb.events)
+        # 3-point: exit event effective time vs bar close_t (-1, 0 -> ambiguous True; +1 -> False)
+        close_t = scenarios.at(2 * scenarios.DAY)
+        for delta, expect_amb in [(-1, True), (0, True), (1, False)]:
+            ev = [{"event_id": "XBT", "signal_id": "SIG-L", "seq": 1, "t": ref_core.iso(close_t - 500 + delta)}]
+            bar = [{"open_t": ref_core.iso(scenarios.at(scenarios.DAY)), "close_t": ref_core.iso(close_t),
+                    "open": 110100, "high": 110200, "low": 109700, "close": 110000}]
+            sc = scenarios.base("T", exit_events=ev, bars_after_fill=bar)
+            self.assertEqual(ref_core.simulate(sc).ambiguous, expect_amb, delta)
+
+    def test_sp01_same_timestamp_uses_filling_seq_and_no_future_seq_conversion(self):
+        # seq=1 (outside zone, spread 10 pts) skipped; seq=2 (spread 30 pts) fills -> half spread 15 * 0.10 = 1.50
+        r = run("K-SP01")
+        self.assertEqual((r.fill_price, r.fill_kind, r.money["spread_cost_entry"]),
+                         (110050, "resting_crossed", D("1.50")))
+        # SYN_C with two quotes at identical fill timestamp: seq=1 fills (90020/90030), seq=2 has extreme rate 50000/50010.
+        # Conversion at fill MUST stop at (fill_t, seq=1) -> 0.50 / 0.90020 = 0.56 USD (NOT 0.50 / 0.50000 = 1.00).
+        sig = {"signal_id": "SIG-C2", "direction": "long", "t0": scenarios.T0, "entry_type": "limit",
+               "entry_zone": [89950, 90050], "sl": 89750, "tp": None,
+               "expiry": ref_core.iso(scenarios.at(scenarios.DAY)), "timeout": ref_core.iso(scenarios.at(20 * scenarios.DAY))}
+        sc = scenarios.base("T-C2", instrument=scenarios.SYN_C, signal=sig, conversion={"pair": "SYN.C"}, ticks=[
+            [scenarios.at(0), 0, 89990, 90000],
+            [scenarios.at(600), 1, 90020, 90030],
+            [scenarios.at(600), 2, 50000, 50010],
+            [scenarios.at(scenarios.H), 3, 90330, 90340],
+        ], exit_events=[{"event_id": "XC2", "signal_id": "SIG-C2", "seq": 1, "t": ref_core.iso(scenarios.at(scenarios.H) - 500)}])
+        rc = ref_core.simulate(sc)
+        self.assertEqual(rc.money["spread_cost_entry"], D("0.56"))
+
+    def test_invalid_v12_fixtures_raise_fixture_error(self):
+        # account_eval_t < t0
+        sig_early = copy.deepcopy(scenarios.SIG_L)
+        sig_early["account_eval_t"] = ref_core.iso(scenarios.at(-1))
+        with self.assertRaises(ref_core.FixtureError):
+            ref_core.simulate(scenarios.base("BAD1", signal=sig_early))
+        # negative latency
+        p_neg = dict(copy.deepcopy(scenarios.PARAMS), latency_ms=-1)
+        with self.assertRaises(ref_core.FixtureError):
+            ref_core.simulate(scenarios.base("BAD2", params=p_neg))
+        # unsorted lockouts
+        lo_unsorted = [[ref_core.iso(scenarios.at(2000)), ref_core.iso(scenarios.at(3000))],
+                       [ref_core.iso(scenarios.at(1000)), ref_core.iso(scenarios.at(1500))]]
+        with self.assertRaises(ref_core.FixtureError):
+            ref_core.simulate(scenarios.base("BAD3", lockouts=lo_unsorted))
+        # non-positive lockout interval
+        with self.assertRaises(ref_core.FixtureError):
+            ref_core.simulate(scenarios.base("BAD4", lockouts=[[scenarios.T0, scenarios.T0]]))
+        # non-bool cancel_confirmed
+        with self.assertRaises(ref_core.FixtureError):
+            ref_core.simulate(scenarios.base("BAD5", cancel_confirmed="false"))
 
 
 class Quality(unittest.TestCase):
