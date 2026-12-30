@@ -10,14 +10,16 @@
 //! - `available_at` is the bar close instant (`open_time + step`); no look-ahead.
 
 use std::collections::HashSet;
+use std::str::FromStr;
 
 use aiges_domain::{
     BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, CanonicalInstrument,
     CanonicalInstrumentId, ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal,
     DomainError, DomainResult, InstrumentRegistration, IntegrityReport, Listing, ListingId,
-    MarketClass, Observation, ObservationKind, ObservationValue, PriceAdjustmentBasis,
-    PriceSemantic, ProvenanceRecord, QuarantineReason, QuarantineRecord, QuarantineSeverity,
-    RawArtifact, Symbol, TimestampSet, VenueId, VenueSegment, VolumeKind,
+    ListingMarketProfile, MarketClass, Observation, ObservationKind, ObservationValue,
+    PriceAdjustmentBasis, PriceSemantic, ProfileOriginMode, ProfileValidity, ProvenanceRecord,
+    QuarantineReason, QuarantineRecord, QuarantineSeverity, RawArtifact, Symbol, TickSizeTier,
+    TimestampSet, VenueId, VenueSegment, VolumeKind,
 };
 use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
@@ -189,6 +191,199 @@ pub fn binance_spot_registration(
         delisting_or_maturity_date: None,
         source_product: BINANCE_SOURCE_PRODUCT.to_string(),
     })
+}
+
+pub const BINANCE_SPOT_PROFILE_VERSION: &str = "market-profile-binance-spot-v0.1";
+pub const BINANCE_PROFILE_SOURCE: &str = "binance:exchangeInfo";
+
+/// Contract fields extracted from `exchangeInfo.symbols[].filters[]` (P0A-07).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinanceSymbolProfileFields {
+    pub symbol: String,
+    pub base_asset: String,
+    pub quote_asset: String,
+    pub tick_size: Decimal,
+    pub lot_min: Decimal,
+    pub lot_max: Decimal,
+    pub lot_step: Decimal,
+    pub min_notional: Decimal,
+}
+
+fn binance_symbol_entry<'a>(
+    exchange_info: &'a serde_json::Value,
+    norm: &str,
+) -> DomainResult<&'a serde_json::Value> {
+    let symbols = exchange_info
+        .get("symbols")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Binance exchangeInfo missing 'symbols' array while looking up '{norm}'"
+            ))
+        })?;
+    symbols
+        .iter()
+        .find(|item| {
+            item.get("symbol")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case(norm))
+        })
+        .ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Binance symbol '{norm}' not found in exchangeInfo.symbols (fail-closed)"
+            ))
+        })
+}
+
+fn binance_filter_decimal(
+    entry: &serde_json::Value,
+    symbol: &str,
+    filter_types: &[&str],
+    field: &str,
+) -> DomainResult<Decimal> {
+    let filters = entry
+        .get("filters")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Binance symbol_info for '{symbol}' is missing required 'filters' array"
+            ))
+        })?;
+    let filter = filters
+        .iter()
+        .find(|item| {
+            item.get("filterType")
+                .and_then(|v| v.as_str())
+                .is_some_and(|kind| filter_types.contains(&kind))
+        })
+        .ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Binance symbol_info for '{symbol}' is missing required filter {}",
+                filter_types.join("/")
+            ))
+        })?;
+    let raw = filter.get(field).and_then(|v| v.as_str()).ok_or_else(|| {
+        DomainError::ValidationError(format!(
+            "Binance filter {} for '{symbol}' is missing string field '{field}'",
+            filter_types.join("/")
+        ))
+    })?;
+    let value = Decimal::from_str(raw.trim()).map_err(|_| {
+        DomainError::ValidationError(format!(
+            "Binance filter {} for '{symbol}' field '{field}' is not a valid decimal: '{raw}'",
+            filter_types.join("/")
+        ))
+    })?;
+    if value <= Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "Binance filter {} for '{symbol}' field '{field}' must be > 0, got {value}",
+            filter_types.join("/")
+        )));
+    }
+    Ok(value)
+}
+
+/// Extracts the contract specification fields used by `MarketProfile` from a Binance
+/// `exchangeInfo` payload. Fails closed when a required filter or field is missing or <= 0.
+pub fn extract_binance_symbol_profile_fields(
+    exchange_info: &serde_json::Value,
+    symbol: &str,
+) -> DomainResult<BinanceSymbolProfileFields> {
+    let (norm, _) = binance_spot_listing_id(symbol)?;
+    let entry = binance_symbol_entry(exchange_info, &norm)?;
+    let base_asset = required_binance_field(&norm, entry, "baseAsset")?.to_ascii_uppercase();
+    let quote_asset = required_binance_field(&norm, entry, "quoteAsset")?.to_ascii_uppercase();
+    let tick_size = binance_filter_decimal(entry, &norm, &["PRICE_FILTER"], "tickSize")?;
+    let lot_min = binance_filter_decimal(entry, &norm, &["LOT_SIZE"], "minQty")?;
+    let lot_max = binance_filter_decimal(entry, &norm, &["LOT_SIZE"], "maxQty")?;
+    let lot_step = binance_filter_decimal(entry, &norm, &["LOT_SIZE"], "stepSize")?;
+    let min_notional =
+        binance_filter_decimal(entry, &norm, &["NOTIONAL", "MIN_NOTIONAL"], "minNotional")?;
+    if lot_min % lot_step != Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "Binance symbol_info for '{norm}' LOT_SIZE.minQty {lot_min} must be a multiple of stepSize {lot_step}"
+        )));
+    }
+    if lot_max < lot_min {
+        return Err(DomainError::ValidationError(format!(
+            "Binance symbol_info for '{norm}' LOT_SIZE.maxQty {lot_max} must be >= minQty {lot_min}"
+        )));
+    }
+    Ok(BinanceSymbolProfileFields {
+        symbol: norm,
+        base_asset,
+        quote_asset,
+        tick_size,
+        lot_min,
+        lot_max,
+        lot_step,
+        min_notional,
+    })
+}
+
+/// Builds a versioned `ListingMarketProfile` for Binance Spot strictly from `exchangeInfo`
+/// (P0A-07, D1-D5 Opsi A). `contract_size = 1` is the Spot 1:1 convention from the spec.
+pub fn binance_spot_profile_from_exchange_info(
+    symbol: &str,
+    exchange_info: &serde_json::Value,
+    observed_at: DateTime<Utc>,
+    recorded_at: DateTime<Utc>,
+    validity: ProfileValidity,
+) -> DomainResult<ListingMarketProfile> {
+    let fields = extract_binance_symbol_profile_fields(exchange_info, symbol)?;
+    let symbol_info = extract_binance_symbol_info(exchange_info, symbol)?;
+    let registration = binance_spot_registration(symbol, &symbol_info)?;
+    let base_currency = CurrencyCode::new(&fields.base_asset)?;
+    let quote_currency = CurrencyCode::new(&fields.quote_asset)?;
+    let origin_mode = if validity.valid_from >= observed_at {
+        ProfileOriginMode::ObservedPointInTime
+    } else {
+        ProfileOriginMode::RetrospectiveStaticAssumption
+    };
+    let exchange_text = serde_json::to_string(exchange_info).map_err(|err| {
+        DomainError::ValidationError(format!(
+            "Binance exchangeInfo for '{}' cannot be serialized for hashing: {err}",
+            fields.symbol
+        ))
+    })?;
+    let spec_sha256 = hex::encode(Sha256::digest(exchange_text.as_bytes()));
+    let profile = ListingMarketProfile {
+        listing_id: registration.listing.listing_id,
+        canonical_instrument_id: registration.instrument.canonical_instrument_id,
+        market_class: registration.instrument.market_class,
+        venue_id: registration.listing.venue_id,
+        provider_id: registration.listing.provider_id,
+        symbol: registration.listing.symbol,
+        contract_type: registration.listing.contract_type,
+        base_currency,
+        quote_currency: quote_currency.clone(),
+        price_currency: quote_currency.clone(),
+        settlement_currency: quote_currency,
+        contract_size: Decimal::ONE,
+        lot_min: fields.lot_min,
+        lot_step: fields.lot_step,
+        lot_max: Some(fields.lot_max),
+        min_notional: Some(fields.min_notional),
+        point_digits: None,
+        tick_tiers: vec![TickSizeTier {
+            min_price_inclusive: Decimal::ZERO,
+            max_price_exclusive: None,
+            tick_size: fields.tick_size,
+        }],
+        session_timezone: "UTC".to_string(),
+        calendar_venue_id: VenueId::new("BINANCE_SPOT")?,
+        daily_price_limit_pct: None,
+        profile_version: BINANCE_SPOT_PROFILE_VERSION.to_string(),
+        spec_sha256,
+        source: BINANCE_PROFILE_SOURCE.to_string(),
+        origin_mode,
+        observed_at,
+        recorded_at,
+        valid_from: validity.valid_from,
+        valid_to: validity.valid_to,
+    };
+    profile.validate()?;
+    Ok(profile)
 }
 
 pub fn binance_capability_declaration() -> CapabilityDeclaration {
@@ -999,4 +1194,78 @@ mod tests {
         assert!(out.artifact.file_name.contains("fixture"));
         let _ = json!({});
     }
+    fn exchange_info_with_filters(symbol: &str, base: &str, quote: &str) -> serde_json::Value {
+        json!({
+            "symbols": [{
+                "symbol": symbol,
+                "status": "TRADING",
+                "baseAsset": base,
+                "quoteAsset": quote,
+                "filters": [
+                    {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"},
+                    {"filterType": "LOT_SIZE", "minQty": "0.00010000", "maxQty": "9000.00000000", "stepSize": "0.00010000"},
+                    {"filterType": "NOTIONAL", "minNotional": "5.00000000"}
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn p0a07_binance_profile_fields_extract_and_fail_closed() {
+        let info = exchange_info_with_filters("BTCUSDT", "BTC", "USDT");
+        let fields = extract_binance_symbol_profile_fields(&info, "BTCUSDT").unwrap();
+        assert_eq!(fields.tick_size, dec!(0.01));
+        assert_eq!(fields.lot_min, dec!(0.0001));
+        assert_eq!(fields.lot_max, dec!(9000));
+        assert_eq!(fields.lot_step, dec!(0.0001));
+        assert_eq!(fields.min_notional, dec!(5));
+
+        let observed = utc_from_text("2026-12-30T02:05:25Z").unwrap();
+        let recorded = utc_from_text("2026-12-30T02:06:00Z").unwrap();
+        let validity = ProfileValidity {
+            valid_from: utc_from_text("2019-01-01T00:00:00Z").unwrap(),
+            valid_to: None,
+        };
+        let profile =
+            binance_spot_profile_from_exchange_info("BTCUSDT", &info, observed, recorded, validity)
+                .unwrap();
+        assert_eq!(profile.listing_id.as_str(), "binance:BINANCE:BTCUSDT:SPOT");
+        assert_eq!(profile.contract_size, dec!(1));
+        assert_eq!(profile.lot_min, dec!(0.0001));
+        assert_eq!(profile.min_notional, Some(dec!(5)));
+        assert_eq!(profile.point_digits, None);
+        assert_eq!(profile.tick_tiers[0].tick_size, dec!(0.01));
+        assert_eq!(profile.origin_mode, ProfileOriginMode::RetrospectiveStaticAssumption);
+
+        let mut no_price_filter = info.clone();
+        no_price_filter["symbols"][0]["filters"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|f| f["filterType"] != "PRICE_FILTER");
+        let err = extract_binance_symbol_profile_fields(&no_price_filter, "BTCUSDT").unwrap_err();
+        assert!(err.to_string().contains("PRICE_FILTER"), "{err}");
+
+        let mut no_lot_size = info.clone();
+        no_lot_size["symbols"][0]["filters"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|f| f["filterType"] != "LOT_SIZE");
+        assert!(extract_binance_symbol_profile_fields(&no_lot_size, "BTCUSDT").is_err());
+
+        let mut no_notional = info.clone();
+        no_notional["symbols"][0]["filters"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|f| f["filterType"] != "NOTIONAL");
+        assert!(extract_binance_symbol_profile_fields(&no_notional, "BTCUSDT").is_err());
+
+        let mut zero_tick = info.clone();
+        zero_tick["symbols"][0]["filters"][0]["tickSize"] = json!("0");
+        assert!(extract_binance_symbol_profile_fields(&zero_tick, "BTCUSDT").is_err());
+
+        let mut bad_grid = info;
+        bad_grid["symbols"][0]["filters"][1]["minQty"] = json!("0.00015");
+        assert!(extract_binance_symbol_profile_fields(&bad_grid, "BTCUSDT").is_err());
+    }
+
 }

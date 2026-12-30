@@ -19,7 +19,8 @@ use aiges_domain::{
     BarObservation, BarPeriod, BarPeriodUnit, BarPriceBasis, CanonicalInstrument,
     CanonicalInstrumentId, ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal,
     DomainError, DomainResult, InstrumentRegistration, IntegrityReport, Listing, ListingId,
-    MarketClass, Observation, ObservationKind, ObservationValue, PriceSemantic, ProvenanceRecord,
+    ListingMarketProfile, MarketClass, Observation, ObservationKind, ObservationValue,
+    PriceSemantic, ProfileOriginMode, ProfileValidity, ProvenanceRecord, TickSizeTier,
     QuarantineReason, QuarantineRecord, QuarantineSeverity, RawArtifact, Symbol, TimestampSet,
     VenueHolidayConfig, VenueHolidayEntry, VenueId, VenueSegment, VolumeKind,
 };
@@ -705,6 +706,138 @@ pub fn exness_registration_from_condition(
         delisting_or_maturity_date: None,
         source_product: source_product.to_string(),
     })
+}
+
+pub const EXNESS_FX_PROFILE_VERSION: &str = "market-profile-exness-fx-v0.1";
+pub const EXNESS_CRYPTO_PROFILE_VERSION: &str = "market-profile-exness-crypto-v0.1";
+pub const EXNESS_EQUITY_PROFILE_VERSION: &str = "market-profile-exness-equity-v0.1";
+pub const EXNESS_PROFILE_SOURCE: &str = "exness:getInstrumentCondition";
+
+fn required_positive_decimal(
+    symbol: &str,
+    condition: &serde_json::Value,
+    field: &str,
+) -> DomainResult<Decimal> {
+    let Some(raw) = condition.get(field) else {
+        return Err(DomainError::ValidationError(format!(
+            "Exness condition for symbol '{symbol}' is missing required field '{field}'"
+        )));
+    };
+    let Some(value) = parse_decimal_from_json_text(raw) else {
+        return Err(DomainError::ValidationError(format!(
+            "Exness condition for symbol '{symbol}' field '{field}' must be a valid decimal, got {raw}"
+        )));
+    };
+    if value <= Decimal::ZERO {
+        return Err(DomainError::ValidationError(format!(
+            "Exness condition for symbol '{symbol}' field '{field}' must be > 0, got {value}"
+        )));
+    }
+    Ok(value)
+}
+
+fn required_point_digits(symbol: &str, condition: &serde_json::Value) -> DomainResult<u8> {
+    condition
+        .get("point_digits")
+        .and_then(|v| v.as_u64())
+        .and_then(|d| u8::try_from(d).ok())
+        .filter(|d| *d <= 12)
+        .ok_or_else(|| {
+            DomainError::ValidationError(format!(
+                "Exness condition for symbol '{symbol}' has no valid 'point_digits' (fail-closed)"
+            ))
+        })
+}
+
+/// Builds a versioned `ListingMarketProfile` for Exness forex or crypto CFD strictly from the
+/// provider `getInstrumentCondition` payload (P0A-07, D1-D5 Opsi A). Missing or invalid
+/// contract fields fail closed; no default is fabricated.
+pub fn exness_profile_from_condition(
+    symbol: &str,
+    condition: &serde_json::Value,
+    observed_at: DateTime<Utc>,
+    recorded_at: DateTime<Utc>,
+    validity: ProfileValidity,
+) -> DomainResult<ListingMarketProfile> {
+    let registration = exness_registration_from_condition(symbol, condition)?;
+    let norm = registration.listing.symbol.as_str().to_string();
+    let point_digits = required_point_digits(&norm, condition)?;
+    let contract_size = required_positive_decimal(&norm, condition, "contract_size")?;
+    let lot_min = required_positive_decimal(&norm, condition, "volume_min")?;
+    let lot_step = required_positive_decimal(&norm, condition, "volume_step")?;
+    let lot_max = match condition.get("volume_max").filter(|v| !v.is_null()) {
+        None => None,
+        Some(raw) => {
+            let Some(value) = parse_decimal_from_json_text(raw) else {
+                return Err(DomainError::ValidationError(format!(
+                    "Exness condition for symbol '{norm}' field 'volume_max' must be a valid decimal, got {raw}"
+                )));
+            };
+            if value <= Decimal::ZERO {
+                return Err(DomainError::ValidationError(format!(
+                    "Exness condition for symbol '{norm}' field 'volume_max' must be > 0, got {value}"
+                )));
+            }
+            Some(value)
+        }
+    };
+    let base_raw = required_condition_string(&norm, condition, "base_currency")?;
+    let base_currency = CurrencyCode::new(base_raw)?;
+    let quote_currency = registration.listing.price_currency.clone();
+    let (calendar_venue_id, profile_version) = match registration.instrument.market_class {
+        MarketClass::Forex => (VenueId::new("EXNESS_FX")?, EXNESS_FX_PROFILE_VERSION),
+        MarketClass::Crypto => (VenueId::new("EXNESS_CRYPTO")?, EXNESS_CRYPTO_PROFILE_VERSION),
+        MarketClass::Equity => (VenueId::new("EXNESS_STOCK")?, EXNESS_EQUITY_PROFILE_VERSION),
+        _ => (VenueId::new("EXNESS")?, EXNESS_FX_PROFILE_VERSION),
+    };
+    let origin_mode = if validity.valid_from >= observed_at {
+        ProfileOriginMode::ObservedPointInTime
+    } else {
+        ProfileOriginMode::RetrospectiveStaticAssumption
+    };
+    let condition_text = serde_json::to_string(condition).map_err(|err| {
+        DomainError::ValidationError(format!(
+            "Exness condition for symbol '{norm}' cannot be serialized for hashing: {err}"
+        ))
+    })?;
+    let spec_sha256 = hex::encode(Sha256::digest(condition_text.as_bytes()));
+    let profile = ListingMarketProfile {
+        listing_id: registration.listing.listing_id,
+        canonical_instrument_id: registration.instrument.canonical_instrument_id,
+        market_class: registration.instrument.market_class,
+        venue_id: registration.listing.venue_id,
+        provider_id: registration.listing.provider_id,
+        symbol: registration.listing.symbol,
+        contract_type: registration.listing.contract_type,
+        base_currency,
+        quote_currency: quote_currency.clone(),
+        price_currency: quote_currency.clone(),
+        settlement_currency: quote_currency,
+        contract_size,
+        lot_min,
+        lot_step,
+        lot_max,
+        min_notional: None,
+        point_digits: Some(point_digits),
+        tick_tiers: vec![TickSizeTier {
+            min_price_inclusive: Decimal::ZERO,
+            max_price_exclusive: None,
+            tick_size: Decimal::new(1, u32::from(point_digits)),
+        }],
+        session_timezone: "UTC".to_string(),
+        calendar_venue_id,
+        daily_price_limit_pct: None,
+        profile_version: profile_version.to_string(),
+        spec_sha256,
+        source: EXNESS_PROFILE_SOURCE.to_string(),
+        origin_mode,
+        observed_at,
+        recorded_at,
+        valid_from: validity.valid_from,
+        valid_to: validity.valid_to,
+    };
+    profile.validate()?;
+    Ok(profile)
 }
 
 pub fn exness_capability_declaration() -> CapabilityDeclaration {
@@ -2046,4 +2179,86 @@ mod tests {
             .to_string();
         assert!(err.contains("2023-01-01"));
     }
+    fn fx_condition_with_contracts() -> serde_json::Value {
+        json!({
+            "category": "Majors",
+            "base_currency": "EUR",
+            "quote_currency": "USD",
+            "point_digits": 5,
+            "contract_size": "100000",
+            "volume_min": "0.01",
+            "volume_step": "0.01",
+            "volume_max": "200",
+            "trade_sessions": fx_sessions()
+        })
+    }
+
+    #[test]
+    fn p0a07_profile_extractor_reads_contract_fields_and_fails_closed() {
+        let condition = fx_condition_with_contracts();
+        let observed = utc_from_text("2026-12-30T02:05:20Z").unwrap();
+        let recorded = utc_from_text("2026-12-30T02:06:00Z").unwrap();
+        let validity = ProfileValidity {
+            valid_from: utc_from_text("2019-01-01T00:00:00Z").unwrap(),
+            valid_to: None,
+        };
+        let profile =
+            exness_profile_from_condition("EURUSD", &condition, observed, recorded, validity.clone())
+                .unwrap();
+        assert_eq!(profile.listing_id.as_str(), "exness:EXNESS_OTC:EURUSD:SPOT");
+        assert_eq!(profile.venue_id.as_str(), "EXNESS_OTC");
+        assert_eq!(profile.contract_size, dec!(100000));
+        assert_eq!(profile.lot_min, dec!(0.01));
+        assert_eq!(profile.lot_step, dec!(0.01));
+        assert_eq!(profile.lot_max, Some(dec!(200)));
+        assert_eq!(profile.min_notional, None);
+        assert_eq!(profile.point_digits, Some(5));
+        assert_eq!(profile.tick_tiers[0].tick_size, dec!(0.00001));
+        assert_eq!(profile.origin_mode, ProfileOriginMode::RetrospectiveStaticAssumption);
+        assert_eq!(profile.calendar_venue_id.as_str(), "EXNESS_FX");
+        assert_eq!(profile.base_currency.as_str(), "EUR");
+        assert_eq!(profile.quote_currency.as_str(), "USD");
+
+        let mut missing_cs = condition.clone();
+        missing_cs.as_object_mut().unwrap().remove("contract_size");
+        let err = exness_profile_from_condition("EURUSD", &missing_cs, observed, recorded, validity.clone())
+            .unwrap_err();
+        assert!(err.to_string().contains("contract_size"), "{err}");
+        let mut missing_min = condition.clone();
+        missing_min.as_object_mut().unwrap().remove("volume_min");
+        assert!(exness_profile_from_condition("EURUSD", &missing_min, observed, recorded, validity.clone()).is_err());
+        let mut zero_cs = condition.clone();
+        zero_cs["contract_size"] = json!("0");
+        assert!(exness_profile_from_condition("EURUSD", &zero_cs, observed, recorded, validity.clone()).is_err());
+        let mut missing_digits = condition;
+        missing_digits.as_object_mut().unwrap().remove("point_digits");
+        assert!(exness_profile_from_condition("EURUSD", &missing_digits, observed, recorded, validity).is_err());
+    }
+
+    #[test]
+    fn p0a07_profile_extractor_keeps_crypto_cfd_contract_size_one() {
+        let condition = json!({
+            "category": "Crypto",
+            "base_currency": "BTC",
+            "quote_currency": "USD",
+            "point_digits": 2,
+            "contract_size": "1",
+            "volume_min": "0.01",
+            "volume_step": "0.01",
+            "volume_max": "200"
+        });
+        let observed = utc_from_text("2026-12-30T02:05:24Z").unwrap();
+        let recorded = utc_from_text("2026-12-30T02:06:00Z").unwrap();
+        let validity = ProfileValidity {
+            valid_from: utc_from_text("2019-01-01T00:00:00Z").unwrap(),
+            valid_to: None,
+        };
+        let profile = exness_profile_from_condition("BTCUSD", &condition, observed, recorded, validity)
+            .unwrap();
+        assert_eq!(profile.market_class, MarketClass::Crypto);
+        assert_eq!(profile.contract_size, dec!(1));
+        assert_eq!(profile.profile_version, EXNESS_CRYPTO_PROFILE_VERSION);
+        assert_eq!(profile.calendar_venue_id.as_str(), "EXNESS_CRYPTO");
+    }
+
 }
