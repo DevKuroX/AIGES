@@ -1630,6 +1630,44 @@ fn append_only_tables_refuse_update_delete_and_replace() {
                      '2026-12-29T00:00:21.000000Z');"
         ))
         .unwrap();
+    // Seed one row in each migration-0021 registry/profile table (with its listing FK parent)
+    // so UPDATE / DELETE / INSERT OR REPLACE are exercised against real rows.
+    s.conn
+        .execute_batch(
+            "INSERT INTO venues (venue_id) VALUES ('EXNESS_OTC');
+             INSERT INTO providers (provider_id) VALUES ('exness');
+             INSERT INTO canonical_instruments
+             (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
+             VALUES ('EURUSD', 'forex', NULL, NULL, '[]');
+             INSERT INTO listings
+             (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
+              price_currency, settlement_currency, contract_type, valid_from, valid_to, name,
+              isin, source_product)
+             VALUES ('exness:EXNESS_OTC:EURUSD:SPOT', 'EURUSD', 'EXNESS_OTC', 'exness', 'EURUSD',
+                     'SPOT', 'USD', 'USD', 'cfd', '2019-01-01', NULL, NULL, NULL, 'test');
+             INSERT INTO listing_registry_versions
+             (listing_id, canonical_instrument_id, market_class, venue_id, provider_id, symbol,
+              contract_type, base_currency, quote_currency, price_currency, settlement_currency,
+              profile_version, spec_sha256, source, origin_mode, observed_at, recorded_at,
+              valid_from, valid_to, payload_json)
+             VALUES ('exness:EXNESS_OTC:EURUSD:SPOT', 'EURUSD', 'forex', 'EXNESS_OTC', 'exness',
+                     'EURUSD', 'cfd', 'EUR', 'USD', 'USD', 'USD',
+                     'market-profile-exness-fx-v0.1', 'ab', 'test',
+                     'retrospective_static_assumption', '2026-12-30T02:05:20Z',
+                     '2026-12-30T02:06:00Z', '2019-01-01T00:00:00Z', NULL, '{}');
+             INSERT INTO market_profile_versions
+             (listing_id, profile_version, contract_size, lot_min, lot_step, lot_max,
+              min_notional, point_digits, tick_tiers_json, session_timezone, calendar_venue_id,
+              daily_price_limit_pct, origin_mode, observed_at, recorded_at, valid_from,
+              valid_to, spec_sha256, payload_json)
+             VALUES ('exness:EXNESS_OTC:EURUSD:SPOT', 'market-profile-exness-fx-v0.1',
+                     '100000', '0.01', '0.01', '200', NULL, 5,
+                     '[]',
+                     'UTC', 'EXNESS_FX', NULL, 'retrospective_static_assumption',
+                     '2026-12-30T02:05:20Z', '2026-12-30T02:06:00Z',
+                     '2019-01-01T00:00:00Z', NULL, 'ab', '{}');",
+        )
+        .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
         s.conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
