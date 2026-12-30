@@ -1,0 +1,11 @@
+# Economic event blackout policy (P0A-06, K-57 exploratory, K-58 butir 6).
+#
+# Blackout window: 30 minutes before and after every scheduled release (inclusive).
+# Only high-impact events lock; medium-impact events warn; low-impact events are ignored.
+# Locking impacts are listed explicitly so a policy change is a new versioned file.
+
+version = "economic_event_policy_v0_1"
+status = "exploratory_k57_k58"
+blackout_before_minutes = 30
+blackout_after_minutes = 30
+locking_impacts = ["high"]
