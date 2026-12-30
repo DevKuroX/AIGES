@@ -104,9 +104,7 @@ fn load_listing_row(
         venue_id: VenueId::new(&venue_raw).map_err(|e| map_err("venue_id", e))?,
         provider_id: ProviderId::new(&provider_raw).map_err(|e| map_err("provider_id", e))?,
         symbol: Symbol::new(&symbol_raw).map_err(|e| map_err("symbol", e))?,
-        segment: Some(
-            VenueSegment::new(&segment_raw).map_err(|e| map_err("venue_segment", e))?,
-        ),
+        segment: Some(VenueSegment::new(&segment_raw).map_err(|e| map_err("venue_segment", e))?),
         price_currency: CurrencyCode::new(&price_raw).map_err(|e| map_err("price_currency", e))?,
         settlement_currency: CurrencyCode::new(&settlement_raw)
             .map_err(|e| map_err("settlement_currency", e))?,
@@ -160,13 +158,7 @@ pub fn load_market_profile_as_of(
          WHERE listing_id = ?1 ORDER BY valid_from ASC, profile_version ASC",
         listing_id,
     )?;
-    aiges_domain::resolve_profile_at(
-        &profiles,
-        &[listing],
-        listing_id,
-        decision_time,
-        policy,
-    )
+    aiges_domain::resolve_profile_at(&profiles, &[listing], listing_id, decision_time, policy)
 }
 
 /// Loads the listing identity snapshot covering `decision_time` for `listing_id`.
@@ -484,7 +476,10 @@ mod tests {
         let fresh = Connection::open_in_memory().unwrap();
         drop(fresh);
         // Same connection, but explicitly ensure recursive_triggers is off.
-        store.conn.execute_batch("PRAGMA recursive_triggers = OFF;").unwrap();
+        store
+            .conn
+            .execute_batch("PRAGMA recursive_triggers = OFF;")
+            .unwrap();
         let before: (i64, i64) = store
             .conn
             .query_row(
@@ -561,7 +556,9 @@ mod tests {
             )
             .unwrap();
         let plan: Vec<String> = stmt
-            .query_map(params!["exness:EXNESS_OTC:EURUSD:SPOT"], |r| r.get::<_, String>(3))
+            .query_map(params!["exness:EXNESS_OTC:EURUSD:SPOT"], |r| {
+                r.get::<_, String>(3)
+            })
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
@@ -579,9 +576,13 @@ mod tests {
         {
             let mut conn = Connection::open(&db).unwrap();
             conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-            let applied = crate::migrations::migrate(&mut conn, &crate::migrations::MIGRATIONS[..20])
-                .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+            let applied =
+                crate::migrations::migrate(&mut conn, &crate::migrations::MIGRATIONS[..20])
+                    .unwrap();
+            assert_eq!(
+                applied,
+                vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+            );
             conn.execute_batch(
                 "INSERT INTO venues (venue_id) VALUES ('EXNESS_OTC');
                  INSERT INTO providers (provider_id) VALUES ('exness');
@@ -644,10 +645,7 @@ mod tests {
     }
 
     fn temp_db_path(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "aiges-p0a07-{}-{name}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("aiges-p0a07-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("upgrade.sqlite")

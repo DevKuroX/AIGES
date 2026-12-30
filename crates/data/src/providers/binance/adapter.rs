@@ -1235,7 +1235,10 @@ mod tests {
         assert_eq!(profile.min_notional, Some(dec!(5)));
         assert_eq!(profile.point_digits, None);
         assert_eq!(profile.tick_tiers[0].tick_size, dec!(0.01));
-        assert_eq!(profile.origin_mode, ProfileOriginMode::RetrospectiveStaticAssumption);
+        assert_eq!(
+            profile.origin_mode,
+            ProfileOriginMode::RetrospectiveStaticAssumption
+        );
 
         let mut no_price_filter = info.clone();
         no_price_filter["symbols"][0]["filters"]
@@ -1267,5 +1270,4 @@ mod tests {
         bad_grid["symbols"][0]["filters"][1]["minQty"] = json!("0.00015");
         assert!(extract_binance_symbol_profile_fields(&bad_grid, "BTCUSDT").is_err());
     }
-
 }

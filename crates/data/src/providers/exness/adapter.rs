@@ -20,8 +20,8 @@ use aiges_domain::{
     CanonicalInstrumentId, ContractType, CurrencyCode, DataOriginClass, DataQuality, Decimal,
     DomainError, DomainResult, InstrumentRegistration, IntegrityReport, Listing, ListingId,
     ListingMarketProfile, MarketClass, Observation, ObservationKind, ObservationValue,
-    PriceSemantic, ProfileOriginMode, ProfileValidity, ProvenanceRecord, TickSizeTier,
-    QuarantineReason, QuarantineRecord, QuarantineSeverity, RawArtifact, Symbol, TimestampSet,
+    PriceSemantic, ProfileOriginMode, ProfileValidity, ProvenanceRecord, QuarantineReason,
+    QuarantineRecord, QuarantineSeverity, RawArtifact, Symbol, TickSizeTier, TimestampSet,
     VenueHolidayConfig, VenueHolidayEntry, VenueId, VenueSegment, VolumeKind,
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Timelike, Utc, Weekday};
@@ -786,7 +786,10 @@ pub fn exness_profile_from_condition(
     let quote_currency = registration.listing.price_currency.clone();
     let (calendar_venue_id, profile_version) = match registration.instrument.market_class {
         MarketClass::Forex => (VenueId::new("EXNESS_FX")?, EXNESS_FX_PROFILE_VERSION),
-        MarketClass::Crypto => (VenueId::new("EXNESS_CRYPTO")?, EXNESS_CRYPTO_PROFILE_VERSION),
+        MarketClass::Crypto => (
+            VenueId::new("EXNESS_CRYPTO")?,
+            EXNESS_CRYPTO_PROFILE_VERSION,
+        ),
         MarketClass::Equity => (VenueId::new("EXNESS_STOCK")?, EXNESS_EQUITY_PROFILE_VERSION),
         _ => (VenueId::new("EXNESS")?, EXNESS_FX_PROFILE_VERSION),
     };
@@ -2202,9 +2205,14 @@ mod tests {
             valid_from: utc_from_text("2019-01-01T00:00:00Z").unwrap(),
             valid_to: None,
         };
-        let profile =
-            exness_profile_from_condition("EURUSD", &condition, observed, recorded, validity.clone())
-                .unwrap();
+        let profile = exness_profile_from_condition(
+            "EURUSD",
+            &condition,
+            observed,
+            recorded,
+            validity.clone(),
+        )
+        .unwrap();
         assert_eq!(profile.listing_id.as_str(), "exness:EXNESS_OTC:EURUSD:SPOT");
         assert_eq!(profile.venue_id.as_str(), "EXNESS_OTC");
         assert_eq!(profile.contract_size, dec!(100000));
@@ -2214,25 +2222,58 @@ mod tests {
         assert_eq!(profile.min_notional, None);
         assert_eq!(profile.point_digits, Some(5));
         assert_eq!(profile.tick_tiers[0].tick_size, dec!(0.00001));
-        assert_eq!(profile.origin_mode, ProfileOriginMode::RetrospectiveStaticAssumption);
+        assert_eq!(
+            profile.origin_mode,
+            ProfileOriginMode::RetrospectiveStaticAssumption
+        );
         assert_eq!(profile.calendar_venue_id.as_str(), "EXNESS_FX");
         assert_eq!(profile.base_currency.as_str(), "EUR");
         assert_eq!(profile.quote_currency.as_str(), "USD");
 
         let mut missing_cs = condition.clone();
         missing_cs.as_object_mut().unwrap().remove("contract_size");
-        let err = exness_profile_from_condition("EURUSD", &missing_cs, observed, recorded, validity.clone())
-            .unwrap_err();
+        let err = exness_profile_from_condition(
+            "EURUSD",
+            &missing_cs,
+            observed,
+            recorded,
+            validity.clone(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("contract_size"), "{err}");
         let mut missing_min = condition.clone();
         missing_min.as_object_mut().unwrap().remove("volume_min");
-        assert!(exness_profile_from_condition("EURUSD", &missing_min, observed, recorded, validity.clone()).is_err());
+        assert!(exness_profile_from_condition(
+            "EURUSD",
+            &missing_min,
+            observed,
+            recorded,
+            validity.clone()
+        )
+        .is_err());
         let mut zero_cs = condition.clone();
         zero_cs["contract_size"] = json!("0");
-        assert!(exness_profile_from_condition("EURUSD", &zero_cs, observed, recorded, validity.clone()).is_err());
+        assert!(exness_profile_from_condition(
+            "EURUSD",
+            &zero_cs,
+            observed,
+            recorded,
+            validity.clone()
+        )
+        .is_err());
         let mut missing_digits = condition;
-        missing_digits.as_object_mut().unwrap().remove("point_digits");
-        assert!(exness_profile_from_condition("EURUSD", &missing_digits, observed, recorded, validity).is_err());
+        missing_digits
+            .as_object_mut()
+            .unwrap()
+            .remove("point_digits");
+        assert!(exness_profile_from_condition(
+            "EURUSD",
+            &missing_digits,
+            observed,
+            recorded,
+            validity
+        )
+        .is_err());
     }
 
     #[test]
@@ -2253,12 +2294,12 @@ mod tests {
             valid_from: utc_from_text("2019-01-01T00:00:00Z").unwrap(),
             valid_to: None,
         };
-        let profile = exness_profile_from_condition("BTCUSD", &condition, observed, recorded, validity)
-            .unwrap();
+        let profile =
+            exness_profile_from_condition("BTCUSD", &condition, observed, recorded, validity)
+                .unwrap();
         assert_eq!(profile.market_class, MarketClass::Crypto);
         assert_eq!(profile.contract_size, dec!(1));
         assert_eq!(profile.profile_version, EXNESS_CRYPTO_PROFILE_VERSION);
         assert_eq!(profile.calendar_venue_id.as_str(), "EXNESS_CRYPTO");
     }
-
 }

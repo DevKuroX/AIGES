@@ -336,8 +336,7 @@ impl ListingMarketProfile {
                 "market profile '{listing}' requires a non-empty source"
             )));
         }
-        if self.spec_sha256.len() != 64
-            || !self.spec_sha256.chars().all(|c| c.is_ascii_hexdigit())
+        if self.spec_sha256.len() != 64 || !self.spec_sha256.chars().all(|c| c.is_ascii_hexdigit())
         {
             return Err(DomainError::ValidationError(format!(
                 "market profile '{listing}' spec_sha256 must be 64 hex characters"
@@ -642,17 +641,13 @@ pub fn resolve_profile_at(
         .copied()
         .filter(|p| p.recorded_at <= decision_time)
         .collect();
-    let chosen = if let Some(best) = point_in_time
-        .iter()
-        .copied()
-        .max_by(|a, b| {
-            (a.recorded_at, a.valid_from, a.profile_version.as_str()).cmp(&(
-                b.recorded_at,
-                b.valid_from,
-                b.profile_version.as_str(),
-            ))
-        })
-    {
+    let chosen = if let Some(best) = point_in_time.iter().copied().max_by(|a, b| {
+        (a.recorded_at, a.valid_from, a.profile_version.as_str()).cmp(&(
+            b.recorded_at,
+            b.valid_from,
+            b.profile_version.as_str(),
+        ))
+    }) {
         best
     } else if policy == LookupPolicy::StrictPointInTime {
         let earliest = candidates
@@ -1125,7 +1120,15 @@ mod tests {
         let profiles = vec![p];
         let listings = vec![fx_listing()];
         let id = ListingId::new("exness:EXNESS_OTC:EURUSD:SPOT").unwrap();
-        let at = |s: &str| resolve_profile_at(&profiles, &listings, &id, utc(s), LookupPolicy::StrictPointInTime);
+        let at = |s: &str| {
+            resolve_profile_at(
+                &profiles,
+                &listings,
+                &id,
+                utc(s),
+                LookupPolicy::StrictPointInTime,
+            )
+        };
         assert!(at("2025-12-31T23:59:59Z").is_err());
         assert!(at("2026-01-01T00:00:00Z").is_ok());
         assert!(at("2026-01-31T23:59:59Z").is_ok());
@@ -1191,7 +1194,14 @@ mod tests {
         let listings = vec![fx_listing()];
         let missing = ListingId::new("exness:EXNESS_OTC:GBPUSD:SPOT").unwrap();
         assert!(matches!(
-            resolve_profile_at(&profiles, &listings, &missing, utc("2026-01-15T00:00:00Z"), LookupPolicy::AllowRetrospective).unwrap_err(),
+            resolve_profile_at(
+                &profiles,
+                &listings,
+                &missing,
+                utc("2026-01-15T00:00:00Z"),
+                LookupPolicy::AllowRetrospective
+            )
+            .unwrap_err(),
             ProfileLookupError::ListingNotRegistered { .. }
         ));
         let mut inactive = fx_listing();
@@ -1199,7 +1209,14 @@ mod tests {
         inactive.valid_to = Some(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap());
         let id = fx_listing().listing_id;
         assert!(matches!(
-            resolve_profile_at(&profiles, &[inactive], &id, utc("2026-01-15T00:00:00Z"), LookupPolicy::AllowRetrospective).unwrap_err(),
+            resolve_profile_at(
+                &profiles,
+                &[inactive],
+                &id,
+                utc("2026-01-15T00:00:00Z"),
+                LookupPolicy::AllowRetrospective
+            )
+            .unwrap_err(),
             ProfileLookupError::ListingInactiveAt { .. }
         ));
         let mut other_date = fx_profile();
@@ -1209,7 +1226,14 @@ mod tests {
         other_date.origin_mode = ProfileOriginMode::ObservedPointInTime;
         other_date.observed_at = utc("2026-01-01T00:00:00Z");
         assert!(matches!(
-            resolve_profile_at(&[other_date], &listings, &id, utc("2026-01-15T00:00:00Z"), LookupPolicy::AllowRetrospective).unwrap_err(),
+            resolve_profile_at(
+                &[other_date],
+                &listings,
+                &id,
+                utc("2026-01-15T00:00:00Z"),
+                LookupPolicy::AllowRetrospective
+            )
+            .unwrap_err(),
             ProfileLookupError::NoProfileForTimestamp { .. }
         ));
     }
@@ -1296,20 +1320,34 @@ mod tests {
             drift_mean_ms: ProviderMetricValue::Value(dec!(100)),
             drift_p95_ms: ProviderMetricValue::Value(dec!(100)),
         };
-        assert_eq!(evaluate_provider_health(&base, &t).unwrap(), ProviderHealthStatus::Healthy);
+        assert_eq!(
+            evaluate_provider_health(&base, &t).unwrap(),
+            ProviderHealthStatus::Healthy
+        );
         let mut exact_degraded = base.clone();
         exact_degraded.gap_rate_1h = dec!(0.02);
-        assert_eq!(evaluate_provider_health(&exact_degraded, &t).unwrap(), ProviderHealthStatus::Degraded);
+        assert_eq!(
+            evaluate_provider_health(&exact_degraded, &t).unwrap(),
+            ProviderHealthStatus::Degraded
+        );
         let mut exact_critical = base.clone();
         exact_critical.staleness_rate = dec!(0.05);
-        assert_eq!(evaluate_provider_health(&exact_critical, &t).unwrap(), ProviderHealthStatus::Critical);
+        assert_eq!(
+            evaluate_provider_health(&exact_critical, &t).unwrap(),
+            ProviderHealthStatus::Critical
+        );
         let mut one_critical = base.clone();
         one_critical.drift_p95_ms = ProviderMetricValue::Value(dec!(5000));
-        assert_eq!(evaluate_provider_health(&one_critical, &t).unwrap(), ProviderHealthStatus::Critical);
+        assert_eq!(
+            evaluate_provider_health(&one_critical, &t).unwrap(),
+            ProviderHealthStatus::Critical
+        );
         let mut not_applicable = base;
         not_applicable.drift_mean_ms = ProviderMetricValue::NotApplicable;
         not_applicable.drift_p95_ms = ProviderMetricValue::NotApplicable;
-        assert_eq!(evaluate_provider_health(&not_applicable, &t).unwrap(), ProviderHealthStatus::Healthy);
+        assert_eq!(
+            evaluate_provider_health(&not_applicable, &t).unwrap(),
+            ProviderHealthStatus::Healthy
+        );
     }
-
 }

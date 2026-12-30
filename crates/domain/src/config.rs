@@ -892,10 +892,8 @@ pub fn load_registry_profile_bundle_from_str(content: &str) -> DomainResult<Regi
             raw_profile.canonical_instrument_id,
             &field("canonical_instrument_id"),
         )?)?;
-        let market_class = MarketClass::parse(&required(
-            raw_profile.market_class,
-            &field("market_class"),
-        )?)?;
+        let market_class =
+            MarketClass::parse(&required(raw_profile.market_class, &field("market_class"))?)?;
         let venue_id = VenueId::new(&required(raw_profile.venue_id, &field("venue_id"))?)?;
         let provider_id =
             ProviderId::new(&required(raw_profile.provider_id, &field("provider_id"))?)?;
@@ -944,10 +942,7 @@ pub fn load_registry_profile_bundle_from_str(content: &str) -> DomainResult<Regi
             &ctx,
             required(raw_profile.tick_tiers, &field("tick_tiers"))?,
         )?;
-        let session_timezone = required(
-            raw_profile.session_timezone,
-            &field("session_timezone"),
-        )?;
+        let session_timezone = required(raw_profile.session_timezone, &field("session_timezone"))?;
         let calendar_venue_id = VenueId::new(&required(
             raw_profile.calendar_venue_id,
             &field("calendar_venue_id"),
@@ -956,26 +951,17 @@ pub fn load_registry_profile_bundle_from_str(content: &str) -> DomainResult<Regi
             .daily_price_limit_pct
             .map(|v| parse_decimal(&field("daily_price_limit_pct"), &v))
             .transpose()?;
-        let profile_version = required(
-            raw_profile.profile_version,
-            &field("profile_version"),
-        )?;
+        let profile_version = required(raw_profile.profile_version, &field("profile_version"))?;
         let origin_mode = crate::profile::ProfileOriginMode::parse(&required(
             raw_profile.origin_mode,
             &field("origin_mode"),
         )?)?;
-        let observed_at = crate::utc_from_text(&required(
-            raw_profile.observed_at,
-            &field("observed_at"),
-        )?)?;
-        let recorded_at = crate::utc_from_text(&required(
-            raw_profile.recorded_at,
-            &field("recorded_at"),
-        )?)?;
-        let valid_from = crate::utc_from_text(&required(
-            raw_profile.valid_from,
-            &field("valid_from"),
-        )?)?;
+        let observed_at =
+            crate::utc_from_text(&required(raw_profile.observed_at, &field("observed_at"))?)?;
+        let recorded_at =
+            crate::utc_from_text(&required(raw_profile.recorded_at, &field("recorded_at"))?)?;
+        let valid_from =
+            crate::utc_from_text(&required(raw_profile.valid_from, &field("valid_from"))?)?;
         let valid_to = raw_profile
             .valid_to
             .map(|v| crate::utc_from_text(&v))
@@ -1099,9 +1085,7 @@ pub fn load_provider_health_thresholds_from_str(
 }
 
 /// Loads the provider health thresholds TOML file fail-closed.
-pub fn load_provider_health_thresholds(
-    path: &Path,
-) -> DomainResult<ProviderHealthThresholdsSpec> {
+pub fn load_provider_health_thresholds(path: &Path) -> DomainResult<ProviderHealthThresholdsSpec> {
     load_provider_health_thresholds_from_str(&read_config_file(path)?)
 }
 

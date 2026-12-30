@@ -141,20 +141,44 @@ fn t1_config_numbers_match_provider_fixture_and_hashes_are_config_sha256() {
     assert_eq!(fx.profiles.len(), 7);
     for profile in &fx.profiles {
         let expected = &exness_fixture[profile.symbol.as_str()];
-        assert_eq!(profile.base_currency.as_str(), expected["base_currency"].as_str().unwrap());
-        assert_eq!(profile.quote_currency.as_str(), expected["quote_currency"].as_str().unwrap());
+        assert_eq!(
+            profile.base_currency.as_str(),
+            expected["base_currency"].as_str().unwrap()
+        );
+        assert_eq!(
+            profile.quote_currency.as_str(),
+            expected["quote_currency"].as_str().unwrap()
+        );
         assert_eq!(profile.price_currency, profile.quote_currency);
         assert_eq!(profile.settlement_currency, profile.quote_currency);
-        assert_eq!(profile.contract_size, dec(expected["contract_size"].as_str().unwrap()));
-        assert_eq!(profile.lot_min, dec(expected["volume_min"].as_str().unwrap()));
-        assert_eq!(profile.lot_step, dec(expected["volume_step"].as_str().unwrap()));
-        assert_eq!(profile.lot_max, Some(dec(expected["volume_max"].as_str().unwrap())));
+        assert_eq!(
+            profile.contract_size,
+            dec(expected["contract_size"].as_str().unwrap())
+        );
+        assert_eq!(
+            profile.lot_min,
+            dec(expected["volume_min"].as_str().unwrap())
+        );
+        assert_eq!(
+            profile.lot_step,
+            dec(expected["volume_step"].as_str().unwrap())
+        );
+        assert_eq!(
+            profile.lot_max,
+            Some(dec(expected["volume_max"].as_str().unwrap()))
+        );
         let digits = expected["point_digits"].as_u64().unwrap() as u8;
         assert_eq!(profile.point_digits, Some(digits));
-        assert_eq!(profile.tick_tiers[0].tick_size, Decimal::new(1, u32::from(digits)));
+        assert_eq!(
+            profile.tick_tiers[0].tick_size,
+            Decimal::new(1, u32::from(digits))
+        );
         assert_eq!(profile.market_class, aiges_domain::MarketClass::Forex);
         assert_eq!(profile.contract_type, ContractType::Cfd);
-        assert_eq!(profile.listing_id.as_str(), format!("exness:EXNESS_OTC:{}:SPOT", profile.symbol));
+        assert_eq!(
+            profile.listing_id.as_str(),
+            format!("exness:EXNESS_OTC:{}:SPOT", profile.symbol)
+        );
         assert_eq!(profile.spec_sha256, config_sha256(FX_TOML));
     }
 
@@ -163,15 +187,36 @@ fn t1_config_numbers_match_provider_fixture_and_hashes_are_config_sha256() {
     assert_eq!(crypto.profiles.len(), 2);
     for profile in &crypto.profiles {
         let expected = &exness_fixture[profile.symbol.as_str()];
-        assert_eq!(profile.base_currency.as_str(), expected["base_currency"].as_str().unwrap());
-        assert_eq!(profile.quote_currency.as_str(), expected["quote_currency"].as_str().unwrap());
-        assert_eq!(profile.contract_size, dec(expected["contract_size"].as_str().unwrap()));
-        assert_eq!(profile.lot_min, dec(expected["volume_min"].as_str().unwrap()));
-        assert_eq!(profile.lot_step, dec(expected["volume_step"].as_str().unwrap()));
-        assert_eq!(profile.lot_max, Some(dec(expected["volume_max"].as_str().unwrap())));
+        assert_eq!(
+            profile.base_currency.as_str(),
+            expected["base_currency"].as_str().unwrap()
+        );
+        assert_eq!(
+            profile.quote_currency.as_str(),
+            expected["quote_currency"].as_str().unwrap()
+        );
+        assert_eq!(
+            profile.contract_size,
+            dec(expected["contract_size"].as_str().unwrap())
+        );
+        assert_eq!(
+            profile.lot_min,
+            dec(expected["volume_min"].as_str().unwrap())
+        );
+        assert_eq!(
+            profile.lot_step,
+            dec(expected["volume_step"].as_str().unwrap())
+        );
+        assert_eq!(
+            profile.lot_max,
+            Some(dec(expected["volume_max"].as_str().unwrap()))
+        );
         let digits = expected["point_digits"].as_u64().unwrap() as u8;
         assert_eq!(profile.point_digits, Some(digits));
-        assert_eq!(profile.tick_tiers[0].tick_size, Decimal::new(1, u32::from(digits)));
+        assert_eq!(
+            profile.tick_tiers[0].tick_size,
+            Decimal::new(1, u32::from(digits))
+        );
         assert_eq!(profile.market_class, aiges_domain::MarketClass::Crypto);
     }
 
@@ -181,13 +226,31 @@ fn t1_config_numbers_match_provider_fixture_and_hashes_are_config_sha256() {
     assert_eq!(binance.profiles.len(), 2);
     for profile in &binance.profiles {
         let expected = &binance_fixture[profile.symbol.as_str()];
-        assert_eq!(profile.base_currency.as_str(), expected["baseAsset"].as_str().unwrap());
-        assert_eq!(profile.quote_currency.as_str(), expected["quoteAsset"].as_str().unwrap());
-        assert_eq!(profile.tick_tiers[0].tick_size, dec(expected["tickSize"].as_str().unwrap()));
+        assert_eq!(
+            profile.base_currency.as_str(),
+            expected["baseAsset"].as_str().unwrap()
+        );
+        assert_eq!(
+            profile.quote_currency.as_str(),
+            expected["quoteAsset"].as_str().unwrap()
+        );
+        assert_eq!(
+            profile.tick_tiers[0].tick_size,
+            dec(expected["tickSize"].as_str().unwrap())
+        );
         assert_eq!(profile.lot_min, dec(expected["minQty"].as_str().unwrap()));
-        assert_eq!(profile.lot_max, Some(dec(expected["maxQty"].as_str().unwrap())));
-        assert_eq!(profile.lot_step, dec(expected["stepSize"].as_str().unwrap()));
-        assert_eq!(profile.min_notional, Some(dec(expected["minNotional"].as_str().unwrap())));
+        assert_eq!(
+            profile.lot_max,
+            Some(dec(expected["maxQty"].as_str().unwrap()))
+        );
+        assert_eq!(
+            profile.lot_step,
+            dec(expected["stepSize"].as_str().unwrap())
+        );
+        assert_eq!(
+            profile.min_notional,
+            Some(dec(expected["minNotional"].as_str().unwrap()))
+        );
         assert_eq!(profile.point_digits, None);
         assert_eq!(profile.contract_size, dec!(1));
         assert_eq!(profile.contract_type, ContractType::Spot);
@@ -209,9 +272,8 @@ fn t2_validity_and_recorded_boundaries_exact_second_and_both_sides() {
     seed_listing(&conn, &p);
     let id = p.listing_id.clone();
     persist_registry_profile_bundle(&mut conn, &bundle_with(p)).unwrap();
-    let query = |s: &str| {
-        load_market_profile_as_of(&conn, &id, utc(s), LookupPolicy::StrictPointInTime)
-    };
+    let query =
+        |s: &str| load_market_profile_as_of(&conn, &id, utc(s), LookupPolicy::StrictPointInTime);
     assert!(matches!(
         query("2025-12-31T23:59:59Z").unwrap_err(),
         ProfileLookupError::NoProfileForTimestamp { .. }
@@ -235,14 +297,19 @@ fn t2_validity_and_recorded_boundaries_exact_second_and_both_sides() {
     let qid = q.listing_id.clone();
     seed_listing(&conn2, &q);
     persist_registry_profile_bundle(&mut conn2, &bundle_with(q)).unwrap();
-    let at_recorded =
-        load_market_profile_as_of(&conn2, &qid, utc("2025-12-31T00:00:00Z"), LookupPolicy::StrictPointInTime)
-            .unwrap();
+    let at_recorded = load_market_profile_as_of(
+        &conn2,
+        &qid,
+        utc("2025-12-31T00:00:00Z"),
+        LookupPolicy::StrictPointInTime,
+    )
+    .unwrap();
     assert!(!at_recorded.is_retrospective);
     assert!(at_recorded.disclosure.is_none());
     let before = utc("2025-12-30T23:59:59Z");
     assert!(matches!(
-        load_market_profile_as_of(&conn2, &qid, before, LookupPolicy::StrictPointInTime).unwrap_err(),
+        load_market_profile_as_of(&conn2, &qid, before, LookupPolicy::StrictPointInTime)
+            .unwrap_err(),
         ProfileLookupError::OnlyRetrospectiveProfileAvailable { .. }
     ));
     let retrospective =
@@ -287,7 +354,10 @@ fn poc_strict_rejects_retrospective_profile_for_2026_07_01_and_allow_labels_it()
         resolved.disclosure.as_deref(),
         Some(aiges_domain::RETROSPECTIVE_PROFILE_DISCLOSURE)
     );
-    assert_eq!(resolved.profile.profile_version, "market-profile-exness-fx-v0.1");
+    assert_eq!(
+        resolved.profile.profile_version,
+        "market-profile-exness-fx-v0.1"
+    );
 }
 
 #[test]
@@ -328,7 +398,10 @@ fn t3_two_versions_same_listing_old_decision_keeps_old_version() {
         LookupPolicy::StrictPointInTime,
     )
     .unwrap();
-    assert_eq!(boundary_old.profile.profile_version, "market-profile-exness-fx-v1");
+    assert_eq!(
+        boundary_old.profile.profile_version,
+        "market-profile-exness-fx-v1"
+    );
     let new = load_market_profile_as_of(
         &conn,
         &id,
@@ -446,7 +519,11 @@ fn t5_persist_is_idempotent_and_rejects_conflicting_same_key() {
     let mut conflict = fx.clone();
     conflict.profiles[0].contract_size = dec!(200000);
     let err = persist_registry_profile_bundle(&mut conn, &conflict).unwrap_err();
-    assert!(err.to_string().contains("already exists with different content"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("already exists with different content"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -464,7 +541,12 @@ fn loader_rejects_false_pit_claim_overlap_lot_tick_and_unknown_fields() {
         "profile_version = \"market-profile-exness-fx-v0.1\"",
         "profile_version = \"market-profile-exness-fx-dup-v0.1\"",
     );
-    let overlap = format!("{}{}{}", &FX_TOML[..second_start], dup, &FX_TOML[second_start..]);
+    let overlap = format!(
+        "{}{}{}",
+        &FX_TOML[..second_start],
+        dup,
+        &FX_TOML[second_start..]
+    );
     assert!(load_registry_profile_bundle_from_str(&overlap).is_err());
 
     let bad_lot = FX_TOML.replacen("lot_min = \"0.01\"", "lot_min = \"0.015\"", 1);
@@ -518,12 +600,7 @@ fn listing_registry_lookup_is_strict_and_fail_closed() {
     seed_listing(&conn, &p);
     persist_registry_profile_bundle(&mut conn, &bundle_with(p.clone())).unwrap();
     let id = p.listing_id.clone();
-    let at_recorded = load_listing_registry_as_of(
-        &conn,
-        &id,
-        utc("2026-12-30T02:06:00Z"),
-    )
-    .unwrap();
+    let at_recorded = load_listing_registry_as_of(&conn, &id, utc("2026-12-30T02:06:00Z")).unwrap();
     assert!(!at_recorded.is_retrospective);
     assert_eq!(at_recorded.profile.listing_id, id);
     let err = load_listing_registry_as_of(&conn, &id, utc("2026-07-01T00:00:00Z")).unwrap_err();
