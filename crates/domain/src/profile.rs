@@ -304,6 +304,27 @@ fn valid_session_timezone(tz: &str) -> bool {
     if area.is_empty() || location.is_empty() || parts.next().is_some() {
         return false;
     }
+    const IANA_AREAS: &[&str] = &[
+        "Africa",
+        "America",
+        "Antarctica",
+        "Arctic",
+        "Asia",
+        "Atlantic",
+        "Australia",
+        "Brazil",
+        "Canada",
+        "Chile",
+        "Etc",
+        "Europe",
+        "Indian",
+        "Mexico",
+        "Pacific",
+        "US",
+    ];
+    if !IANA_AREAS.contains(&area) {
+        return false;
+    }
     tz.chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
 }
@@ -553,8 +574,8 @@ pub struct RegistryProfileBundle {
 }
 
 fn profile_intervals_overlap(a: &ListingMarketProfile, b: &ListingMarketProfile) -> bool {
-    let a_before_b_ends = b.valid_to.map_or(true, |b_end| a.valid_from < b_end);
-    let b_before_a_ends = a.valid_to.map_or(true, |a_end| b.valid_from < a_end);
+    let a_before_b_ends = b.valid_to.is_none_or(|b_end| a.valid_from < b_end);
+    let b_before_a_ends = a.valid_to.is_none_or(|a_end| b.valid_from < a_end);
     a_before_b_ends && b_before_a_ends
 }
 
@@ -1251,6 +1272,9 @@ mod tests {
         let mut bad_max = p.clone();
         bad_max.lot_max = Some(dec!(0.005));
         assert!(bad_max.validate().is_err());
+        let mut bad_tz = p.clone();
+        bad_tz.session_timezone = "Mars/Olympus".to_string();
+        assert!(bad_tz.validate().is_err());
         let mut observed_claim = p;
         observed_claim.origin_mode = ProfileOriginMode::ObservedPointInTime;
         assert!(observed_claim.validate().is_err());
