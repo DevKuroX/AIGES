@@ -1,20 +1,20 @@
-# Batch P0A-06 — A-10: kalender ekonomi dan `WARM_UP`
+# Batch P0A-06 — A-10: kalender ekonomi
 
 | Field | Nilai |
 |---|---|
 | ID | P0A-06 |
-| Status | Draft |
+| Status | Siap |
 | Task | A-10 |
 | Risiko | High |
 | Mode | Paralel |
 | Kelas agen | B |
-| Touches | crates/domain/src/calendar.rs, crates/data/src/calendar_providers/, crates/data/src/lib.rs, config/, docs/reports/P0A-06.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/domain/src/economic_calendar.rs, crates/domain/src/lib.rs, config/economic_calendar.official_v0_1.toml, config/economic_event_policy.v0_1.toml, docs/reports/P0A-06.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0a-06-a10-calendar-closure |
 | Laporan | docs/reports/P0A-06.md |
 
-> **Status Draft.** Batch ini memetakan pekerjaan ke depan agar seluruh jalur 0→live terlihat. Isinya baru kerangka. Auditor melengkapi Bab 3–5 (keputusan owner, pekerjaan rinci, mutasi) dan memvalidasi `Touches` serta `Paralel dengan` saat dependensinya hampir selesai, lalu status naik ke `Siap`. **Jangan dikerjakan selama masih Draft.**
+> **Status Siap (30 Des 2026, lead).** `WARM_UP` (`FR-EVENT-09`, `F-06`) dipindah ke P0B-09, karena durasinya menunggu pengukuran P0A-08 sedangkan kalender tidak.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji mutasi untuk logika baru.
 
@@ -25,8 +25,8 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 ## 1. MVP
 
 - **Masalah / tujuan:** A-10 penutup (kalender ekonomi dan `WARM_UP`). Isi task dan acceptance ada di ROADMAP (A-10) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** P0A-17; P0A-08 (hanya untuk ukuran `WARM_UP`)
-- **Keputusan owner yang dibutuhkan:** durasi blackout, tingkat dampak per instrumen, dan perilaku saat kalender gagal atau kedaluwarsa. Sumber kalender ekonomi sudah diputuskan (K-43)
+- **Dependensi (harus `Selesai` di STATUS):** P0A-17
+- **Keputusan owner yang dibutuhkan:** tidak ada. Sumber: K-43. Blackout dan perilaku saat kalender gagal: K-58 butir 6. Tingkat dampak: keputusan lead di Bab 3, berlabel eksplorasi
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-A_DATA_FOUNDATION.md`](../milestones/P0-A_DATA_FOUNDATION.md).
 
 ## 2. Wajib dibaca
@@ -40,15 +40,43 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 - **K-43:** kalender resmi gratis AS, ECB, BoE, BoJ, SNB, BoC, RBA, dan RBNZ. P0 memakai jadwal rilis, bukan angka aktual atau forecast. Batas desain dan celah yang belum terjawab: [`dev-notes/2026-12-26-kalender-ekonomi-dan-berita.md`](../../dev-notes/2026-12-26-kalender-ekonomi-dan-berita.md).
 
-_Sisanya diisi saat batch naik ke Siap._
+- **K-58 butir 6:** blackout 30 menit sebelum dan sesudah; kalender gagal dimuat berarti **bot ditahan**. Order manual hanya diperingatkan (`FR-BOT-29`).
+- **Keputusan lead (K-57), berlabel `exploratory`:**
+  1. **Berkas berversi, bukan pengambilan otomatis.** Jadwal disimpan di `config/economic_calendar.official_v*.toml` dengan hash, seperti kalender venue (K-25). Jadwal berubah = versi baru; versi lama tetap ada. Tidak ada migrasi dan tidak ada jaringan di engine.
+  2. **Dampak `high`:** keputusan suku bunga delapan bank sentral, serta CPI dan Employment Situation AS. **`medium`:** PPI, PDB, dan PCE AS, serta risalah rapat. Lainnya `low`. Hanya `high` yang mengunci; `medium` memperingatkan.
+  3. **Relevansi:** event berlaku untuk instrumen bila mata uangnya adalah base atau quote instrumen itu. BTCUSD terkena event USD.
+  4. **Jam tidak diketahui** (misalnya BoJ yang tidak mengumumkan jam pasti): event membawa jendela eksplisit, dan seluruh jendela itu ditambah 30 menit di kedua sisi terkunci. Tanpa jam dan tanpa jendela, berkas ditolak.
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+1. `crates/domain/src/economic_calendar.rs`: tipe event (id, judul, negara, mata uang, kategori, dampak, waktu UTC atau jendela, status `scheduled`/`rescheduled`/`cancelled`, URL sumber, waktu terbit sumber bila ada, waktu diambil), berkas kalender (versi, `recorded_at`, masa cakup per sumber, daftar yang **tidak** tercakup), dan kebijakan (durasi blackout, dampak yang mengunci) dari berkas terpisah.
+2. Loader TOML ketat: field asing, waktu tanpa zona, event ganda, event di luar masa cakup sumbernya, atau sumber bukan host resmi yang terdaftar = ditolak. Hash isi disimpan.
+3. Fungsi murni `assess_economic_blackout(versi[], kebijakan, mata uang instrumen, waktu keputusan)`:
+   - Hanya versi dengan `recorded_at <= waktu keputusan` yang dipakai, lalu yang terbaru. Tidak ada versi = `Unavailable`, bukan "tidak ada event".
+   - Waktu di luar masa cakup sumber untuk mata uang itu = `Expired` atau `NotCovered`.
+   - Hasil: `Clear`, `Warning`, `Lockout`, `Unavailable`, `Expired`. `Lockout` selalu membawa event penyebab dan waktu berakhirnya.
+   - Batas jendela inklusif di kedua ujung.
+   - Celah cakupan (misalnya CPI selain AS) selalu ikut di hasil, juga saat `Clear`.
+4. `config/economic_calendar.official_v0_1.toml`: jadwal 2027 dari sumber K-43. Data dikumpulkan sesi lain; pelaksana hanya memasukkan yang ada bukti sumbernya. Yang belum terbit ditulis tidak tercakup.
+
+**Di luar scope:** pemanggilan dari Event Gate (`P0B-09`), `WARM_UP`, berita, angka aktual atau forecast, pengambilan otomatis. Sampai `P0B-09` selesai, hasilnya **"Modul saja"**.
+
+**Tidak boleh disentuh:** `crates/risk-event/`, `apps/worker/src/`, `crates/domain/src/calendar.rs`.
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+Batas waktu diuji 1 detik sebelum, tepat, dan 1 detik sesudah, untuk event berjam, event berjendela, dan pergantian DST New York, London, dan Sydney.
+
+| # | Mutasi | Harus ditangkap oleh |
+|---|---|---|
+| M1 | Kalender hilang atau kedaluwarsa dianggap `Clear` | test gagal tertutup |
+| M2 | Versi yang direkam sesudah waktu keputusan dipakai | test point-in-time |
+| M3 | Batas jendela eksklusif | test batas |
+| M4 | Event EUR mengunci USDJPY | test relevansi |
+| M5 | Event `cancelled` tetap mengunci, atau jadwal lama tetap dipakai sesudah digeser | test perubahan jadwal |
+| M6 | Celah cakupan disembunyikan saat `Clear` | test cakupan |
+| M7 | Event `medium` mengunci | test dampak |
+| M8 | Host sumber tidak resmi diterima | test loader |
 
 ## 6. Validation gates
 
@@ -56,6 +84,7 @@ _Diisi saat batch naik ke Siap._
 |---|---|---|
 | A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | NOT RUN |
 | B — Design | Batas crate, ADR terkait, kontrak data | NOT RUN |
+| C — PoC | Jadwal asli satu bank sentral dan BLS dimuat; jam UTC cocok dengan pengumuman resminya | NOT RUN |
 | D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
 | E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | NOT RUN |
 | F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
