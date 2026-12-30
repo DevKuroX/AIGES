@@ -1739,7 +1739,9 @@ fn k_migration_v18_to_v19_data_intact() {
              DROP TABLE IF EXISTS api_device_events;
              DROP TABLE IF EXISTS api_command_events;
              DROP TABLE IF EXISTS listing_registry_versions;
-             DROP TABLE IF EXISTS market_profile_versions;",
+             DROP TABLE IF EXISTS market_profile_versions;
+             DROP TABLE IF EXISTS order_assessment_evidence;
+             DROP TABLE IF EXISTS position_stop_loss_changes;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1760,7 +1762,7 @@ fn k_migration_v18_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 21, "DB must be upgraded to latest version 21");
+    assert_eq!(ver, 22, "DB must be upgraded to latest version 22");
 
     let has_devices: i64 = conn
         .query_row(
@@ -1828,7 +1830,9 @@ fn k_migration_v17_to_v19_data_intact() {
              DROP TABLE IF EXISTS position_close_requests;
              DROP TABLE IF EXISTS position_close_events;
              DROP TABLE IF EXISTS listing_registry_versions;
-             DROP TABLE IF EXISTS market_profile_versions;",
+             DROP TABLE IF EXISTS market_profile_versions;
+             DROP TABLE IF EXISTS order_assessment_evidence;
+             DROP TABLE IF EXISTS position_stop_loss_changes;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1848,7 +1852,7 @@ fn k_migration_v17_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 21, "DB must reach latest version 21 from v17");
+    assert_eq!(ver, 22, "DB must reach latest version 22 from v17");
 
     let has_orders: i64 = conn
         .query_row(

@@ -377,6 +377,40 @@ pub fn list_api_command_events(
     Ok(rows)
 }
 
+/// Reads append-only command audit rows matching `command` and a `reason` prefix (oldest first).
+/// Used for durable idempotency lookups of endpoints that have no dedicated request table
+/// (e.g. `POST /v1/positions/{id}/tighten-stop`, `P21-04`).
+pub fn find_api_command_events_by_reason_prefix(
+    store: &SqliteMarketStore,
+    command: &str,
+    prefix: &str,
+) -> DomainResult<Vec<ApiCommandEventRecord>> {
+    let mut stmt = store
+        .conn
+        .prepare(
+            "SELECT event_seq, recorded_at, device_id, command, result, reason
+             FROM api_command_events
+             WHERE command = ?1 AND substr(reason, 1, length(?2)) = ?2
+             ORDER BY event_seq ASC",
+        )
+        .map_err(storage_err)?;
+    let rows = stmt
+        .query_map(params![command, prefix], |r| {
+            Ok(ApiCommandEventRecord {
+                event_seq: r.get(0)?,
+                recorded_at: r.get(1)?,
+                device_id: r.get(2)?,
+                command: r.get(3)?,
+                result: r.get(4)?,
+                reason: r.get(5)?,
+            })
+        })
+        .map_err(storage_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_err)?;
+    Ok(rows)
+}
+
 /// Opens an existing current-schema database for API writes with a short busy
 /// timeout, without running migrations and without creating a missing file.
 /// Used so a locked DB yields a prompt 503 instead of a long migration wait.

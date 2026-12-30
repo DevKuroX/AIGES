@@ -1627,7 +1627,19 @@ fn append_only_tables_refuse_update_delete_and_replace() {
               reason_detail, actor, recorded_at)
              VALUES ('acc-ao', (SELECT MAX(event_seq) FROM kill_switch_events),
                      (SELECT MAX(obs_seq) FROM equity_observations), '10000', 'seed', 'test',
-                     '2026-12-29T00:00:21.000000Z');"
+                     '2026-12-29T00:00:21.000000Z');
+             INSERT INTO position_stop_loss_changes
+             (account_id, broker_position_id, client_request_key, sl_order_id,
+              requested_stop_loss, previous_stop_loss, state, operation_id,
+              reason_code, reason_detail, actor, recorded_at)
+             VALUES ('acc-ao', 'pos-ao-1', 'key-ao-1', 'sl-ao-1', '1.0980', '1.0970',
+                     'REQUESTED', NULL, 'tighten_requested', 'seed row', 'test',
+                     '2026-12-29T00:00:22.000000Z');
+             INSERT INTO order_assessment_evidence
+             (order_id, assessment_verdict_hash_sha256, assessment_warnings_hash_sha256,
+              display_verdict_hash_sha256, display_warnings_hash_sha256, recorded_at)
+             VALUES ('ord-ao-1', '{h64}', '{h64_b}', '{h64_c}', '{h64}', 
+                     '2026-12-29T00:00:23.000000Z');"
         ))
         .unwrap();
     // Seed one row in each migration-0021 registry/profile table (with its listing FK parent)
@@ -1715,6 +1727,7 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "ledger_segment_refs",
             "listing_registry_versions",
             "market_profile_versions",
+            "order_assessment_evidence",
             "order_broker_updates",
             "order_events",
             "order_requests",
@@ -1722,6 +1735,7 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "position_close_events",
             "position_close_requests",
             "position_reconciliation_events",
+            "position_stop_loss_changes",
             "quarantine_records",
             "raw_artifacts",
             "raw_payload_pages",
@@ -3224,7 +3238,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 21);
+    assert_eq!(max_v, 22);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -4600,7 +4614,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 21);
+    assert_eq!(max_v, 22);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4876,7 +4890,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 54);
+        assert_eq!(tables.len(), 56);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -4970,6 +4984,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                     "order_events",
                     "position_close_events",
                     "position_reconciliation_events",
+                    "position_stop_loss_changes",
                     "reconciliation_findings",
                     "strategy_exit_event_journal",
                     "team_lifecycle_events",
@@ -5729,7 +5744,7 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 21);
+    assert_eq!(max_v, 22);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
@@ -5848,7 +5863,7 @@ fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_o
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 21);
+    assert_eq!(max_v, 22);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
     assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
@@ -7465,7 +7480,7 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
         "drawdown_peak_resets",
     ];
     let store = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(store.current_schema_version().unwrap(), 21);
+    assert_eq!(store.current_schema_version().unwrap(), 22);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 
@@ -7600,4 +7615,184 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
         assert!(store.conn.execute(del_sql, []).is_err(), "{tbl} must reject DELETE");
         assert!(store.conn.execute(rep_sql, []).is_err(), "{tbl} must reject INSERT OR REPLACE");
     }
+}
+
+/// P21-04-FIX Criterion 6: upgrading a schema-v20 DB containing populated execution and
+/// account-safety tables to v22 (`0021` registry/profile + `0022_position_stop_loss_changes.sql`)
+/// preserves every existing row byte-for-byte, creates the two new append-only tables empty,
+/// and enforces append-only (no UPDATE, DELETE, or INSERT OR REPLACE) plus the single
+/// REQUESTED-per-key partial unique index.
+#[test]
+fn p2104_fix_c6_upgrade_v20_to_v22_preserves_rows_and_enforces_append_only() {
+    let dir = TempDir::new("p2104-fix-c6-upgrade");
+    let db = dir.db();
+    let t0 = "2027-02-01T03:00:00Z";
+    let h_a = "a".repeat(64);
+    let h_b = "b".repeat(64);
+    let h_c = "c".repeat(64);
+
+    let before_snap = {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+        let applied = migrations::migrate(&mut conn, &migrations::MIGRATIONS[..20]).unwrap();
+        assert_eq!(applied.last().copied(), Some(20));
+
+        conn.execute(
+            "INSERT INTO kill_switch_events
+             (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('account', 'acc-up', 'inactive', 'manual', 'manual_deactivation', 'init', 'owner', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO order_requests
+             (order_id, request_hash_sha256, account_id, symbol, direction, requested_volume,
+              worst_price, stop_loss, origin, verdict_hash_sha256, warnings_hash_sha256, actor, created_at)
+             VALUES ('ord-up', ?1, 'acc-up', 'EURUSD', 'long', '0.10',
+                     '1.1000', '1.0900', 'MANUAL', ?2, ?3, 'owner', ?4)",
+            rusqlite::params![h_a, h_b, h_c, t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO order_events
+             (order_id, from_state, to_state, event_kind, token_id, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('ord-up', NULL, 'PROPOSED', 'CREATED', NULL, 'order_proposed', 'seed', 'owner', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO position_close_requests
+             (close_id, account_id, broker_position_id, requested_volume, baseline_position_volume,
+              idempotency_key, actor, created_at)
+             VALUES ('cls-up', 'acc-up', 'pos-1', '0.50', '1.00', 'close_key_0001', 'owner', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO api_command_events
+             (recorded_at, device_id, command, result, reason)
+             VALUES (?1, 'laptop-1', 'POST /v1/orders/confirm', 'accepted', 'ok')",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO engine_runs (run_id, pid, actor, started_at)
+             VALUES ('run-up', 4242, 'engine', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reconciliation_runs
+             (reconcile_id, account_id, engine_run_id, status, drawdown_limits_configured,
+              findings_count, broker_positions_count, summary, observed_at, recorded_at)
+             VALUES ('rec-up', 'acc-up', 'run-up', 'CLEAN', 1, 0, 0, 'clean', ?1, ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+        snapshot_all_user_tables(&conn)
+    };
+
+    let new_tables = ["position_stop_loss_changes", "order_assessment_evidence"];
+    let store = SqliteMarketStore::open(&db).unwrap();
+    assert_eq!(store.current_schema_version().unwrap(), 22);
+    assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+    assert!(store.foreign_key_check().unwrap().is_empty());
+
+    let after_snap = snapshot_all_user_tables(&store.conn);
+    for (tbl, before_val) in &before_snap {
+        assert_eq!(
+            after_snap.get(tbl),
+            Some(before_val),
+            "existing table '{tbl}' changed during v20 -> v22 upgrade"
+        );
+    }
+    for tbl in new_tables {
+        assert_eq!(
+            after_snap.get(tbl).map(|(c, _)| *c),
+            Some(0),
+            "new table '{tbl}' must exist with 0 rows after upgrade"
+        );
+    }
+
+    // Seed one row in each new table.
+    store
+        .conn
+        .execute(
+            "INSERT INTO position_stop_loss_changes
+             (account_id, broker_position_id, client_request_key, sl_order_id,
+              requested_stop_loss, previous_stop_loss, state, operation_id,
+              reason_code, reason_detail, actor, recorded_at)
+             VALUES ('acc-up', 'pos-1', 'key-1', 'sl-1', '1.0980', '1.0970', 'REQUESTED', NULL,
+                     'tighten_requested', 'd', 'owner', ?1)",
+            rusqlite::params![t0],
+        )
+        .unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO order_assessment_evidence
+             (order_id, assessment_verdict_hash_sha256, assessment_warnings_hash_sha256,
+              display_verdict_hash_sha256, display_warnings_hash_sha256, recorded_at)
+             VALUES ('ord-up', ?1, ?2, ?3, ?1, ?4)",
+            rusqlite::params![h_a, h_b, h_c, t0],
+        )
+        .unwrap();
+
+    // UPDATE / DELETE / INSERT OR REPLACE must be rejected on both tables.
+    for (table, pk_col, pk_val) in [
+        ("position_stop_loss_changes", "change_seq", "1"),
+        ("order_assessment_evidence", "order_id", "'ord-up'"),
+    ] {
+        let update_sql = if table == "position_stop_loss_changes" {
+            "UPDATE position_stop_loss_changes SET reason_detail = 'x' WHERE change_seq = 1"
+                .to_string()
+        } else {
+            "UPDATE order_assessment_evidence SET recorded_at = 'x' WHERE order_id = 'ord-up'"
+                .to_string()
+        };
+        assert!(
+            store.conn.execute_batch(&update_sql).is_err(),
+            "UPDATE must fail on {table}"
+        );
+        let delete_sql = format!("DELETE FROM {table} WHERE {pk_col} = {pk_val}");
+        assert!(
+            store.conn.execute_batch(&delete_sql).is_err(),
+            "DELETE must fail on {table}"
+        );
+    }
+    assert!(
+        store
+            .conn
+            .execute(
+                "INSERT OR REPLACE INTO order_assessment_evidence
+                 (order_id, assessment_verdict_hash_sha256, assessment_warnings_hash_sha256,
+                  display_verdict_hash_sha256, display_warnings_hash_sha256, recorded_at)
+                 VALUES ('ord-up', ?1, ?2, ?3, ?1, ?4)",
+                rusqlite::params![h_a, h_b, h_c, t0],
+            )
+            .is_err(),
+        "INSERT OR REPLACE must fail on order_assessment_evidence"
+    );
+    // Only one REQUESTED row per (account, client_request_key).
+    assert!(
+        store
+            .conn
+            .execute(
+                "INSERT INTO position_stop_loss_changes
+                 (account_id, broker_position_id, client_request_key, sl_order_id,
+                  requested_stop_loss, previous_stop_loss, state, operation_id,
+                  reason_code, reason_detail, actor, recorded_at)
+                 VALUES ('acc-up', 'pos-1', 'key-1', 'sl-1', '1.0980', '1.0970', 'REQUESTED', NULL,
+                         'tighten_requested', 'd', 'owner', ?1)",
+                rusqlite::params![t0],
+            )
+            .is_err(),
+        "duplicate REQUESTED row must violate the partial unique index"
+    );
+
+    let after_insert_snap = snapshot_all_user_tables(&store.conn);
+    drop(store);
+    let reopened = SqliteMarketStore::open(&db).unwrap();
+    assert_eq!(reopened.current_schema_version().unwrap(), 22);
+    assert_eq!(snapshot_all_user_tables(&reopened.conn), after_insert_snap);
 }

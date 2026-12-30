@@ -27,9 +27,11 @@ use aiges_domain::{
 use aiges_execution::{
     ExecutionAdapter, OrderState, OrderType, PositionState, Side, TradingSnapshot,
 };
-use aiges_storage::{NewReconciliationFinding, SqliteMarketStore};
+use aiges_storage::{NewReconciliationFinding, SqliteMarketStore, StopLossChangeState};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::manual_ticket::PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS;
 use crate::orders::reconcile_account_orders_periodically;
 
 /// Deterministic crash/interruption hook points for the `P15-02` two-process SIGKILL PoC
@@ -75,6 +77,90 @@ fn side_to_direction(side: Side) -> OrderDirection {
         Side::Buy => OrderDirection::Long,
         Side::Sell => OrderDirection::Short,
     }
+}
+
+/// Resolves `REQUESTED`/`UNCERTAIN` stop-loss changes using the broker snapshot (`P21-04-FIX` A2,
+/// `P21-04-FIX2` A9).
+/// - broker SL == requested -> append `CONFIRMED` immediately
+/// - broker SL == previous  -> hold as unresolved (`MISMATCH`, blocks entry) until
+///   `PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS` (30s) have elapsed since request, then append `REJECTED`
+/// - anything else          -> leave unresolved so reconciliation reports `MISMATCH`
+fn resolve_unresolved_stop_loss_changes(
+    store: &mut SqliteMarketStore,
+    account_id: &str,
+    snapshot: &TradingSnapshot,
+    observed_at: DateTime<Utc>,
+    findings: &mut Vec<NewReconciliationFinding>,
+    actor: &str,
+    clock: &dyn Clock,
+) -> DomainResult<()> {
+    for change in store.list_unresolved_stop_loss_changes(account_id)? {
+        let Some(broker_sl) = effective_broker_stop_loss(snapshot, &change.broker_position_id)
+        else {
+            continue;
+        };
+        let (state, reason_code, reason_detail) = if broker_sl == change.requested_stop_loss {
+            (
+                StopLossChangeState::Confirmed,
+                "tighten_confirmed_from_broker",
+                format!(
+                    "broker SL {} equals requested {}",
+                    broker_sl, change.requested_stop_loss
+                ),
+            )
+        } else if broker_sl == change.previous_stop_loss {
+            let requested_at = store
+                .list_position_stop_loss_changes_for_key(account_id, &change.client_request_key)?
+                .first()
+                .map(|r| r.recorded_at)
+                .unwrap_or(change.recorded_at);
+            let elapsed = observed_at - requested_at;
+            if elapsed < chrono::Duration::seconds(PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS) {
+                findings.push(NewReconciliationFinding {
+                    finding_kind: ReconciliationFindingKind::VolumeOrSlMismatch,
+                    broker_position_id: Some(change.broker_position_id.clone()),
+                    order_id: None,
+                    severity: FindingSeverity::Mismatch,
+                    detail: format!(
+                        "stop-loss change '{}' still unresolved after {}s (< {}s); broker SL {} still equals previous {}",
+                        change.client_request_key,
+                        elapsed.num_seconds().max(0),
+                        PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
+                        broker_sl,
+                        change.previous_stop_loss
+                    ),
+                });
+                continue;
+            }
+            (
+                StopLossChangeState::Rejected,
+                "tighten_not_applied",
+                format!(
+                    "broker SL {} still equals previous {} after {}s",
+                    broker_sl,
+                    change.previous_stop_loss,
+                    elapsed.num_seconds()
+                ),
+            )
+        } else {
+            continue;
+        };
+        store.append_position_stop_loss_change(
+            account_id,
+            &change.broker_position_id,
+            &change.client_request_key,
+            &change.sl_order_id,
+            change.requested_stop_loss,
+            change.previous_stop_loss,
+            state,
+            change.operation_id.as_deref(),
+            reason_code,
+            &reason_detail,
+            actor,
+            clock,
+        )?;
+    }
+    Ok(())
 }
 
 /// Returns the effective active stop loss for `position_id`, treating missing, `0`, or
@@ -378,7 +464,17 @@ fn run_reconciliation_cycle_inner(
         store,
     );
 
-    // 6. Compare open broker positions against locally tracked AIGES positions.
+    // 6. P21-04-FIX A2 / P21-04-FIX2 A9: resolve unresolved (REQUESTED/UNCERTAIN) stop-loss
+    //    changes from the broker snapshot BEFORE comparing local expectations against the broker.
+    resolve_unresolved_stop_loss_changes(
+        store,
+        &account_id,
+        &snapshot,
+        observed_at,
+        &mut findings,
+        &actor,
+        clock,
+    )?;
     let local_positions = store.list_locally_open_aiges_positions(&account_id)?;
     let open_broker_positions: BTreeMap<&str, _> = snapshot
         .positions
