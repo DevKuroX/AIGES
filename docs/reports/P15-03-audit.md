@@ -38,6 +38,7 @@ Di `df6413f`, 57 dari 57 kelompok test dijalankan terpisah: 1.194 lulus. Kepala 
 
 ## 4. Batas bukti
 
+- Suite ini kadang gagal saat disk sibuk (`P15-03-A6`, Low, terbuka). Penolakannya aman, tetapi CI bisa merah palsu.
 - Jeda milidetik antara cek kill switch terakhir dan pengiriman tetap ada.
 - Yang sudah punya akses tulis ke database dan ke memori proses tidak dicegah.
 - Akun demo saja, EURUSD saja. Ambang latency 3.000 ms masih sementara.
