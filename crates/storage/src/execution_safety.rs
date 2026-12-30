@@ -6309,8 +6309,7 @@ impl SqliteMarketStore {
                 account_id: acc,
                 symbol,
                 direction,
-                requested_volume: decimal_from_canonical_text(&vol_raw)
-                    .map_err(map_storage_err)?,
+                requested_volume: decimal_from_canonical_text(&vol_raw).map_err(map_storage_err)?,
                 worst_price: decimal_from_canonical_text(&wp_raw).map_err(map_storage_err)?,
                 stop_loss: decimal_from_canonical_text(&sl_raw).map_err(map_storage_err)?,
                 state,

@@ -256,10 +256,15 @@ pub async fn serve_with_session_limits(
 }
 
 fn build_router(state: ApiState) -> Router {
-    build_base_router(state.clone()).with_state(state)
+    build_base_router()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            guard_middleware,
+        ))
+        .with_state(state)
 }
 
-pub(crate) fn build_base_router(state: ApiState) -> Router<ApiState> {
+pub(crate) fn build_base_router() -> Router<ApiState> {
     Router::new()
         .route("/v1/status", get(handle_status))
         .route("/v1/signals", get(handle_signals))
@@ -274,7 +279,6 @@ pub(crate) fn build_base_router(state: ApiState) -> Router<ApiState> {
             post(handle_deactivate).get(handle_fallback),
         )
         .fallback(handle_fallback)
-        .layer(middleware::from_fn_with_state(state, guard_middleware))
 }
 
 // ── Middleware: host guard + command guards ────────────────────────────────
@@ -299,13 +303,14 @@ fn command_kind(method: &str, path: &str, trading_enabled: bool) -> Option<Comma
         ("DELETE", "/v1/session") => Some(CommandKind::Logout),
         ("POST", "/v1/kill-switch/activate") => Some(CommandKind::Activate),
         ("POST", "/v1/kill-switch/deactivate") => Some(CommandKind::Deactivate),
-        _ if trading_enabled => crate::api::orders::match_trading_command_route(method, path)
-            .map(CommandKind::Trading),
+        _ if trading_enabled => {
+            crate::api::orders::match_trading_command_route(method, path).map(CommandKind::Trading)
+        }
         _ => None,
     }
 }
 
-async fn guard_middleware(
+pub(crate) async fn guard_middleware(
     State(state): State<ApiState>,
     req: Request<Body>,
     next: Next,
@@ -721,7 +726,9 @@ fn serde_error_code(err: &serde_json::Error) -> &'static str {
     }
 }
 
-pub(crate) fn parse_command_json<T: DeserializeOwned>(body: &ValidatedBody) -> Result<T, &'static str> {
+pub(crate) fn parse_command_json<T: DeserializeOwned>(
+    body: &ValidatedBody,
+) -> Result<T, &'static str> {
     serde_json::from_slice::<T>(&body.0).map_err(|e| serde_error_code(&e))
 }
 
@@ -938,8 +945,8 @@ async fn handle_activate(
     let reason_bg = reason.clone();
     let scope_bg = scope.clone();
     let ks_res = tokio::task::spawn_blocking(move || {
-        let mut store = open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS)
-            .map_err(|_| None)?;
+        let mut store =
+            open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS).map_err(|_| None)?;
         let clock = SystemClock;
         store
             .activate_kill_switch(
@@ -1066,8 +1073,8 @@ async fn handle_deactivate(
     let reason_bg = reason.clone();
     let scope_bg = scope.clone();
     let ks_res = tokio::task::spawn_blocking(move || {
-        let mut store = open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS)
-            .map_err(|_| None)?;
+        let mut store =
+            open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS).map_err(|_| None)?;
         let clock = SystemClock;
         store
             .deactivate_kill_switch(&scope_bg, &reason_bg, &actor_bg, &clock)

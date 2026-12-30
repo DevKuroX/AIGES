@@ -113,10 +113,7 @@ impl SpreadLimitsConfig {
             if line.starts_with('[') && line.ends_with(']') {
                 let name = line[1..line.len() - 1].trim();
                 if name != "max_spread_by_instrument" {
-                    return Err(format!(
-                        "line {}: unknown TOML table '[{name}]'",
-                        idx + 1
-                    ));
+                    return Err(format!("line {}: unknown TOML table '[{name}]'", idx + 1));
                 }
                 in_table = true;
                 continue;
@@ -297,9 +294,9 @@ impl QuoteValidationError {
                 instrument,
                 age_secs,
                 max_age_secs,
-            } => format!(
-                "kuotasi {instrument} basi (umur {age_secs} dtk > maks {max_age_secs} dtk)"
-            ),
+            } => {
+                format!("kuotasi {instrument} basi (umur {age_secs} dtk > maks {max_age_secs} dtk)")
+            }
             Self::InvalidBidAsk {
                 instrument,
                 bid,
@@ -886,7 +883,11 @@ impl ManualTradingEngine {
         let db_path = self.db_path.clone();
         let config = self.config.clone();
         let quote_feed = self.quote_feed.clone();
-        let health = self.health.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let health = self
+            .health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let params_clone = params.clone();
 
         let eff = match tokio::task::spawn_blocking(move || {
@@ -917,8 +918,9 @@ impl ManualTradingEngine {
         let preview_id = if eff.decision == ManualOrderDecision::Allowed {
             let id = format!("prev-{}", generate_secret_hex(16));
             let expires_at_utc = now_utc
-                + chrono::Duration::from_std(self.config.preview_ttl)
-                    .unwrap_or_else(|_| chrono::Duration::seconds(PROPOSED_PREVIEW_TTL_SECS as i64));
+                + chrono::Duration::from_std(self.config.preview_ttl).unwrap_or_else(|_| {
+                    chrono::Duration::seconds(PROPOSED_PREVIEW_TTL_SECS as i64)
+                });
             let stored = StoredPreview {
                 preview_id: id.clone(),
                 session_id: session_id.to_string(),
@@ -997,7 +999,9 @@ impl ManualTradingEngine {
         )
     }
 
-    async fn read_snapshot_for_assessment(&self) -> Result<(DateTime<Utc>, TradingSnapshot), String> {
+    async fn read_snapshot_for_assessment(
+        &self,
+    ) -> Result<(DateTime<Utc>, TradingSnapshot), String> {
         let adapter = Arc::clone(&self.adapter);
         let clock = Arc::clone(&self.clock);
         let cache = Arc::clone(&self.latest_snapshot);
@@ -1026,7 +1030,10 @@ impl ManualTradingEngine {
             return EngineResponse::err(
                 StatusCode::FORBIDDEN,
                 REASON_FORBIDDEN_ORIGIN,
-                format!("asal '{}' tidak diizinkan mengirim order manual", origin.as_str()),
+                format!(
+                    "asal '{}' tidak diizinkan mengirim order manual",
+                    origin.as_str()
+                ),
             );
         }
         if !is_valid_client_request_key(&req.client_request_key) {
@@ -1038,14 +1045,17 @@ impl ManualTradingEngine {
         }
 
         let order_id = derive_order_id_from_key(&self.config.account_id, &req.client_request_key);
-        let confirm_fingerprint = compute_confirm_fingerprint(
-            &self.config.account_id,
-            device_id,
-            &req,
+        let confirm_fingerprint =
+            compute_confirm_fingerprint(&self.config.account_id, device_id, &req);
+        let sf_key = format!(
+            "confirm|{}|{}",
+            self.config.account_id, req.client_request_key
         );
-        let sf_key = format!("confirm|{}|{}", self.config.account_id, req.client_request_key);
 
-        let tx = match self.acquire_singleflight(&sf_key, &confirm_fingerprint).await {
+        let tx = match self
+            .acquire_singleflight(&sf_key, &confirm_fingerprint)
+            .await
+        {
             SingleFlight::Leader(tx) => tx,
             SingleFlight::Conflict => {
                 return EngineResponse::err(
@@ -1115,7 +1125,10 @@ impl ManualTradingEngine {
                     }
                     let summary = read_order_outcome_json(&store, &oid, &ck, true)
                         .map_err(|_| "database_unavailable")?;
-                    return Ok(Some(EngineResponse::ok(summary, "confirm_replayed_durable")));
+                    return Ok(Some(EngineResponse::ok(
+                        summary,
+                        "confirm_replayed_durable",
+                    )));
                 }
                 Ok::<_, &'static str>(None)
             })
@@ -1142,7 +1155,11 @@ impl ManualTradingEngine {
         ) {
             Ok(p) => p,
             Err(err) => {
-                return EngineResponse::err(err.status(), err.code(), format!("preview ditolak: {}", err.code()));
+                return EngineResponse::err(
+                    err.status(),
+                    err.code(),
+                    format!("preview ditolak: {}", err.code()),
+                );
             }
         };
 
@@ -1174,9 +1191,7 @@ impl ManualTradingEngine {
             .symbol
             .as_deref()
             .is_some_and(|s| !s.trim().eq_ignore_ascii_case(&preview.params.symbol))
-            || req
-                .direction
-                .is_some_and(|d| d != preview.params.direction)
+            || req.direction.is_some_and(|d| d != preview.params.direction)
             || req
                 .volume_lots
                 .is_some_and(|v| v != preview.params.volume_lots)
@@ -1208,7 +1223,11 @@ impl ManualTradingEngine {
         let adapter = Arc::clone(&self.adapter);
         let clock = Arc::clone(&self.clock);
         let quote_feed = self.quote_feed.clone();
-        let health = self.health.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let health = self
+            .health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let latest_snapshot = Arc::clone(&self.latest_snapshot);
         let actor = format!("user:{device_id}");
         let client_request_key = req.client_request_key.clone();
@@ -1662,7 +1681,8 @@ impl ManualTradingEngine {
                 requested_volume: volume_lots,
                 actor,
             };
-            let out = close_manual_position(&mut store, adapter.as_ref(), &req, poll_cfg, clock.as_ref());
+            let out =
+                close_manual_position(&mut store, adapter.as_ref(), &req, poll_cfg, clock.as_ref());
             if let Ok(snap) = adapter.snapshot() {
                 if let Ok(mut slot) = latest_snapshot.lock() {
                     *slot = Some((clock.now(), snap));
@@ -1788,8 +1808,11 @@ impl ManualTradingEngine {
         let idem_key = format!("tsl-idem-{}", &key_tag[4..]);
         let canon_sl = dec_text(new_stop_loss);
         let payload_hash = sha256_hex(
-            format!("aiges.manual_tighten.v1|{}|{position_id}|{canon_sl}", self.config.account_id)
-                .as_bytes(),
+            format!(
+                "aiges.manual_tighten.v1|{}|{position_id}|{canon_sl}",
+                self.config.account_id
+            )
+            .as_bytes(),
         );
         let sf_key = format!("tighten|{}|{client_request_key}", self.config.account_id);
 
@@ -1859,12 +1882,9 @@ impl ManualTradingEngine {
             let replay = tokio::task::spawn_blocking(move || {
                 let store = open_api_write_store(&db_path, TRADING_DB_BUSY_MS)
                     .map_err(|_| "database_unavailable")?;
-                let submits = find_api_command_events_by_reason_prefix(
-                    &store,
-                    TIGHTEN_COMMAND_LABEL,
-                    &sp,
-                )
-                .map_err(|_| "database_unavailable")?;
+                let submits =
+                    find_api_command_events_by_reason_prefix(&store, TIGHTEN_COMMAND_LABEL, &sp)
+                        .map_err(|_| "database_unavailable")?;
                 if let Some(first) = submits.first() {
                     if first.reason != exp {
                         return Ok(Some(EngineResponse::err(
@@ -1882,7 +1902,11 @@ impl ManualTradingEngine {
                     let (status_str, op_id, reason_code) = if let Some(done) = dones.last() {
                         parse_tighten_done_reason(&done.reason)
                     } else {
-                        ("unknown".to_string(), None, "tighten_outcome_unknown".to_string())
+                        (
+                            "unknown".to_string(),
+                            None,
+                            "tighten_outcome_unknown".to_string(),
+                        )
                     };
                     return Ok(Some(EngineResponse::ok(
                         serde_json::json!({
@@ -1948,11 +1972,14 @@ impl ManualTradingEngine {
                     format!("posisi '{position_id}' tidak ditemukan atau sudah tertutup"),
                 );
             };
-            let Some((sl_order_id, current_sl)) = find_active_sltp_order(&snap, &position_id) else {
+            let Some((sl_order_id, current_sl)) = find_active_sltp_order(&snap, &position_id)
+            else {
                 return EngineResponse::err(
                     StatusCode::BAD_REQUEST,
                     "stop_loss_not_tighter",
-                    format!("posisi '{position_id}' tidak memiliki order SL aktif untuk diperketat"),
+                    format!(
+                        "posisi '{position_id}' tidak memiliki order SL aktif untuk diperketat"
+                    ),
                 );
             };
             let strictly_tighter = match pos.direction {
@@ -2050,7 +2077,11 @@ impl ManualTradingEngine {
                 clock.now(),
                 &dev,
                 TIGHTEN_COMMAND_LABEL,
-                if status_str == "rejected" { "rejected" } else { "accepted" },
+                if status_str == "rejected" {
+                    "rejected"
+                } else {
+                    "accepted"
+                },
                 &done_reason,
             );
             if let Ok(snap2) = adapter.snapshot() {
@@ -2440,9 +2471,15 @@ impl ManualTradingEngine {
                 actor: actor.clone(),
                 reason_detail: reason,
             };
-            store.acknowledge_broker_position(&req, clock.as_ref()).map_err(|e| {
-                EngineResponse::err(StatusCode::BAD_REQUEST, "acknowledge_rejected", e.to_string())
-            })?;
+            store
+                .acknowledge_broker_position(&req, clock.as_ref())
+                .map_err(|e| {
+                    EngineResponse::err(
+                        StatusCode::BAD_REQUEST,
+                        "acknowledge_rejected",
+                        e.to_string(),
+                    )
+                })?;
             let status = store
                 .query_account_safety_status(&account_id, clock.now(), max_age)
                 .map_err(|e| {
@@ -2478,11 +2515,7 @@ impl ManualTradingEngine {
 
     // ── Singleflight helpers ───────────────────────────────────────────────
 
-    async fn acquire_singleflight(
-        &self,
-        key: &str,
-        payload_hash: &str,
-    ) -> SingleFlight {
+    async fn acquire_singleflight(&self, key: &str, payload_hash: &str) -> SingleFlight {
         let mut rx_opt = None;
         let mut tx_opt = None;
         {
@@ -2559,13 +2592,16 @@ pub fn assess_ticket_honestly(
 ) -> EffectiveAssessment {
     let norm_symbol = params.symbol.trim().to_ascii_uppercase();
     let max_spread = config.spread_limits.max_spread_for(&norm_symbol);
-    let quote_res =
-        quote_feed.validate_live_quote(&norm_symbol, now_utc, config.max_quote_age_secs, max_spread);
+    let quote_res = quote_feed.validate_live_quote(
+        &norm_symbol,
+        now_utc,
+        config.max_quote_age_secs,
+        max_spread,
+    );
 
     let (ws_connected, _) = quote_feed.status();
-    let ks_report = store.query_kill_switch_status_fail_closed(
-        &KillSwitchScope::Account(config.account_id.clone()),
-    );
+    let ks_report = store
+        .query_kill_switch_status_fail_closed(&KillSwitchScope::Account(config.account_id.clone()));
     let safety = store.query_account_safety_status(
         &config.account_id,
         now_utc,
@@ -2593,65 +2629,75 @@ pub fn assess_ticket_honestly(
         ConditionState::Healthy
     };
 
-    let (equity_valid, exposure_valid, account_equity, account_margin, open_positions_vec, snap_time) =
-        match snapshot {
-            Some((obs_at, snap)) => {
-                let eq = snap.account_state.equity;
-                let mu = snap.account_state.used_margin;
-                let fresh = obs_at <= now_utc
-                    && (now_utc - obs_at).num_seconds() <= config.max_account_snapshot_age_secs;
-                let eq_ok = if eq > Decimal::ZERO && mu >= Decimal::ZERO && fresh {
-                    ConditionState::Healthy
-                } else {
-                    ConditionState::Unhealthy
+    let (
+        equity_valid,
+        exposure_valid,
+        account_equity,
+        account_margin,
+        open_positions_vec,
+        snap_time,
+    ) = match snapshot {
+        Some((obs_at, snap)) => {
+            let eq = snap.account_state.equity;
+            let mu = snap.account_state.used_margin;
+            let fresh = obs_at <= now_utc
+                && (now_utc - obs_at).num_seconds() <= config.max_account_snapshot_age_secs;
+            let eq_ok = if eq > Decimal::ZERO && mu >= Decimal::ZERO && fresh {
+                ConditionState::Healthy
+            } else {
+                ConditionState::Unhealthy
+            };
+            let mut exp_ok = ConditionState::Healthy;
+            let mut positions = Vec::new();
+            for pos in snap
+                .positions
+                .iter()
+                .filter(|p| p.state == PositionState::Open)
+            {
+                let Some(spec) = config.spec_for(&pos.instrument) else {
+                    exp_ok = ConditionState::Unhealthy;
+                    continue;
                 };
-                let mut exp_ok = ConditionState::Healthy;
-                let mut positions = Vec::new();
-                for pos in snap.positions.iter().filter(|p| p.state == PositionState::Open) {
-                    let Some(spec) = config.spec_for(&pos.instrument) else {
-                        exp_ok = ConditionState::Unhealthy;
-                        continue;
-                    };
-                    let sl = effective_broker_stop_loss(snap, &pos.position_id);
-                    let (bid, ask, q_ts) = quote_feed
-                        .latest(&pos.instrument)
-                        .map(|q| (q.bid, q.ask, q.received_at_utc))
-                        .unwrap_or_else(|| {
-                            let op = pos.open_price.unwrap_or(Decimal::ZERO);
-                            (op, op, obs_at)
-                        });
-                    positions.push(ManualPosition {
-                        position_id: pos.position_id.clone(),
-                        risk: OpenPositionRisk {
-                            canonical_instrument: spec.canonical_instrument.clone(),
-                            asset_class: spec.asset_class,
-                            base_currency: spec.base_currency.clone(),
-                            quote_currency: spec.quote_currency.clone(),
-                            direction: side_to_risk_direction(pos.direction),
-                            lot_size: pos.volume,
-                            contract_size: spec.contract_size,
-                            entry_price: pos.open_price.unwrap_or(Decimal::ZERO),
-                            current_bid: bid,
-                            current_ask: ask,
-                            quote_as_of_utc: q_ts,
-                            quote_max_age_seconds: config.max_quote_age_secs,
-                            stop_loss: sl,
-                            max_holding_horizon_seconds: config.max_holding_horizon_secs,
-                            venue_id: None,
-                        },
+                let sl = effective_broker_stop_loss(snap, &pos.position_id);
+                let (bid, ask, q_ts) = quote_feed
+                    .latest(&pos.instrument)
+                    .map(|q| (q.bid, q.ask, q.received_at_utc))
+                    .unwrap_or_else(|| {
+                        let op = pos.open_price.unwrap_or(Decimal::ZERO);
+                        (op, op, obs_at)
                     });
-                }
-                (eq_ok, exp_ok, eq, mu, positions, obs_at)
+                positions.push(ManualPosition {
+                    position_id: pos.position_id.clone(),
+                    risk: OpenPositionRisk {
+                        canonical_instrument: spec.canonical_instrument.clone(),
+                        asset_class: spec.asset_class,
+                        base_currency: spec.base_currency.clone(),
+                        quote_currency: spec.quote_currency.clone(),
+                        direction: side_to_risk_direction(pos.direction),
+                        lot_size: pos.volume,
+                        contract_size: spec.contract_size,
+                        entry_price: pos.open_price.unwrap_or(Decimal::ZERO),
+                        current_bid: bid,
+                        current_ask: ask,
+                        quote_as_of_utc: q_ts,
+                        quote_max_age_seconds: config.max_quote_age_secs,
+                        stop_loss: sl,
+                        max_holding_horizon_seconds: config.max_holding_horizon_secs,
+                        venue_id: None,
+                    },
+                });
             }
-            None => (
-                ConditionState::Unknown,
-                ConditionState::Unknown,
-                Decimal::ZERO,
-                Decimal::ZERO,
-                Vec::new(),
-                now_utc - chrono::Duration::seconds(config.max_account_snapshot_age_secs + 1),
-            ),
-        };
+            (eq_ok, exp_ok, eq, mu, positions, obs_at)
+        }
+        None => (
+            ConditionState::Unknown,
+            ConditionState::Unknown,
+            Decimal::ZERO,
+            Decimal::ZERO,
+            Vec::new(),
+            now_utc - chrono::Duration::seconds(config.max_account_snapshot_age_secs + 1),
+        ),
+    };
 
     let equity_valid = health.equity_valid_override.unwrap_or(equity_valid);
     let exposure_valid = health.exposure_valid_override.unwrap_or(exposure_valid);
@@ -2664,16 +2710,18 @@ pub fn assess_ticket_honestly(
         Some(_) => ConditionState::Healthy,
         None => ConditionState::Unknown,
     });
-    let provider_connected = health.provider_connected_override.unwrap_or(if ws_connected {
-        ConditionState::Healthy
-    } else {
-        ConditionState::Unhealthy
-    });
+    let provider_connected = health
+        .provider_connected_override
+        .unwrap_or(if ws_connected {
+            ConditionState::Healthy
+        } else {
+            ConditionState::Unhealthy
+        });
     let reconciliation_ok = match &safety {
         Ok(st) => {
-            let rec_fresh = st
-                .latest_reconciliation_observed_at
-                .is_some_and(|obs| obs <= now_utc && (now_utc - obs).num_seconds() <= config.max_reconcile_age_secs);
+            let rec_fresh = st.latest_reconciliation_observed_at.is_some_and(|obs| {
+                obs <= now_utc && (now_utc - obs).num_seconds() <= config.max_reconcile_age_secs
+            });
             if st.drawdown_limits_configured
                 && st.latest_reconciliation_status == Some(ReconciliationStatus::Clean)
                 && st.latest_reconciliation_run_id.is_some()
@@ -2905,7 +2953,11 @@ fn compute_effective_hashes(
         rejections.len()
     );
     for r in rejections {
-        v_text.push_str(&format!("{}|{}\n", r.code.as_str(), r.message.replace('\n', " ")));
+        v_text.push_str(&format!(
+            "{}|{}\n",
+            r.code.as_str(),
+            r.message.replace('\n', " ")
+        ));
     }
     let eff_verdict_hash = sha256_hex(v_text.as_bytes());
     (eff_verdict_hash, eff_warnings_hash)
@@ -3149,7 +3201,10 @@ pub fn load_cost_models_for_instruments(
 
 /// Helper to build default production timing values while keeping every constant explicit.
 pub fn default_reconcile_timing() -> (u64, i64) {
-    (PROPOSED_RECONCILE_INTERVAL_SECS, PROPOSED_RECONCILE_MAX_AGE_SECS)
+    (
+        PROPOSED_RECONCILE_INTERVAL_SECS,
+        PROPOSED_RECONCILE_MAX_AGE_SECS,
+    )
 }
 
 /// Formats a `PositionSnapshot` with effective SL status for `GET /v1/positions`.

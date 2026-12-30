@@ -35,9 +35,10 @@ use tokio::sync::watch;
 
 use crate::api::auth::{LoginRateLimiter, SessionStore};
 use crate::api::server::{
-    api_json, audit, bad_request, build_base_router, db_err_503, json_error, json_response,
-    open_ro, parse_command_json, shutdown_signal, ApiState, AuditLimiter, AuthenticatedDevice,
-    ValidatedBody, DEFAULT_SESSION_ABSOLUTE_SECONDS, DEFAULT_SESSION_IDLE_SECONDS,
+    api_json, audit, bad_request, build_base_router, db_err_503, guard_middleware, json_error,
+    json_response, open_ro, parse_command_json, shutdown_signal, ApiState, AuditLimiter,
+    AuthenticatedDevice, ValidatedBody, DEFAULT_SESSION_ABSOLUTE_SECONDS,
+    DEFAULT_SESSION_IDLE_SECONDS,
 };
 use crate::clock::SystemClock;
 use crate::exness_credentials::load_exness_demo_credentials;
@@ -150,10 +151,7 @@ pub(crate) fn mount_trading_routes(router: Router<ApiState>) -> Router<ApiState>
         .route("/v1/orders/{id}/resolve", post(handle_resolve_unknown))
         .route("/v1/positions", get(handle_list_positions))
         .route("/v1/positions/{id}/close", post(handle_close_position))
-        .route(
-            "/v1/positions/{id}/tighten-stop",
-            post(handle_tighten_stop),
-        )
+        .route("/v1/positions/{id}/tighten-stop", post(handle_tighten_stop))
         .route(
             "/v1/positions/{id}/acknowledge",
             post(handle_acknowledge_position),
@@ -378,7 +376,9 @@ async fn handle_entry_activate(
             return json_error(StatusCode::BAD_REQUEST, code);
         }
     };
-    let resp = engine.set_entry_active(&auth.device_id, true, &req.reason).await;
+    let resp = engine
+        .set_entry_active(&auth.device_id, true, &req.reason)
+        .await;
     emit_engine_response(&state, &auth.device_id, LABEL, resp)
 }
 
@@ -799,7 +799,14 @@ pub async fn start_trading_server(
         session_absolute_seconds,
         trading: Some(Arc::clone(&engine)),
     };
-    let app = mount_trading_routes(build_base_router(state.clone())).with_state(state);
+    // Attach guard_middleware AFTER mounting all base + trading routes so every
+    // single route (including fallback and 404/405) passes through P14-10 guards.
+    let app = mount_trading_routes(build_base_router())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            guard_middleware,
+        ))
+        .with_state(state);
 
     let mut srv_shutdown = shutdown_rx;
     let server_task = tokio::spawn(async move {
@@ -841,10 +848,16 @@ pub struct ServeTradingArgs {
     #[arg(long)]
     pub web_dir: Option<PathBuf>,
     /// Mandatory Tier-1 master rules TOML config
-    #[arg(long, default_value = "config/master_rules.tier1_exploratory_v0_2.toml")]
+    #[arg(
+        long,
+        default_value = "config/master_rules.tier1_exploratory_v0_2.toml"
+    )]
     pub rules_config: PathBuf,
     /// Mandatory instrument specifications TOML config
-    #[arg(long, default_value = "config/instrument_specs.exness_fx_major_v0_1.toml")]
+    #[arg(
+        long,
+        default_value = "config/instrument_specs.exness_fx_major_v0_1.toml"
+    )]
     pub instrument_specs: PathBuf,
     /// Explicit spread limits JSON/TOML config (required; missing fails closed)
     #[arg(long)]
