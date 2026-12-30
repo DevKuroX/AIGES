@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P14-10 |
-| Status | Review |
+| Status | Selesai |
 | Task | P1-E4 |
 | Risiko | High |
 | Mode | Single |
