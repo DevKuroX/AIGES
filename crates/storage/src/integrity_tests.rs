@@ -6951,14 +6951,14 @@ fn p1501_c9_migration_0017_upgrades_populated_v16_and_rolls_back_on_failure() {
         assert_eq!(
             after_snap.get(tbl),
             Some(before_val),
-            "existing table '{tbl}' changed during v16 -> v19 upgrade"
+            "existing table '{tbl}' changed during v16 -> v21 upgrade"
         );
     }
     for tbl in new_tables {
         assert_eq!(
             after_snap.get(tbl).map(|(c, _)| *c),
             Some(0),
-            "new table '{tbl}' must exist with 0 rows after v16 -> v19 upgrade"
+            "new table '{tbl}' must exist with 0 rows after v16 -> v21 upgrade"
         );
     }
 
@@ -7064,7 +7064,7 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
         }
 
         let store = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(store.current_schema_version().unwrap(), 20);
+        assert_eq!(store.current_schema_version().unwrap(), migrations::MIGRATIONS.len() as i64);
         let versions: Vec<(i64, String)> = store
             .conn
             .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -7084,7 +7084,7 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
             assert_eq!(
                 after_snap.get(tbl),
                 Some(before_val),
-                "old table '{tbl}' changed during v{base_version} -> v19 upgrade"
+                "old table '{tbl}' changed during v{base_version} -> v21 upgrade"
             );
         }
         let new_tables: &[&str] = if base_version == 17 {
@@ -7103,13 +7103,13 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
             assert_eq!(
                 after_snap.get(*tbl).map(|(c, _)| *c),
                 Some(0),
-                "new table '{tbl}' must exist with 0 rows after v{base_version} -> v19 upgrade"
+                "new table '{tbl}' must exist with 0 rows after v{base_version} -> v21 upgrade"
             );
         }
 
         drop(store);
         let reopened = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(reopened.current_schema_version().unwrap(), 20);
+        assert_eq!(reopened.current_schema_version().unwrap(), migrations::MIGRATIONS.len() as i64);
         assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
     }
 }

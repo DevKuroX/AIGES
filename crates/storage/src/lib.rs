@@ -45,6 +45,7 @@ mod intraday;
 mod jobs;
 mod migrations;
 mod raw_payloads;
+pub mod registry;
 mod saksi_versions;
 mod teams;
 mod tick_segments;
@@ -79,6 +80,10 @@ pub use intraday::{
     INTRADAY_INSTRUMENT_MARKET_DATA_DIGEST_VERSION,
 };
 pub use jobs::{CancelOutcome, FinishOutcome, SubmitJobResult};
+pub use registry::{
+    load_listing_registry_as_of, load_market_profile_as_of, persist_registry_profile_bundle,
+    PersistRegistryOutcome,
+};
 pub use raw_payloads::{
     encode_single_entry_zip_deflate, mask_locator_account_ids, raw_payload_relative_path,
     read_and_verify_raw_payload, read_single_zip_entry_utf8, sha256_hex_bytes,

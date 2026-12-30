@@ -1,0 +1,2 @@
+-- Temporary placeholder for migration 0020 owned by PR #154 (P15-02).
+-- Registered only so P0A-07 can add 0021 before #154 merges; replaced on rebase.
