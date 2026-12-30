@@ -69,10 +69,10 @@ pub use ewmac::{
     StrategyRunCommit,
 };
 pub use execution_safety::{
-    inspect_kill_switch_status_from_path, NewReconciliationFinding, OrderSummaryRecord,
-    PositionAckKind, PositionAckRequest, PositionCloseGateOutcome, PositionCloseSummaryRecord,
-    PositionStopLossChangeRecord, RecordEquityOutcome, StopLossChangeState, SubmissionGateOutcome,
-    TrackedAigesPosition,
+    inspect_kill_switch_status_from_path, IssuedAuthorizationToken, NewReconciliationFinding,
+    OrderSummaryRecord, PositionAckKind, PositionAckRequest, PositionCloseGateOutcome,
+    PositionCloseSummaryRecord, PositionStopLossChangeRecord, RecordEquityOutcome,
+    StopLossChangeState, SubmissionGateOutcome, TrackedAigesPosition,
 };
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{

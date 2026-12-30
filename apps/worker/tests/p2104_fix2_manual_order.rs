@@ -39,8 +39,8 @@ use aiges_worker::manual_ticket::{
     load_instrument_specs_toml, load_instrument_volume_limits_toml, LiveQuote, ManualTradingConfig,
     OperationalHealth, PreviewOrderParams, QuoteFeedStore, SpreadLimitsConfig,
     PROPOSED_MANUAL_HOLDING_HORIZON_SECS, PROPOSED_MANUAL_TOKEN_TTL_SECS,
-    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_QUOTE_AGE_SECS,
-    PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
+    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_BROKER_LATENCY_MS,
+    PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
 };
 use aiges_worker::orders::SubmitOrderConfig;
 use chrono::{DateTime, Utc};
@@ -448,6 +448,7 @@ fn base_trading_config() -> ManualTradingConfig {
         gap_mode: GapProfileAccessMode::Production,
         preview_ttl: Duration::from_secs(PROPOSED_PREVIEW_TTL_SECS),
         max_quote_age_secs: PROPOSED_MAX_QUOTE_AGE_SECS,
+        max_broker_latency_ms: PROPOSED_MAX_BROKER_LATENCY_MS,
         token_ttl_secs: PROPOSED_MANUAL_TOKEN_TTL_SECS,
         min_unknown_resolution_secs: PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
         max_account_snapshot_age_secs: PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,

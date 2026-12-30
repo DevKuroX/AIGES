@@ -708,7 +708,7 @@ fn poc_p1502_child() {
                 &probe_clock,
             );
             println!("TOKEN_OK:{}", tok_res.is_ok());
-            if tok_res.is_ok() {
+            if let Ok(issued_token) = tok_res {
                 store
                     .create_order_request(
                         &make_order_req(&format!("ord-{rec_id}"), TEST_ACC),
@@ -719,11 +719,8 @@ fn poc_p1502_child() {
                     &mut store,
                     &adapter,
                     &format!("ord-{rec_id}"),
-                    &make_consume_req(
-                        &format!("tok-{rec_id}"),
-                        &format!("cons-{rec_id}"),
-                        TEST_ACC,
-                    ),
+                    issued_token,
+                    &format!("cons-{rec_id}"),
                     make_open_req(),
                     default_cfg(),
                     "owner",
@@ -753,7 +750,7 @@ fn poc_p1502_child() {
             let ord_id = format!("ord-{rec_id}");
             let tok_id = format!("tok-{rec_id}");
             let cons_id = format!("cons-{rec_id}");
-            store
+            let issued_token = store
                 .issue_authorization_token(&make_issue_req(&tok_id, TEST_ACC, 60), &clock)
                 .unwrap();
             store
@@ -764,7 +761,8 @@ fn poc_p1502_child() {
                 &mut store,
                 &adapter,
                 &ord_id,
-                &make_consume_req(&tok_id, &cons_id, TEST_ACC),
+                issued_token,
+                &cons_id,
                 make_open_req(),
                 default_cfg(),
                 "owner",
@@ -2365,7 +2363,8 @@ fn poc_p1502_fix_two_process_barrier_and_200_random_interleavings() {
             &c,
         )
         .unwrap();
-        s.issue_authorization_token(&make_issue_req("tok-open", TEST_ACC, 60), &c)
+        let token_open = s
+            .issue_authorization_token(&make_issue_req("tok-open", TEST_ACC, 60), &c)
             .unwrap();
         s.create_order_request(&make_order_req("ord-open", TEST_ACC), &c)
             .unwrap();
@@ -2373,7 +2372,8 @@ fn poc_p1502_fix_two_process_barrier_and_200_random_interleavings() {
             &mut s,
             &adapter,
             "ord-open",
-            &make_consume_req("tok-open", "cons-open", TEST_ACC),
+            token_open,
+            "cons-open",
             make_open_req(),
             default_cfg(),
             "owner",
@@ -2686,7 +2686,8 @@ fn poc_p1502_fix_two_process_barrier_and_200_random_interleavings() {
                 &c,
             )
             .unwrap();
-            s.issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
+            let token_round = s
+                .issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
                 .unwrap();
             s.create_order_request(&make_order_req("o1", TEST_ACC), &c)
                 .unwrap();
@@ -2694,7 +2695,8 @@ fn poc_p1502_fix_two_process_barrier_and_200_random_interleavings() {
                 &mut s,
                 &adapter,
                 "o1",
-                &make_consume_req("t1", "c1", TEST_ACC),
+                token_round,
+                "c1",
                 make_open_req(),
                 default_cfg(),
                 "owner",
@@ -2891,7 +2893,8 @@ fn fix_c1_inverted_audit_a1_a2_and_preemption_resilience() {
     )
     .unwrap();
     ad.mode.set(1);
-    s.issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
+    let token_s = s
+        .issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
         .unwrap();
     s.create_order_request(&make_order_req("o1", TEST_ACC), &c)
         .unwrap();
@@ -2899,7 +2902,8 @@ fn fix_c1_inverted_audit_a1_a2_and_preemption_resilience() {
         &mut s,
         &ad,
         "o1",
-        &make_consume_req("t1", "c1", TEST_ACC),
+        token_s,
+        "c1",
         make_open_req(),
         default_cfg(),
         "owner",
@@ -2968,7 +2972,8 @@ fn fix_c1_inverted_audit_a1_a2_and_preemption_resilience() {
     )
     .unwrap();
     ad2.mode.set(3);
-    s2.issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
+    let token_s2 = s2
+        .issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
         .unwrap();
     s2.create_order_request(&make_order_req("o1", TEST_ACC), &c)
         .unwrap();
@@ -2976,7 +2981,8 @@ fn fix_c1_inverted_audit_a1_a2_and_preemption_resilience() {
         &mut s2,
         &ad2,
         "o1",
-        &make_consume_req("t1", "c1", TEST_ACC),
+        token_s2,
+        "c1",
         make_open_req(),
         default_cfg(),
         "owner",

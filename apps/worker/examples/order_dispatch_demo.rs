@@ -12,14 +12,14 @@ use std::time::Duration;
 
 use aiges_data::providers::exness::ExnessCredentials;
 use aiges_domain::{
-    AuthorizationOrigin, Clock, ConsumeAuthorizationTokenRequest, DrawdownLimits,
-    IssueAuthorizationTokenRequest, KillSwitchScope, KillSwitchTriggerSource, NewOrderRequest,
-    OrderDirection, PositionCloseRequest, ProtectionStatus,
+    AuthorizationOrigin, Clock, DrawdownLimits, IssueAuthorizationTokenRequest, KillSwitchScope,
+    KillSwitchTriggerSource, NewOrderRequest, OrderDirection, PositionCloseRequest,
+    ProtectionStatus,
 };
 use aiges_execution::exness::{ExnessExecutionAdapter, InstrumentConstraints};
 use aiges_execution::probe_cleanup::{cleanup_exit_status, cleanup_opened_positions};
 use aiges_execution::{ExecutionAdapter, OpenPositionRequest, PositionState, Side};
-use aiges_storage::SqliteMarketStore;
+use aiges_storage::{IssuedAuthorizationToken, SqliteMarketStore};
 use aiges_worker::account_safety::run_reconciliation_cycle;
 use aiges_worker::clock::SystemClock;
 use aiges_worker::orders::{
@@ -58,7 +58,8 @@ struct Bench {
 
 struct Ticket {
     id: String,
-    consume: ConsumeAuthorizationTokenRequest,
+    token: Option<IssuedAuthorizationToken>,
+    consumption_id: String,
     open: OpenPositionRequest,
 }
 
@@ -98,7 +99,8 @@ impl Bench {
         let volume = self.constraints.volume_min;
         let stop_loss = ask - Decimal::new(20, 4);
         let hash = |c: char| c.to_string().repeat(64);
-        self.store
+        let token = self
+            .store
             .issue_authorization_token(
                 &IssueAuthorizationTokenRequest {
                     token_id: format!("tok-{id}"),
@@ -138,21 +140,8 @@ impl Bench {
             )
             .map_err(|err| err.to_string())?;
         Ok(Ticket {
-            consume: ConsumeAuthorizationTokenRequest {
-                token_id: format!("tok-{id}"),
-                consumption_id: format!("use-{id}"),
-                request_hash_sha256: hash('a'),
-                account_id: ACCOUNT.into(),
-                symbol: SYMBOL.into(),
-                direction: OrderDirection::Long,
-                requested_volume: volume,
-                requested_price: ask,
-                requested_stop_loss: stop_loss,
-                origin: AuthorizationOrigin::Manual,
-                verdict_hash_sha256: hash('b'),
-                warnings_hash_sha256: hash('c'),
-                actor: "user:demo".into(),
-            },
+            token: Some(token),
+            consumption_id: format!("use-{id}"),
             open: OpenPositionRequest::new(
                 SYMBOL,
                 Side::Buy,
@@ -165,12 +154,17 @@ impl Bench {
         })
     }
 
-    fn submit(&mut self, t: &Ticket, polls: usize) -> Result<OrderSubmissionOutcome, String> {
+    fn submit(&mut self, t: &mut Ticket, polls: usize) -> Result<OrderSubmissionOutcome, String> {
+        let token = t
+            .token
+            .take()
+            .ok_or_else(|| "token_already_consumed".to_string())?;
         submit_manual_order(
             &mut self.store,
             &self.adapter,
             &t.id,
-            &t.consume,
+            token,
+            &t.consumption_id,
             t.open.clone(),
             SubmitOrderConfig::new(Duration::from_millis(250), polls),
             "user:demo",
@@ -180,7 +174,7 @@ impl Bench {
     }
 
     /// The dispatcher refused for `reason`, no operation exists, and the broker has no new position.
-    fn check_refused(&mut self, name: &str, t: &Ticket, reason: &str) {
+    fn check_refused(&mut self, name: &str, t: &mut Ticket, reason: &str) {
         let out = self.submit(t, 40);
         let text = format!("{out:?}");
         let refused = matches!(
@@ -311,23 +305,23 @@ impl Bench {
     fn run_steps(&mut self) {
         self.safety_gate();
         // 1. Kill switch pressed after the ticket was confirmed: nothing reaches the broker.
-        let t = self.ticket("ks", TOKEN_TTL_SECONDS);
+        let mut t = self.ticket("ks", TOKEN_TTL_SECONDS);
         self.kill_switch(true);
         self.check_refused(
             "kill switch menahan order yang sudah disetujui",
-            &t,
+            &mut t,
             "kill_switch_active",
         );
         self.kill_switch(false);
 
         // 2. Expired token.
-        let t = self.ticket("basi", 1);
+        let mut t = self.ticket("basi", 1);
         std::thread::sleep(Duration::from_millis(1_500));
-        self.check_refused("izin kedaluwarsa ditolak", &t, "token_expired");
+        self.check_refused("izin kedaluwarsa ditolak", &mut t, "token_expired");
 
         // 3. Normal order, protected by its stop loss.
-        let t = self.ticket("isi", TOKEN_TTL_SECONDS);
-        let out = self.submit(&t, 40);
+        let mut t = self.ticket("isi", TOKEN_TTL_SECONDS);
+        let out = self.submit(&mut t, 40);
         let op = self.operation_id(&t.id);
         let ids = self.open_ids();
         self.check(
@@ -350,7 +344,7 @@ impl Bench {
         );
 
         // 4. The same order again must not reach the broker.
-        let again = self.submit(&t, 40);
+        let again = self.submit(&mut t, 40);
         let open = self.open_ids().len();
         self.check(
             "order yang sama tidak terkirim dua kali",
@@ -397,13 +391,15 @@ impl Bench {
 
         // 6. The engine dies right after the broker accepted the request and before anything was
         //    recorded: reconcile from the broker, never resend.
-        let t = self.ticket("mati", TOKEN_TTL_SECONDS);
+        let mut t = self.ticket("mati", TOKEN_TTL_SECONDS);
+        let token = t.token.take().expect("token");
         let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             submit_manual_order_with_hook(
                 &mut self.store,
                 &self.adapter,
                 &t.id,
-                &t.consume,
+                token,
+                &t.consumption_id,
                 t.open.clone(),
                 SubmitOrderConfig::new(Duration::from_millis(250), 40),
                 "user:demo",

@@ -235,7 +235,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 |---|---|---|---|---|---|
 | [P15-01](batches/P15-01-p1e5-token-killswitch.md) | P1.5 token otorisasi, kill switch persisten, order log minimal (parsial; emergency exit FR-RISK-12 ditunda) | P1-E5 | Critical | Selesai | PR #146 ([`P15-01.md`](../reports/P15-01.md), [audit](../reports/P15-01-audit.md)). `P15-01-A5` dan `-A6` wajib ditutup di P21-02 sebelum order pertama |
 | [P15-02](batches/P15-02-p1e5-reconciliation-startup.md) | P1.5 rekonsiliasi, worker posisi, startup fail-closed | P1-E5 | Critical | Selesai | PR #154, uji akun demo PR #156 ([`P15-02.md`](../reports/P15-02.md), [audit](../reports/P15-02-audit.md)); batas drawdown demo K-58 |
-| [P15-03](batches/P15-03-p1e5-dry-run-anti-bypass.md) | P1.5 dry-run anti-bypass dan pemeriksaan operasional sebelum entry | P1-E5 | Critical | Siap | P15-02 (selesai), P21-04 |
+| [P15-03](batches/P15-03-p1e5-dry-run-anti-bypass.md) | P1.5 dry-run anti-bypass dan pemeriksaan operasional sebelum entry | P1-E5 | Critical | Review | P15-02 (selesai), P21-04 |
 | [P15-04](batches/P15-04-p1e5-bot-safeguards.md) | P1.5 pengaman posisi bot: respons bertingkat, batal saat harga lari, batas waktu | P1-E5 | Critical | Draft | P15-02, P15-03 |
 
 **P2-E1 Eksekusi Exness**

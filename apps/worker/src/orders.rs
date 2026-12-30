@@ -37,16 +37,16 @@ use std::time::Duration;
 
 use aiges_domain::{
     derive_close_idempotency_key, derive_order_idempotency_key, validate_human_resolution_actor,
-    validate_non_empty_text, Clock, ConsumeAuthorizationTokenRequest, Decimal, DispatchKind,
-    DomainError, DomainResult, NewOrderRequest, OrderBrokerUpdateKind, OrderDirection,
-    OrderEventKind, OrderLifecycleState, PositionCloseRequest, PositionCloseState,
-    ProtectionStatus, ResolveUnknownCloseByUserRequest, ResolveUnknownOrderByUserRequest,
-    UserUnknownCloseChoice, UserUnknownOrderChoice, DEFAULT_DISPATCH_MAX_DURATION_SECS,
-    DISPATCH_LOCAL_MARGIN_SECS, DISPATCH_MUTATION_HTTP_TIMEOUT_SECS,
-    DISPATCH_READ_HTTP_TIMEOUT_SECS, MAX_USER_RESOLUTION_SNAPSHOT_AGE_SECS,
-    REASON_AUTHORIZATION_MISMATCH, REASON_BROKER_OUTCOME_UNKNOWN, REASON_BROKER_REJECTED,
-    REASON_CLOSE_CONFIRMED, REASON_CLOSE_REJECTED, REASON_CLOSE_UNKNOWN,
-    REASON_CLOSE_VOLUME_EXCEEDS_POSITION, REASON_DISPATCH_PREEMPTED, REASON_MIN_ELAPSED_NOT_MET,
+    validate_non_empty_text, Clock, Decimal, DispatchKind, DomainError, DomainResult,
+    KillSwitchScope, NewOrderRequest, OrderBrokerUpdateKind, OrderDirection, OrderEventKind,
+    OrderLifecycleState, PositionCloseRequest, PositionCloseState, ProtectionStatus,
+    ResolveUnknownCloseByUserRequest, ResolveUnknownOrderByUserRequest, UserUnknownCloseChoice,
+    UserUnknownOrderChoice, DEFAULT_DISPATCH_MAX_DURATION_SECS, DISPATCH_LOCAL_MARGIN_SECS,
+    DISPATCH_MUTATION_HTTP_TIMEOUT_SECS, DISPATCH_READ_HTTP_TIMEOUT_SECS,
+    MAX_USER_RESOLUTION_SNAPSHOT_AGE_SECS, REASON_AUTHORIZATION_MISMATCH,
+    REASON_BROKER_OUTCOME_UNKNOWN, REASON_BROKER_REJECTED, REASON_CLOSE_CONFIRMED,
+    REASON_CLOSE_REJECTED, REASON_CLOSE_UNKNOWN, REASON_CLOSE_VOLUME_EXCEEDS_POSITION,
+    REASON_DISPATCH_PREEMPTED, REASON_KILL_SWITCH_ACTIVE, REASON_MIN_ELAPSED_NOT_MET,
     REASON_OPERATION_POLL_TIMEOUT, REASON_PERIODIC_ABANDONED_TO_UNKNOWN,
     REASON_PERIODIC_CLOSE_ABANDONED_TO_UNKNOWN, REASON_POSITION_NOT_FOUND_IN_SNAPSHOT,
     REASON_PRE_SEND_SNAPSHOT_FAILED, REASON_REAL_ACCOUNT_REJECTED,
@@ -62,7 +62,9 @@ use aiges_execution::{
     ExecutionAdapter, ExecutionError, MutationOutcome, OpenPositionRequest, OperationState,
     OrderState, OrderType, PositionSnapshot, PositionState, Side, TradingSnapshot,
 };
-use aiges_storage::{PositionCloseGateOutcome, SqliteMarketStore, SubmissionGateOutcome};
+use aiges_storage::{
+    IssuedAuthorizationToken, PositionCloseGateOutcome, SqliteMarketStore, SubmissionGateOutcome,
+};
 use chrono::{DateTime, Utc};
 
 /// Polling configuration for order/close submission and reconciliation.
@@ -715,7 +717,8 @@ pub fn submit_manual_order(
     store: &mut SqliteMarketStore,
     adapter: &dyn ExecutionAdapter,
     order_id: &str,
-    consume_req: &ConsumeAuthorizationTokenRequest,
+    issued_token: IssuedAuthorizationToken,
+    consumption_id: &str,
     open_req: OpenPositionRequest,
     poll_cfg: SubmitOrderConfig,
     actor: &str,
@@ -727,7 +730,8 @@ pub fn submit_manual_order(
             store,
             adapter,
             order_id,
-            consume_req,
+            issued_token,
+            consumption_id,
             open_req,
             poll_cfg,
             actor,
@@ -741,7 +745,8 @@ pub fn submit_manual_order(
             store,
             adapter,
             order_id,
-            consume_req,
+            issued_token,
+            consumption_id,
             open_req,
             poll_cfg,
             actor,
@@ -757,15 +762,23 @@ pub fn submit_manual_order_with_hook(
     store: &mut SqliteMarketStore,
     adapter: &dyn ExecutionAdapter,
     order_id: &str,
-    consume_req: &ConsumeAuthorizationTokenRequest,
+    issued_token: IssuedAuthorizationToken,
+    consumption_id: &str,
     open_req: OpenPositionRequest,
     poll_cfg: SubmitOrderConfig,
     actor: &str,
     clock: &dyn Clock,
     hook: &dyn SubmissionCrashHook,
 ) -> DomainResult<OrderSubmissionOutcome> {
+    let consume_req = issued_token.into_consume_request(
+        consumption_id,
+        open_req.volume(),
+        open_req.reference_price(),
+        open_req.stop_loss_price(),
+        actor,
+    );
     let (proof, _auth_ev) = store.consume_authorization_token_and_authorize_order(
-        consume_req,
+        &consume_req,
         order_id,
         "authorize_for_submit",
         "single-use token consumed atomically with order authorization",
@@ -783,14 +796,22 @@ fn submit_manual_order_inner(
     store: &mut SqliteMarketStore,
     adapter: &dyn ExecutionAdapter,
     order_id: &str,
-    consume_req: &ConsumeAuthorizationTokenRequest,
+    issued_token: IssuedAuthorizationToken,
+    consumption_id: &str,
     open_req: OpenPositionRequest,
     poll_cfg: SubmitOrderConfig,
     actor: &str,
     clock: &dyn Clock,
 ) -> DomainResult<OrderSubmissionOutcome> {
+    let consume_req = issued_token.into_consume_request(
+        consumption_id,
+        open_req.volume(),
+        open_req.reference_price(),
+        open_req.stop_loss_price(),
+        actor,
+    );
     let (proof, _auth_ev) = store.consume_authorization_token_and_authorize_order(
-        consume_req,
+        &consume_req,
         order_id,
         "authorize_for_submit",
         "single-use token consumed atomically with order authorization",
@@ -876,6 +897,36 @@ fn send_authorized_order_inner(
 
     #[cfg(any(test, feature = "test-support"))]
     hook.on_point(CrashHookPoint::AfterSubmittedBeforeSend, store);
+
+    // P15-03: re-check kill switch immediately before the network send, after the
+    // SUBMITTED/lease commit and hook boundary. If activated in between, reject before send.
+    let ks = store.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(
+        order_req.account_id.clone(),
+    ));
+    if ks.effective_active {
+        let detail = match ks.fail_closed_reason {
+            Some(reason) => format!("kill switch fail-closed active before send: {reason}"),
+            None => format!(
+                "kill switch active before send (global_active={}, account_active={:?})",
+                ks.global_active, ks.account_active
+            ),
+        };
+        store.record_order_event(
+            order_id,
+            OrderLifecycleState::Rejected,
+            OrderEventKind::Transition,
+            None,
+            REASON_KILL_SWITCH_ACTIVE,
+            &detail,
+            actor,
+            clock,
+        )?;
+        return Ok(OrderSubmissionOutcome::RejectedBeforeSend {
+            order_id: order_id.to_string(),
+            reason_code: REASON_KILL_SWITCH_ACTIVE.to_string(),
+            reason_detail: detail,
+        });
+    }
 
     // Step 2: send to broker adapter EXACTLY ONCE (never retried on error/timeout/5xx).
     let send_result = adapter.open_position(open_req, proof, &idempotency_key);

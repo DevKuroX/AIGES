@@ -34,8 +34,8 @@ use aiges_worker::manual_ticket::{
     default_unknown_event_context, load_cost_models_for_instruments, load_instrument_specs_toml,
     load_instrument_volume_limits_toml, LiveQuote, ManualTradingConfig, QuoteFeedStore,
     SpreadLimitsConfig, PROPOSED_MANUAL_HOLDING_HORIZON_SECS, PROPOSED_MANUAL_TOKEN_TTL_SECS,
-    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_QUOTE_AGE_SECS,
-    PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
+    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_BROKER_LATENCY_MS,
+    PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
 };
 use aiges_worker::orders::SubmitOrderConfig;
 use chrono::{DateTime, Utc};
@@ -375,6 +375,7 @@ fn base_trading_config() -> ManualTradingConfig {
         token_ttl_secs: PROPOSED_MANUAL_TOKEN_TTL_SECS,
         min_unknown_resolution_secs: PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
         max_account_snapshot_age_secs: PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
+        max_broker_latency_ms: PROPOSED_MAX_BROKER_LATENCY_MS,
         max_holding_horizon_secs: PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
         reconcile_interval_secs: 60,
         reconcile_interval_override: Some(Duration::from_secs(3600)),

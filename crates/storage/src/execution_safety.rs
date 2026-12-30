@@ -17,14 +17,14 @@ use aiges_domain::{
     DispatchLeaseRecord, DomainError, DomainResult, DrawdownEvaluation, DrawdownHorizon,
     DrawdownLimits, DrawdownPeakResetRecord, EngineRunRecord, EntryActivationAction,
     EntryActivationEventRecord, EquityObservationRecord, FindingSeverity,
-    IssueAuthorizationTokenRequest, IssuedAuthorizationToken, KillSwitchEventRecord,
-    KillSwitchReadSource, KillSwitchScope, KillSwitchState, KillSwitchStatusReport,
-    KillSwitchTriggerSource, NewOrderRequest, OrderAuthorizationProof, OrderBrokerUpdateKind,
-    OrderBrokerUpdateRecord, OrderDirection, OrderEventKind, OrderEventRecord, OrderLifecycleState,
-    OrderSubmissionRecord, PositionCloseEventRecord, PositionCloseRecord, PositionCloseRequest,
-    PositionCloseState, PositionReconciliationEventKind, PositionReconciliationEventRecord,
-    ProtectionStatus, ReconciliationFindingKind, ReconciliationFindingRecord,
-    ReconciliationRunRecord, ReconciliationStatus, TokenRejection,
+    IssueAuthorizationTokenRequest, IssuedAuthorizationToken as DomainIssuedAuthorizationToken,
+    KillSwitchEventRecord, KillSwitchReadSource, KillSwitchScope, KillSwitchState,
+    KillSwitchStatusReport, KillSwitchTriggerSource, NewOrderRequest, OrderAuthorizationProof,
+    OrderBrokerUpdateKind, OrderBrokerUpdateRecord, OrderDirection, OrderEventKind,
+    OrderEventRecord, OrderLifecycleState, OrderSubmissionRecord, PositionCloseEventRecord,
+    PositionCloseRecord, PositionCloseRequest, PositionCloseState, PositionReconciliationEventKind,
+    PositionReconciliationEventRecord, ProtectionStatus, ReconciliationFindingKind,
+    ReconciliationFindingRecord, ReconciliationRunRecord, ReconciliationStatus, TokenRejection,
     DEFAULT_DISPATCH_MAX_DURATION_SECS, GLOBAL_KILL_SWITCH_SCOPE_KEY,
     PROPOSED_RECONCILE_MAX_AGE_SECS, REASON_BLOCKING_CLOSE_FOR_POSITION, REASON_CLOCK_ROLLBACK,
     REASON_CLOSE_SUBMITTED, REASON_DRAWDOWN_LIMIT, REASON_DRAWDOWN_LIMITS_NOT_CONFIGURED,
@@ -50,6 +50,89 @@ use crate::SqliteMarketStore;
 
 fn parse_ts(v: &str) -> DomainResult<DateTime<Utc>> {
     utc_from_text(v).map_err(|e| DomainError::StorageError(e.to_string()))
+}
+
+/// Opaque proof that a single-use authorization token was issued by
+/// [`SqliteMarketStore::issue_authorization_token`] in this process (`P15-03`).
+///
+/// Deliberately has private fields, no `Clone`/`Copy`/`Default`/`Serialize`/`Deserialize`,
+/// and no public constructor. It can only be obtained from
+/// [`SqliteMarketStore::issue_authorization_token`] and is consumed by value by the
+/// order dispatcher, so SQL-forged token rows cannot be handed to `submit_manual_order`.
+///
+/// Direct construction outside `aiges-storage` must fail to compile:
+/// ```compile_fail
+/// use aiges_storage::IssuedAuthorizationToken;
+///
+/// let _forged = IssuedAuthorizationToken { inner: todo!() };
+/// ```
+///
+/// Cloning must fail to compile:
+/// ```compile_fail
+/// use aiges_storage::IssuedAuthorizationToken;
+///
+/// fn duplicate(t: IssuedAuthorizationToken) -> (IssuedAuthorizationToken, IssuedAuthorizationToken) {
+///     (t.clone(), t)
+/// }
+/// ```
+///
+/// Reusing the value after it was moved must fail to compile:
+/// ```compile_fail
+/// use aiges_storage::IssuedAuthorizationToken;
+///
+/// fn take(_t: IssuedAuthorizationToken) {}
+///
+/// fn reuse(t: IssuedAuthorizationToken) -> IssuedAuthorizationToken {
+///     take(t);
+///     t
+/// }
+/// ```
+pub struct IssuedAuthorizationToken {
+    inner: DomainIssuedAuthorizationToken,
+}
+
+/// Prints only the token id; `Debug` gives no way to copy or rebuild the value.
+impl std::fmt::Debug for IssuedAuthorizationToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedAuthorizationToken")
+            .field("token_id", &self.inner.token_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl IssuedAuthorizationToken {
+    /// Token identifier of the issued token (read-only).
+    pub fn token_id(&self) -> &str {
+        &self.inner.token_id
+    }
+
+    /// Builds the consume request bound to this issued token. All token-bound fields
+    /// (identity, account, symbol, direction, hashes, bounds) come from the issued token;
+    /// the caller supplies only the consumption id, requested order parameters, and actor.
+    pub fn into_consume_request(
+        self,
+        consumption_id: &str,
+        requested_volume: Decimal,
+        requested_price: Decimal,
+        requested_stop_loss: Decimal,
+        actor: &str,
+    ) -> ConsumeAuthorizationTokenRequest {
+        ConsumeAuthorizationTokenRequest {
+            token_id: self.inner.token_id,
+            consumption_id: consumption_id.to_string(),
+            request_hash_sha256: self.inner.request_hash_sha256,
+            account_id: self.inner.account_id,
+            symbol: self.inner.symbol,
+            direction: self.inner.direction,
+            requested_volume,
+            requested_price,
+            requested_stop_loss,
+            origin: self.inner.origin,
+            verdict_hash_sha256: self.inner.verdict_hash_sha256,
+            warnings_hash_sha256: self.inner.warnings_hash_sha256,
+            actor: actor.to_string(),
+        }
+    }
 }
 
 /// Outcome of the atomic pre-send gate (`AUTHORIZED -> SUBMITTED`, `P15-01-A5`, `P15-01-A6`).
@@ -88,7 +171,7 @@ fn verify_submit_gate_in_tx(
     tx: &Transaction<'_>,
     order_id: &str,
     now: DateTime<Utc>,
-) -> DomainResult<Result<(NewOrderRequest, IssuedAuthorizationToken), TokenRejection>> {
+) -> DomainResult<Result<(NewOrderRequest, DomainIssuedAuthorizationToken), TokenRejection>> {
     let Some(order_req) = load_order_request_in_tx(tx, order_id)? else {
         return Ok(Err(TokenRejection::new(
             REASON_TOKEN_NOT_CONSUMED,
@@ -696,7 +779,7 @@ fn load_token_consumption_in_tx(
 }
 
 type ConsumePrecheckResult =
-    Result<IssuedAuthorizationToken, (Option<String>, Option<String>, TokenRejection)>;
+    Result<DomainIssuedAuthorizationToken, (Option<String>, Option<String>, TokenRejection)>;
 
 fn verify_consume_preconditions_in_tx(
     tx: &Transaction<'_>,
@@ -877,7 +960,7 @@ fn insert_token_event_in_tx(
 fn load_token_in_tx(
     tx: &Transaction<'_>,
     token_id: &str,
-) -> DomainResult<Option<IssuedAuthorizationToken>> {
+) -> DomainResult<Option<DomainIssuedAuthorizationToken>> {
     let row_opt = tx
         .query_row(
             "SELECT token_id, request_hash_sha256, account_id, symbol, direction,
@@ -947,7 +1030,7 @@ fn load_token_in_tx(
     let issued_at = utc_from_text(&issued_at_raw)?;
     let expires_at = utc_from_text(&expires_at_raw)?;
 
-    Ok(Some(IssuedAuthorizationToken {
+    Ok(Some(DomainIssuedAuthorizationToken {
         token_id,
         request_hash_sha256,
         account_id,
@@ -1618,21 +1701,23 @@ impl SqliteMarketStore {
         tx.commit().map_err(map_storage_err)?;
 
         Ok(IssuedAuthorizationToken {
-            token_id: req.token_id.clone(),
-            request_hash_sha256: req.request_hash_sha256.clone(),
-            account_id: req.account_id.clone(),
-            symbol: req.symbol.clone(),
-            direction: req.direction,
-            max_volume: req.max_volume,
-            worst_price: req.worst_price,
-            stop_loss: req.stop_loss,
-            origin: req.origin,
-            verdict_hash_sha256: req.verdict_hash_sha256.clone(),
-            warnings_hash_sha256: req.warnings_hash_sha256.clone(),
-            actor: req.actor.clone(),
-            issued_at: now,
-            expires_at,
-            issued_after_ks_event_seq,
+            inner: DomainIssuedAuthorizationToken {
+                token_id: req.token_id.clone(),
+                request_hash_sha256: req.request_hash_sha256.clone(),
+                account_id: req.account_id.clone(),
+                symbol: req.symbol.clone(),
+                direction: req.direction,
+                max_volume: req.max_volume,
+                worst_price: req.worst_price,
+                stop_loss: req.stop_loss,
+                origin: req.origin,
+                verdict_hash_sha256: req.verdict_hash_sha256.clone(),
+                warnings_hash_sha256: req.warnings_hash_sha256.clone(),
+                actor: req.actor.clone(),
+                issued_at: now,
+                expires_at,
+                issued_after_ks_event_seq,
+            },
         })
     }
 
@@ -6172,7 +6257,11 @@ impl SqliteMarketStore {
         let run_id = match self.latest_engine_run()? {
             Some(r) => r.run_id,
             None => {
-                let id = format!("test-run-{}-{seq}", now.timestamp_micros());
+                let id = format!(
+                    "test-run-{}-{}-{seq}",
+                    std::process::id(),
+                    now.timestamp_micros()
+                );
                 self.register_engine_run(&id, std::process::id(), "test-engine", clock)?
                     .run_id
             }
@@ -6184,7 +6273,13 @@ impl SqliteMarketStore {
             "test setup explicit entry activation",
             clock,
         )?;
-        let rec_id = format!("test-rec-{account_id}-{}-{seq}", now.timestamp_micros());
+        // P15-01-A8: the process id keeps ids unique when several test processes share one
+        // database under the same (fixed) test clock.
+        let rec_id = format!(
+            "test-rec-{account_id}-{}-{}-{seq}",
+            std::process::id(),
+            now.timestamp_micros()
+        );
         let (rec, _) = self.record_reconciliation_cycle_atomically(
             &rec_id,
             account_id,
