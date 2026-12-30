@@ -8,7 +8,7 @@
 | Perubahan auditor | Dokumen saja |
 | Auditor | Claude Opus 5.6 (lead), sesi terpisah dari pelaksana (`agy2`, Gemini) |
 | Tanggal | 30 Des 2026 |
-| Keputusan | **PASS untuk merge; batch tetap `Review`** sampai siklusnya diuji di akun demo dan owner menetapkan batas drawdown (butir 10 daftar keputusan) |
+| Keputusan | **PASS**, batch `Selesai` (30 Des 2026): siklusnya sudah diuji di akun demo (PR #156, diperiksa `cb`) dan owner menetapkan batas drawdown (K-58) |
 
 Alasan diaudit: gerbang yang menentukan apakah order baru boleh dikirim.
 
@@ -32,9 +32,9 @@ Dijalankan auditor di `ab2f308`: `p1502_account_safety` 16, `p1501_execution_saf
 
 ## 3. Batas bukti
 
-- Server uji adalah tiruan. Siklus belum pernah berjalan terhadap akun demo.
-- **Aturan membuka kill switch dari drawdown adalah usulan lead:** harian dan mingguan menahan sampai periodenya berganti, puncak dihitung ulang dari saldo saat dibuka. Menunggu owner.
+- Serangan di atas memakai broker tiruan. Bukti akun demo ada di [`P15-02.md`](P15-02.md): satu siklus per keadaan, bukan berjam-jam.
+- Aturan membuka kill switch memenuhi syarat K-58 butir 10: tidak terbuka sendiri, dan acuan puncak hanya dihitung ulang saat pengguna membukanya sesudah batas puncak kena.
 - Setoran dan penarikan dana ikut mengubah acuan drawdown.
-- Tanpa berkas batas drawdown, entry selalu terkunci. Repo tidak menyediakan angka bawaan.
+- Tanpa berkas batas drawdown, entry selalu terkunci. Angka di repo hanya untuk akun demo.
 - Kunci sistem operasi diuji di Linux dan Windows lewat CI, bukan pada folder jaringan.
 - Perhitungan puncak membaca semua catatan equity; pada siklus 15 detik tabelnya tumbuh sekitar 5.760 baris per hari.
