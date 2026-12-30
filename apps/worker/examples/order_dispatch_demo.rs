@@ -12,14 +12,15 @@ use std::time::Duration;
 
 use aiges_data::providers::exness::ExnessCredentials;
 use aiges_domain::{
-    AuthorizationOrigin, Clock, ConsumeAuthorizationTokenRequest, IssueAuthorizationTokenRequest,
-    KillSwitchScope, KillSwitchTriggerSource, NewOrderRequest, OrderDirection,
-    PositionCloseRequest, ProtectionStatus,
+    AuthorizationOrigin, Clock, ConsumeAuthorizationTokenRequest, DrawdownLimits,
+    IssueAuthorizationTokenRequest, KillSwitchScope, KillSwitchTriggerSource, NewOrderRequest,
+    OrderDirection, PositionCloseRequest, ProtectionStatus,
 };
 use aiges_execution::exness::{ExnessExecutionAdapter, InstrumentConstraints};
 use aiges_execution::probe_cleanup::{cleanup_exit_status, cleanup_opened_positions};
 use aiges_execution::{ExecutionAdapter, OpenPositionRequest, PositionState, Side};
 use aiges_storage::SqliteMarketStore;
+use aiges_worker::account_safety::run_reconciliation_cycle;
 use aiges_worker::clock::SystemClock;
 use aiges_worker::orders::{
     close_manual_position, recover_and_reconcile_orders, submit_manual_order,
@@ -32,6 +33,7 @@ const ACCOUNT: &str = "acc-demo-dispatch";
 const SYMBOL: &str = "EURUSD";
 /// Temporary demo value (`K-57`).
 const TOKEN_TTL_SECONDS: i64 = 60;
+const ENGINE_RUN: &str = "run-demo-check";
 
 const DEATH: &str = "simulated engine death after send";
 
@@ -81,12 +83,21 @@ impl Bench {
 
     /// Creates the order request and its single-use token, like a confirmed manual ticket.
     fn ticket(&mut self, name: &str, ttl_seconds: i64) -> Ticket {
+        self.try_ticket(name, ttl_seconds, &SystemClock)
+            .expect("ticket")
+    }
+
+    fn try_ticket(
+        &mut self,
+        name: &str,
+        ttl_seconds: i64,
+        clock: &SystemClock,
+    ) -> Result<Ticket, String> {
         let id = format!("{}-{name}", self.run);
         let (_, ask) = self.adapter.latest_bid_ask(SYMBOL).expect("quote");
         let volume = self.constraints.volume_min;
         let stop_loss = ask - Decimal::new(20, 4);
         let hash = |c: char| c.to_string().repeat(64);
-        let clock = SystemClock;
         self.store
             .issue_authorization_token(
                 &IssueAuthorizationTokenRequest {
@@ -104,9 +115,9 @@ impl Bench {
                     actor: "user:demo".into(),
                     ttl_seconds,
                 },
-                &clock,
+                clock,
             )
-            .expect("token");
+            .map_err(|err| err.to_string())?;
         self.store
             .create_order_request(
                 &NewOrderRequest {
@@ -123,10 +134,10 @@ impl Bench {
                     warnings_hash_sha256: hash('c'),
                     actor: "user:demo".into(),
                 },
-                &clock,
+                clock,
             )
-            .expect("order request");
-        Ticket {
+            .map_err(|err| err.to_string())?;
+        Ok(Ticket {
             consume: ConsumeAuthorizationTokenRequest {
                 token_id: format!("tok-{id}"),
                 consumption_id: format!("use-{id}"),
@@ -151,7 +162,7 @@ impl Bench {
                 self.constraints,
             ),
             id,
-        }
+        })
     }
 
     fn submit(&mut self, t: &Ticket, polls: usize) -> Result<OrderSubmissionOutcome, String> {
@@ -222,6 +233,74 @@ impl Bench {
         }
     }
 
+    /// One real reconciliation cycle; returns its status and finding kinds.
+    fn cycle(&mut self, name: &str) -> String {
+        // Test-only limits on a temporary database, not the owner's numbers (`OD-03`).
+        let limits = DrawdownLimits::from_toml_str(
+            "max_daily_drawdown_pct = \"0.5\"\nmax_weekly_drawdown_pct = \"0.5\"\nmax_peak_drawdown_pct = \"0.5\"\n",
+        )
+        .expect("test limits");
+        let report = run_reconciliation_cycle(
+            &mut self.store,
+            &self.adapter,
+            &format!("{}-{name}", self.run),
+            ACCOUNT,
+            ENGINE_RUN,
+            Some(&limits),
+            "engine:demo",
+            &SystemClock,
+        )
+        .expect("cycle");
+        let kinds: Vec<_> = report
+            .findings
+            .iter()
+            .map(|f| f.finding_kind.as_str())
+            .collect();
+        format!("{} {kinds:?}", report.run.status.as_str())
+    }
+
+    fn token_refusal(&mut self, name: &str) -> String {
+        let clock = SystemClock;
+        self.try_ticket(name, TOKEN_TTL_SECONDS, &clock)
+            .err()
+            .unwrap_or_else(|| "token terbit".into())
+    }
+
+    /// `P15-02`: entries stay locked until the user activates them on a clean account.
+    fn safety_gate(&mut self) {
+        let clock = SystemClock;
+        self.store
+            .register_engine_run(ENGINE_RUN, std::process::id(), "engine:demo", &clock)
+            .expect("engine run");
+        let locked = self.token_refusal("kunci1");
+        self.check(
+            "entry terkunci saat engine baru menyala",
+            locked.contains("entry_not_active"),
+            locked,
+        );
+        self.store
+            .activate_entry(
+                ACCOUNT,
+                AuthorizationOrigin::Manual,
+                "user:demo",
+                "demo contract check",
+                &clock,
+            )
+            .expect("activate");
+        let unreconciled = self.token_refusal("kunci2");
+        self.check(
+            "aktif tetapi belum direkonsiliasi tetap terkunci",
+            unreconciled.contains("reconcil"),
+            unreconciled,
+        );
+        let status = self.cycle("awal");
+        self.check(
+            "rekonsiliasi akun demo bersih",
+            status.starts_with("CLEAN"),
+            status,
+        );
+    }
+
     fn operation_id(&self, order_id: &str) -> String {
         self.store
             .latest_operation_id_for_order(order_id)
@@ -230,6 +309,7 @@ impl Bench {
     }
 
     fn run_steps(&mut self) {
+        self.safety_gate();
         // 1. Kill switch pressed after the ticket was confirmed: nothing reaches the broker.
         let t = self.ticket("ks", TOKEN_TTL_SECONDS);
         self.kill_switch(true);
@@ -262,6 +342,13 @@ impl Bench {
             format!("{out:?}; operation_id={op}"),
         );
 
+        let status = self.cycle("ada-posisi");
+        self.check(
+            "rekonsiliasi mengenali posisi AIGES dan SL-nya",
+            status.starts_with("CLEAN"),
+            status,
+        );
+
         // 4. The same order again must not reach the broker.
         let again = self.submit(&t, 40);
         let open = self.open_ids().len();
@@ -288,6 +375,13 @@ impl Bench {
             );
         }
         self.kill_switch(false);
+
+        let status = self.cycle("sesudah-tutup");
+        self.check(
+            "rekonsiliasi bersih sesudah tutup",
+            status.starts_with("CLEAN"),
+            status,
+        );
 
         // 6. The engine dies right after the broker accepted the request and before anything was
         //    recorded: reconcile from the broker, never resend.
