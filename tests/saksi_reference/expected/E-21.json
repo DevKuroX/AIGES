@@ -25,7 +25,7 @@
     "R_budget": "0.9424",
     "R_at_fill": "1.0078",
     "actual_simulated_risk": "0.00",
-    "spread_cost_entry": "0.50",
+    "spread_cost_entry": "0.56",
     "slippage_points_entry": 0,
     "slippage_points_exit": 2,
     "conversion": "own_pair",

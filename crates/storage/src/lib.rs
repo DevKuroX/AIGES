@@ -432,6 +432,9 @@ fn insert_decision_record(
 }
 
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5_000);
+/// A database whose schema is not yet current may still be prepared by another process
+/// (migrations on a slow disk); opening waits this long instead of `BUSY_TIMEOUT`.
+const OPEN_PREPARE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const OPEN_CONTENTION_SLEEP: std::time::Duration = std::time::Duration::from_millis(2);
 
 fn is_busy_or_locked(err: &rusqlite::Error) -> bool {
@@ -443,6 +446,42 @@ fn is_busy_or_locked(err: &rusqlite::Error) -> bool {
                 rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
             ) || e.extended_code == rusqlite::ffi::SQLITE_PROTOCOL
     )
+}
+
+/// Reads whether the schema is already at this binary's latest version. Only plain `SELECT`s
+/// are issued, so an existing database is neither written nor have its journal mode changed.
+/// Transient lock contention is retried until `deadline` because a database that is still
+/// being prepared by another process may briefly hold an exclusive lock.
+fn schema_is_current(
+    conn: &Connection,
+    migrations: &[migrations::Migration],
+    deadline: std::time::Instant,
+) -> DomainResult<bool> {
+    let binary_max = migrations.len() as i64;
+    loop {
+        let probe = (|| -> Result<bool, rusqlite::Error> {
+            let has_version_table: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='schema_migrations'",
+                [],
+                |r| r.get(0),
+            )?;
+            if has_version_table == 0 {
+                return Ok(false);
+            }
+            let max_version: Option<i64> =
+                conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                    r.get(0)
+                })?;
+            Ok(max_version.is_some_and(|v| v >= binary_max))
+        })();
+        match probe {
+            Ok(current) => return Ok(current),
+            Err(e) if is_busy_or_locked(&e) && std::time::Instant::now() < deadline => {
+                std::thread::sleep(OPEN_CONTENTION_SLEEP);
+            }
+            Err(e) => return Err(DomainError::StorageError(e.to_string())),
+        }
+    }
 }
 
 /// Checks for a versionless legacy database while holding an `IMMEDIATE` lock (without writing
@@ -546,15 +585,34 @@ impl SqliteMarketStore {
         // transactions. Wait up to 5s for the lock instead of failing immediately.
         conn.busy_timeout(BUSY_TIMEOUT)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        // A fresh or not-yet-current database may be in the middle of being prepared by
+        // another process (AUD-P0-STORAGE-32). The read-only probe decides the wait budget:
+        // not-current schemas get up to 60s for the legacy check, WAL switch, and migrations;
+        // an already-current database keeps the short 5s wait. The probe never writes or
+        // changes the journal mode.
+        let probe_deadline = std::time::Instant::now() + OPEN_PREPARE_WAIT;
+        let schema_current = schema_is_current(&conn, migrations::MIGRATIONS, probe_deadline)?;
+        let open_timeout = if schema_current {
+            BUSY_TIMEOUT
+        } else {
+            OPEN_PREPARE_WAIT
+        };
+        if !schema_current {
+            conn.busy_timeout(open_timeout)
+                .map_err(|e| DomainError::StorageError(e.to_string()))?;
+        }
         // Versionless legacy databases are refused before any schema or journal-mode
         // change, while holding an IMMEDIATE lock so concurrent first-openers never see
         // a split snapshot between `table_exists` and `has_user_objects`.
-        refuse_versionless_legacy_under_lock(&mut conn, path, BUSY_TIMEOUT)?;
-        enable_wal_mode(&conn, path, BUSY_TIMEOUT)?;
+        refuse_versionless_legacy_under_lock(&mut conn, path, open_timeout)?;
+        enable_wal_mode(&conn, path, open_timeout)?;
         conn.execute_batch(CONNECTION_PRAGMAS)
             .map_err(|e| DomainError::StorageError(e.to_string()))?;
         migrations::migrate(&mut conn, migrations::MIGRATIONS)
             .map_err(|e| DomainError::StorageError(format!("schema migration failed: {e}")))?;
+        // Restore the normal per-statement lock wait for the opened connection.
+        conn.busy_timeout(BUSY_TIMEOUT)
+            .map_err(|e| DomainError::StorageError(e.to_string()))?;
         Ok(Self {
             conn,
             data_dir: Some(data_dir),

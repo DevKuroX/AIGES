@@ -2574,6 +2574,138 @@ fn p17_concurrent_two_process_first_open_succeeds_15_of_15() {
     );
 }
 
+/// AUD-P0-STORAGE-32 (criterion 2): a new database whose schema is not complete yet may be
+/// locked by the process preparing it. Another connection holding `BEGIN IMMEDIATE` for 7s
+/// must not make `open` fail after 5s; it waits and then finishes the migrations.
+#[test]
+fn storage_32_open_waits_for_incomplete_new_database_held_by_other_connection() {
+    let dir = TempDir::new("storage-32-wait");
+    let db = dir.db();
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+        crate::migrations::migrate(&mut conn, &crate::migrations::MIGRATIONS[..1]).unwrap();
+    }
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let holder_db = db.clone();
+    let holder = std::thread::spawn(move || {
+        let other = Connection::open(&holder_db).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_secs(7));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    locked_rx.recv().unwrap();
+    let started = std::time::Instant::now();
+    let store = SqliteMarketStore::open(&db)
+        .expect("open must wait for the other connection to finish preparing the database");
+    let waited = started.elapsed();
+    holder.join().unwrap();
+    assert!(
+        waited >= Duration::from_secs(6),
+        "open did not wait for the 7s lock holder: {waited:?}"
+    );
+    let n: i64 = store
+        .conn
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, crate::migrations::MIGRATIONS.len() as i64);
+}
+
+/// AUD-P0-STORAGE-32 (criterion 3 + no-write probe): on an already-current database whose
+/// writer holds the lock continuously, `open` still fails in about 5s (not 60s), and the
+/// read-only schema probe does not switch an existing database to WAL.
+#[test]
+fn storage_32_current_database_locked_fails_in_five_seconds_without_touching_journal_mode() {
+    let dir = TempDir::new("storage-32-current-locked");
+    let db = dir.db();
+    {
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+        crate::migrations::migrate(&mut conn, crate::migrations::MIGRATIONS).unwrap();
+    }
+    let holder = Connection::open(&db).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    let err = SqliteMarketStore::open(&db)
+        .err()
+        .expect("open on a continuously locked current database must fail")
+        .to_string();
+    let elapsed = started.elapsed();
+    holder.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        err.contains("locked") || err.contains("busy"),
+        "expected lock error, got: {err}"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(4) && elapsed <= Duration::from_secs(8),
+        "current-schema locked open must fail in 4..8s, took {elapsed:?}"
+    );
+    let check = Connection::open(&db).unwrap();
+    let mode: String = check
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        mode, "delete",
+        "schema probe must not change journal_mode of an existing database"
+    );
+}
+
+/// AUD-P0-STORAGE-32 (criterion 4): after an open that took the 60s-wait path, the opened
+/// connection's busy_timeout is restored to the normal 5s.
+#[test]
+fn storage_32_busy_timeout_restored_after_slow_open() {
+    let dir = TempDir::new("storage-32-busy-timeout");
+    let db = dir.db();
+    drop(Connection::open(&db).unwrap());
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let holder_db = db.clone();
+    let holder = std::thread::spawn(move || {
+        let other = Connection::open(&holder_db).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    locked_rx.recv().unwrap();
+    let store = SqliteMarketStore::open(&db).unwrap();
+    holder.join().unwrap();
+    let timeout: i64 = store
+        .conn
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        timeout, 5000,
+        "busy_timeout must return to 5000 ms after open"
+    );
+}
+
+/// AUD-P0-STORAGE-32 (criterion 5): a versionless legacy database is still rejected and its
+/// file remains byte-for-byte unchanged.
+#[test]
+fn storage_32_versionless_legacy_db_is_rejected_byte_for_byte_unchanged() {
+    let dir = TempDir::new("storage-32-legacy-bytes");
+    let db = dir.db();
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE legacy_prices (id INTEGER PRIMARY KEY, close REAL NOT NULL);
+             INSERT INTO legacy_prices VALUES (1, 123.45);",
+        )
+        .unwrap();
+    }
+    let before = std::fs::read(&db).unwrap();
+    let err = SqliteMarketStore::open(&db)
+        .err()
+        .expect("legacy database must be rejected")
+        .to_string();
+    assert!(err.contains("versionless legacy schema"), "{err}");
+    let after = std::fs::read(&db).unwrap();
+    assert_eq!(before, after, "legacy database file must not change");
+    assert!(!dir.0.join("aiges.sqlite-wal").exists());
+    assert!(!dir.0.join("aiges.sqlite-shm").exists());
+}
+
 /// AUD-P0-STORAGE-23 (p18): a database whose `schema_migrations` has missing version numbers
 /// must be rejected on both `open` and `open_existing_read_only`, naming the missing version(s).
 #[test]

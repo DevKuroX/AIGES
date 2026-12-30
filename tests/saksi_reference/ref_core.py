@@ -170,6 +170,10 @@ def non_tradable(intervals: list, t: int) -> bool:
     return any(a <= t < b for a, b in intervals)
 
 
+def lockout_active(intervals: list[tuple[int, int]], t: int) -> bool:
+    return any(a <= t < b for a, b in intervals)
+
+
 # ------------------------------------------------------------------------ swap
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -200,12 +204,13 @@ def swap_nights(open_t: int, close_t: int, profile: dict) -> int:
 # ------------------------------------------------------------------ conversion
 
 def convert_to_account(amount_quote: Decimal, inst: Instrument, account_ccy: str,
-                       conv: Optional[dict], conv_quotes: list[Quote], at: int) -> tuple[Decimal, dict]:
+                       conv: Optional[dict], conv_quotes: list[Quote], at: int,
+                       at_seq: Optional[int] = None) -> tuple[Decimal, dict]:
     """Quote-currency amount -> account currency (O-6).
 
-    Uses the latest conversion quote with t <= at (never a future quote).
-    Converting a positive amount sells the quote currency; a negative amount
-    (an obligation) buys it. The side follows from that.
+    Uses the latest conversion quote with t <= at (and seq <= at_seq when given,
+    never a future quote). Converting a positive amount sells the quote currency;
+    a negative amount (an obligation) buys it. The side follows from that.
     Supported conversion: the instrument's own pair when the account currency is
     its base currency (e.g. USDCHF for a USD account).
     """
@@ -215,7 +220,10 @@ def convert_to_account(amount_quote: Decimal, inst: Instrument, account_ccy: str
         raise Undecided("O-6: no conversion rule for this instrument")
     if conv.get("pair") != inst.symbol or inst.base_ccy != account_ccy:
         raise Undecided("O-6: conversion path other than own pair with account=base")
-    avail = [q for q in conv_quotes if q.t <= at]
+    if at_seq is None:
+        avail = [q for q in conv_quotes if q.t <= at]
+    else:
+        avail = [q for q in conv_quotes if (q.t, q.seq) <= (at, at_seq)]
     if not avail:
         return None, {"conversion": "incomplete", "reason": "no conversion quote at or before valuation time"}
     q = avail[-1]
@@ -232,11 +240,13 @@ def convert_to_account(amount_quote: Decimal, inst: Instrument, account_ccy: str
 @dataclass
 class Result:
     status: str                       # FILLED_CLOSED, EXPIRED_UNFILLED, UNFILLED_NO_QUOTE_EVIDENCE, BLOCKED,
-                                      # NOT_EXECUTABLE, INCOMPLETE, OPEN_AT_END
+                                      # NOT_EXECUTABLE, NOT_CREATED_LOCKOUT, NOT_CREATED_EXPIRED, CANCELLED,
+                                      # CANCEL_UNCONFIRMED, INCOMPLETE, OPEN_AT_END
     fill_t: Optional[int] = None
     fill_price: Optional[int] = None
     fill_kind: Optional[str] = None   # marketable_at_activation | resting_crossed | market
     zone_flag: Optional[str] = None   # O-9: below_zone | above_zone
+    cancel_t: Optional[int] = None    # K-51: lockout_start + latency when CANCELLED
     exit_t: Optional[int] = None
     exit_price: Optional[int] = None
     exit_reason: Optional[str] = None  # SL, TP, EXIT_EVENT, TIMEOUT
@@ -259,6 +269,8 @@ class Result:
             "exit_reason": self.exit_reason,
             "ambiguous": self.ambiguous,
         }
+        if self.cancel_t is not None:
+            d["cancel_t"] = iso(self.cancel_t)
         if self.stale_mark is not None:
             d["stale_mark"] = self.stale_mark
         if self.events:
@@ -282,13 +294,30 @@ def simulate(sc: dict) -> Result:
     p = sc["params"]
     sig = sc["signal"]
     lat = int(p["latency_ms"])
+    if lat < 0:
+        raise FixtureError("latency_ms cannot be negative")
     slip = int(p["slippage_points"])
     lots = D(p["lots"])
     vpp = inst.value_per_point_per_lot
     closed_intervals = [(ts(a), ts(b)) for a, b in sc.get("non_tradable", [])]
 
+    lockouts: list[tuple[int, int]] = []
+    for pair in sc.get("lockouts", []):
+        a, b = ts(pair[0]), ts(pair[1])
+        if b <= a:
+            raise FixtureError(f"invalid lockout interval: {pair}")
+        if lockouts and a < lockouts[-1][0]:
+            raise FixtureError("lockouts must be sorted by start time")
+        lockouts.append((a, b))
+    cancel_confirmed = sc.get("cancel_confirmed", True)
+    if not isinstance(cancel_confirmed, bool):
+        raise FixtureError("cancel_confirmed must be a boolean")
+
     long = sig["direction"] == "long"
     t0 = ts(sig["t0"])
+    eval_t = ts(sig["account_eval_t"]) if sig.get("account_eval_t") is not None else t0
+    if eval_t < t0:
+        raise FixtureError("signal.account_eval_t cannot be earlier than signal.t0")
 
     # SAKSI-C05: levels must be on the grid.
     try:
@@ -303,12 +332,28 @@ def simulate(sc: dict) -> Result:
     if non_tradable(closed_intervals, t0):
         return Result(status="BLOCKED", notes=["signal issued while instrument not tradable (SAKSI-C06)"])
 
-    quotes, qrep = screen_quotes(sc.get("ticks", []), p)
-    res = Result(status="OPEN_AT_END", quality=qrep.as_dict())
-    activation = t0 + lat                       # O-5: inclusive, quote.t >= activation
+    activation = eval_t + lat                   # O-5, K-51: inclusive, quote.t >= account_eval_t + latency
     expiry = ts(sig["expiry"])
     horizon = ts(sig["timeout"])
     entry_type = sig.get("entry_type", "limit")
+
+    # K-51 / P0C-01 §4.3: order NOT-CREATED checks in exact sequential order.
+    if lockout_active(lockouts, t0):
+        return Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active at signal t0 (FR-EVENT-03, K-51)"])
+    if lockout_active(lockouts, eval_t):
+        return Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active at account_eval_t (FR-EVENT-03, K-51)"])
+    if activation > expiry:
+        return Result(status="NOT_CREATED_EXPIRED", notes=["account_eval_t + latency exceeds expiry (SAKSI-C01, K-51)"])
+    if any(a <= activation and b > eval_t for a, b in lockouts):
+        return Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active or started before/at order activation (FR-EVENT-03, K-51)"])
+
+    # First LOCKOUT starting strictly after activation schedules cancellation at lockout_start + latency.
+    next_lockout = next(((a, b) for a, b in lockouts if a > activation), None)
+    raw_cancel_t = (next_lockout[0] + lat) if next_lockout is not None else None
+    effective_cancel_t = raw_cancel_t if (raw_cancel_t is not None and raw_cancel_t <= expiry) else None
+
+    quotes, qrep = screen_quotes(sc.get("ticks", []), p)
+    res = Result(status="OPEN_AT_END", quality=qrep.as_dict())
 
     tradable_quotes = [q for q in quotes if not non_tradable(closed_intervals, q.t)]
 
@@ -324,6 +369,8 @@ def simulate(sc: dict) -> Result:
     for i, q in enumerate(tradable_quotes):
         if q.t < activation:
             continue
+        if effective_cancel_t is not None and cancel_confirmed and q.t >= effective_cancel_t:
+            break
         if q.t > expiry:
             break
         if entry_type == "market":
@@ -349,6 +396,15 @@ def simulate(sc: dict) -> Result:
         first_eligible = False
 
     if fill_idx is None:
+        if effective_cancel_t is not None:
+            if cancel_confirmed:
+                res.status = "CANCELLED"
+                res.cancel_t = effective_cancel_t
+                res.notes.append("order cancelled by LOCKOUT at lockout_start + latency (FR-EVENT-03, SAKSI-C02, K-51)")
+            else:
+                res.status = "CANCEL_UNCONFIRMED"
+                res.notes.append("LOCKOUT cancellation unconfirmed before expiry (FR-EVENT-03, SAKSI-C02, C09, K-51)")
+            return res
         if sc.get("bars") and not tradable_quotes:
             res.status = "UNFILLED_NO_QUOTE_EVIDENCE"
             res.notes.append("bar touched the zone but no executable quote proves a fill (SAKSI-C02)")
@@ -379,9 +435,11 @@ def simulate(sc: dict) -> Result:
         last_seq = e["seq"]
         accepted.append(dict(e, t_ms=ts(e["t"])))
 
-    prev = tradable_quotes[fill_idx]
+    fill_quote = tradable_quotes[fill_idx]
+    prev = fill_quote
     position_open = True
     stale = None
+    exit_seq: Optional[int] = None
     for q in tradable_quotes[fill_idx + 1:]:
         # Feed outage while tradable: if a level lies strictly between the last
         # price before the gap and the first after it, the path is unknown (Q-01).
@@ -402,33 +460,40 @@ def simulate(sc: dict) -> Result:
         exit_px, reason = _check_exit(q, long, sl, tp, slip, accepted, lat, horizon)
         if exit_px is not None:
             res.exit_t, res.exit_price, res.exit_reason = q.t, exit_px, reason
+            exit_seq = q.seq
             position_open = False
             break
         prev = q
 
-    # Bars after the last tick (bar-only interval, SAKSI-C03).
+    # Bars after the last tick (bar-only interval, SAKSI-C03; O-13 / K-58 item 1).
     if position_open and sc.get("bars_after_fill"):
         for b in sc["bars_after_fill"]:
             o, h, l = b["open"], b["high"], b["low"]
+            close_ms = ts(b["close_t"])
             if long:
                 hit_sl = l <= sl
                 hit_tp = tp is not None and h >= tp + 1
             else:
                 hit_sl = h >= sl
                 hit_tp = tp is not None and l <= tp - 1
+            hit_exit_event = any(e.get("_used") is None and e["t_ms"] + lat <= close_ms for e in accepted)
             if hit_sl:
                 gap_open = (o <= sl) if long else (o >= sl)
                 base = o if gap_open else sl
                 res.exit_price = base - slip if long else base + slip
                 res.exit_reason = "SL"
-                res.exit_t = ts(b["close_t"])
-                res.ambiguous = hit_tp
-                if hit_tp:
+                res.exit_t = close_ms
+                res.ambiguous = hit_tp or hit_exit_event
+                if hit_tp and hit_exit_event:
+                    res.notes.append("SL, TP, and exit event inside one bar without ticks: SL first (SAKSI-C03)")
+                elif hit_tp:
                     res.notes.append("SL and TP inside one bar without ticks: SL first (SAKSI-C03)")
+                elif hit_exit_event:
+                    res.notes.append("SL and exit event inside one bar without ticks: SL first (SAKSI-C03)")
                 position_open = False
                 break
             if hit_tp:
-                res.exit_price, res.exit_reason, res.exit_t = tp, "TP", ts(b["close_t"])
+                res.exit_price, res.exit_reason, res.exit_t = tp, "TP", close_ms
                 position_open = False
                 break
 
@@ -447,7 +512,7 @@ def simulate(sc: dict) -> Result:
         return res
 
     res.status = "FILLED_CLOSED"
-    _money(res, sc, inst, lots, vpp, long, sl, slip, worst, quotes)
+    _money(res, sc, inst, lots, vpp, long, sl, slip, worst, quotes, fill_quote, exit_seq)
     return res
 
 
@@ -477,7 +542,8 @@ def _check_exit(q: Quote, long: bool, sl: int, tp, slip: int, events: list, lat:
 
 
 def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal, long: bool,
-           sl: int, slip: int, worst, quotes: list[Quote]) -> None:
+           sl: int, slip: int, worst, quotes: list[Quote], fill_quote: Quote,
+           exit_seq: Optional[int] = None) -> None:
     p = sc["params"]
     acct = sc["account_ccy"]
     comm_side = D(p["commission_per_lot_side"])   # account currency
@@ -487,7 +553,7 @@ def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal,
 
     conv = sc.get("conversion")
     conv_quotes = quotes  # own pair
-    price_acct, conv_info = convert_to_account(price_q, inst, acct, conv, conv_quotes, res.exit_t)
+    price_acct, conv_info = convert_to_account(price_q, inst, acct, conv, conv_quotes, res.exit_t, at_seq=exit_seq)
     if price_acct is None:
         res.status = "INCOMPLETE"
         res.notes.append("valuation incomplete: " + conv_info["reason"])
@@ -502,12 +568,16 @@ def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal,
         nights = swap_nights(res.fill_t, res.exit_t, sp)
         pts = D(sp["long_points_per_lot"] if long else sp["short_points_per_lot"])
         swap_q = nights * pts * lots * vpp if not sp.get("swap_free") else D(0)
-        swap_acct, _ = convert_to_account(swap_q, inst, acct, conv, conv_quotes, res.exit_t)
+        swap_acct, _ = convert_to_account(swap_q, inst, acct, conv, conv_quotes, res.exit_t, at_seq=exit_seq)
         swap_info = {"swap_nights": nights, "swap_cost_source": sp.get("source", "observed")}
 
     # Decomposition (informational; already inside the fill prices).
-    fq = next(q for q in quotes if q.t == res.fill_t)
+    # AUD-P0-SAKSI-14: use the exact filling quote (t, seq) and convert to account currency.
+    fq = fill_quote
     spread_entry_half = D((fq.ask * 2 - fq.mid2) if long else (fq.mid2 - fq.bid * 2)) / 2
+    spread_q = spread_entry_half * lots * vpp
+    spread_acct_neg, _ = convert_to_account(-spread_q, inst, acct, conv, conv_quotes, fq.t, at_seq=fq.seq)
+    spread_cost_acct = -spread_acct_neg
     slip_entry = slip if res.fill_kind == "market" else 0
     slip_exit = slip if res.exit_reason in ("SL", "EXIT_EVENT", "TIMEOUT") else 0
 
@@ -536,7 +606,7 @@ def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal,
         "R_budget": (total / pr_budget).quantize(D("0.0001")),
         "R_at_fill": (total / pr_fill).quantize(D("0.0001")),
         "actual_simulated_risk": _q2(-total) if total < 0 else D("0.00"),
-        "spread_cost_entry": _q2(spread_entry_half * lots * vpp),
+        "spread_cost_entry": _q2(spread_cost_acct),
         "slippage_points_entry": slip_entry,
         "slippage_points_exit": slip_exit,
         **{k: v for k, v in conv_info.items()},

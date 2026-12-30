@@ -57,6 +57,31 @@ def sig_tp(tp: int = 110500) -> dict:
     return s
 
 
+SIG_S = {"signal_id": "SIG-S", "direction": "short", "t0": T0, "entry_type": "limit",
+         "entry_zone": [109950, 110000], "sl": 110200, "tp": None,
+         "expiry": iso(at(DAY)), "timeout": iso(at(20 * DAY))}
+
+TK_S = [
+    [at(0), 0, 109980, 109990],      # signal time: must not fill
+    [at(300), 1, 109990, 110000],    # before latency: must not fill
+    [at(600), 2, 109960, 109970],    # first quote after latency
+]
+
+
+def base_s(sid: str, **over) -> dict:
+    sc = {"id": sid, "instrument": SYN_A, "account_ccy": "USD", "params": copy.deepcopy(PARAMS),
+          "signal": copy.deepcopy(SIG_S), "ticks": copy.deepcopy(TK_S)}
+    sc.update(over)
+    return sc
+
+
+def sig_s_tp(tp: int = 109500) -> dict:
+    s = copy.deepcopy(SIG_S)
+    s["signal_id"] = "SIG-S-TP"
+    s["tp"] = tp
+    return s
+
+
 def execution() -> list[dict]:
     out = []
     out.append(base("E-01"))
@@ -134,6 +159,129 @@ def execution() -> list[dict]:
     out.append(base("E-22", ticks=[[at(499), 0, 110030, 110040], [at(500), 1, 110031, 110041]]))
     # O-9: first quote after latency already below the zone's lower bound 110000.
     out.append(base("E-23", ticks=[[at(0), 0, 110020, 110030], [at(600), 1, 109970, 109980]]))
+    return out
+
+
+def v12() -> list[dict]:
+    """Suite v1.2 scenarios: K-51 (EWMAC §10), O-13 (K-58 item 1), short symmetry, AUD-P0-SAKSI-14."""
+    out = []
+    # Case #1: no prior position -> account_eval_t defaults to t0, active at t0+500 (inclusive).
+    out.append(base("K-01L", ticks=[
+        [at(499), 0, 110030, 110040],
+        [at(500), 1, 110031, 110041],
+    ]))
+    out.append(base_s("K-01S", ticks=[
+        [at(499), 0, 109970, 109980],
+        [at(500), 1, 109960, 109970],
+    ]))
+
+    # Case #2: prior position closed at t0+700 -> active at t0+1200; expiry/SL/zone unchanged.
+    s02l = copy.deepcopy(SIG_L)
+    s02l["account_eval_t"] = iso(at(700))
+    out.append(base("K-02L", signal=s02l, ticks=[
+        [at(600), 0, 110020, 110030],
+        [at(1199), 1, 110030, 110040],
+        [at(1200), 2, 110031, 110041],
+    ]))
+    s02s = copy.deepcopy(SIG_S)
+    s02s["account_eval_t"] = iso(at(700))
+    out.append(base_s("K-02S", signal=s02s, ticks=[
+        [at(600), 0, 109980, 109990],
+        [at(1199), 1, 109970, 109980],
+        [at(1200), 2, 109960, 109970],
+    ]))
+
+    # Case #4: account_eval_t == expiry with latency 500 vs 0, plus expiry+1 unfilled.
+    s04l = copy.deepcopy(SIG_L)
+    s04l["account_eval_t"] = s04l["expiry"]
+    out.append(base("K-04a", signal=s04l, ticks=[[at(DAY), 0, 110030, 110040]]))
+    p_lat0 = dict(copy.deepcopy(PARAMS), latency_ms=0)
+    out.append(base("K-04b", signal=s04l, params=p_lat0, ticks=[[at(DAY), 0, 110030, 110040]]))
+    s04s = copy.deepcopy(SIG_S)
+    s04s["account_eval_t"] = s04s["expiry"]
+    out.append(base_s("K-04bS", signal=s04s, params=p_lat0, ticks=[[at(DAY), 0, 109960, 109970]]))
+    out.append(base("K-04c", ticks=[[at(DAY) + 1, 0, 110030, 110040]]))
+
+    # Case #8: LOCKOUT active at eval_t, starting between eval_t and activation, or starting at activation.
+    out.append(base("K-08a", signal=s02l, lockouts=[[iso(at(900)), iso(at(2000))]],
+                    ticks=[[at(1200), 0, 110030, 110040]]))
+    out.append(base("K-08b", signal=s02l, lockouts=[[iso(at(1200)), iso(at(2000))]],
+                    ticks=[[at(1200), 0, 110030, 110040]]))
+    out.append(base("K-08c", signal=s02l, lockouts=[[iso(at(500)), iso(at(1000))]],
+                    ticks=[[at(1200), 0, 110030, 110040]]))
+
+    # Case #9: LOCKOUT starts while order waiting; cancel_t = lockout_start + latency = at(10500).
+    lo9 = [[iso(at(10_000)), iso(at(20_000))]]
+    wait_l = [at(600), 0, 110070, 110080]
+    out.append(base("K-09a", lockouts=lo9, ticks=[wait_l, [at(10_499), 1, 110030, 110040]]))
+    out.append(base("K-09b", lockouts=lo9, ticks=[wait_l, [at(10_500), 1, 110030, 110040]]))
+    out.append(base("K-09c", lockouts=lo9, ticks=[wait_l, [at(10_501), 1, 110030, 110040]]))
+    wait_s = [at(600), 0, 109920, 109930]
+    out.append(base_s("K-09aS", lockouts=lo9, ticks=[wait_s, [at(10_499), 1, 109960, 109970]]))
+    out.append(base_s("K-09bS", lockouts=lo9, ticks=[wait_s, [at(10_500), 1, 109960, 109970]]))
+    # cancel_t == expiry -> CANCELLED; cancel_t > expiry -> EXPIRED_UNFILLED (P0B-04-A16a);
+    # short LOCKOUT ending before cancel_t still cancels.
+    out.append(base("K-09d", lockouts=[[iso(at(DAY - 500)), iso(at(DAY + 500))]],
+                    ticks=[wait_l, [at(DAY), 1, 110030, 110040]]))
+    out.append(base("K-09e", lockouts=[[iso(at(DAY - 499)), iso(at(DAY + 500))]],
+                    ticks=[wait_l, [at(DAY) + 1, 1, 110030, 110040]]))
+    out.append(base("K-09f", lockouts=[[iso(at(10_000)), iso(at(10_100))]],
+                    ticks=[wait_l, [at(10_500), 1, 110030, 110040]]))
+
+    # Case #10: LOCKOUT starts after order already filled -> position remains and exits normally.
+    out.append(base("K-10L", lockouts=lo9, ticks=TK_L + [[at(H), 3, 109800, 109810]]))
+    out.append(base_s("K-10S", lockouts=lo9, ticks=TK_S + [[at(H), 3, 110190, 110200]]))
+
+    # Case #11: LOCKOUT active at t0, ended before account_eval_t -> NOT_CREATED_LOCKOUT.
+    s11 = copy.deepcopy(SIG_L)
+    s11["account_eval_t"] = iso(at(10_000))
+    out.append(base("K-11", signal=s11, lockouts=[[T0, iso(at(5_000))]],
+                    ticks=[[at(10_500), 0, 110030, 110040]]))
+
+    # Case #12 / Bab 4.3: LOCKOUT started after t0 and ended before account_eval_t -> no effect.
+    out.append(base("K-12", signal=s11, lockouts=[[iso(at(2_000)), iso(at(5_000))]],
+                    ticks=[[at(10_500), 0, 110030, 110040]]))
+
+    # Case #13: unconfirmed cancellation -> CANCEL_UNCONFIRMED if unfilled, or normal FILLED_CLOSED if filled.
+    out.append(base("K-13a", lockouts=lo9, cancel_confirmed=False, ticks=[wait_l]))
+    out.append(base("K-13b", lockouts=lo9, cancel_confirmed=False, ticks=[
+        wait_l, [at(10_600), 1, 110030, 110040], [at(H), 2, 109800, 109810]]))
+    out.append(base_s("K-13bS", lockouts=lo9, cancel_confirmed=False, ticks=[
+        wait_s, [at(10_600), 1, 109960, 109970], [at(H), 2, 110190, 110200]]))
+
+    # Case #19: exit event effective on exact timeout quote -> EXIT_EVENT wins over TIMEOUT.
+    ev19l = [{"event_id": "X19L", "signal_id": "SIG-L", "seq": 1, "t": iso(at(20 * DAY) - 500)}]
+    out.append(base("K-19L", exit_events=ev19l, ticks=TK_L + [[at(20 * DAY), 3, 110100, 110110]]))
+    ev19s = [{"event_id": "X19S", "signal_id": "SIG-S", "seq": 1, "t": iso(at(20 * DAY) - 500)}]
+    out.append(base_s("K-19S", exit_events=ev19s, ticks=TK_S + [[at(20 * DAY), 3, 109890, 109900]]))
+
+    # Short symmetry scenarios: SL, TP, gap through SL, gap through TP, bar-only SL+TP, bar-only gap-open SL.
+    out.append(base_s("K-S01", ticks=TK_S + [[at(H), 3, 110190, 110200]]))
+    out.append(base_s("K-S02", signal=sig_s_tp(), ticks=TK_S + [[at(H), 3, 109489, 109499]]))
+    out.append(base_s("K-S03", ticks=TK_S + [
+        [ts("2025-01-10T20:00:00.000Z"), 3, 110090, 110100],
+        [ts("2025-01-12T22:00:01.000Z"), 4, 110490, 110500]], non_tradable=[WEEKEND_1]))
+    out.append(base_s("K-S04", signal=sig_s_tp(), ticks=TK_S + [
+        [ts("2025-01-10T20:00:00.000Z"), 3, 109690, 109700],
+        [ts("2025-01-12T22:00:01.000Z"), 4, 109290, 109300]], non_tradable=[WEEKEND_1]))
+    out.append(base_s("K-S05", signal=sig_s_tp(), bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 109900, "high": 110300, "low": 109400, "close": 109800}]))
+    out.append(base_s("K-S06", bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 110250, "high": 110300, "low": 110100, "close": 110200}]))
+
+    # O-13 (K-58 item 1): bar-only SL without TP/exit event -> ambiguous=False; with effective exit event -> True.
+    out.append(base("K-O13a", bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 110100, "high": 110200, "low": 109700, "close": 110000}]))
+    ev_o13 = [{"event_id": "XO13", "signal_id": "SIG-L", "seq": 1, "t": iso(at(2 * DAY) - 500)}]
+    out.append(base("K-O13b", exit_events=ev_o13, bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 110100, "high": 110200, "low": 109700, "close": 110000}]))
+
+    # AUD-P0-SAKSI-14: two quotes at same fill timestamp with different seq & spread.
+    out.append(base("K-SP01", ticks=[
+        [at(600), 1, 110060, 110070],   # outside zone, spread 10 pts
+        [at(600), 2, 110010, 110040],   # crosses limit, spread 30 pts -> half spread 15 pts * 0.10 = 1.50
+        [at(H), 3, 109800, 109810],
+    ]))
     return out
 
 
