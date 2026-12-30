@@ -14,7 +14,7 @@
 | Branch | feat/p15-02-p1e5-reconciliation-startup |
 | Laporan | docs/reports/P15-02.md |
 
-> **Status Review.** Kode, migrasi `0020_account_safety.sql` (versi `20`), PoC `SIGKILL` dua proses, kriteria terima 1–9, dan 10/10 mutasi `KILLED` sudah selesai di atas `origin/main` `0dca9bb`. Menunggu audit independen sesi lain sebelum merge.
+> **Status Review.** Kode, migrasi `0020_account_safety.sql` (versi `20`, 8 tabel append-only), perbaikan audit `P15-02-A1` s.d. `-A5` (`de025b4`), PoC `SIGKILL` + PoC penghalang dua proses (200 urutan acak), kriteria terima 1–9 + 1–7, dan 16/16 mutasi `KILLED` sudah selesai di atas `origin/main` `05a6261`. Menunggu audit ulang sesi lain sebelum merge.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
