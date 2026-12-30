@@ -1114,6 +1114,11 @@ mod live {
     /// Pratinjau tanpa menuntut `allowed` (dipakai sesudah serangan).
     pub(crate) async fn preview_any(srv: &RunningTradingServer, sess: &Session) -> Value {
         push_quote(srv);
+        preview_raw(srv, sess).await
+    }
+
+    /// Pratinjau tanpa mendorong kuotasi baru (kondisi kuotasi dibiarkan apa adanya).
+    pub(crate) async fn preview_raw(srv: &RunningTradingServer, sess: &Session) -> Value {
         let pv = post(
             srv.addr,
             sess,
@@ -2139,8 +2144,17 @@ mod attack {
     }
 
     /// Preview (whatever its decision) then confirm; the attack must not get 200.
-    async fn attempt(srv: &RunningTradingServer, sess: &Session, key: &str) -> HttpResp {
+    async fn attempt(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        key: &str,
+        expected: &[&str],
+    ) -> HttpResp {
         let pv = preview_any(srv, sess).await;
+        let reasons = pv["rejections"].to_string();
+        for e in expected {
+            assert!(reasons.contains(e), "{key}: expected {e:?} in {reasons}");
+        }
         let r = confirm(srv, sess, key, &pv).await;
         println!(
             "  {key}: preview={} rejections={} -> confirm {} {}",
@@ -2218,7 +2232,13 @@ mod attack {
             // Rekonsiliasi gagal (pembacaan broker 500).
             mock.set_fail_snapshot(true);
             wait_cycles(&db, 3).await;
-            let r = attempt(&srv, &sess, "p1503-att-rec-failed").await;
+            let r = attempt(
+                &srv,
+                &sess,
+                "p1503-att-rec-failed",
+                &["rekonsiliasi tidak sehat", "(reconciliation_failed)"],
+            )
+            .await;
             assert_ne!(r.status, 200);
             mock.set_fail_snapshot(false);
             wait_cycles(&db, 3).await;
@@ -2227,7 +2247,13 @@ mod attack {
             // Rekonsiliasi mismatch (posisi broker yang tidak dikenal AIGES).
             mock.inject_foreign_position();
             wait_cycles(&db, 3).await;
-            let r = attempt(&srv, &sess, "p1503-att-rec-mismatch").await;
+            let r = attempt(
+                &srv,
+                &sess,
+                "p1503-att-rec-mismatch",
+                &["rekonsiliasi tidak sehat", "(reconciliation_mismatch)"],
+            )
+            .await;
             assert_ne!(r.status, 200);
             mock.remove_foreign_position();
             wait_cycles(&db, 3).await;
@@ -2238,7 +2264,13 @@ mod attack {
             let srv = start(&db, a2.clone()).await;
             let sess = login(srv.addr).await;
             wait_cycles(&db, 3).await;
-            let r = attempt(&srv, &sess, "p1503-att-after-restart").await;
+            let r = attempt(
+                &srv,
+                &sess,
+                "p1503-att-after-restart",
+                &["(entry_not_active_for_current_run)"],
+            )
+            .await;
             assert_ne!(r.status, 200);
             assert_eq!(mock.mutation_requests(), base, "entry locked after restart");
 
@@ -2259,7 +2291,13 @@ mod attack {
             let base = base + 1;
             assert_eq!(mock.mutation_requests(), base);
             wait_cycles(&db, 3).await;
-            let r = attempt(&srv, &sess, "p1503-att-after-unknown").await;
+            let r = attempt(
+                &srv,
+                &sess,
+                "p1503-att-after-unknown",
+                &["order_status_unknown"],
+            )
+            .await;
             assert_ne!(r.status, 200);
             assert_eq!(mock.mutation_requests(), base, "previous order UNKNOWN");
             srv.shutdown().await;
@@ -2283,7 +2321,13 @@ mod attack {
             legit(&srv, &sess, "p1503-stale-legit-01").await;
             assert_eq!(mock.mutation_requests(), 1);
             tokio::time::sleep(Duration::from_millis(6_000)).await;
-            let r = attempt(&srv, &sess, "p1503-stale-attack").await;
+            let r = attempt(
+                &srv,
+                &sess,
+                "p1503-stale-attack",
+                &["rekonsiliasi tidak sehat", "(reconciliation_stale)"],
+            )
+            .await;
             assert_ne!(r.status, 200);
             assert_eq!(mock.mutation_requests(), 1, "stale reconciliation");
             srv.shutdown().await;
@@ -2409,6 +2453,17 @@ mod attack {
                         short(&r)
                     );
                     assert_ne!(r.status, 200, "point {point} round {round}: {}", r.body);
+                    // Titik yang menahan: token tidak terbit (1, 2), pengiriman ditolak (3).
+                    let expected = match point {
+                        1 | 2 => "token otorisasi ditolak: validation failure: kill_switch_active",
+                        3 => "pengiriman order ditolak: validation failure: kill_switch_active",
+                        _ => "",
+                    };
+                    assert!(
+                        r.body.contains(expected),
+                        "point {point} round {round}: {}",
+                        r.body
+                    );
                     assert_eq!(
                         mock.mutation_requests(),
                         base,
@@ -2515,24 +2570,52 @@ mod risk08 {
             assert_eq!(base, 4);
             let mut closes = 0;
 
-            type Bad = (&'static str, fn(&RunningTradingServer, &MockExnessServer));
+            type Bad = (
+                &'static str,
+                &'static str,
+                fn(&RunningTradingServer, &MockExnessServer),
+            );
             let conditions: Vec<Bad> = vec![
-                ("spread_too_wide", |srv, _| {
+                ("spread_too_wide", "melewati batas maksimum", |srv, _| {
                     push_bad_quote(srv, Decimal::new(110000, 5), Decimal::new(110100, 5), 0)
                 }),
-                ("price_stale", |srv, _| {
+                ("price_stale", "basi (umur", |srv, _| {
                     push_bad_quote(srv, Decimal::new(110000, 5), Decimal::new(110010, 5), 30)
                 }),
-                ("quote_feed_disconnected", |srv, _| {
-                    srv.engine
-                        .quote_feed
-                        .set_connected(false, Some("p1503 ws down".to_string()))
-                }),
-                ("broker_read_failing", |_, mock| {
+                (
+                    "quote_feed_disconnected",
+                    "provider_disconnected",
+                    |srv, _| {
+                        srv.engine
+                            .quote_feed
+                            .set_connected(false, Some("p1503 ws down".to_string()))
+                    },
+                ),
+                ("broker_read_failing", "provider_unhealthy", |_, mock| {
                     mock.set_fail_snapshot(true)
                 }),
             ];
-            for (i, (name, apply)) in conditions.into_iter().enumerate() {
+            for (i, (name, expected, apply)) in conditions.into_iter().enumerate() {
+                // (a) Kondisi sudah ada saat pratinjau: pratinjau ditolak dengan alasannya sendiri.
+                apply(&srv, &mock);
+                let bad = preview_raw(&srv, &sess).await;
+                let reasons = bad["rejections"].to_string();
+                println!("K4 {name}: preview {} {reasons}", bad["decision"]);
+                assert_eq!(bad["decision"], "rejected", "{name}: {bad}");
+                assert!(
+                    reasons.contains(expected),
+                    "{name}: expected {expected} in {reasons}"
+                );
+                let r = confirm(&srv, &sess, &format!("p1503-k4-pre-{name}"), &bad).await;
+                assert_ne!(r.status, 200, "{name}: {}", r.body);
+                assert_eq!(
+                    mock.mutation_requests(),
+                    base + closes,
+                    "{name}: new order sent"
+                );
+                mock.set_fail_snapshot(false);
+                push_quote(&srv);
+                // (b) Kondisi muncul sesudah pratinjau sah, sebelum konfirmasi.
                 let pv = preview(&srv, &sess).await;
                 // Langsung konfirmasi: pembacaan broker di dalam konfirmasi yang gagal.
                 apply(&srv, &mock);
