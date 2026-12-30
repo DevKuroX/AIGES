@@ -132,6 +132,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "position_stop_loss_changes",
         sql: include_str!("../migrations/0022_position_stop_loss_changes.sql"),
     },
+    Migration {
+        version: 23,
+        name: "saksi_fill_ledger",
+        sql: include_str!("../migrations/0023_saksi_fill_ledger.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]

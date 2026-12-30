@@ -1762,7 +1762,7 @@ fn k_migration_v18_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 22, "DB must be upgraded to latest version 22");
+    assert_eq!(ver, 23, "DB must be upgraded to latest version 23");
 
     let has_devices: i64 = conn
         .query_row(
@@ -1852,7 +1852,7 @@ fn k_migration_v17_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 22, "DB must reach latest version 22 from v17");
+    assert_eq!(ver, 23, "DB must reach latest version 23 from v17");
 
     let has_orders: i64 = conn
         .query_row(

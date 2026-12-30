@@ -1309,7 +1309,9 @@ fn migrated_rows_stay_unverified_and_can_be_corrected() {
 #[test]
 fn append_only_tables_refuse_update_delete_and_replace() {
     let dir = TempDir::new("append-only");
-    let s = migrated_store(&dir);
+    let mut s = migrated_store(&dir);
+    // Seed 1 row in each of the four migration 0023 tables (P0C-03).
+    p0c03::write_run(&mut s, "ao-run", &["E-05".to_string()], true);
     // Seed 1 row in the migration 0011 append-only tables so UPDATE/DELETE/REPLACE triggers fire.
     let sha = crate::sha256_hex_bytes(b"{}");
     s.conn
@@ -1745,6 +1747,10 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "research_decision_records",
             "saksi_decision_price_snapshots",
             "saksi_evidence_ledger",
+            "saksi_fill_results",
+            "saksi_fill_run_closures",
+            "saksi_fill_run_signals",
+            "saksi_fill_runs",
             "saksi_run_price_versions",
             "saksi_runs",
             "shared_team_reports",
@@ -3238,7 +3244,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 22);
+    assert_eq!(max_v, 23);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -4614,7 +4620,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 22);
+    assert_eq!(max_v, 23);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4890,7 +4896,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 56);
+        assert_eq!(tables.len(), 60);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -5744,7 +5750,7 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 22);
+    assert_eq!(max_v, 23);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
@@ -5863,7 +5869,7 @@ fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_o
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 22);
+    assert_eq!(max_v, 23);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
     assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
@@ -7480,7 +7486,7 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
         "drawdown_peak_resets",
     ];
     let store = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(store.current_schema_version().unwrap(), 22);
+    assert_eq!(store.current_schema_version().unwrap(), 23);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 
@@ -7694,7 +7700,7 @@ fn p2104_fix_c6_upgrade_v20_to_v22_preserves_rows_and_enforces_append_only() {
 
     let new_tables = ["position_stop_loss_changes", "order_assessment_evidence"];
     let store = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(store.current_schema_version().unwrap(), 22);
+    assert_eq!(store.current_schema_version().unwrap(), 23);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 
@@ -7793,6 +7799,954 @@ fn p2104_fix_c6_upgrade_v20_to_v22_preserves_rows_and_enforces_append_only() {
     let after_insert_snap = snapshot_all_user_tables(&store.conn);
     drop(store);
     let reopened = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(reopened.current_schema_version().unwrap(), 22);
+    assert_eq!(reopened.current_schema_version().unwrap(), 23);
     assert_eq!(snapshot_all_user_tables(&reopened.conn), after_insert_snap);
+}
+
+// ---------------------------------------------------------------------------------------------
+// P0C-03: SAKSI fill ledger (migration 0023), integrity in both directions, reconstruction.
+
+mod p0c03 {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use aiges_saksi_stats::fill::FILL_SIMULATOR_VERSION;
+    use aiges_saksi_stats::reconstruct::{
+        canonical_text, reconstruct, sha256_hex, simulate_record, LedgerInput, LedgerRecord,
+        ReconstructError, StoredResult, LEDGER_FORMAT_VERSION,
+    };
+
+    pub(crate) const ACCOUNT: &str = "acc-p0c03";
+    pub(crate) const COHORT: SaksiFillCohort = SaksiFillCohort::PrimarySignalQuality;
+
+    fn reference_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/saksi_reference")
+    }
+
+    pub(crate) fn all_fixture_ids() -> Vec<String> {
+        let mut ids: Vec<String> = std::fs::read_dir(reference_dir().join("fixtures"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter_map(|n| n.strip_suffix(".json").map(str::to_string))
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    pub(crate) fn record_of(id: &str) -> LedgerRecord {
+        let text =
+            std::fs::read_to_string(reference_dir().join(format!("fixtures/{id}.json"))).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let input = LedgerInput::from_fixture(&v).unwrap();
+        simulate_record(&input).unwrap()
+    }
+
+    /// The fixture id is the signal id inside the ledger: fixtures reuse signal ids.
+    pub(crate) fn result_row(id: &str, rec: &LedgerRecord) -> SaksiFillResult {
+        SaksiFillResult {
+            signal_id: id.to_string(),
+            cohort: COHORT,
+            account_id: ACCOUNT.to_string(),
+            input_json: rec.input_json.clone(),
+            input_sha256: rec.input_sha256.clone(),
+            price_record_sha256: rec.price_record_sha256.clone(),
+            output_json: rec.output_json.clone(),
+            output_sha256: rec.output_sha256.clone(),
+            status: rec.summary.status.clone(),
+            account_ccy: rec.summary.account_ccy.clone(),
+            total_pnl: rec.summary.total_pnl.clone(),
+            r_multiple: rec.summary.r_multiple.clone(),
+        }
+    }
+
+    pub(crate) fn run_header(run_id: &str, ids: &[String]) -> SaksiFillRun {
+        let manifest = json!({ "fixtures": ids, "source": "tests/saksi_reference/fixtures" });
+        let params = json!({ "fill_simulator": FILL_SIMULATOR_VERSION });
+        SaksiFillRun {
+            run_id: run_id.to_string(),
+            simulator_version: FILL_SIMULATOR_VERSION.to_string(),
+            ledger_format: LEDGER_FORMAT_VERSION.to_string(),
+            params_json: canonical_text(&params),
+            manifest_json: canonical_text(&manifest),
+            dataset_sha256: sha256_hex(canonical_text(&json!(ids)).as_bytes()),
+            data_origin: SaksiDataOrigin::Synthetic,
+            recorded_at: sec(0),
+        }
+    }
+
+    pub(crate) fn signals(ids: &[String]) -> Vec<SaksiFillSignal> {
+        ids.iter()
+            .map(|id| SaksiFillSignal {
+                signal_id: id.clone(),
+                cohort: COHORT,
+                account_id: ACCOUNT.to_string(),
+                decision: SaksiSignalDecision::Trade,
+            })
+            .collect()
+    }
+
+    /// Writes `ids` as one run (results in the given order), stores the price records, and
+    /// closes it when `close`.
+    pub(crate) fn write_run(
+        store: &mut SqliteMarketStore,
+        run_id: &str,
+        ids: &[String],
+        close: bool,
+    ) -> Vec<SaksiFillResult> {
+        store
+            .begin_saksi_fill_run(&run_header(run_id, ids), &signals(ids))
+            .unwrap();
+        let mut rows = Vec::new();
+        for id in ids {
+            let rec = record_of(id);
+            let sha = store
+                .put_saksi_price_record(rec.price_record_json.as_bytes())
+                .unwrap();
+            assert_eq!(sha, rec.price_record_sha256);
+            rows.push(result_row(id, &rec));
+        }
+        store
+            .append_saksi_fill_results(run_id, &rows, sec(1))
+            .unwrap();
+        if close {
+            store.close_saksi_fill_run(run_id, sec(2)).unwrap();
+        }
+        rows
+    }
+
+    /// Rust reconstruction from the database file and price record files only.
+    fn rust_reconstruct(db: &Path, run_id: &str) -> (usize, usize) {
+        let store = SqliteMarketStore::open_existing_read_only(db).unwrap();
+        let (version, rows) = store.closed_saksi_fill_results(run_id).unwrap();
+        let mut same = 0;
+        for r in &rows {
+            let record = store
+                .read_saksi_price_record(&r.price_record_sha256)
+                .unwrap();
+            let stored = StoredResult {
+                simulator_version: &version,
+                input_json: &r.input_json,
+                input_sha256: &r.input_sha256,
+                price_record_sha256: &r.price_record_sha256,
+                output_json: &r.output_json,
+                output_sha256: &r.output_sha256,
+            };
+            match reconstruct(&stored, record.as_deref()) {
+                Ok(()) => same += 1,
+                Err(e) => eprintln!("{}: {e:?}", r.signal_id),
+            }
+        }
+        (same, rows.len())
+    }
+
+    /// Runs `reconstruct.py` on the ledger and returns its JSON report.
+    fn python_reconstruct(db: &Path) -> serde_json::Value {
+        let script = reference_dir().join("reconstruct.py");
+        for exe in ["python3", "python"] {
+            let out = match std::process::Command::new(exe)
+                .arg(&script)
+                .arg(db)
+                .arg("--json")
+                .output()
+            {
+                Ok(o) => o,
+                Err(_) => continue,
+            };
+            let text = String::from_utf8_lossy(&out.stdout);
+            let Some(line) = text.lines().last() else {
+                panic!(
+                    "{exe} reconstruct.py printed nothing: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            };
+            return serde_json::from_str(line).unwrap_or_else(|e| {
+                panic!(
+                    "reconstruct.py output is not JSON ({e}): {text}\n{}",
+                    String::from_utf8_lossy(&out.stderr)
+                )
+            });
+        }
+        panic!("neither python3 nor python is available to run reconstruct.py");
+    }
+
+    fn python_counts(rep: &serde_json::Value) -> (i64, i64, i64, usize, usize) {
+        let unexplained = rep["differ"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["known"].is_null())
+            .count();
+        (
+            rep["same"].as_i64().unwrap(),
+            rep["total"].as_i64().unwrap(),
+            rep["P0C-01-A-F3"].as_i64().unwrap(),
+            unexplained,
+            rep["errors"].as_array().unwrap().len(),
+        )
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Criterion 1 (PoC Bab 5): E-05, E-21 and K-13b from the files only, Rust and Python.
+    #[test]
+    fn p0c03_poc_e05_e21_k13b_from_files_rust_and_python_agree() {
+        let dir = TempDir::new("p0c03-poc");
+        let ids = ids(&["E-05", "E-21", "K-13b"]);
+        {
+            let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+            write_run(&mut store, "poc", &ids, true);
+        } // every in-memory object is dropped here
+        let (same, total) = rust_reconstruct(&dir.db(), "poc");
+        println!("P0C-03 PoC Rust: {same}/{total} output hash sama");
+        assert_eq!((same, total), (3, 3));
+        let rep = python_reconstruct(&dir.db());
+        let (psame, ptotal, known, unexplained, errors) = python_counts(&rep);
+        println!("P0C-03 PoC Python: {psame}/{ptotal} field sama, P0C-01-A-F3 {known}, lain {unexplained}, galat {errors}");
+        assert_eq!(
+            (psame, ptotal, known, unexplained, errors),
+            (3, 3, 0, 0, 0),
+            "{rep}"
+        );
+    }
+
+    /// Criterion 2: all reference scenarios written, closed and reconstructed.
+    #[test]
+    fn p0c03_all_scenarios_reconstruct_with_rust_and_python() {
+        let dir = TempDir::new("p0c03-all");
+        let ids = all_fixture_ids();
+        assert_eq!(ids.len(), 67, "reference scenario count changed");
+        {
+            let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+            write_run(&mut store, "all", &ids, true);
+            assert!(store.check_saksi_fill_ledger().unwrap().is_clean());
+        }
+        let (same, total) = rust_reconstruct(&dir.db(), "all");
+        println!("P0C-03 Rust: {same}/{total} output hash sama");
+        assert_eq!((same, total), (67, 67));
+        let rep = python_reconstruct(&dir.db());
+        let (psame, ptotal, known, unexplained, errors) = python_counts(&rep);
+        println!("P0C-03 Python: {psame}/{ptotal} field sama, P0C-01-A-F3 {known}, lain {unexplained}, galat {errors}");
+        assert_eq!(
+            (psame, ptotal, known, unexplained, errors),
+            (67, 67, 0, 0, 0),
+            "{rep}"
+        );
+    }
+
+    /// M1: every input field survives the ledger (the re-read input is identical).
+    #[test]
+    fn p0c03_every_input_field_round_trips_through_the_ledger_form() {
+        for id in all_fixture_ids() {
+            let text = std::fs::read_to_string(reference_dir().join(format!("fixtures/{id}.json")))
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let original = LedgerInput::from_fixture(&v).unwrap();
+            let rec = simulate_record(&original).unwrap();
+            let again = LedgerInput::from_ledger(
+                &serde_json::from_str(&rec.input_json).unwrap(),
+                &serde_json::from_str(&rec.price_record_json).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(format!("{original:?}"), format!("{again:?}"), "{id}");
+        }
+    }
+
+    fn stored<'a>(r: &'a SaksiFillResult, version: &'a str) -> StoredResult<'a> {
+        StoredResult {
+            simulator_version: version,
+            input_json: &r.input_json,
+            input_sha256: &r.input_sha256,
+            price_record_sha256: &r.price_record_sha256,
+            output_json: &r.output_json,
+            output_sha256: &r.output_sha256,
+        }
+    }
+
+    /// M7 and the price-record rule: another simulator version is `VersionMismatch`; a missing
+    /// or one-byte-changed record is `PriceRecordMismatch`, never "a different result".
+    #[test]
+    fn p0c03_version_and_price_record_mismatch_are_named_not_different_results() {
+        let rec = record_of("E-05");
+        let row = result_row("E-05", &rec);
+        let bytes = rec.price_record_json.as_bytes();
+        assert_eq!(
+            reconstruct(&stored(&row, FILL_SIMULATOR_VERSION), Some(bytes)),
+            Ok(())
+        );
+        assert!(matches!(
+            reconstruct(&stored(&row, "aiges-saksi-fill-v0.1.0"), Some(bytes)),
+            Err(ReconstructError::VersionMismatch { .. })
+        ));
+        assert!(matches!(
+            reconstruct(&stored(&row, FILL_SIMULATOR_VERSION), None),
+            Err(ReconstructError::PriceRecordMismatch {
+                found_sha256: None,
+                ..
+            })
+        ));
+        let mut changed = bytes.to_vec();
+        let pos = changed.iter().position(|b| b.is_ascii_digit()).unwrap();
+        changed[pos] = if changed[pos] == b'9' {
+            b'8'
+        } else {
+            changed[pos] + 1
+        };
+        assert!(matches!(
+            reconstruct(&stored(&row, FILL_SIMULATOR_VERSION), Some(&changed)),
+            Err(ReconstructError::PriceRecordMismatch {
+                found_sha256: Some(_),
+                ..
+            })
+        ));
+        // A stored output that the simulator does not produce is a different result.
+        let mut other = row.clone();
+        other.output_json = other.output_json.replace("\"SL\"", "\"TP\"");
+        other.output_sha256 = sha256_hex(other.output_json.as_bytes());
+        match reconstruct(&stored(&other, FILL_SIMULATOR_VERSION), Some(bytes)) {
+            Err(ReconstructError::OutputDiffers { fields, .. }) => {
+                assert_eq!(fields, vec!["exit_reason".to_string()])
+            }
+            other => panic!("expected OutputDiffers, got {other:?}"),
+        }
+    }
+
+    /// Copies the database (and its price records) and opens a raw connection on the copy with
+    /// the triggers of the four ledger tables removed.
+    fn tampered_copy(src: &TempDir, label: &str) -> (TempDir, Connection) {
+        let dst = TempDir::new(label);
+        for suffix in ["", "-wal", "-shm"] {
+            let from = PathBuf::from(format!("{}{suffix}", src.db().display()));
+            if from.exists() {
+                std::fs::copy(&from, format!("{}{suffix}", dst.db().display())).unwrap();
+            }
+        }
+        let rec_dir = src.0.join(SAKSI_PRICE_RECORD_DIR);
+        std::fs::create_dir_all(dst.0.join(SAKSI_PRICE_RECORD_DIR)).unwrap();
+        for e in std::fs::read_dir(&rec_dir).unwrap() {
+            let e = e.unwrap();
+            std::fs::copy(
+                e.path(),
+                dst.0.join(SAKSI_PRICE_RECORD_DIR).join(e.file_name()),
+            )
+            .unwrap();
+        }
+        let conn = Connection::open(dst.db()).unwrap();
+        let triggers: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger'
+                 AND tbl_name LIKE 'saksi_fill_%'",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(triggers.len(), 13);
+        for t in triggers {
+            conn.execute_batch(&format!("DROP TRIGGER {t}")).unwrap();
+        }
+        (dst, conn)
+    }
+
+    fn closed_ledger(label: &str) -> TempDir {
+        let dir = TempDir::new(label);
+        let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+        write_run(&mut store, "r1", &ids(&["E-05", "E-21", "K-13b"]), true);
+        assert!(store.check_saksi_fill_ledger().unwrap().is_clean());
+        dir
+    }
+
+    fn key(signal: &str) -> SaksiResultKey {
+        SaksiResultKey {
+            run_id: "r1".into(),
+            signal_id: signal.into(),
+            cohort: COHORT.as_str().into(),
+            account_id: ACCOUNT.into(),
+        }
+    }
+
+    fn check(dst: &TempDir, conn: Connection) -> SaksiLedgerIntegrityReport {
+        drop(conn);
+        let store = SqliteMarketStore::open(&dst.db()).unwrap();
+        let rep = store.check_saksi_fill_ledger().unwrap();
+        assert!(!rep.is_clean());
+        rep
+    }
+
+    /// Criterion 3, M2: a result without an expected signal is listed by name.
+    #[test]
+    fn p0c03_integrity_lists_result_without_signal() {
+        let src = closed_ledger("p0c03-orphan-src");
+        let (dst, conn) = tampered_copy(&src, "p0c03-orphan");
+        conn.execute(
+            "INSERT INTO saksi_fill_results
+             (run_id, signal_id, cohort, account_id, input_json, input_sha256,
+              price_record_sha256, output_json, output_sha256, status, account_ccy,
+              total_pnl, r_multiple, recorded_at)
+             SELECT run_id, 'GHOST-1', cohort, account_id, input_json, input_sha256,
+                    price_record_sha256, output_json, output_sha256, status, account_ccy,
+                    total_pnl, r_multiple, recorded_at
+             FROM saksi_fill_results WHERE signal_id = 'E-05'",
+            [],
+        )
+        .unwrap();
+        let rep = check(&dst, conn);
+        assert_eq!(rep.results_without_signal, vec![key("GHOST-1")]);
+        assert_eq!(rep.results_after_close, vec![key("GHOST-1")]);
+    }
+
+    /// Criterion 3, M3: a TRADE signal without a result in a closed run is listed by name.
+    #[test]
+    fn p0c03_integrity_lists_signal_without_result() {
+        let src = closed_ledger("p0c03-missing-src");
+        let (dst, conn) = tampered_copy(&src, "p0c03-missing");
+        conn.execute(
+            "INSERT INTO saksi_fill_run_signals
+             (run_id, signal_id, cohort, account_id, decision, recorded_at)
+             VALUES ('r1', 'LOST-7', ?1, ?2, 'TRADE', '2027-01-01T00:00:00Z')",
+            params![COHORT.as_str(), ACCOUNT],
+        )
+        .unwrap();
+        let rep = check(&dst, conn);
+        assert_eq!(rep.signals_without_result, vec![key("LOST-7")]);
+        assert!(rep.results_without_signal.is_empty());
+    }
+
+    /// Criterion 3: a stored text that no longer matches its hash is listed by name and kind.
+    #[test]
+    fn p0c03_integrity_lists_hash_mismatch() {
+        let src = closed_ledger("p0c03-hash-src");
+        let (dst, conn) = tampered_copy(&src, "p0c03-hash");
+        conn.execute(
+            "UPDATE saksi_fill_results SET output_json = replace(output_json, '\"SL\"', '\"TP\"')
+             WHERE signal_id = 'E-05'",
+            [],
+        )
+        .unwrap();
+        let sha: String = conn
+            .query_row(
+                "SELECT price_record_sha256 FROM saksi_fill_results WHERE signal_id = 'E-21'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let path = dst
+            .0
+            .join(SAKSI_PRICE_RECORD_DIR)
+            .join(format!("{sha}.json"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.push(b' ');
+        std::fs::write(&path, bytes).unwrap();
+        let rep = check(&dst, conn);
+        assert!(rep
+            .hash_mismatches
+            .contains(&(key("E-05"), "output".to_string())));
+        assert!(rep
+            .hash_mismatches
+            .contains(&(key("E-21"), "price_record".to_string())));
+        // The untouched result is not listed.
+        assert!(!rep
+            .hash_mismatches
+            .iter()
+            .any(|(k, _)| k.signal_id == "K-13b"));
+    }
+
+    /// Criterion 3, M6: a summary column that disagrees with the JSON is listed by column.
+    #[test]
+    fn p0c03_integrity_lists_summary_column_mismatch() {
+        let src = closed_ledger("p0c03-summary-src");
+        let (dst, conn) = tampered_copy(&src, "p0c03-summary");
+        conn.execute(
+            "UPDATE saksi_fill_results SET total_pnl = '999.99' WHERE signal_id = 'E-05'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE saksi_fill_results SET status = 'EXPIRED_UNFILLED' WHERE signal_id = 'K-13b'",
+            [],
+        )
+        .unwrap();
+        let rep = check(&dst, conn);
+        assert_eq!(
+            rep.summary_mismatches,
+            vec![
+                (key("E-05"), "total_pnl".to_string()),
+                (key("K-13b"), "status".to_string())
+            ]
+        );
+        assert!(rep.hash_mismatches.is_empty());
+    }
+
+    /// Criterion 3: a closure digest (or count) that does not match the rows is listed by run.
+    #[test]
+    fn p0c03_integrity_lists_digest_mismatch() {
+        let src = closed_ledger("p0c03-digest-src");
+        let (dst, conn) = tampered_copy(&src, "p0c03-digest");
+        conn.execute(
+            "UPDATE saksi_fill_run_closures SET results_digest_sha256 = ?1 WHERE run_id = 'r1'",
+            params!["0".repeat(64)],
+        )
+        .unwrap();
+        let rep = check(&dst, conn);
+        assert_eq!(
+            rep.digest_mismatches,
+            vec![("r1".to_string(), "results_digest".to_string())]
+        );
+    }
+
+    /// M8: the closure digest does not depend on the order the results were written in.
+    #[test]
+    fn p0c03_digest_does_not_depend_on_result_order() {
+        let forward = ids(&["E-05", "E-21", "K-13b", "E-01"]);
+        let mut backward = forward.clone();
+        backward.reverse();
+        let digest = |order: &[String]| {
+            let dir = TempDir::new("p0c03-order");
+            let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+            write_run(&mut store, "same-run", order, true);
+            store.saksi_fill_run_closure("same-run").unwrap().unwrap()
+        };
+        let (a, b) = (digest(&forward), digest(&backward));
+        assert_eq!(a.results_digest_sha256, b.results_digest_sha256);
+        assert_eq!(a.counts_json, b.counts_json);
+        // ...but it does depend on the content.
+        let rows = |o: &'static str| ["s", "c", "a", "i", "p", o];
+        assert_ne!(
+            saksi_fill_results_digest("x", &[rows("1"), rows("2")]),
+            saksi_fill_results_digest("x", &[rows("1"), rows("3")])
+        );
+        assert_eq!(
+            saksi_fill_results_digest(
+                "x",
+                &[
+                    ["b", "c", "a", "i", "p", "o"],
+                    ["a", "c", "a", "i", "p", "o"]
+                ]
+            ),
+            saksi_fill_results_digest(
+                "x",
+                &[
+                    ["a", "c", "a", "i", "p", "o"],
+                    ["b", "c", "a", "i", "p", "o"]
+                ]
+            )
+        );
+    }
+
+    /// The digest rule is the same in `reconstruct.py` (`test_digest_is_order_independent_and_matches_rust`).
+    #[test]
+    fn p0c03_digest_matches_python_constant() {
+        assert_eq!(
+            saksi_fill_results_digest(
+                "x",
+                &[
+                    ["b", "c", "a", "i", "p", "o"],
+                    ["a", "c", "a", "i", "p", "o"]
+                ]
+            ),
+            "9444e4fbcdeaf67934ca9a83a967da061adc7169a40fe8d7291c2ba7e2675c31"
+        );
+    }
+
+    /// Criterion 4, M4: a closed run refuses new results, through the store and through SQL.
+    #[test]
+    fn p0c03_closed_run_refuses_new_results() {
+        let dir = TempDir::new("p0c03-closed");
+        let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+        let all = ids(&["E-05", "E-21"]);
+        store
+            .begin_saksi_fill_run(&run_header("c1", &all), &signals(&all))
+            .unwrap();
+        let rec = record_of("E-05");
+        store
+            .put_saksi_price_record(rec.price_record_json.as_bytes())
+            .unwrap();
+        store
+            .append_saksi_fill_results("c1", &[result_row("E-05", &rec)], sec(1))
+            .unwrap();
+        // Closing with a missing result is refused and names the signal.
+        let err = store
+            .close_saksi_fill_run("c1", sec(2))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("c1/E-21/primary_signal_quality/acc-p0c03"),
+            "{err}"
+        );
+        let rec21 = record_of("E-21");
+        store
+            .put_saksi_price_record(rec21.price_record_json.as_bytes())
+            .unwrap();
+        store
+            .append_saksi_fill_results("c1", &[result_row("E-21", &rec21)], sec(1))
+            .unwrap();
+        store.close_saksi_fill_run("c1", sec(2)).unwrap();
+        assert_eq!(
+            store.saksi_fill_run_state("c1").unwrap(),
+            Some(SaksiFillRunState::Closed)
+        );
+        let again = store
+            .append_saksi_fill_results("c1", &[result_row("E-05", &rec)], sec(3))
+            .unwrap_err()
+            .to_string();
+        assert!(again.contains("accepts no new results"), "{again}");
+        let sql = store.conn.execute(
+            "INSERT INTO saksi_fill_results
+             (run_id, signal_id, cohort, account_id, input_json, input_sha256,
+              price_record_sha256, output_json, output_sha256, status, account_ccy,
+              total_pnl, r_multiple, recorded_at)
+             SELECT run_id, 'NEW', cohort, account_id, input_json, input_sha256,
+                    price_record_sha256, output_json, output_sha256, status, account_ccy,
+                    total_pnl, r_multiple, recorded_at
+             FROM saksi_fill_results WHERE signal_id = 'E-05'",
+            [],
+        );
+        assert!(sql.unwrap_err().to_string().contains("run is closed"));
+        assert!(store.close_saksi_fill_run("c1", sec(4)).is_err());
+        assert_eq!(count(&store.conn, "saksi_fill_results"), 2);
+    }
+
+    /// `FR-SAKSI-05`: ABSTAIN is no trade result; its count is in the closure.
+    #[test]
+    fn p0c03_abstain_is_counted_at_close_and_has_no_result() {
+        let dir = TempDir::new("p0c03-abstain");
+        let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+        let mut sigs = signals(&ids(&["E-05"]));
+        sigs.push(SaksiFillSignal {
+            signal_id: "ABST-1".into(),
+            cohort: COHORT,
+            account_id: ACCOUNT.into(),
+            decision: SaksiSignalDecision::Abstain,
+        });
+        store
+            .begin_saksi_fill_run(&run_header("a1", &ids(&["E-05"])), &sigs)
+            .unwrap();
+        let rec = record_of("E-05");
+        store
+            .put_saksi_price_record(rec.price_record_json.as_bytes())
+            .unwrap();
+        let err = store
+            .append_saksi_fill_results("a1", &[result_row("ABST-1", &rec)], sec(1))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("ABSTAIN"), "{err}");
+        let err = store
+            .append_saksi_fill_results("a1", &[result_row("UNLISTED", &rec)], sec(1))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not in the run"), "{err}");
+        store
+            .append_saksi_fill_results("a1", &[result_row("E-05", &rec)], sec(1))
+            .unwrap();
+        let c = store.close_saksi_fill_run("a1", sec(2)).unwrap();
+        assert_eq!(
+            (c.expected_count, c.abstain_count, c.result_count),
+            (1, 1, 1)
+        );
+        assert!(c.counts_json.contains("\"abstain\":1"), "{}", c.counts_json);
+    }
+
+    /// One signal can have a different result per account: the unique key includes the account.
+    #[test]
+    fn p0c03_same_signal_has_one_result_per_account() {
+        let dir = TempDir::new("p0c03-accounts");
+        let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+        let mut sigs = signals(&ids(&["E-05"]));
+        sigs.push(SaksiFillSignal {
+            account_id: "acc-two".into(),
+            ..sigs[0].clone()
+        });
+        store
+            .begin_saksi_fill_run(&run_header("m1", &ids(&["E-05"])), &sigs)
+            .unwrap();
+        let rec = record_of("E-05");
+        store
+            .put_saksi_price_record(rec.price_record_json.as_bytes())
+            .unwrap();
+        let mut second = result_row("E-05", &rec);
+        second.account_id = "acc-two".into();
+        store
+            .append_saksi_fill_results("m1", &[result_row("E-05", &rec), second], sec(1))
+            .unwrap();
+        store.close_saksi_fill_run("m1", sec(2)).unwrap();
+        assert_eq!(count(&store.conn, "saksi_fill_results"), 2);
+    }
+
+    /// Criterion 4: two writers appending the same results at the same time leave one copy.
+    #[test]
+    fn p0c03_two_concurrent_writers_do_not_duplicate_results() {
+        let dir = TempDir::new("p0c03-writers");
+        let all = all_fixture_ids();
+        {
+            let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+            store
+                .begin_saksi_fill_run(&run_header("w1", &all), &signals(&all))
+                .unwrap();
+        }
+        let rows: Vec<SaksiFillResult> = {
+            let store = SqliteMarketStore::open(&dir.db()).unwrap();
+            all.iter()
+                .map(|id| {
+                    let rec = record_of(id);
+                    store
+                        .put_saksi_price_record(rec.price_record_json.as_bytes())
+                        .unwrap();
+                    result_row(id, &rec)
+                })
+                .collect()
+        };
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let (db, rows, barrier) = (dir.db(), rows.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    let mut store = SqliteMarketStore::open(&db).unwrap();
+                    barrier.wait();
+                    rows.iter()
+                        .map(|r| {
+                            store
+                                .append_saksi_fill_results("w1", std::slice::from_ref(r), sec(1))
+                                .is_ok()
+                        })
+                        .filter(|ok| *ok)
+                        .count()
+                })
+            })
+            .collect();
+        let written: Vec<usize> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(written.iter().sum::<usize>(), all.len(), "{written:?}");
+        let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+        let distinct: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(DISTINCT signal_id || '|' || cohort || '|' || account_id)
+                 FROM saksi_fill_results",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count(&store.conn, "saksi_fill_results"), all.len() as i64);
+        assert_eq!(distinct, all.len() as i64);
+        store.close_saksi_fill_run("w1", sec(2)).unwrap();
+        assert!(store.check_saksi_fill_ledger().unwrap().is_clean());
+    }
+
+    const CHILD_ENV: &str = "AIGES_P0C03_CHILD_DB";
+
+    /// Child half of the SIGKILL test: writes results one by one and never finishes.
+    #[test]
+    #[ignore = "run only as the child process of p0c03_sigkill_mid_run_*"]
+    fn p0c03_sigkill_child_writer() {
+        let Ok(db) = std::env::var(CHILD_ENV) else {
+            return;
+        };
+        let db = PathBuf::from(db);
+        let all = all_fixture_ids();
+        let mut store = SqliteMarketStore::open(&db).unwrap();
+        store
+            .begin_saksi_fill_run(&run_header("killed", &all), &signals(&all))
+            .unwrap();
+        for (n, id) in all.iter().enumerate() {
+            let rec = record_of(id);
+            store
+                .put_saksi_price_record(rec.price_record_json.as_bytes())
+                .unwrap();
+            store
+                .append_saksi_fill_results("killed", &[result_row(id, &rec)], sec(1))
+                .unwrap();
+            if n == 9 {
+                std::fs::write(db.with_extension("ten"), b"10").unwrap();
+            }
+            if n >= 9 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        // Never reached in the test: the parent kills this process first.
+        std::thread::sleep(Duration::from_secs(600));
+    }
+
+    /// Criterion 5: SIGKILL in the middle of a run leaves a readable database, a visibly
+    /// unfinished run, and a run that can be resumed or abandoned without deleting rows.
+    #[test]
+    fn p0c03_sigkill_mid_run_leaves_open_run_that_can_resume_or_be_abandoned() {
+        let dir = TempDir::new("p0c03-kill");
+        drop(SqliteMarketStore::open(&dir.db()).unwrap());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "integrity_tests::p0c03::p0c03_sigkill_child_writer",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_ENV, dir.db())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let marker = dir.db().with_extension("ten");
+        let start = std::time::Instant::now();
+        while !marker.exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(120),
+                "child never wrote 10 results"
+            );
+            if let Ok(Some(status)) = child.try_wait() {
+                panic!("child exited early: {status}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child.kill().unwrap(); // SIGKILL on Unix, TerminateProcess on Windows
+        child.wait().unwrap();
+
+        let copy = TempDir::new("p0c03-kill-copy");
+        for suffix in ["", "-wal", "-shm"] {
+            let from = PathBuf::from(format!("{}{suffix}", dir.db().display()));
+            if from.exists() {
+                std::fs::copy(&from, format!("{}{suffix}", copy.db().display())).unwrap();
+            }
+        }
+        std::fs::create_dir_all(copy.0.join(SAKSI_PRICE_RECORD_DIR)).unwrap();
+        for e in std::fs::read_dir(dir.0.join(SAKSI_PRICE_RECORD_DIR)).unwrap() {
+            let e = e.unwrap();
+            std::fs::copy(
+                e.path(),
+                copy.0.join(SAKSI_PRICE_RECORD_DIR).join(e.file_name()),
+            )
+            .unwrap();
+        }
+
+        let all = all_fixture_ids();
+        // Resume on the original.
+        let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+        assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+        assert_eq!(
+            store.open_saksi_fill_runs().unwrap(),
+            vec!["killed".to_string()]
+        );
+        assert_eq!(
+            store.saksi_fill_run_state("killed").unwrap(),
+            Some(SaksiFillRunState::Open)
+        );
+        assert!(store.closed_saksi_fill_results("killed").is_err());
+        let written = count(&store.conn, "saksi_fill_results");
+        assert!(written >= 10 && (written as usize) < all.len(), "{written}");
+        let have: BTreeSet<String> = store
+            .conn
+            .prepare("SELECT signal_id FROM saksi_fill_results")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let rest: Vec<SaksiFillResult> = all
+            .iter()
+            .filter(|id| !have.contains(*id))
+            .map(|id| {
+                let rec = record_of(id);
+                store
+                    .put_saksi_price_record(rec.price_record_json.as_bytes())
+                    .unwrap();
+                result_row(id, &rec)
+            })
+            .collect();
+        store
+            .append_saksi_fill_results("killed", &rest, sec(5))
+            .unwrap();
+        let c = store.close_saksi_fill_run("killed", sec(6)).unwrap();
+        assert_eq!(c.result_count, all.len() as i64);
+        assert!(store.check_saksi_fill_ledger().unwrap().is_clean());
+        drop(store);
+        assert_eq!(rust_reconstruct(&dir.db(), "killed"), (67, 67));
+
+        // Abandon on the copy: nothing is deleted and the run is never reported.
+        let mut store = SqliteMarketStore::open(&copy.db()).unwrap();
+        let before = count(&store.conn, "saksi_fill_results");
+        assert_eq!(before, written);
+        let c = store
+            .abandon_saksi_fill_run("killed", "writer killed", sec(7))
+            .unwrap();
+        assert_eq!(c.missing_count, all.len() as i64 - written);
+        assert_eq!(count(&store.conn, "saksi_fill_results"), before);
+        assert_eq!(
+            store.saksi_fill_run_state("killed").unwrap(),
+            Some(SaksiFillRunState::Abandoned)
+        );
+        assert!(store.closed_saksi_fill_results("killed").is_err());
+        assert!(store.check_saksi_fill_ledger().unwrap().is_clean());
+        assert!(store.open_saksi_fill_runs().unwrap().is_empty());
+    }
+
+    /// Criterion 6, M5: a populated v22 database upgrades to v23 without changing old rows, and
+    /// each of the four new tables refuses UPDATE, DELETE and INSERT OR REPLACE.
+    #[test]
+    fn p0c03_upgrade_v22_to_v23_keeps_rows_and_new_tables_are_append_only() {
+        let dir = TempDir::new("p0c03-upgrade");
+        let before = {
+            let mut conn = Connection::open(dir.db()).unwrap();
+            conn.execute_batch(CONNECTION_PRAGMAS).unwrap();
+            let applied = migrations::migrate(&mut conn, &migrations::MIGRATIONS[..22]).unwrap();
+            assert_eq!(applied.last().copied(), Some(22));
+            conn.execute(
+                "INSERT INTO kill_switch_events
+                 (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+                 VALUES ('account', 'acc-up', 'inactive', 'manual', 'manual_deactivation', 'init', 'owner', '2027-02-01T03:00:00Z')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO position_stop_loss_changes
+                 (account_id, broker_position_id, client_request_key, sl_order_id,
+                  requested_stop_loss, previous_stop_loss, state, operation_id, reason_code,
+                  reason_detail, actor, recorded_at)
+                 VALUES ('acc-up', 'pos-1', 'key-1', 'sl-1', '1.0900', '1.0800', 'REQUESTED',
+                         NULL, 'owner_change', 'seed', 'owner', '2027-02-01T03:00:00Z')",
+                [],
+            )
+            .unwrap();
+            snapshot_all_user_tables(&conn)
+        };
+        let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
+        assert_eq!(store.current_schema_version().unwrap(), 23);
+        let after = snapshot_all_user_tables(&store.conn);
+        for (tbl, v) in &before {
+            assert_eq!(
+                after.get(tbl),
+                Some(v),
+                "table '{tbl}' changed during v22 -> v23"
+            );
+        }
+        let new_tables = [
+            ("saksi_fill_runs", "run_id"),
+            ("saksi_fill_run_signals", "signal_id"),
+            ("saksi_fill_results", "status"),
+            ("saksi_fill_run_closures", "reason"),
+        ];
+        for (tbl, _) in new_tables {
+            assert_eq!(after.get(tbl).map(|(c, _)| *c), Some(0), "{tbl}");
+        }
+        write_run(&mut store, "u1", &ids(&["E-05"]), true);
+        for (tbl, col) in new_tables {
+            assert_eq!(count(&store.conn, tbl), 1, "{tbl}");
+            let upd = store
+                .conn
+                .execute(&format!("UPDATE {tbl} SET {col} = {col} || 'x'"), []);
+            assert!(
+                upd.unwrap_err().to_string().contains("append-only"),
+                "{tbl} UPDATE"
+            );
+            let del = store.conn.execute(&format!("DELETE FROM {tbl}"), []);
+            assert!(
+                del.unwrap_err().to_string().contains("append-only"),
+                "{tbl} DELETE"
+            );
+            let rep = store.conn.execute(
+                &format!("INSERT OR REPLACE INTO {tbl} SELECT * FROM {tbl}"),
+                [],
+            );
+            assert!(rep.is_err(), "{tbl} INSERT OR REPLACE");
+            assert_eq!(count(&store.conn, tbl), 1, "{tbl}");
+        }
+    }
 }
