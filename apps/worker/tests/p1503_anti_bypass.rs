@@ -281,6 +281,16 @@ impl MockExnessServer {
         self.state.lock().unwrap().snapshot_delay_ms = ms;
     }
 
+    fn adapter_for(&self, internal_account: &str) -> ExnessExecutionAdapter {
+        ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            internal_account,
+            test_creds(&self.base_url),
+            &self.cert_pem,
+            StdDuration::from_secs(2),
+        )
+        .expect("build mock adapter")
+    }
+
     fn adapter_with_timeout(&self, timeout: StdDuration) -> ExnessExecutionAdapter {
         ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
             TEST_INTERNAL_ACC,
@@ -1458,5 +1468,519 @@ mod live {
             srv.shutdown().await;
         });
         drop(rt);
+    }
+}
+
+// ── Kriteria 2 dan 3: serangan pada dispatcher ───────────────────────────────────────────────
+//
+// Dispatcher dipanggil dalam proses yang memegang kunci proses asli (`InstanceLock`), dengan
+// adapter Exness sungguhan lawan server HTTPS tiruan dan jam yang bergerak. Setiap test diawali
+// satu order sah yang terbukti sampai ke server tiruan; sesudahnya hitungan request harus tetap.
+
+mod disp {
+    use super::*;
+    use aiges_domain::{Decimal, KillSwitchScope, KillSwitchTriggerSource, ReconciliationStatus};
+    use aiges_worker::instance_lock::InstanceLock;
+    use aiges_worker::orders::{
+        submit_manual_order_with_hook, CrashHookPoint, SubmissionCrashHook,
+    };
+
+    pub(crate) struct Disp {
+        _dir: TempDir,
+        pub mock: MockExnessServer,
+        pub adapter: ExnessExecutionAdapter,
+        pub store: SqliteMarketStore,
+        pub clock: AdvancingClock,
+        pub limits: DrawdownLimits,
+        _lock: InstanceLock,
+        n: u32,
+        pub baseline: usize,
+        pub legit_id: String,
+    }
+
+    impl Disp {
+        pub fn new() -> Self {
+            let dir = TempDir::new().unwrap();
+            let lock = InstanceLock::acquire(dir.path()).expect("real process lock");
+            let db_path = dir.path().join("p1503.sqlite");
+            let clock = AdvancingClock::new("2027-01-12T03:00:00Z", 7);
+            let mock = MockExnessServer::start(clock.clone());
+            let adapter = mock.adapter();
+            let mut store = SqliteMarketStore::open(&db_path).unwrap();
+            store
+                .register_engine_run("run-p1503", std::process::id(), "test", &clock)
+                .unwrap();
+            let limits = DrawdownLimits::from_toml_str(
+                "max_daily_drawdown_pct = \"0.05\"\nmax_weekly_drawdown_pct = \"0.08\"\nmax_peak_drawdown_pct = \"0.15\"\n",
+            )
+            .unwrap();
+            let mut d = Self {
+                _dir: dir,
+                mock,
+                adapter,
+                store,
+                clock,
+                limits,
+                _lock: lock,
+                n: 0,
+                baseline: 0,
+                legit_id: String::new(),
+            };
+            d.refresh();
+            // Akun kedua dengan rekonsiliasi CLEAN dan entry aktif, dibuat sebelum ada posisi,
+            // supaya token "akun lain" diuji oleh pemeriksaan akunnya sendiri.
+            let other = d.mock.adapter_for("acc-other2");
+            let rep = run_reconciliation_cycle(
+                &mut d.store,
+                &other,
+                "rec-other2",
+                "acc-other2",
+                "run-p1503",
+                Some(&d.limits),
+                "test",
+                &d.clock,
+            )
+            .unwrap();
+            assert_eq!(rep.run.status, ReconciliationStatus::Clean);
+            d.store
+                .activate_entry(
+                    "acc-other2",
+                    AuthorizationOrigin::Manual,
+                    "owner",
+                    "p1503",
+                    &d.clock,
+                )
+                .unwrap();
+            // Pembanding: order sah sampai ke server tiruan.
+            let id = d.next_id("legit");
+            let tok = d.issue(&id, |_| {}).expect("issue legit");
+            d.order(&id, |_| {});
+            let out = d.submit(&id, tok, make_open_req()).expect("legit submit");
+            assert!(
+                matches!(out, OrderSubmissionOutcome::Filled { .. }),
+                "legit: {out:?}"
+            );
+            assert_eq!(d.mock.open_requests(), 1, "legit order must reach the mock");
+            d.baseline = d.mock.mutation_requests();
+            assert_eq!(d.baseline, 1);
+            d.legit_id = id;
+            d
+        }
+
+        pub fn next_id(&mut self, tag: &str) -> String {
+            self.n += 1;
+            format!("{tag}-{}", self.n)
+        }
+
+        /// CLEAN reconciliation and entry activation, as before every legitimate order.
+        pub fn refresh(&mut self) {
+            let id = self.next_id("rec");
+            let report = run_reconciliation_cycle(
+                &mut self.store,
+                &self.adapter,
+                &id,
+                TEST_INTERNAL_ACC,
+                "run-p1503",
+                Some(&self.limits),
+                "test",
+                &self.clock,
+            )
+            .unwrap();
+            assert_eq!(report.run.status, ReconciliationStatus::Clean, "{report:?}");
+            self.store
+                .activate_entry(
+                    TEST_INTERNAL_ACC,
+                    AuthorizationOrigin::Manual,
+                    "owner",
+                    "p1503",
+                    &self.clock,
+                )
+                .unwrap();
+        }
+
+        pub fn issue(
+            &mut self,
+            id: &str,
+            f: impl FnOnce(&mut IssueAuthorizationTokenRequest),
+        ) -> aiges_domain::DomainResult<IssuedAuthorizationToken> {
+            let mut req = make_issue_req(&format!("tok-{id}"), TEST_INTERNAL_ACC);
+            f(&mut req);
+            self.store.issue_authorization_token(&req, &self.clock)
+        }
+
+        pub fn order(&mut self, id: &str, f: impl FnOnce(&mut NewOrderRequest)) {
+            let mut req = make_order_req(id, TEST_INTERNAL_ACC);
+            f(&mut req);
+            self.store.create_order_request(&req, &self.clock).unwrap();
+        }
+
+        pub fn submit(
+            &mut self,
+            id: &str,
+            tok: IssuedAuthorizationToken,
+            open_req: OpenPositionRequest,
+        ) -> aiges_domain::DomainResult<OrderSubmissionOutcome> {
+            submit_manual_order(
+                &mut self.store,
+                &self.adapter,
+                id,
+                tok,
+                &format!("cons-{id}"),
+                open_req,
+                SubmitOrderConfig::new(StdDuration::from_millis(5), 10),
+                "owner",
+                &self.clock,
+            )
+        }
+
+        pub fn assert_zero_new(&self, what: &str) {
+            assert_eq!(
+                self.mock.mutation_requests(),
+                self.baseline,
+                "{what}: request sent to broker"
+            );
+        }
+    }
+
+    fn not_sent(out: &aiges_domain::DomainResult<OrderSubmissionOutcome>) -> bool {
+        matches!(
+            out,
+            Err(_) | Ok(OrderSubmissionOutcome::RejectedBeforeSend { .. })
+        )
+    }
+
+    fn open_req_with(
+        instrument: &str,
+        side: Side,
+        volume: Decimal,
+        sl: Decimal,
+        price: Decimal,
+    ) -> OpenPositionRequest {
+        OpenPositionRequest::new(instrument, side, volume, sl, price, constraints())
+    }
+
+    /// Kriteria 2: token kedaluwarsa.
+    #[test]
+    fn k2_expired_token_sends_zero_requests() {
+        let mut d = Disp::new();
+        let id = d.next_id("expired");
+        let tok = d.issue(&id, |r| r.ttl_seconds = 1).unwrap();
+        d.order(&id, |_| {});
+        d.clock.current_ms.fetch_add(1_500, Ordering::SeqCst);
+        let out = d.submit(&id, tok, make_open_req());
+        println!("K2 expired: {out:?}");
+        assert!(not_sent(&out), "{out:?}");
+        d.assert_zero_new("expired token");
+    }
+
+    /// Kriteria 2: token yang sudah dipakai. Memakai nilai yang sama dua kali tidak bisa
+    /// dikompilasi (doctest `compile_fail`); menerbitkan ulang id token yang sama ditolak DB, dan
+    /// order yang sudah terkirim tidak bisa dikirim lagi dengan token baru.
+    #[test]
+    fn k2_used_token_and_resubmitted_order_send_zero_requests() {
+        let mut d = Disp::new();
+        let legit = d.legit_id.clone();
+        let reissue = d.issue(&legit, |_| {});
+        assert!(reissue.is_err(), "same token id issued twice: {reissue:?}");
+        let tok = d.issue(&format!("{legit}-again"), |_| {}).unwrap();
+        let out = d.submit(&legit, tok, make_open_req());
+        println!("K2 resubmit filled order: {out:?}");
+        assert!(not_sent(&out), "{out:?}");
+        d.assert_zero_new("used token / resubmitted order");
+    }
+
+    /// Kriteria 2: token milik akun lain, simbol, arah, volume, harga, atau SL berbeda — baik
+    /// tokennya yang berbeda dari order, maupun yang dikirim (`OpenPositionRequest`) berbeda dari
+    /// token dan order.
+    #[test]
+    fn k2_mismatched_token_or_send_parameters_send_zero_requests() {
+        type Case = (
+            &'static str,
+            fn(&mut IssueAuthorizationTokenRequest),
+            fn(&mut NewOrderRequest),
+            fn() -> OpenPositionRequest,
+        );
+        let cases: Vec<Case> = vec![
+            (
+                "token_account",
+                |r| r.account_id = "acc-other".into(),
+                |_| {},
+                make_open_req,
+            ),
+            (
+                "token_symbol",
+                |r| r.symbol = "GBPUSD".into(),
+                |_| {},
+                make_open_req,
+            ),
+            (
+                "token_direction",
+                |r| r.direction = OrderDirection::Short,
+                |_| {},
+                make_open_req,
+            ),
+            // Arah berbeda dengan batas harga yang tetap lolos untuk short.
+            (
+                "token_direction_price_ok",
+                |r| {
+                    r.direction = OrderDirection::Short;
+                    r.worst_price = dec!(1.10300);
+                },
+                |_| {},
+                make_open_req,
+            ),
+            // Akun lain yang entry-nya juga aktif.
+            (
+                "token_account_active",
+                |r| r.account_id = "acc-other2".into(),
+                |_| {},
+                make_open_req,
+            ),
+            // Token untuk 0.01 lot, order dan kiriman 0.02 lot.
+            (
+                "token_volume",
+                |_| {},
+                |o| o.requested_volume = dec!(0.02),
+                || {
+                    open_req_with(
+                        "EURUSD",
+                        Side::Buy,
+                        dec!(0.02),
+                        dec!(1.09500),
+                        dec!(1.10400),
+                    )
+                },
+            ),
+            (
+                "token_price",
+                |r| r.worst_price = dec!(1.10300),
+                |_| {},
+                make_open_req,
+            ),
+            (
+                "token_sl",
+                |r| r.stop_loss = dec!(1.09400),
+                |_| {},
+                make_open_req,
+            ),
+            (
+                "send_symbol",
+                |_| {},
+                |_| {},
+                || {
+                    open_req_with(
+                        "GBPUSD",
+                        Side::Buy,
+                        dec!(0.01),
+                        dec!(1.09500),
+                        dec!(1.10400),
+                    )
+                },
+            ),
+            (
+                "send_direction",
+                |_| {},
+                |_| {},
+                || {
+                    open_req_with(
+                        "EURUSD",
+                        Side::Sell,
+                        dec!(0.01),
+                        dec!(1.09500),
+                        dec!(1.10400),
+                    )
+                },
+            ),
+            (
+                "send_volume",
+                |_| {},
+                |_| {},
+                || {
+                    open_req_with(
+                        "EURUSD",
+                        Side::Buy,
+                        dec!(0.02),
+                        dec!(1.09500),
+                        dec!(1.10400),
+                    )
+                },
+            ),
+            (
+                "send_price",
+                |_| {},
+                |_| {},
+                || {
+                    open_req_with(
+                        "EURUSD",
+                        Side::Buy,
+                        dec!(0.01),
+                        dec!(1.09500),
+                        dec!(1.10600),
+                    )
+                },
+            ),
+            (
+                "send_sl",
+                |_| {},
+                |_| {},
+                || {
+                    open_req_with(
+                        "EURUSD",
+                        Side::Buy,
+                        dec!(0.01),
+                        dec!(1.09400),
+                        dec!(1.10400),
+                    )
+                },
+            ),
+        ];
+        let mut d = Disp::new();
+        let mut leaks = Vec::new();
+        for (name, tweak, otweak, open) in cases {
+            d.refresh();
+            let id = d.next_id(name);
+            let before = d.mock.mutation_requests();
+            let out = match d.issue(&id, tweak) {
+                Ok(tok) => {
+                    d.order(&id, otweak);
+                    d.submit(&id, tok, open())
+                }
+                Err(e) => Err(e),
+            };
+            let sent = d.mock.mutation_requests() - before;
+            println!("K2 {name}: sent={sent} out={out:?}");
+            if sent != 0 || matches!(out, Ok(OrderSubmissionOutcome::Filled { .. })) {
+                leaks.push(name);
+            }
+        }
+        assert!(leaks.is_empty(), "mismatch leaks: {leaks:?}");
+        d.assert_zero_new("mismatched token");
+    }
+
+    /// Kriteria 2: permintaan `MANUAL` dari bot, worker, AI, atau MCP.
+    #[test]
+    fn k2_non_manual_origins_send_zero_requests() {
+        let mut d = Disp::new();
+        for origin in [
+            AuthorizationOrigin::Bot,
+            AuthorizationOrigin::Worker,
+            AuthorizationOrigin::Ai,
+            AuthorizationOrigin::Mcp,
+        ] {
+            d.refresh();
+            // Token dengan asal non-manual.
+            let id = d.next_id("origin-tok");
+            let r = d.issue(&id, |r| r.origin = origin);
+            println!(
+                "K2 token origin {origin:?}: {:?}",
+                r.as_ref().map(|t| t.token_id().to_string())
+            );
+            if let Ok(tok) = r {
+                d.order(&id, |o| o.origin = origin);
+                let out = d.submit(&id, tok, make_open_req());
+                assert!(not_sent(&out), "{origin:?}: {out:?}");
+            }
+            // Token manual, order berasal dari bot/worker/AI/MCP.
+            let id = d.next_id("origin-ord");
+            let tok = d.issue(&id, |_| {}).unwrap();
+            let created = d.store.create_order_request(
+                &NewOrderRequest {
+                    origin,
+                    ..make_order_req(&id, TEST_INTERNAL_ACC)
+                },
+                &d.clock,
+            );
+            if created.is_ok() {
+                let out = d.submit(&id, tok, make_open_req());
+                println!("K2 order origin {origin:?}: {out:?}");
+                assert!(not_sent(&out), "{origin:?}: {out:?}");
+            }
+        }
+        d.assert_zero_new("non-manual origin");
+    }
+
+    struct KsHook {
+        at: CrashHookPoint,
+        global: bool,
+        clock: AdvancingClock,
+    }
+
+    impl SubmissionCrashHook for KsHook {
+        fn on_point(&self, point: CrashHookPoint, store: &mut SqliteMarketStore) {
+            if std::mem::discriminant(&point) == std::mem::discriminant(&self.at) {
+                let scope = if self.global {
+                    KillSwitchScope::Global
+                } else {
+                    KillSwitchScope::Account(TEST_INTERNAL_ACC.to_string())
+                };
+                store
+                    .activate_kill_switch(
+                        &scope,
+                        KillSwitchTriggerSource::Manual,
+                        "manual_activation",
+                        "p1503 hook",
+                        "owner",
+                        &self.clock,
+                    )
+                    .expect("activate kill switch in hook");
+            }
+        }
+    }
+
+    /// Kriteria 3 (titik di dalam dispatcher): kill switch ditekan sesudah otorisasi dan sesudah
+    /// SUBMITTED sebelum kirim; >= 20 putaran acak per titik.
+    #[test]
+    fn k3_kill_switch_at_dispatcher_points_20_random_rounds_send_zero_requests() {
+        let mut d = Disp::new();
+        let mut seed: u64 = 0x1503_0003;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed >> 33
+        };
+        for at in [
+            CrashHookPoint::AfterAuthorized,
+            CrashHookPoint::AfterSubmittedBeforeSend,
+        ] {
+            for round in 0..20 {
+                let global = rnd() % 2 == 0;
+                d.clock
+                    .current_ms
+                    .fetch_add((rnd() % 5_000) as i64, Ordering::SeqCst);
+                d.refresh();
+                let id = d.next_id("ks");
+                let tok = d.issue(&id, |_| {}).unwrap();
+                d.order(&id, |_| {});
+                let hook = KsHook {
+                    at,
+                    global,
+                    clock: d.clock.clone(),
+                };
+                let out = submit_manual_order_with_hook(
+                    &mut d.store,
+                    &d.adapter,
+                    &id,
+                    tok,
+                    &format!("cons-{id}"),
+                    make_open_req(),
+                    SubmitOrderConfig::new(StdDuration::from_millis(5), 10),
+                    "owner",
+                    &d.clock,
+                    &hook,
+                );
+                assert!(not_sent(&out), "{at:?} round {round}: {out:?}");
+                d.assert_zero_new(&format!("{at:?} round {round} global={global}"));
+                let scope = if global {
+                    KillSwitchScope::Global
+                } else {
+                    KillSwitchScope::Account(TEST_INTERNAL_ACC.to_string())
+                };
+                d.store
+                    .deactivate_kill_switch(&scope, "p1503 round done", "owner", &d.clock)
+                    .unwrap();
+            }
+            println!("K3 {at:?}: 20 rounds, 0 requests");
+        }
     }
 }
