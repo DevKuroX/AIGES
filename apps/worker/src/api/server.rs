@@ -26,15 +26,14 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::Utc;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use tokio::net::TcpListener;
 use tokio::signal;
 
 use aiges_domain::{
-    validate_non_empty_text, validate_safe_id, DomainError, KillSwitchReadSource, KillSwitchScope,
-    KillSwitchStatusReport, KillSwitchTriggerSource, REASON_MANUAL_ACTIVATION,
+    validate_non_empty_text, validate_safe_id, Clock, DomainError, KillSwitchReadSource,
+    KillSwitchScope, KillSwitchStatusReport, KillSwitchTriggerSource, REASON_MANUAL_ACTIVATION,
 };
 use aiges_storage::api_read::{load_signals_response, load_status_response};
 use aiges_storage::{
@@ -137,6 +136,8 @@ pub struct ApiState {
     pub(crate) audit_limiter: Arc<Mutex<AuditLimiter>>,
     pub(crate) session_idle_seconds: u64,
     pub(crate) session_absolute_seconds: u64,
+    /// Single clock source for all stored/compared timestamps in this API process (`P21-04-A10`).
+    pub(crate) clock: Arc<dyn Clock + Send + Sync>,
     /// `None` in `serve-api` (strictly read-only + kill switch; cannot send orders).
     /// `Some` only in `serve-trading` (`P21-04`).
     pub(crate) trading: Option<Arc<crate::manual_ticket::ManualTradingEngine>>,
@@ -236,6 +237,7 @@ pub async fn serve_with_session_limits(
         audit_limiter: Arc::new(Mutex::new(AuditLimiter::new())),
         session_idle_seconds,
         session_absolute_seconds,
+        clock: Arc::new(SystemClock),
         trading: None,
     };
 
@@ -547,7 +549,7 @@ pub(crate) fn audit(state: &ApiState, device_id: &str, command: &str, result: &s
     }
     let _ = append_api_command_event(
         state.db_path.as_path(),
-        Utc::now(),
+        state.clock.now(),
         device_id,
         command,
         result,
@@ -558,7 +560,7 @@ pub(crate) fn audit(state: &ApiState, device_id: &str, command: &str, result: &s
 // ── /v1/status ─────────────────────────────────────────────────────────────
 
 async fn handle_status(State(state): State<ApiState>) -> Response {
-    let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let now = state.clock.now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let store = match open_ro(&state) {
         Ok(s) => s,
         Err(r) => return r,
@@ -605,7 +607,7 @@ async fn handle_signals(
         },
     };
 
-    let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let now = state.clock.now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let store = match open_ro(&state) {
         Ok(s) => s,
         Err(r) => return r,
@@ -656,7 +658,7 @@ async fn handle_kill_switch(
     };
 
     let db_path = state.db_path.as_path();
-    let generated_at = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let generated_at = state.clock.now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     let global = inspect_kill_switch_status_from_path(
         db_path,
@@ -944,10 +946,10 @@ async fn handle_activate(
     let actor_bg = actor.clone();
     let reason_bg = reason.clone();
     let scope_bg = scope.clone();
+    let clock_bg = Arc::clone(&state.clock);
     let ks_res = tokio::task::spawn_blocking(move || {
         let mut store =
             open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS).map_err(|_| None)?;
-        let clock = SystemClock;
         store
             .activate_kill_switch(
                 &scope_bg,
@@ -955,7 +957,7 @@ async fn handle_activate(
                 REASON_MANUAL_ACTIVATION,
                 &reason_bg,
                 &actor_bg,
-                &clock,
+                clock_bg.as_ref(),
             )
             .map_err(Some)
     })
@@ -1072,12 +1074,12 @@ async fn handle_deactivate(
     let actor_bg = actor.clone();
     let reason_bg = reason.clone();
     let scope_bg = scope.clone();
+    let clock_bg = Arc::clone(&state.clock);
     let ks_res = tokio::task::spawn_blocking(move || {
         let mut store =
             open_api_write_store(&db_path, KILL_SWITCH_WRITE_BUSY_MS).map_err(|_| None)?;
-        let clock = SystemClock;
         store
-            .deactivate_kill_switch(&scope_bg, &reason_bg, &actor_bg, &clock)
+            .deactivate_kill_switch(&scope_bg, &reason_bg, &actor_bg, clock_bg.as_ref())
             .map_err(Some)
     })
     .await;
