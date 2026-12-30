@@ -139,14 +139,21 @@ pub(crate) fn compute_money(
     // SAKSI-C15: planned risk at sizing time (account evaluation), from the worst entry.
     let sizing_t = input.signal.account_eval_t.unwrap_or(input.signal.t0);
     let risk_cost = |entry: i64| -> Option<Decimal> {
-        let points = (i128::from(entry) - i128::from(levels.sl)).abs() + i128::from(slip);
+        // Signed distance to SL: negative when the fill already lies beyond the SL.
+        let points =
+            (i128::from(entry) - i128::from(levels.sl)) * i128::from(sign) + i128::from(slip);
         let q = Decimal::from(points).checked_mul(pv)?;
         (-converter.at(-q, sizing_t)?.amount).checked_sub(commission)
     };
     let budget = risk_cost(levels.limit)?;
     let at_fill = risk_cost(fill.price)?;
     let r_budget = total.checked_div(budget)?;
-    let r_at_fill = total.checked_div(at_fill)?;
+    // Bab 4.3: the diagnostic is empty when the risk at fill is not positive.
+    let r_at_fill = if at_fill > Decimal::ZERO {
+        Some(round_report(total.checked_div(at_fill)?, 4))
+    } else {
+        None
+    };
 
     // Half spread of the quote that filled (t and seq), as a cost in account currency.
     let spread_q = Decimal::from(fill_quote.ask.saturating_sub(fill_quote.bid))
@@ -172,7 +179,7 @@ pub(crate) fn compute_money(
         planned_risk_at_fill: round_report(at_fill, 2),
         r: round_report(r_budget, 4),
         r_budget: round_report(r_budget, 4),
-        r_at_fill: round_report(r_at_fill, 4),
+        r_at_fill,
         actual_simulated_risk: round_report(actual_risk, 2),
         spread_cost_entry: round_report(spread_acc, 2),
         slippage_points_entry: 0,

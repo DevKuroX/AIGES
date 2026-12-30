@@ -455,8 +455,8 @@ pub struct MoneyBreakdown {
     /// `SAKSI-C15`: total PnL after costs ÷ `planned_risk` (worst entry).
     pub r: Decimal,
     pub r_budget: Decimal,
-    /// Diagnostic only, never mixed with `r`.
-    pub r_at_fill: Decimal,
+    /// Diagnostic only, never mixed with `r`; `None` when `planned_risk_at_fill <= 0`.
+    pub r_at_fill: Option<Decimal>,
     pub actual_simulated_risk: Decimal,
     pub spread_cost_entry: Decimal,
     pub slippage_points_entry: i64,

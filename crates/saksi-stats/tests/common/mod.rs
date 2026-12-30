@@ -445,7 +445,7 @@ pub fn to_reference_json(o: &FillOutcome, has_exit_events: bool) -> Value {
         mm.insert("planned_risk_at_fill".into(), d(money.planned_risk_at_fill));
         mm.insert("R".into(), d(money.r));
         mm.insert("R_budget".into(), d(money.r_budget));
-        mm.insert("R_at_fill".into(), d(money.r_at_fill));
+        mm.insert("R_at_fill".into(), opt(money.r_at_fill, d));
         mm.insert(
             "actual_simulated_risk".into(),
             d(money.actual_simulated_risk),

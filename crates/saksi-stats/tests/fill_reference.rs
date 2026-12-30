@@ -6,14 +6,15 @@ use aiges_saksi_stats::fill::{simulate_fill, FILL_SIMULATOR_VERSION};
 use common::{load, reference_dir, to_reference_json};
 use serde_json::Value;
 
-/// v1 values that the owner decision O-13 (K-58, `AUD-P0-SAKSI-14`) makes wrong.
-/// Each entry: file, JSON pointer, v1 value, value required by the decided rule.
-const O13_V1_DEVIATIONS: &[(&str, &str, &str, &str)] = &[(
-    "E-21",
-    "/money/spread_cost_entry",
-    "0.50",
-    // 0.50 CHF half spread converted at the filling quote's bid 0.90020 = 0.5554 USD.
-    "0.56",
+/// Fields where this model and evaluator A (PR #160) still differ, reported to the lead
+/// instead of being aligned to A. Each entry: file, JSON pointer, A value, B value.
+/// The test fails if a difference disappears or a new one appears.
+const OPEN_DIFFERENCES_WITH_A: &[(&str, &str, &str, &str)] = &[(
+    "K-13a",
+    "/cancel_t",
+    "<absent>",
+    // Bab 4.3 names `cancel_t` only for CANCELLED; B also reports it for CANCEL_UNCONFIRMED.
+    "2025-01-06T00:00:10.500Z",
 )];
 
 fn check(id: &str) -> Result<(), String> {
@@ -24,20 +25,38 @@ fn check(id: &str) -> Result<(), String> {
     {
         return Err(format!("{id}: missing simulator or parameter version"));
     }
-    for (file, ptr, v1, decided) in O13_V1_DEVIATIONS {
-        if *file == id {
-            let slot = expected
-                .pointer_mut(ptr)
-                .ok_or_else(|| format!("{id}: {ptr} absent from expected"))?;
-            if slot != &Value::from(*v1) {
-                return Err(format!(
-                    "{id}: {ptr} no longer the v1 value {v1}; update O13_V1_DEVIATIONS"
-                ));
+    let mut actual = to_reference_json(&outcome, fx.has_exit_events);
+    // Bab 4.3: free-text `notes` are not compared for the v1.2 K-* scenarios.
+    // The v1 E/Q notes are still compared and match.
+    if id.starts_with("K-") {
+        for v in [&mut expected, &mut actual] {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("notes");
             }
-            *slot = Value::from(*decided);
         }
     }
-    let actual = to_reference_json(&outcome, fx.has_exit_events);
+    for (file, ptr, a_value, b_value) in OPEN_DIFFERENCES_WITH_A {
+        if *file != id {
+            continue;
+        }
+        let shown = |v: &Value| {
+            v.pointer(ptr).map_or("<absent>".to_string(), |x| {
+                x.as_str().map_or(x.to_string(), str::to_string)
+            })
+        };
+        if shown(&expected) != *a_value || shown(&actual) != *b_value {
+            return Err(format!(
+                "{id}: open difference at {ptr} changed; update the table"
+            ));
+        }
+        let key = ptr.trim_start_matches('/');
+        if let Some(o) = actual.as_object_mut() {
+            o.remove(key);
+        }
+        if let Some(o) = expected.as_object_mut() {
+            o.remove(key);
+        }
+    }
     if actual != expected {
         return Err(format!(
             "{id}: mismatch\n  expected {expected}\n  actual   {actual}"

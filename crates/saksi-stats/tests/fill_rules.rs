@@ -754,3 +754,24 @@ fn property_future_quotes_limit_and_sl_bounds_and_mirror() {
         "filled {filled}, sl {sl_exits}"
     );
 }
+
+#[test]
+fn r_at_fill_is_empty_when_planned_risk_at_fill_not_positive() {
+    // SL 109800, slippage 2, commission 0.70: ask 109791 gives (-9 + 2) points = -0.70 + 0.70 = 0.
+    for (ask, at_fill, has_r) in [
+        (109_790, "-0.10", false),
+        (109_791, "0.00", false),
+        (109_792, "0.10", true),
+    ] {
+        let mut f = base();
+        f.quotes = vec![
+            q(T0 + 600, 0, ask - 10, ask),
+            q(T0 + 3_600_000, 1, 109_700, 109_710),
+        ];
+        let o = both(&f);
+        let m = o.money.expect("closed trade");
+        assert_eq!(m.planned_risk_at_fill.to_string(), at_fill, "ask {ask}");
+        assert_eq!(m.r_at_fill.is_some(), has_r, "ask {ask}");
+        assert_eq!(m.planned_risk_budget.to_string(), "25.90");
+    }
+}
