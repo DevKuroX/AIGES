@@ -27,7 +27,7 @@ Jangan diedit manual. Jalankan ulang `python3 run.py`.
 | E-18 | NOT_EXECUTABLE | — | — | — | — | — | — | — |  |
 | E-19 | FILLED_CLOSED | 110040 | 109698 | SL | — | -34.90 | -1.3475 | -1.4016 | marketable_at_activation; stale_mark 109950 |
 | E-20 | BLOCKED | — | — | — | — | — | — | — |  |
-| E-21 | FILLED_CLOSED | 90030 | 90328 | EXIT_EVENT | — | 32.29 | 0.9424 | 1.0078 | marketable_at_activation; konversi own_pair ask 0.90340; XC:executed |
+| E-21 | FILLED_CLOSED | 90030 | 90328 | EXIT_EVENT | — | 32.29 | 0.9424 | 1.0078 | marketable_at_activation; spread entry $0.56; konversi own_pair ask 0.90340; XC:executed |
 | E-22 | OPEN_AT_END | 110041 | — | — | — | — | — | — | marketable_at_activation |
 | E-23 | OPEN_AT_END | 109980 | — | — | — | — | — | — | marketable_at_activation; below_zone |
 | Q-01 | INCOMPLETE | 110040 | — | — | — | — | — | — | marketable_at_activation; quality feed_gaps |
@@ -36,6 +36,43 @@ Jangan diedit manual. Jalankan ulang `python3 run.py`.
 | Q-04 | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation; quality invalid |
 | Q-05 | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation; quality spread_spikes |
 | Q-06 | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation; quality clock_skew |
+| K-01L | OPEN_AT_END | 110041 | — | — | — | — | — | — | marketable_at_activation |
+| K-01S | OPEN_AT_END | 109960 | — | — | — | — | — | — | marketable_at_activation |
+| K-02L | OPEN_AT_END | 110041 | — | — | — | — | — | — | marketable_at_activation |
+| K-02S | OPEN_AT_END | 109960 | — | — | — | — | — | — | marketable_at_activation |
+| K-04a | NOT_CREATED_EXPIRED | — | — | — | — | — | — | — |  |
+| K-04b | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation |
+| K-04bS | OPEN_AT_END | 109960 | — | — | — | — | — | — | marketable_at_activation |
+| K-04c | EXPIRED_UNFILLED | — | — | — | — | — | — | — |  |
+| K-08a | NOT_CREATED_LOCKOUT | — | — | — | — | — | — | — |  |
+| K-08b | NOT_CREATED_LOCKOUT | — | — | — | — | — | — | — |  |
+| K-08c | NOT_CREATED_LOCKOUT | — | — | — | — | — | — | — |  |
+| K-09a | OPEN_AT_END | 110050 | — | — | — | — | — | — | resting_crossed |
+| K-09b | CANCELLED | — | — | — | — | — | — | — | cancel_t 2025-01-06T00:00:10.500Z |
+| K-09c | CANCELLED | — | — | — | — | — | — | — | cancel_t 2025-01-06T00:00:10.500Z |
+| K-09aS | OPEN_AT_END | 109950 | — | — | — | — | — | — | resting_crossed |
+| K-09bS | CANCELLED | — | — | — | — | — | — | — | cancel_t 2025-01-06T00:00:10.500Z |
+| K-09d | CANCELLED | — | — | — | — | — | — | — | cancel_t 2025-01-07T00:00:00.000Z |
+| K-09e | EXPIRED_UNFILLED | — | — | — | — | — | — | — |  |
+| K-09f | CANCELLED | — | — | — | — | — | — | — | cancel_t 2025-01-06T00:00:10.500Z |
+| K-10L | FILLED_CLOSED | 110040 | 109798 | SL | — | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
+| K-10S | FILLED_CLOSED | 109960 | 110202 | SL | — | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
+| K-11 | NOT_CREATED_LOCKOUT | — | — | — | — | — | — | — |  |
+| K-12 | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation |
+| K-13a | CANCEL_UNCONFIRMED | — | — | — | — | — | — | — |  |
+| K-13b | FILLED_CLOSED | 110050 | 109798 | SL | — | -25.90 | -1.0000 | -1.0000 | resting_crossed |
+| K-13bS | FILLED_CLOSED | 109950 | 110202 | SL | — | -25.90 | -1.0000 | -1.0000 | resting_crossed |
+| K-19L | FILLED_CLOSED | 110040 | 110098 | EXIT_EVENT | — | 5.10 | 0.1969 | 0.2048 | marketable_at_activation; X19L:executed |
+| K-19S | FILLED_CLOSED | 109960 | 109902 | EXIT_EVENT | — | 5.10 | 0.1969 | 0.2048 | marketable_at_activation; X19S:executed |
+| K-S01 | FILLED_CLOSED | 109960 | 110202 | SL | — | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
+| K-S02 | FILLED_CLOSED | 109960 | 109500 | TP | — | 45.30 | 1.7490 | 1.8193 | marketable_at_activation |
+| K-S03 | FILLED_CLOSED | 109960 | 110502 | SL | — | -54.90 | -2.1197 | -2.2048 | marketable_at_activation; stale_mark 110100 |
+| K-S04 | FILLED_CLOSED | 109960 | 109500 | TP | — | 45.30 | 1.7490 | 1.8193 | marketable_at_activation; stale_mark 109700 |
+| K-S05 | FILLED_CLOSED | 109960 | 110202 | SL | ya | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
+| K-S06 | FILLED_CLOSED | 109960 | 110252 | SL | — | -29.90 | -1.1544 | -1.2008 | marketable_at_activation |
+| K-O13a | FILLED_CLOSED | 110040 | 109798 | SL | — | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
+| K-O13b | FILLED_CLOSED | 110040 | 109798 | SL | ya | -24.90 | -0.9614 | -1.0000 | marketable_at_activation; XO13:not_applicable_closed |
+| K-SP01 | FILLED_CLOSED | 110050 | 109798 | SL | — | -25.90 | -1.0000 | -1.0000 | resting_crossed; spread entry $1.50 |
 
 ## Portfolio
 

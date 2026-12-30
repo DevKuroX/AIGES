@@ -22,7 +22,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 - **Masalah / tujuan:** D-02 protokol pra-registrasi terkunci dan trial registry. Isi task dan acceptance ada di ROADMAP (D-02) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** D-01, B-11 (semula juga M-P0-C; K-16)
-- **Keputusan owner yang dibutuhkan:** OD-08 (D-01)
+- **Keputusan owner yang dibutuhkan:** OD-08 sisa (degradasi, drawdown, konsentrasi profit); 95% dan 200 trade sudah diputuskan (K-58)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-D_STATISTICAL_EVALUATION.md`](../milestones/P0-D_STATISTICAL_EVALUATION.md).
 
 ## 2. Wajib dibaca

@@ -23,6 +23,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 - **Masalah / tujuan:** C-03 integritas ledger dua arah dan rekonstruksi independen. Isi task dan acceptance ada di ROADMAP (C-03) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** C-01
 - **Keputusan owner yang dibutuhkan:** —
+- **Pindahan dari P0C-01 (30 Des 2026):** kolom uang `saksi_evidence_ledger` lama berbasis rupiah dan `NOT NULL`; migrasinya dikerjakan di batch ini.
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 
 ## 2. Wajib dibaca
