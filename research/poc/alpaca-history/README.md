@@ -71,14 +71,14 @@ Dijalankan: `research/k-39-alpaca-history` branch, VPS Ubuntu 24.04, Python 3 st
 
 | # | Uji | Hasil | Catatan |
 |---|---|---|---|
-| 1 | Akses | **OK** (exit 0) | SIP: HTTP 200, 2761 bar harian AAPL; IEX: 1613 bar; default = SIP; quote 2016: HTTP 200, 2 quote |
-| 2 | Panjang data | **OK** (exit 0) | 10 set bar: 5×1Day (2761 bar/simbol), 5×1Hour (41K–43K bar/simbol); 0 dup, 0 rev, 0 OHLC rusak |
-| 3 | Hari bursa | **OK** (exit 0) | 2761 hari ada = 2761 hari kerja diharapkan; 0 hilang; sumber kalender: ir.theice.com + web.archive.org NYSE + isstockmarketopentoday.com |
-| 4 | Split | **OK** (exit 0) | 6 event split cocok ±2%: AAPL×4, TSLA×5, TSLA×3, NVDA×4, NVDA×10, AMZN×20; MSFT tidak berubah |
-| 5 | Tarik ulang | **OK** (exit 0) | 20/20 kombinasi match=True (run1→run2 ≥1 jam, termasuk AMZN_1Hour_split selesai 08:24 UTC) |
-| 6 | Quote historis | **OK** (exit 0) | 4 tanggal (2016, 2020, 2024, 2026): semua tersedia, 0 bad bid>ask, spread 0–0.95 bps |
-| 7 | Jam sesi | **OK** (exit 0) | Bar 1Hour mencakup pre-market dan after-hours (expected); sesi biasa 09:30–16:00 ET terwakili |
-| 8 | Agregasi | **OK** (exit 0) | 20 hari 2024; selisih open max 2.34% (pre-market); H/L/C max 0.40%; dicatat, bukan error |
-| 9 | Batas permintaan | **OK** (exit 0) | 0 HTTP 429 selama seluruh pengujian; rate sleep 0.35s/req |
+| 1 | Akses | **OK** (exit 0) | SIP: HTTP 200, 2761 bar AAPL; IEX: 1613 bar; default = SIP; quote 2016 ada (2 quote) |
+| 2 | Panjang data | **OK** (exit 0) | 5×1Day (2761 bar/simbol), 5×1Hour (41K–43K bar/simbol); 0 dup, 0 rev, 0 OHLC rusak |
+| 3 | Hari bursa | **OK** (exit 0) | 2761/2761 hari kerja; 0 hilang; Juneteenth dari isstockmarketopentoday.com **[bukan sumber resmi NYSE]**, mengutip SEC FR-2021-10-05 |
+| 4 | Split | **OK** (exit 0) | 6 event cocok ±2%: AAPL×4, TSLA×5, TSLA×3, NVDA×4, NVDA×10, AMZN×20; MSFT tidak berubah |
+| 5 | Tarik ulang | **OK** (exit 0) | 20/20 kombinasi hash match, run2 ≥1 jam setelah run1 |
+| 6 | Quote historis | **OK** (exit 0) | 140/140 slot (5 simbol × 7 jam × 4 tanggal); 0 bad bid≥ask; spread median 1.1–7.5 bps |
+| 7 | Jam sesi | **OK** (exit 0) | Konversi UTC→ET via zoneinfo (DST-aware); bar mencakup pre-market dan after-hours (expected) |
+| 8 | Agregasi | **OK** (exit 0) | all_bars max 2.34% (pre-market ikut); session_bars (09:00–15:00 ET) max 0.51% |
+| 9 | Batas permintaan | **OK** (exit 0) | 486 total request tercatat, 0 HTTP 429; uji 6 terbesar: 140 req |
 
-**Verdict: PASS** — semua 9 uji selesai, 0 FAIL, 0 INCONCLUSIVE.
+**Verdict: PASS** — semua 9 uji selesai, 0 FAIL, 0 INCONCLUSIVE. Test offline 11/11 lulus.

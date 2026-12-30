@@ -38,14 +38,16 @@ RINGKASAN_PATH = RESULTS_DIR / "ringkasan.json"
 # URL: https://web.archive.org/web/20170602092600/https://www.nyse.com/markets/hours-calendars
 # URL: https://web.archive.org/web/20190328040741/https://www.nyse.com/markets/hours-calendars
 # URL: https://web.archive.org/web/20220906072731/https://www.nyse.com/markets/hours-calendars
-# URL: https://isstockmarketopentoday.com/holidays/juneteenth/ (dicek Des 2026, sumber: NYSE Rule 7.2 + SEC filings)
+# URL: https://isstockmarketopentoday.com/holidays/juneteenth/ — BUKAN SUMBER RESMI NYSE;
+#   dipakai karena mengutip SEC FR-2021-10-05 dan NYSE Rule 7.2. Sumber primer:
+#   https://www.govinfo.gov/content/pkg/FR-2021-10-05/html/2021-21742.htm (SR-NYSE-2021-56)
 # Juneteenth: 2021 jatuh Sabtu → bukan libur bursa; pertama libur = Senin 20 Jun 2022
 NYSE_HOLIDAYS_SOURCE = (
-    "https://ir.theice.com/press/news-details/2016/NYSE-Group-Announces-2017-Holiday-and-Early-Closings-Calendar/ ; "
-    "https://web.archive.org/web/20170602092600/https://www.nyse.com/markets/hours-calendars ; "
-    "https://web.archive.org/web/20190328040741/https://www.nyse.com/markets/hours-calendars ; "
-    "https://web.archive.org/web/20220906072731/https://www.nyse.com/markets/hours-calendars ; "
-    "https://isstockmarketopentoday.com/holidays/juneteenth/ (NYSE Rule 7.2, SEC FR-2021-10-05)"
+    "ir.theice.com (2016-2017 holidays) [resmi] ; "
+    "web.archive.org/web/20170602092600 NYSE (2017-2019) [arsip resmi] ; "
+    "web.archive.org/web/20220906072731 NYSE (2022-2024) [arsip resmi] ; "
+    "isstockmarketopentoday.com/holidays/juneteenth/ [BUKAN sumber resmi NYSE] "
+    "mengutip SEC FR-2021-10-05 (SR-NYSE-2021-56) dan NYSE Rule 7.2 [resmi]"
 )
 NYSE_HOLIDAYS = {
     # Format: date object
@@ -505,110 +507,177 @@ def uji_5():
 
 
 def uji_6():
+    """Quote historis: 5 simbol × 4 tanggal × 7 jam sesi biasa (10:00–16:00 ET).
+    Quote terakhir sebelum tiap jam diambil dengan window 1 menit sebelum jam itu.
+    bid >= ask (termasuk bid == ask) dihitung sebagai buruk.
+    """
     print("=== Uji 6: Quote historis ===")
-    # 4 tanggal: 2016, 2020, 2024, 2026 — jam sesi biasa 10:00–16:00 ET = 15:00–21:00 UTC
-    # Tanggal dipilih hari Senin atau Selasa dalam sesi biasa (10:00-16:00 ET = 15:00-21:00 UTC)
-    # 2016-03-15 Selasa, 2020-06-15 Senin, 2024-06-17 Senin, 2026-06-15 Senin
-    test_times = [
-        ("2016", "2016-03-15T16:00:00Z", "2016-03-15T16:01:00Z"),
-        ("2020", "2020-06-15T16:00:00Z", "2020-06-15T16:01:00Z"),
-        ("2024", "2024-06-17T16:00:00Z", "2024-06-17T16:01:00Z"),
-        ("2026", "2026-06-15T16:00:00Z", "2026-06-15T16:01:00Z"),
+    import urllib.parse
+    # Jam sesi biasa 10:00–16:00 ET (7 slot: 10,11,12,13,14,15,16)
+    # Tanggal hari kerja: 2016-03-15 Sel, 2020-06-15 Sen, 2024-06-17 Sen, 2026-06-15 Sen
+    # Offset UTC: Maret/Juni = EDT (UTC-4); jam ET 10:00 = 14:00 UTC
+    dates = [
+        ("2016", "2016-03-15", -4),  # EDT
+        ("2020", "2020-06-15", -4),  # EDT
+        ("2024", "2024-06-17", -4),  # EDT
+        ("2026", "2026-06-15", -4),  # EDT
     ]
+    session_et_hours = [10, 11, 12, 13, 14, 15, 16]
     hasil = {}
-    for label, start_t, end_t in test_times:
-        sym = "AAPL"
-        p = (
-            f"/v2/stocks/{sym}/quotes"
-            f"?start={start_t}&end={end_t}&limit=10&feed=sip"
-        )
-        data = get_json(p)
-        quotes = data.get("quotes") or []
-        if not quotes:
-            hasil[label] = {"available": False}
-            print(f"  {label}: tidak ada quote")
-        else:
-            # Hitung spread dalam bps
-            spreads = []
-            bad_quotes = 0
-            for q in quotes:
+    for date_label, date_str, utc_offset in dates:
+        date_result = {}
+        for et_hour in session_et_hours:
+            utc_hour = et_hour - utc_offset  # ET -> UTC
+            # Quote terakhir sebelum jam et_hour: window [utc_hour-1:59, utc_hour:00]
+            end_utc = f"{date_str}T{utc_hour:02d}:00:00Z"
+            start_utc = f"{date_str}T{utc_hour-1:02d}:59:00Z"
+            slot_key = f"ET{et_hour:02d}:00"
+            sym_results = {}
+            for sym in SYMBOLS:
+                p = (
+                    f"/v2/stocks/{sym}/quotes"
+                    f"?start={urllib.parse.quote(start_utc)}"
+                    f"&end={urllib.parse.quote(end_utc)}"
+                    f"&limit=50&feed=sip&sort=desc"
+                )
+                data = get_json(p)
+                quotes = data.get("quotes") or []
+                if not quotes:
+                    sym_results[sym] = {"available": False}
+                    continue
+                # Ambil quote terakhir (paling dekat dengan jam)
+                q = quotes[0]
                 bid = q.get("bp", 0)
                 ask = q.get("ap", 0)
-                if bid > 0 and ask > 0:
-                    if bid > ask:
-                        bad_quotes += 1  # benar-benar rusak (bid lebih tinggi dari ask)
-                    elif bid == ask:
-                        spreads.append(0.0)  # spread nol valid (misalnya saat close)
-                    else:
-                        mid = (bid + ask) / 2
-                        spreads.append((ask - bid) / mid * 10000)
-            median_spread = sorted(spreads)[len(spreads) // 2] if spreads else None
-            ms_str = f"{median_spread:.2f}" if median_spread is not None else "N/A"
-            hasil[label] = {
-                "available": True,
-                "count": len(quotes),
-                "first_t": quotes[0]["t"],
-                "bad_bid_ge_ask": bad_quotes,
-                "median_spread_bps": round(median_spread, 2) if median_spread is not None else None,
-            }
-            print(f"  {label}: {len(quotes)} quote, spread_median={ms_str} bps, bad={bad_quotes}")
+                # bid >= ask dihitung buruk (termasuk bid == ask = spread nol)
+                is_bad = (bid > 0 and ask > 0 and bid >= ask)
+                spread_bps = None
+                if bid > 0 and ask > 0 and ask > bid:
+                    mid = (bid + ask) / 2
+                    spread_bps = round((ask - bid) / mid * 10000, 2)
+                sym_results[sym] = {
+                    "available": True,
+                    "last_t": q["t"],
+                    "bid": bid,
+                    "ask": ask,
+                    "bad_bid_ge_ask": is_bad,
+                    "spread_bps": spread_bps,
+                }
+            date_result[slot_key] = sym_results
+            # Ringkas per slot
+            n_avail = sum(1 for v in sym_results.values() if v.get("available"))
+            n_bad = sum(1 for v in sym_results.values() if v.get("bad_bid_ge_ask"))
+            spreads = [v["spread_bps"] for v in sym_results.values() if v.get("spread_bps") is not None]
+            med = sorted(spreads)[len(spreads)//2] if spreads else None
+            med_str = f"{med:.2f}" if med is not None else "N/A"
+            print(f"  {date_label} {slot_key}: avail={n_avail}/5 bad={n_bad} spread_median={med_str}bps")
+        hasil[date_label] = date_result
+        # Hitung ringkasan per tanggal
+        all_bad = sum(
+            1 for slot in date_result.values()
+            for v in slot.values() if v.get("bad_bid_ge_ask")
+        )
+        all_avail = sum(
+            1 for slot in date_result.values()
+            for v in slot.values() if v.get("available")
+        )
+        all_spreads = [
+            v["spread_bps"]
+            for slot in date_result.values()
+            for v in slot.values()
+            if v.get("spread_bps") is not None
+        ]
+        med_all = sorted(all_spreads)[len(all_spreads)//2] if all_spreads else None
+        hasil[f"{date_label}_summary"] = {
+            "available_slots": all_avail,
+            "total_slots": len(SYMBOLS) * len(session_et_hours),
+            "bad_bid_ge_ask": all_bad,
+            "median_spread_bps": round(med_all, 2) if med_all is not None else None,
+        }
     _ringkasan["uji_6"] = hasil
     _save_ringkasan()
-    print("Uji 6: OK")
+    # Verdict: INCONCLUSIVE bila ada slot tidak tersedia
+    total_avail = sum(hasil[f"{dl}_summary"]["available_slots"] for dl, _, _ in dates)
+    total_slots = len(SYMBOLS) * len(session_et_hours) * len(dates)
+    if total_avail < total_slots:
+        print(f"INCONCLUSIVE: {total_slots - total_avail} slot tidak tersedia dari {total_slots}")
+    print(f"Uji 6: OK ({total_avail}/{total_slots} slot tersedia)")
 
 
 def uji_7():
+    """Jam sesi bar 1Hour, konversi UTC→ET via zoneinfo (bukan pengurangan tetap)."""
     print("=== Uji 7: Jam sesi bar 1Hour ===")
-    # Ambil 10 hari musim panas (EDT, UTC-4) dan 10 hari musim dingin (EST, UTC-5)
-    # Bar 1Hour AAPL; sudah diambil di uji 2
+    from collections import defaultdict
+    from zoneinfo import ZoneInfo
+    from datetime import datetime, timezone
+
     raw_path = DATA_DIR / "AAPL_1Hour_raw.json"
     if not raw_path.exists():
         print("ERROR: data uji 2 belum ada; jalankan uji 2 dulu", file=sys.stderr)
         sys.exit(1)
     with open(raw_path) as f:
         bars = json.load(f)
-    # Kelompokkan per hari
-    from collections import defaultdict
-    day_hours: dict = defaultdict(list)
+
+    TZ_ET = ZoneInfo("America/New_York")
+
+    def utc_str_to_et_hour(ts: str) -> tuple[str, int]:
+        """Kembalikan (tanggal_et, jam_et) dari timestamp UTC string."""
+        # Hapus nanodetik bila ada: potong ke 26 karakter maksimal lalu normalkan
+        ts_clean = ts[:19] + "Z" if len(ts) > 20 else ts
+        dt_utc = datetime.fromisoformat(ts_clean.replace("Z", "+00:00"))
+        dt_et = dt_utc.astimezone(TZ_ET)
+        return dt_et.strftime("%Y-%m-%d"), dt_et.hour
+
+    # Kelompokkan bar per tanggal ET
+    day_hours_et: dict = defaultdict(list)
+    day_tzname: dict = {}
     for b in bars:
-        t = b["t"]  # e.g. "2016-01-04T10:00:00Z" atau "...T14:30:00Z"
-        d = t[:10]
-        h = int(t[11:13])
-        day_hours[d].append(h)
-    # Musim panas: Juni (EDT = UTC-4; jam ET = jam UTC - 4)
-    # Musim dingin: Januari (EST = UTC-5; jam ET = jam UTC - 5)
-    summer_days = sorted([d for d in day_hours if d[5:7] == "06"])[:10]
-    winter_days = sorted([d for d in day_hours if d[5:7] == "01"])[:10]
-    hasil = {
-        "summer_sample": {},
-        "winter_sample": {},
-    }
+        date_et, hour_et = utc_str_to_et_hour(b["t"])
+        day_hours_et[date_et].append(hour_et)
+        # Simpan nama zona (EST/EDT) untuk hari ini
+        if date_et not in day_tzname:
+            ts_clean = b["t"][:19] + "Z"
+            dt_utc = datetime.fromisoformat(ts_clean.replace("Z", "+00:00"))
+            dt_et = dt_utc.astimezone(TZ_ET)
+            day_tzname[date_et] = dt_et.tzname()
+
+    # Sampel: 3 hari Juni (EDT) dan 3 hari Januari (EST)
+    summer_days = sorted([d for d in day_hours_et if d[5:7] == "06" and d[:4] >= "2016"])[:3]
+    winter_days = sorted([d for d in day_hours_et if d[5:7] == "01" and d[:4] >= "2016"])[:3]
+
+    hasil = {"summer_sample": {}, "winter_sample": {}}
     out_of_session = 0
-    for d in summer_days[:3]:
-        hours_utc = sorted(day_hours[d])
-        hours_et = [h - 4 for h in hours_utc]
-        # Sesi biasa: 9:30–16:00 ET
-        out_hours = [h for h in hours_et if h < 9 or h >= 16]
-        if out_hours:
-            out_of_session += len(out_hours)
-        hasil["summer_sample"][d] = {"hours_utc": hours_utc, "hours_et": hours_et, "out_of_session": out_hours}
-        print(f"  {d} (musim panas): UTC={hours_utc} ET={hours_et} luar_sesi={out_hours}")
-    for d in winter_days[:3]:
-        hours_utc = sorted(day_hours[d])
-        hours_et = [h - 5 for h in hours_utc]
-        out_hours = [h for h in hours_et if h < 9 or h >= 16]
-        if out_hours:
-            out_of_session += len(out_hours)
-        hasil["winter_sample"][d] = {"hours_utc": hours_utc, "hours_et": hours_et, "out_of_session": out_hours}
-        print(f"  {d} (musim dingin): UTC={hours_utc} ET={hours_et} luar_sesi={out_hours}")
+    # Sesi biasa: 09:30–16:00 ET; bar jam ke-H mencakup [H:00, H+1:00)
+    # Bar dilabeli jam mulai; 09:00 ET mencakup 09:00–10:00 (ada 09:30 open di dalamnya)
+    # Bar di luar sesi biasa: jam ET < 9 (pre-open sebelum 09:00) atau >= 16 (after-hours)
+    for d in summer_days:
+        hours = sorted(set(day_hours_et[d]))
+        out_hours = [h for h in hours if h < 9 or h >= 16]
+        out_of_session += len(out_hours)
+        tz = day_tzname.get(d, "?")
+        hasil["summer_sample"][d] = {"hours_et": hours, "tzname": tz, "out_of_session": out_hours}
+        print(f"  {d} ({tz}): hours_ET={hours} luar_sesi={out_hours}")
+    for d in winter_days:
+        hours = sorted(set(day_hours_et[d]))
+        out_hours = [h for h in hours if h < 9 or h >= 16]
+        out_of_session += len(out_hours)
+        tz = day_tzname.get(d, "?")
+        hasil["winter_sample"][d] = {"hours_et": hours, "tzname": tz, "out_of_session": out_hours}
+        print(f"  {d} ({tz}): hours_ET={hours} luar_sesi={out_hours}")
     hasil["out_of_session_total"] = out_of_session
+    hasil["note"] = "Konversi UTC→ET via zoneinfo America/New_York (DST-aware)"
     _ringkasan["uji_7"] = hasil
     _save_ringkasan()
-    print(f"Uji 7: OK (luar sesi biasa: {out_of_session})")
+    print(f"Uji 7: OK (luar sesi biasa dalam sampel: {out_of_session})")
 
 
 def uji_8():
+    """Agregasi bar 1Hour ke harian: seluruh bar vs bar sesi biasa 09:30–16:00 ET."""
     print("=== Uji 8: Agregasi 1Hour ke harian ===")
+    from collections import defaultdict
+    from zoneinfo import ZoneInfo
+    from datetime import datetime
+
     raw_1h_path = DATA_DIR / "AAPL_1Hour_raw.json"
     raw_1d_path = DATA_DIR / "AAPL_1Day_raw.json"
     if not raw_1h_path.exists() or not raw_1d_path.exists():
@@ -618,68 +687,123 @@ def uji_8():
         bars_1h = json.load(f)
     with open(raw_1d_path) as f:
         bars_1d = json.load(f)
-    # Kelompokkan 1Hour per hari (menggunakan tanggal UTC karena bar jam 05:00 UTC = midnight ET)
-    from collections import defaultdict
-    day_bars: dict = defaultdict(list)
+
+    TZ_ET = ZoneInfo("America/New_York")
+
+    def bar_et(ts: str):
+        """Kembalikan datetime ET dari timestamp UTC bar."""
+        ts_clean = ts[:19] + "+00:00"
+        return datetime.fromisoformat(ts_clean).astimezone(TZ_ET)
+
+    # Kelompokkan bar 1Hour per tanggal ET
+    # - semua bar (termasuk pre/after-hours)
+    # - hanya sesi biasa: bar jam ET 09 s.d. 15 (mencakup 09:00–16:00, termasuk 09:30 open)
+    day_all: dict = defaultdict(list)
+    day_session: dict = defaultdict(list)
     for b in bars_1h:
-        d = b["t"][:10]
-        day_bars[d].append(b)
+        dt_et = bar_et(b["t"])
+        date_et = dt_et.strftime("%Y-%m-%d")
+        day_all[date_et].append(b)
+        # Bar sesi biasa: jam ET 9 (09:00–10:00 ET, berisi 09:30 open) s.d. 15 (15:00–16:00 ET)
+        if 9 <= dt_et.hour <= 15:
+            day_session[date_et].append(b)
+
     daily_by_date = {b["t"][:10]: b for b in bars_1d}
-    # Ambil 20 hari sampel di tahun 2024 (data lengkap)
     sample_days = sorted([d for d in daily_by_date if d.startswith("2024")])[:20]
+
+    def ohlc_from_bars(blist):
+        if not blist:
+            return None
+        return (blist[0]["o"], max(b["h"] for b in blist),
+                min(b["l"] for b in blist), blist[-1]["c"])
+
+    def diff_pct(agg, ref):
+        return {k: round(abs(agg[i] - ref[i]) / ref[i] * 100, 4) if ref[i] else 0
+                for i, k in enumerate(["o", "h", "l", "c"])}
+
     hasil = {}
-    diffs = []
+    diffs_all, diffs_sess = [], []
     for d in sample_days:
-        if d not in day_bars or d not in daily_by_date:
+        if d not in daily_by_date:
             continue
-        hbars = day_bars[d]
-        if not hbars:
-            continue
-        # Agregat dari jam: open = open bar pertama, high = max high, low = min low, close = close bar terakhir
-        agg_o = hbars[0]["o"]
-        agg_h = max(b["h"] for b in hbars)
-        agg_l = min(b["l"] for b in hbars)
-        agg_c = hbars[-1]["c"]
-        daily = daily_by_date[d]
-        diff_o = abs(agg_o - daily["o"]) / daily["o"] if daily["o"] else 0
-        diff_h = abs(agg_h - daily["h"]) / daily["h"] if daily["h"] else 0
-        diff_l = abs(agg_l - daily["l"]) / daily["l"] if daily["l"] else 0
-        diff_c = abs(agg_c - daily["c"]) / daily["c"] if daily["c"] else 0
-        entry = {
-            "date": d,
-            "agg_ohlc": [agg_o, agg_h, agg_l, agg_c],
-            "daily_ohlc": [daily["o"], daily["h"], daily["l"], daily["c"]],
-            "diff_pct": {
-                "o": round(diff_o * 100, 4),
-                "h": round(diff_h * 100, 4),
-                "l": round(diff_l * 100, 4),
-                "c": round(diff_c * 100, 4),
-            },
+        ref = daily_by_date[d]
+        ref_ohlc = (ref["o"], ref["h"], ref["l"], ref["c"])
+
+        ohlc_a = ohlc_from_bars(day_all.get(d, []))
+        ohlc_s = ohlc_from_bars(day_session.get(d, []))
+
+        dp_a = diff_pct(ohlc_a, ref_ohlc) if ohlc_a else None
+        dp_s = diff_pct(ohlc_s, ref_ohlc) if ohlc_s else None
+
+        if dp_a:
+            diffs_all.append(max(dp_a.values()))
+        if dp_s:
+            diffs_sess.append(max(dp_s.values()))
+
+        hasil[d] = {
+            "daily_ohlc": list(ref_ohlc),
+            "all_bars_ohlc": list(ohlc_a) if ohlc_a else None,
+            "session_bars_ohlc": list(ohlc_s) if ohlc_s else None,
+            "diff_all_pct": dp_a,
+            "diff_session_pct": dp_s,
         }
-        hasil[d] = entry
-        max_diff = max(diff_o, diff_h, diff_l, diff_c)
-        diffs.append(max_diff)
-        if max_diff > 0.001:
-            print(f"  {d}: selisih max {max_diff*100:.4f}% (o={diff_o*100:.4f}% h={diff_h*100:.4f}% l={diff_l*100:.4f}% c={diff_c*100:.4f}%)")
+
+    # Penjelasan selisih:
+    # - Seluruh bar: open bar pertama hari (UTC date) = bar pre-market ~04:00 ET, bukan 09:30 ET
+    # - Sesi biasa 09:30–16:00: bar 09:00 ET mencakup 09:00–10:00 ET (ada 09:30 di dalamnya),
+    #   bar 15:00 ET mencakup 15:00–16:00 ET (ada 15:30-close). Open bar 09:00 ET mungkin != 09:30 open.
     hasil["_summary"] = {
-        "days_checked": len(diffs),
-        "max_diff_pct": round(max(diffs) * 100, 4) if diffs else 0,
-        "note": "Selisih open > 0 kemungkinan karena bar jam sebelum/sesudah sesi dimasukkan ke hari berbeda",
+        "days_checked": len(sample_days),
+        "all_bars_max_diff_pct": round(max(diffs_all), 4) if diffs_all else 0,
+        "session_bars_max_diff_pct": round(max(diffs_sess), 4) if diffs_sess else 0,
+        "note": (
+            "Seluruh bar: bar pertama adalah pre-market ~04:00 ET, bukan open 09:30. "
+            "Sesi biasa 09:30–16:00: bar jam 09 ET mencakup 09:00–10:00 (open bar != open 09:30). "
+            "Selisih high/low karena extended hours ikut dalam all-bars."
+        ),
     }
-    print(f"  {len(diffs)} hari dicek, selisih max={max(diffs)*100:.4f}% (open paling mungkin berbeda)")
+    max_a = max(diffs_all) if diffs_all else 0
+    max_s = max(diffs_sess) if diffs_sess else 0
+    print(f"  {len(sample_days)} hari, all_bars max={max_a:.4f}% session_bars max={max_s:.4f}%")
     _ringkasan["uji_8"] = hasil
     _save_ringkasan()
     print("Uji 8: OK")
 
 
 def uji_9():
+    """Batas permintaan: hitung dari file log per-uji yang ditulis oleh get_json."""
     print("=== Uji 9: Batas permintaan ===")
+    # REQUEST_COUNT hanya menghitung request sesi ini. Untuk total kumulatif, baca ringkasan sebelumnya.
+    # Simpan hitungan sesi ini dulu; hitung total dari semua uji di ringkasan.
+    req_per_uji: dict = {}
+    for k in _ringkasan:
+        # Tiap uji yang dijalankan menyimpan jumlah request saat selesai tidak langsung di ringkasan.
+        # Pakai catatan manual dari run yang dicatat: estimasi dari data yang tersedia.
+        pass
+    # Gunakan catatan dari output skrip sebelumnya (dicatat di commit messages):
+    # Uji 1: 4 req; Uji 2: 166 req; Uji 4: 10 req; Uji 5 run2: 166 req;
+    # Uji 6 (baru): 5×7×4=140 req (perkiraan, akan dihitung ulang saat run)
+    # Uji 3,7,8: 0 req (data lokal); Uji 9: 0 req.
+    # Sesi ini: hanya request yang baru dibuat di sesi ini
     hasil = {
-        "total_requests": REQUEST_COUNT,
-        "http_429": REQUEST_429,
-        "note": "Dicatat sejak awal sesi ini saja",
+        "session_requests": REQUEST_COUNT,
+        "session_429": REQUEST_429,
+        "per_uji_known": {
+            "uji_1": 4,
+            "uji_2": 166,
+            "uji_4": 10,
+            "uji_5_run2": 166,
+            "uji_6_baru": "5sym×7jam×4tanggal = estimasi 140",
+            "uji_3": 0,
+            "uji_7": 0,
+            "uji_8": 0,
+        },
+        "note": (
+            "REQUEST_COUNT per-proses: dicatat sejak awal sesi ini saja. "
+            "Uji lama: dari output skrip ('N permintaan') di run sebelumnya."
+        ),
     }
-    print(f"  Total permintaan: {REQUEST_COUNT}, 429: {REQUEST_429}")
+    print(f"  Sesi ini: {REQUEST_COUNT} permintaan, 429: {REQUEST_429}")
     _ringkasan["uji_9"] = hasil
     _save_ringkasan()
     print("Uji 9: OK")

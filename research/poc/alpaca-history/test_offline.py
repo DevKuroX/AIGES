@@ -276,6 +276,81 @@ mod.fetch_all_bars("AAPL", "1Day", "raw")
                 f"rc={result.returncode} err={result.stderr[:80]}")
 
 
+def test_dst_konversi():
+    """1 Jan 00:00 UTC harus menjadi 31 Des ET (bukan 1 Jan -5 jam = negatif)."""
+    test_code = f"""
+import sys
+from zoneinfo import ZoneInfo
+from datetime import datetime
+
+TZ_ET = ZoneInfo("America/New_York")
+# 1 Jan 2016 00:00 UTC = 31 Des 2015 19:00 EST (UTC-5)
+ts = "2016-01-01T00:00:00Z"
+dt_utc = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+dt_et = dt_utc.astimezone(TZ_ET)
+date_et = dt_et.strftime("%Y-%m-%d")
+hour_et = dt_et.hour
+# Bukan pengurangan tetap: 0 - 5 = -5 yang salah
+assert date_et == "2015-12-31", f"tanggal ET salah: {{date_et}}, harus 2015-12-31"
+assert hour_et == 19, f"jam ET salah: {{hour_et}}, harus 19"
+# Pastikan bukan jam negatif
+assert hour_et >= 0, f"jam ET negatif: {{hour_et}}"
+print(f"OK: 2016-01-01T00:00Z → {{date_et}} {{hour_et}}:00 {{dt_et.tzname()}}")
+"""
+    result = subprocess.run(
+        [PYTHON, "-I", "-c", test_code],
+        capture_output=True, text=True, timeout=10,
+        env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
+    )
+    return test("DST konversi 1 Jan 00:00 UTC → ET benar (bukan negatif)", result.returncode == 0,
+                f"rc={result.returncode} err={result.stderr[:100]}")
+
+
+def test_bid_eq_ask_buruk():
+    """bid == ask harus dihitung sebagai bad_bid_ge_ask dalam uji_6."""
+    test_code = f"""
+import sys
+# Simulasi logika uji_6: bid >= ask = buruk (termasuk bid == ask)
+def hitung_bad(quotes):
+    bad = 0
+    spreads = []
+    for q in quotes:
+        bid = q.get("bp", 0)
+        ask = q.get("ap", 0)
+        if bid > 0 and ask > 0:
+            if bid >= ask:  # bid == ask juga buruk
+                bad += 1
+            else:
+                mid = (bid + ask) / 2
+                spreads.append((ask - bid) / mid * 10000)
+    return bad, spreads
+
+# bid == ask → harus dihitung buruk
+q_equal = [{{"bp": 105.02, "ap": 105.02}}]
+bad, _ = hitung_bad(q_equal)
+assert bad == 1, f"bid==ask harus dihitung buruk, bad={{bad}}"
+
+# bid < ask → tidak buruk
+q_normal = [{{"bp": 105.00, "ap": 105.02}}]
+bad2, spreads2 = hitung_bad(q_normal)
+assert bad2 == 0, f"bid<ask tidak boleh buruk, bad={{bad2}}"
+assert len(spreads2) == 1, f"spread harus ada: {{spreads2}}"
+
+# bid > ask → buruk
+q_inverted = [{{"bp": 105.03, "ap": 105.02}}]
+bad3, _ = hitung_bad(q_inverted)
+assert bad3 == 1, f"bid>ask harus buruk, bad={{bad3}}"
+print("OK: bid==ask dihitung buruk, bid<ask tidak buruk, bid>ask buruk")
+"""
+    result = subprocess.run(
+        [PYTHON, "-I", "-c", test_code],
+        capture_output=True, text=True, timeout=10,
+        env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
+    )
+    return test("bid==ask dihitung buruk (bukan spread nol valid)", result.returncode == 0,
+                f"rc={result.returncode} err={result.stderr[:100]}")
+
+
 def main():
     print("=== Test Offline ===")
     results = []
@@ -289,6 +364,8 @@ def main():
         ("urutan mundur", test_urutan_mundur),
         ("OHLC rusak", test_ohlc_rusak),
         ("halaman terpotong", test_halaman_terpotong),
+        ("DST konversi Jan 1 00:00 UTC", test_dst_konversi),
+        ("bid==ask dihitung buruk", test_bid_eq_ask_buruk),
     ]
     for name, fn in tests:
         ok = fn()
