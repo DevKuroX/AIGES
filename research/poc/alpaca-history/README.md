@@ -76,7 +76,7 @@ Dijalankan: `research/k-39-alpaca-history` branch, VPS Ubuntu 24.04, Python 3 st
 | 3 | Hari bursa | **OK** (exit 0) | 2761/2761 hari kerja; 0 hilang; Juneteenth dari isstockmarketopentoday.com **[bukan sumber resmi NYSE]**, mengutip SEC FR-2021-10-05 |
 | 4 | Split | **OK** (exit 0) | 6 event cocok ±2%: AAPL×4, TSLA×5, TSLA×3, NVDA×4, NVDA×10, AMZN×20; MSFT tidak berubah |
 | 5 | Tarik ulang | **OK** (exit 0) | 20/20 kombinasi hash match, run2 ≥1 jam setelah run1 |
-| 6 | Quote historis | **OK** (exit 0) | 140/140 slot (5 simbol × 7 jam × 4 tanggal); 0 bad bid≥ask; spread median 1.1–7.5 bps |
+| 6 | Quote historis | **OK** (exit 0) | 140/140 slot (5 simbol × 7 jam × 4 tanggal); 0 bad bid≥ask; median per jam 1,32–3,42 bps; median semua slot 1,87 bps |
 | 7 | Jam sesi | **OK** (exit 0) | Konversi UTC→ET via zoneinfo (DST-aware); bar mencakup pre-market dan after-hours (expected) |
 | 8 | Agregasi | **OK** (exit 0) | all_bars max 2.34% (pre-market ikut); session_bars (09:00–15:00 ET) max 0.51% |
 | 9 | Batas permintaan | **OK** (exit 0) | 486 total request tercatat, 0 HTTP 429; uji 6 terbesar: 140 req |
