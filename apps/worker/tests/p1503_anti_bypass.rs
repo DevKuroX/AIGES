@@ -3175,108 +3175,106 @@ mod paths {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    const MUTATION_PATTERNS: &[&str] = &[
-        ".open_position(",
-        ".close_position(",
-        ".tighten_stop_loss(",
-        ".amend_for_test(",
-        "send_signed_mutation_once(",
-        "submit_manual_order(",
-        "submit_manual_order_with_hook(",
-        "close_manual_position(",
-        "close_manual_position_with_hook(",
-        "tighten_manual_stop_loss(",
+    /// Nama fungsi yang mengubah posisi di broker. Setiap kemunculan nama itu sebagai
+    /// identifier dihitung: `.f(`, `Trait::f(`, `Tipe::f(`, `<T as Trait>::f(`, `f(`, dan
+    /// rujukan tanpa panggilan (`let g = Trait::f;`). Deklarasi `fn f` tidak dihitung
+    /// (`P15-03-A4`).
+    const MUTATION_FUNCTIONS: &[&str] = &[
+        "open_position",
+        "close_position",
+        "tighten_stop_loss",
+        "amend_for_test",
+        "send_signed_mutation_once",
+        "submit_manual_order",
+        "submit_manual_order_with_hook",
+        "close_manual_position",
+        "close_manual_position_with_hook",
+        "tighten_manual_stop_loss",
     ];
 
-    /// (berkas, pola, jumlah pemanggilan). Lihat tabel jalur di `docs/reports/P15-03.md`.
+    /// (berkas, fungsi mutasi, jumlah rujukan: panggilan, rujukan tanpa panggilan, dan import
+    /// `use`). Lihat tabel jalur di `docs/reports/P15-03.md`. Import terdaftar karena
+    /// membawa fungsi mutasi ke berkas lain; teks di dalam string tidak dihitung.
     const REGISTERED_CALLS: &[(&str, &str, usize)] = &[
         (
             "apps/worker/examples/order_dispatch_demo.rs",
-            "close_manual_position(",
-            1,
-        ),
+            "close_manual_position",
+            2,
+        ), // use + 1 panggilan
         (
             "apps/worker/examples/order_dispatch_demo.rs",
-            "submit_manual_order(",
-            1,
-        ),
+            "submit_manual_order",
+            2,
+        ), // use + 1 panggilan
         (
             "apps/worker/examples/order_dispatch_demo.rs",
-            "submit_manual_order_with_hook(",
-            1,
-        ),
+            "submit_manual_order_with_hook",
+            2,
+        ), // use + 1 panggilan
         (
             "apps/worker/src/manual_ticket.rs",
-            "close_manual_position(",
+            "close_manual_position",
             1,
-        ),
+        ), // panggilan
         (
             "apps/worker/src/manual_ticket.rs",
-            "close_manual_position_with_hook(",
-            1,
-        ),
+            "close_manual_position_with_hook",
+            2,
+        ), // use + 1 panggilan
+        ("apps/worker/src/manual_ticket.rs", "submit_manual_order", 2), // use + 1 panggilan
         (
             "apps/worker/src/manual_ticket.rs",
-            "submit_manual_order(",
-            1,
-        ),
-        (
-            "apps/worker/src/manual_ticket.rs",
-            "tighten_manual_stop_loss(",
-            1,
-        ),
-        ("apps/worker/src/orders.rs", ".close_position(", 1),
-        ("apps/worker/src/orders.rs", ".open_position(", 1),
-        ("apps/worker/src/orders.rs", ".tighten_stop_loss(", 1),
+            "tighten_manual_stop_loss",
+            2,
+        ), // use + 1 panggilan
         (
             "apps/worker/src/orders.rs",
-            "close_manual_position_with_hook(",
+            "close_manual_position_with_hook",
             1,
-        ),
+        ), // panggilan
+        ("apps/worker/src/orders.rs", "close_position", 1),             // panggilan adapter
+        ("apps/worker/src/orders.rs", "open_position", 1),              // panggilan adapter
         (
             "apps/worker/src/orders.rs",
-            "submit_manual_order_with_hook(",
+            "submit_manual_order_with_hook",
             1,
-        ),
+        ), // panggilan
+        ("apps/worker/src/orders.rs", "tighten_stop_loss", 1),          // panggilan adapter
         (
             "crates/execution/examples/exness_demo_order_probe.rs",
-            ".amend_for_test(",
+            "amend_for_test",
             2,
         ),
         (
             "crates/execution/examples/exness_demo_order_probe.rs",
-            ".close_position(",
+            "close_position",
             3,
         ),
         (
             "crates/execution/examples/exness_demo_order_probe.rs",
-            ".open_position(",
+            "open_position",
             3,
         ),
-        ("crates/execution/src/exness.rs", ".amend_for_test(", 1),
-        ("crates/execution/src/exness.rs", ".close_position(", 4),
-        ("crates/execution/src/exness.rs", ".open_position(", 10),
-        ("crates/execution/src/exness.rs", ".tighten_stop_loss(", 3),
+        ("crates/execution/src/exness.rs", "amend_for_test", 1),
+        ("crates/execution/src/exness.rs", "close_position", 4),
+        ("crates/execution/src/exness.rs", "open_position", 10),
         (
             "crates/execution/src/exness.rs",
-            "send_signed_mutation_once(",
+            "send_signed_mutation_once",
             4,
         ),
+        ("crates/execution/src/exness.rs", "tighten_stop_loss", 3),
         (
             "crates/execution/src/mutation.rs",
-            "send_signed_mutation_once(",
+            "send_signed_mutation_once",
             5,
         ),
         (
             "crates/execution/src/poc_tests.rs",
-            "send_signed_mutation_once(",
+            "send_signed_mutation_once",
             7,
         ),
-        (
-            "crates/execution/src/probe_cleanup.rs",
-            ".close_position(",
-            1,
-        ),
+        ("crates/execution/src/probe_cleanup.rs", "close_position", 1),
     ];
 
     const REGISTERED_ADAPTERS: &[&str] = &["crates/execution/src/exness.rs:ExnessExecutionAdapter"];
@@ -3388,19 +3386,124 @@ mod paths {
             .filter(|l| !l.starts_with("//") && !l.starts_with("///") && !l.starts_with("//!"))
     }
 
-    fn found_calls() -> BTreeMap<(String, String), usize> {
+    fn is_ident(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+
+    /// Jumlah rujukan ke setiap fungsi mutasi di satu teks sumber (baris komentar penuh
+    /// dilewati, deklarasi `fn` tidak dihitung).
+    fn mutation_refs(src: &str) -> BTreeMap<String, usize> {
         let mut m = BTreeMap::new();
-        for (file, src) in sources() {
-            for line in code_lines(&src) {
-                for pat in MUTATION_PATTERNS {
-                    let name = pat.trim_start_matches('.').trim_end_matches('(');
-                    if line.contains(pat) && !line.contains(&format!("fn {name}")) {
-                        *m.entry((file.clone(), pat.to_string())).or_insert(0) += 1;
+        for line in code_lines(src) {
+            for name in MUTATION_FUNCTIONS {
+                let mut from = 0;
+                while let Some(i) = line[from..].find(name) {
+                    let start = from + i;
+                    let end = start + name.len();
+                    from = end;
+                    let before = line[..start].chars().next_back();
+                    let after = line[end..].chars().next();
+                    if before.is_some_and(is_ident) || after.is_some_and(is_ident) {
+                        continue;
                     }
+                    // Inside a string literal on this line (odd number of unescaped quotes
+                    // before it): text, not a call or reference.
+                    let quotes = line[..start]
+                        .char_indices()
+                        .filter(|(j, c)| *c == '"' && (*j == 0 || &line[j - 1..*j] != "\\"))
+                        .count();
+                    if quotes % 2 == 1 {
+                        continue;
+                    }
+                    if line[..start].trim_end().ends_with("fn")
+                        && line[..start]
+                            .trim_end()
+                            .strip_suffix("fn")
+                            .is_some_and(|p| p.is_empty() || p.ends_with(|c: char| !is_ident(c)))
+                    {
+                        continue;
+                    }
+                    *m.entry(name.to_string()).or_insert(0) += 1;
                 }
             }
         }
         m
+    }
+
+    fn found_calls() -> BTreeMap<(String, String), usize> {
+        let mut m = BTreeMap::new();
+        for (file, src) in sources() {
+            for (name, n) in mutation_refs(&src) {
+                m.insert((file.clone(), name), n);
+            }
+        }
+        m
+    }
+
+    fn registered_calls() -> BTreeMap<(String, String), usize> {
+        REGISTERED_CALLS
+            .iter()
+            .map(|(f, p, n)| ((f.to_string(), p.to_string()), *n))
+            .collect()
+    }
+
+    /// Kriteria 3 (P15-03-FIX): lima bentuk pemanggilan, masing-masing ditambahkan ke teks
+    /// `orders.rs` di memori (sumber di disk tidak diubah), menggagalkan penjaga.
+    #[test]
+    fn k1_guard_catches_every_call_form_and_ignores_declarations() {
+        let forms = [
+            ("dot", "    let r = adapter.open_position(&req, &proof);"),
+            ("trait_path", "    let r = ExecutionAdapter::open_position(a, &req, &proof, \"kunci\");"),
+            ("type_path", "    let r = ExnessExecutionAdapter::open_position(&ad, &req, &proof);"),
+            ("qualified", "    let r = <ExnessExecutionAdapter as ExecutionAdapter>::open_position(&ad, &req, &proof);"),
+            ("stored", "    let f = ExecutionAdapter::open_position;"),
+        ];
+        for (_, line) in forms {
+            assert_eq!(
+                mutation_refs(line).get("open_position"),
+                Some(&1),
+                "not counted: {line}"
+            );
+        }
+        for not_a_call in [
+            "    fn open_position(&self, req: &OpenPositionRequest) -> R;",
+            "pub fn open_position(&self) {}",
+            "    // ExecutionAdapter::open_position(a, r)",
+            "    let reopen_position_count = 1;",
+            "    let open_position_total = 2;",
+            "    let detail = format!(\"open_position error: {err}\");",
+        ] {
+            assert!(
+                !mutation_refs(not_a_call).contains_key("open_position"),
+                "counted: {not_a_call}"
+            );
+        }
+        let registered = registered_calls();
+        let (file, src) = sources()
+            .into_iter()
+            .find(|(f, _)| f == "apps/worker/src/orders.rs")
+            .expect("orders.rs");
+        let mut base: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for (name, n) in mutation_refs(&src) {
+            base.insert((file.clone(), name), n);
+        }
+        for ((f, name), n) in &base {
+            assert_eq!(
+                registered.get(&(f.clone(), name.clone())),
+                Some(n),
+                "orders.rs baseline must match the registry: {name}"
+            );
+        }
+        for (form, line) in forms {
+            let injected = format!("{src}\nfn injected() {{\n{line}\n}}\n");
+            let refs = mutation_refs(&injected);
+            let key = (file.clone(), "open_position".to_string());
+            assert_ne!(
+                refs.get("open_position").copied(),
+                registered.get(&key).copied(),
+                "form {form} not caught by the guard"
+            );
+        }
     }
 
     fn found_adapters() -> Vec<String> {
@@ -3473,10 +3576,7 @@ mod paths {
     #[test]
     fn k1_order_path_list_matches_code() {
         let calls = found_calls();
-        let registered: BTreeMap<(String, String), usize> = REGISTERED_CALLS
-            .iter()
-            .map(|(f, p, n)| ((f.to_string(), p.to_string()), *n))
-            .collect();
+        let registered = registered_calls();
         let adapters = found_adapters();
         let routes = found_routes();
         let commands = found_commands();

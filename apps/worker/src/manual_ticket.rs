@@ -445,8 +445,10 @@ impl QuoteFeedStore {
 
     pub fn record_live_tick(&self, instrument: &str, tick: LiveTick, point_digits: u8) {
         let norm = instrument.trim().to_ascii_uppercase();
-        let received_at_utc =
-            DateTime::<Utc>::from_timestamp_micros(tick.receive_ts_us).unwrap_or_else(Utc::now);
+        let Some(received_at_utc) = DateTime::<Utc>::from_timestamp_micros(tick.receive_ts_us)
+        else {
+            return;
+        };
         let scale = u32::from(point_digits);
         let quote = LiveQuote {
             instrument: norm,
@@ -2935,7 +2937,7 @@ impl ManualTradingEngine {
     fn audit_leader_response(&self, device_id: &str, label: &str, resp: &mut EngineResponse) {
         let _ = append_api_command_event(
             &self.db_path,
-            Utc::now(),
+            self.clock.now(),
             device_id,
             label,
             resp.audit_result,

@@ -807,6 +807,7 @@ pub async fn start_trading_server(
         audit_limiter: Arc::new(Mutex::new(AuditLimiter::new())),
         session_idle_seconds,
         session_absolute_seconds,
+        clock: Arc::clone(&clock),
         trading: Some(Arc::clone(&engine)),
     };
     // Attach guard_middleware AFTER mounting all base + trading routes so every

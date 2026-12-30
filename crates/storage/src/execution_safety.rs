@@ -6257,7 +6257,11 @@ impl SqliteMarketStore {
         let run_id = match self.latest_engine_run()? {
             Some(r) => r.run_id,
             None => {
-                let id = format!("test-run-{}-{seq}", now.timestamp_micros());
+                let id = format!(
+                    "test-run-{}-{}-{seq}",
+                    std::process::id(),
+                    now.timestamp_micros()
+                );
                 self.register_engine_run(&id, std::process::id(), "test-engine", clock)?
                     .run_id
             }
@@ -6269,7 +6273,13 @@ impl SqliteMarketStore {
             "test setup explicit entry activation",
             clock,
         )?;
-        let rec_id = format!("test-rec-{account_id}-{}-{seq}", now.timestamp_micros());
+        // P15-01-A8: the process id keeps ids unique when several test processes share one
+        // database under the same (fixed) test clock.
+        let rec_id = format!(
+            "test-rec-{account_id}-{}-{}-{seq}",
+            std::process::id(),
+            now.timestamp_micros()
+        );
         let (rec, _) = self.record_reconciliation_cycle_atomically(
             &rec_id,
             account_id,
