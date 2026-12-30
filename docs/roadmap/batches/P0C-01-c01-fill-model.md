@@ -25,7 +25,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 - **Masalah / tujuan:** C-01 fill bid/ask, latency, jenis order, event exit, timeout. Isi task dan acceptance ada di ROADMAP (C-01) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** A-06, B-04, B-10, C-07 (suite v1 terkunci sudah ada), P0C-09 (semula M-P0-B; K-16). Laporan expectancy atas sinyal nyata tetap menunggu B-02
 - **Catatan audit PR #70 (`P0B-03-A6`):** `gap_profile.exness_fx_h1_v0_1` baru berlaku sejak 21 Des 2026 dan dikalibrasi dari seluruh histori 2019–2026. Untuk simulasi historis profil itu tidak tersedia (REJECT), dan memakainya mundur berarti look-ahead. Kalibrasi point-in-time dikerjakan di P0B-14; batch ini tidak memakai profil itu untuk periode sebelum berlakunya.
-- **Keputusan owner yang dibutuhkan:** OD-15 (sisa: batas sensitivitas dan proporsi ambigu/unfilled), O-13
+- **Keputusan owner yang dibutuhkan:** OD-15 sisa batas sensitivitas; O-13 dan ambang ambigu/unfilled 10% sudah diputuskan (K-58)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 
 ## 2. Wajib dibaca

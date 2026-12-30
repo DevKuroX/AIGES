@@ -38,7 +38,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 1. **K-57 (PR `#150`):** P1/P2 dibuka hanya untuk akun demo sampai rilis demo 12 Jan 2027; pelaksana dan auditor wajib sesi berbeda.
 2. **Pemisahan `FR-BOT-06/07/08` (PR `#152`):** pengaman posisi bot dipisah ke batch `P15-04` karena eksekutor bot belum ada; `FR-BOT-10` di `P15-03`. Tidak diklaim selesai di `P15-02`.
-3. **`OD-03` tetap terbuka:** batas drawdown K-11 (`daily`, `weekly`, `peak`) diterima sebagai config wajib (`DrawdownLimits` tanpa `Default`). Tanpa config, entry gagal tertutup (`drawdown_limits_not_configured`).
+3. **`OD-03` tetap terbuka:** batas drawdown K-11 (`daily`, `weekly`, `peak`) diterima sebagai config wajib (`DrawdownLimits` tanpa `Default`). Tanpa config, entry gagal tertutup (`drawdown_limits_not_configured`). **K-58 (30 Des 2026)** menetapkan 3% harian, 6% mingguan, 10% dari puncak, hanya akun demo: `config/drawdown_limits.demo_v0_1.toml`. Terhadap syarat owner:
+   - Equity dibaca dari broker, termasuk floating. Hari dan minggu berganti 00:00 UTC (minggu mulai Senin).
+   - Entry tidak terbuka sendiri; kill switch hanya dibuka manual dengan alasan. Bila hari atau minggunya belum berganti dan batasnya masih terlampaui, ia menyala lagi pada siklus berikutnya.
+   - Acuan puncak hanya dihitung ulang saat pengguna membuka kill switch sesudah batas puncak kena, dan dicatat di `drawdown_peak_resets`.
+   - Posisi terbuka tidak ditutup otomatis; SL di broker tetap berlaku dan penutupan manual tidak pernah dihalangi. Kebijakan emergency exit (`FR-RISK-12`) belum ada.
+   - Keterbatasan: acuan harian adalah pembacaan equity **pertama** hari itu. Bila engine baru menyala siang hari, kerugian sebelumnya di hari itu hanya tertangkap batas mingguan (bila engine sempat menyala minggu itu) dan puncak.
 4. **Fakta akun demo Exness (30 Des 2026):** SL yang dihapus kembali sebagai angka `0`, bukan kosong; kode `P15-02` memperlakukan `SL <= 0` sebagai tidak ada.
 5. **Usulan konstanta menunggu keputusan owner:** selang rekonsiliasi `15` detik dan umur maksimal `CLEAN` `60` detik (`crates/domain/src/execution_safety.rs`).
 6. **Penomoran migrasi:** `0019_api_auth.sql` (PR `#149`) menjadi versi `19`; migrasi batch ini `0020_account_safety.sql` didaftarkan sebagai versi `20` sesudah rebase ke `origin/main` (`870bdda` → `0dca9bb`).
