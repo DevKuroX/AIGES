@@ -43,6 +43,11 @@ pub const ECONOMIC_EVENT_POLICY_V0_1_VERSION: &str = "economic_event_policy_v0_1
 pub const ECONOMIC_EVENT_POLICY_STATUS_EXPLORATORY: &str = "exploratory_k57_k58";
 /// Default path of the economic event policy file.
 pub const ECONOMIC_EVENT_POLICY_V0_1_PATH: &str = "config/economic_event_policy.v0_1.toml";
+/// Version label of the economic event policy v0.2 (`P0A-06-A5`: currencies without a
+/// calendar are named explicitly).
+pub const ECONOMIC_EVENT_POLICY_V0_2_VERSION: &str = "economic_event_policy_v0_2";
+/// Default path of the economic event policy v0.2 file. v0.1 stays unchanged.
+pub const ECONOMIC_EVENT_POLICY_V0_2_PATH: &str = "config/economic_event_policy.v0_2.toml";
 
 /// Official registered hosts for K-43 sources (central banks of the eight currencies plus
 /// US statistical agencies). Subdomains of `www.` are normalised to the bare host.
@@ -73,6 +78,37 @@ const POLICY_RATE_OFFICIAL_HOSTS: &[&str] = &[
 ];
 
 const US_STATS_OFFICIAL_HOSTS: &[&str] = &["bls.gov", "census.gov", "whitehouse.gov"];
+
+/// The one currency each registered official host may cover (`P0A-06-A4`). A central bank
+/// covers only its own currency; US statistical agencies cover only USD.
+const OFFICIAL_HOST_CURRENCY: &[(&str, &str)] = &[
+    ("federalreserve.gov", "USD"),
+    ("bls.gov", "USD"),
+    ("bea.gov", "USD"),
+    ("census.gov", "USD"),
+    ("whitehouse.gov", "USD"),
+    ("ecb.europa.eu", "EUR"),
+    ("bankofengland.co.uk", "GBP"),
+    ("boj.or.jp", "JPY"),
+    ("snb.ch", "CHF"),
+    ("bankofcanada.ca", "CAD"),
+    ("rba.gov.au", "AUD"),
+    ("rbnz.govt.nz", "NZD"),
+];
+
+/// Currency a registered official host is bound to, if the host is registered.
+pub fn official_host_currency(host: &str) -> Option<&'static str> {
+    let lower = host.trim().to_ascii_lowercase();
+    let bare = lower.strip_prefix("www.").unwrap_or(&lower);
+    OFFICIAL_HOST_CURRENCY
+        .iter()
+        .find(|(h, _)| *h == bare)
+        .map(|(_, c)| *c)
+}
+
+fn host_covers_currency(host: &str, currency: &str) -> bool {
+    official_host_currency(host) == Some(currency)
+}
 
 /// Registered official hosts allowed to satisfy one coverage category. A required category
 /// may be satisfied by any host listed here (`P0A-06-FIX` butir 5).
@@ -283,6 +319,12 @@ pub struct EconomicEventPolicy {
     pub locking_impacts: Vec<EconomicEventImpact>,
     /// Required coverage categories per currency. A currency absent here is `NotCovered`.
     pub required_coverage: BTreeMap<String, Vec<EconomicEventCategory>>,
+    /// Instrument currencies that have no economic calendar by policy (`P0A-06-A5`, v0.2:
+    /// only `BTC`). Such a currency adds no coverage requirement and no events; the other
+    /// currency of the instrument is still assessed. Any currency not listed here and without
+    /// `required_coverage` stays `NotCovered`.
+    #[serde(default)]
+    pub currencies_without_calendar: Vec<String>,
 }
 
 impl EconomicEventPolicy {
@@ -346,6 +388,24 @@ impl EconomicEventPolicy {
                     )));
                 }
                 seen_categories.push(*category);
+            }
+        }
+        let mut seen_without = BTreeSet::new();
+        for currency in &self.currencies_without_calendar {
+            if !valid_currency_code(currency) {
+                return Err(DomainError::ValidationError(format!(
+                    "economic event policy currencies_without_calendar entry '{currency}' must be a three-letter uppercase currency code"
+                )));
+            }
+            if !seen_without.insert(currency.as_str()) {
+                return Err(DomainError::ValidationError(format!(
+                    "economic event policy currencies_without_calendar contains duplicate '{currency}'"
+                )));
+            }
+            if self.required_coverage.contains_key(currency) {
+                return Err(DomainError::ValidationError(format!(
+                    "economic event policy currency '{currency}' cannot be both in required_coverage and currencies_without_calendar"
+                )));
             }
         }
         Ok(())
@@ -451,6 +511,13 @@ fn check_currency_coverage(
     window_to: DateTime<Utc>,
 ) -> CurrencyCoverage {
     let Some(required_categories) = policy.required_coverage.get(currency) else {
+        if policy
+            .currencies_without_calendar
+            .iter()
+            .any(|c| c == currency)
+        {
+            return CurrencyCoverage::Covered;
+        }
         return CurrencyCoverage::NotCovered(format!(
             "no required source coverage declared in policy for currency {currency}"
         ));
@@ -466,6 +533,7 @@ fn check_currency_coverage(
                 normalize_currency(&c.currency) == currency
                     && c.categories.contains(category)
                     && official_hosts_for_category(*category).contains(&c.host.as_str())
+                    && host_covers_currency(&c.host, currency)
             })
             .map(|c| (c.covered_from, c.covered_to))
             .collect();
@@ -839,6 +907,7 @@ struct RawPolicy {
     blackout_after_minutes: Option<i64>,
     locking_impacts: Option<Vec<String>>,
     required_coverage: Option<BTreeMap<String, Vec<String>>>,
+    currencies_without_calendar: Option<Vec<String>>,
 }
 
 fn required<T>(value: Option<T>, field: &str) -> DomainResult<T> {
@@ -913,6 +982,13 @@ pub fn load_economic_calendar_from_str(content: &str) -> DomainResult<EconomicCa
             return Err(DomainError::ValidationError(format!(
                 "{}: '{currency}' must be a three-letter uppercase currency code",
                 field("currency")
+            )));
+        }
+        if !host_covers_currency(&host, &currency) {
+            return Err(DomainError::ValidationError(format!(
+                "{}: host '{host}' is bound to currency {} and cannot cover {currency} (P0A-06-A4)",
+                field("currency"),
+                official_host_currency(&host).unwrap_or("-")
             )));
         }
         let raw_categories = required(entry.categories, &field("categories"))?;
@@ -1120,6 +1196,34 @@ pub fn load_economic_calendar_from_str(content: &str) -> DomainResult<EconomicCa
         });
     }
 
+    // P0A-06-A3: a coverage claim must be backed by the schedule itself. Every category of
+    // every coverage entry needs at least one non-cancelled event of the same host, currency
+    // and category inside the entry's coverage period; otherwise "covered" would answer
+    // `Clear` without a single known date.
+    for (idx, entry) in coverage.iter().enumerate() {
+        for category in &entry.categories {
+            let backed = events.iter().any(|e| {
+                e.status != EconomicEventStatus::Cancelled
+                    && e.category == *category
+                    && e.currency == entry.currency
+                    && official_host_from_url(&e.source_url).as_deref() == Some(entry.host.as_str())
+                    && entry.covered_from <= e.time.from_utc()
+                    && e.time.to_utc() <= entry.covered_to
+            });
+            if !backed {
+                return Err(DomainError::ValidationError(format!(
+                    "coverage[{idx}] ('{}', host '{}', currency {}): category '{}' declares coverage {}..{} but no scheduled event of that category lies inside it (P0A-06-A3)",
+                    entry.source,
+                    entry.host,
+                    entry.currency,
+                    category.as_str(),
+                    entry.covered_from,
+                    entry.covered_to
+                )));
+            }
+        }
+    }
+
     // P0A-06-FIX butir 4: known high-impact events outside the file (e.g. non-US CPI) must be
     // declared in `uncovered` for every non-USD currency that has events in the calendar. USD
     // is exempt because its CPI and Employment Situation are required coverage categories.
@@ -1205,6 +1309,7 @@ pub fn load_economic_event_policy_from_str(content: &str) -> DomainResult<Econom
             )));
         }
     }
+    let currencies_without_calendar = raw.currencies_without_calendar.unwrap_or_default();
     let policy = EconomicEventPolicy {
         version,
         status,
@@ -1213,6 +1318,7 @@ pub fn load_economic_event_policy_from_str(content: &str) -> DomainResult<Econom
         blackout_after_minutes,
         locking_impacts,
         required_coverage,
+        currencies_without_calendar,
     };
     policy.validate()?;
     Ok(policy)
@@ -1284,6 +1390,56 @@ status = "scheduled"
 source_url = "https://www.ecb.europa.eu/press/calendars/html/index.en.html"
 source_published_at = "2026-12-20T12:00:00Z"
 retrieved_at = "2026-12-31T23:00:00Z"
+
+# P0A-06-A3: every declared coverage category is backed by at least one date. These dates are
+# far from every instant probed by the tests below.
+[[events]]
+id = "fed-rate-2027-10-20"
+title = "FOMC decision (synthetic fixture)"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-10-20T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-31T23:00:00Z"
+
+[[events]]
+id = "bls-cpi-2027-10-13"
+title = "CPI (synthetic fixture)"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-10-13T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/10_sched.htm"
+retrieved_at = "2026-12-31T23:00:00Z"
+
+[[events]]
+id = "bls-empsit-2027-10-08"
+title = "Employment Situation (synthetic fixture)"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-10-08T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/10_sched.htm"
+retrieved_at = "2026-12-31T23:00:00Z"
+
+[[events]]
+id = "boj-rate-2027-10-29"
+title = "BoJ decision (synthetic fixture)"
+country = "JP"
+currency = "JPY"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-10-29T03:00:00Z"
+status = "scheduled"
+source_url = "https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm"
+retrieved_at = "2026-12-31T23:00:00Z"
 "#;
 
     fn t(raw: &str) -> DateTime<Utc> {
@@ -1337,9 +1493,15 @@ retrieved_at = "2026-12-31T23:00:00Z"
     }
 
     fn coverage(currency: &str) -> EconomicCalendarCoverage {
+        // P0A-06-A4: policy-rate coverage comes from the currency's own central bank.
+        let host = POLICY_RATE_OFFICIAL_HOSTS
+            .iter()
+            .copied()
+            .find(|h| official_host_currency(h) == Some(currency))
+            .unwrap_or("federalreserve.gov");
         coverage_entry(
             currency,
-            "federalreserve.gov",
+            host,
             vec![EconomicEventCategory::PolicyRate],
             "2027-01-01T00:00:00Z",
             "2027-12-31T23:59:59Z",
@@ -1595,7 +1757,7 @@ retrieved_at = "2026-12-31T23:00:00Z"
             coverage: vec![
                 coverage_entry(
                     "EUR",
-                    "federalreserve.gov",
+                    "ecb.europa.eu",
                     vec![EconomicEventCategory::PolicyRate],
                     "2026-01-01T00:00:00Z",
                     "2026-12-31T23:59:59Z",
@@ -1654,15 +1816,14 @@ retrieved_at = "2026-12-31T23:00:00Z"
     #[test]
     fn criterion_3_relevance_uses_base_and_quote_including_btcusd() {
         let mut policy = policy();
-        // BTC is not a fiat currency with a central bank; for this relevance fixture the test
-        // policy declares its coverage explicitly so the USD-event relevance can be observed.
-        policy
-            .required_coverage
-            .insert("BTC".to_string(), vec![EconomicEventCategory::PolicyRate]);
+        // BTC is not a fiat currency with a central bank and no host can cover it
+        // (P0A-06-A4). As in policy v0.2 (P0A-06-A5), the test policy names BTC as a currency
+        // without a calendar so the USD-event relevance can be observed.
+        policy.currencies_without_calendar.push("BTC".to_string());
         let usd_event = version_with(
             "v-usd-event",
             "2027-01-01T00:00:00Z",
-            &["USD", "EUR", "JPY", "BTC"],
+            &["USD", "EUR", "JPY"],
             vec![event(
                 "usd-cpi",
                 "USD",
@@ -2063,8 +2224,10 @@ retrieved_at = "2026-12-31T23:00:00Z"
         assert_eq!(cal.sha256, config_sha256(SYNTHETIC_CALENDAR_TOML));
         assert_eq!(cal.coverage.len(), 4);
         assert_eq!(cal.uncovered.len(), 1);
-        assert_eq!(cal.events.len(), 1);
+        // One EUR event under test plus four P0A-06-A3 backing dates.
+        assert_eq!(cal.events.len(), 5);
         let e = &cal.events[0];
+        assert_eq!(e.id, "ecb-rate-2027-01-13");
         assert_eq!(e.currency, "EUR");
         assert_eq!(e.category, EconomicEventCategory::PolicyRate);
         assert_eq!(e.impact, EconomicEventImpact::High);
@@ -2081,6 +2244,28 @@ currency = "USD"
 categories = ["cpi", "employment_situation"]
 covered_from = "2027-01-01T00:00:00Z"
 covered_to = "2027-03-31T23:59:59Z"
+[[events]]
+id = "bls-cpi-2027-02-11"
+title = "CPI (audit fixture)"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-02-11T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/02_sched.htm"
+retrieved_at = "2026-12-29T00:00:00Z"
+[[events]]
+id = "bls-empsit-2027-02-05"
+title = "Employment Situation (audit fixture)"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-02-05T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/02_sched.htm"
+retrieved_at = "2026-12-29T00:00:00Z"
 "#
         } else {
             ""
@@ -2093,6 +2278,17 @@ currency = "GBP"
 categories = ["policy_rate"]
 covered_from = "2027-01-01T00:00:00Z"
 covered_to = "2027-12-31T23:59:59Z"
+[[events]]
+id = "boe-2027-10-21"
+title = "BoE decision (audit fixture)"
+country = "GB"
+currency = "GBP"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-10-21T11:00:00Z"
+status = "scheduled"
+source_url = "https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates"
+retrieved_at = "2026-12-29T00:00:00Z"
 "#
         } else {
             ""
@@ -2114,6 +2310,32 @@ currency = "EUR"
 categories = ["policy_rate"]
 covered_from = "2027-01-01T00:00:00Z"
 covered_to = "2027-12-31T23:59:59Z"
+[[uncovered]]
+source = "audit"
+currency = "*"
+reason = "audit fixture: CPI outside US not covered"
+[[events]]
+id = "fed-2027-10-20"
+title = "FOMC decision (audit fixture)"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-10-20T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-29T00:00:00Z"
+[[events]]
+id = "ecb-2027-10-21"
+title = "ECB decision (audit fixture)"
+country = "EU"
+currency = "EUR"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-10-21T12:15:00Z"
+status = "scheduled"
+source_url = "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html"
+retrieved_at = "2026-12-29T00:00:00Z"
 {bls_block}{gbp_block}"#
         )
     }
@@ -2479,6 +2701,8 @@ retrieved_at = "2026-12-31T00:00:00Z"
         let usd_only = SYNTHETIC_CALENDAR_TOML
             .replace("currency = \"EUR\"", "currency = \"USD\"")
             .replace("ecb.europa.eu", "federalreserve.gov")
+            .replace("currency = \"JPY\"", "currency = \"USD\"")
+            .replace("boj.or.jp", "federalreserve.gov")
             .replace("[[uncovered]]\nsource = \"bls\"\ncurrency = \"*\"\nreason = \"synthetic fixture: non-US CPI is not covered\"\n", "");
         assert!(load_economic_calendar_from_str(&usd_only).is_ok());
 
@@ -2498,7 +2722,8 @@ retrieved_at = "2026-12-31T00:00:00Z"
         // Additional US statistical hosts satisfy the cpi/employment categories.
         for host in ["census.gov", "whitehouse.gov"] {
             let alt = SYNTHETIC_CALENDAR_TOML
-                .replace("host = \"bls.gov\"", &format!("host = \"{host}\""));
+                .replace("host = \"bls.gov\"", &format!("host = \"{host}\""))
+                .replace("https://www.bls.gov/", &format!("https://www.{host}/"));
             assert_ne!(alt, SYNTHETIC_CALENDAR_TOML);
             assert!(
                 load_economic_calendar_from_str(&alt).is_ok(),
@@ -2596,6 +2821,688 @@ mod official_2027_tests {
                 a.status,
                 EconomicBlackoutStatus::Lockout,
                 "{at}: {}",
+                a.reason
+            );
+        }
+    }
+
+    const POLICY_V0_2_TOML: &str = include_str!("../../../config/economic_event_policy.v0_2.toml");
+
+    /// Content hash of `config/economic_calendar.official_v0_1.toml`. A schedule change is a
+    /// new version file; editing this one must fail here (criterion 8).
+    const OFFICIAL_V0_1_SHA256: &str =
+        "877de972262b371a22f0d26a3cd7f6208d966ddbdb5e416d90001274435ec3b2";
+
+    fn policy_v0_2() -> EconomicEventPolicy {
+        load_economic_event_policy_from_str(POLICY_V0_2_TOML).expect("policy v0_2 loads")
+    }
+
+    fn assess(
+        cal: &EconomicCalendarVersion,
+        base: &str,
+        quote: &str,
+        at: DateTime<Utc>,
+    ) -> EconomicBlackoutAssessment {
+        assess_economic_blackout(std::slice::from_ref(cal), &policy_v0_2(), base, quote, at)
+    }
+
+    fn event_by_id<'a>(cal: &'a EconomicCalendarVersion, id: &str) -> &'a EconomicEvent {
+        cal.events
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap_or_else(|| panic!("event {id} missing"))
+    }
+
+    #[test]
+    fn criterion_1_official_file_loads_with_exact_counts_per_source() {
+        let cal = official();
+        assert_eq!(cal.version, ECONOMIC_CALENDAR_OFFICIAL_V0_1_VERSION);
+        assert_eq!(cal.events.len(), 76);
+        let mut counts: BTreeMap<(String, &'static str), usize> = BTreeMap::new();
+        for e in &cal.events {
+            assert_eq!(e.impact, EconomicEventImpact::High, "{}", e.id);
+            assert_eq!(e.status, EconomicEventStatus::Scheduled, "{}", e.id);
+            assert!(e.retrieved_at <= cal.recorded_at, "{}", e.id);
+            *counts.entry((host_of(e), e.category.as_str())).or_default() += 1;
+        }
+        let expected: BTreeMap<(String, &'static str), usize> = [
+            ("federalreserve.gov", "policy_rate", 8),
+            ("ecb.europa.eu", "policy_rate", 8),
+            ("bankofengland.co.uk", "policy_rate", 8),
+            ("boj.or.jp", "policy_rate", 8),
+            ("bankofcanada.ca", "policy_rate", 8),
+            ("rba.gov.au", "policy_rate", 8),
+            ("snb.ch", "policy_rate", 4),
+            ("bls.gov", "cpi", 12),
+            ("bls.gov", "employment_situation", 12),
+        ]
+        .into_iter()
+        .map(|(h, c, n)| ((h.to_string(), c), n))
+        .collect();
+        assert_eq!(counts, expected);
+        // Only BoJ and BoC carry a window; every other event has an exact time.
+        for e in &cal.events {
+            let windowed = matches!(e.time, EconomicEventTime::Window { .. });
+            let host = host_of(e);
+            assert_eq!(
+                windowed,
+                host == "boj.or.jp" || host == "bankofcanada.ca",
+                "{}",
+                e.id
+            );
+        }
+    }
+
+    #[test]
+    fn criterion_2_every_event_locks_its_currency_inclusive_and_not_one_second_outside() {
+        let cal = official();
+        let one = Duration::seconds(1);
+        let mut clear_outside = 0;
+        for e in &cal.events {
+            let from = e.time.from_utc();
+            let to = e.time.to_utc();
+            let lock_from = from - Duration::minutes(30);
+            let lock_to = to + Duration::minutes(30);
+            let mut inside = vec![lock_from, from, to, lock_to];
+            if to > from {
+                inside.push(from + (to - from) / 2);
+            }
+            for at in inside {
+                let a = assess(&cal, &e.currency, &e.currency, at);
+                assert_eq!(
+                    a.status,
+                    EconomicBlackoutStatus::Lockout,
+                    "{} at {at}: {}",
+                    e.id,
+                    a.reason
+                );
+                assert!(
+                    a.causing_events.iter().any(|c| c.event_id == e.id),
+                    "{} at {at}: causes {:?}",
+                    e.id,
+                    a.causing_events
+                );
+                assert!(
+                    a.blackout_ends_at_utc.unwrap() >= lock_to,
+                    "{} at {at}",
+                    e.id
+                );
+            }
+            for at in [lock_from - one, lock_to + one] {
+                let a = assess(&cal, &e.currency, &e.currency, at);
+                assert!(
+                    a.causing_events.iter().all(|c| c.event_id != e.id),
+                    "{} still locks at {at}: {}",
+                    e.id,
+                    a.reason
+                );
+                if a.status == EconomicBlackoutStatus::Clear {
+                    clear_outside += 1;
+                }
+            }
+        }
+        // No two events of one currency are this close in 2027: every probe outside is Clear.
+        assert_eq!(clear_outside, 2 * 76);
+    }
+
+    #[test]
+    fn criterion_3_utc_in_winter_and_summer_matches_hand_computed_values() {
+        let cal = official();
+        // (event id, local release, expected UTC computed by hand from the zone offset)
+        let cases = [
+            (
+                "fed-fomc-2027-01-27",
+                "14:00 EST UTC-5",
+                "2027-01-27T19:00:00Z",
+            ),
+            (
+                "fed-fomc-2027-06-09",
+                "14:00 EDT UTC-4",
+                "2027-06-09T18:00:00Z",
+            ),
+            (
+                "bls-cpi-2027-01-13",
+                "08:30 EST UTC-5",
+                "2027-01-13T13:30:00Z",
+            ),
+            (
+                "bls-cpi-2027-07-14",
+                "08:30 EDT UTC-4",
+                "2027-07-14T12:30:00Z",
+            ),
+            (
+                "ecb-mpd-2027-02-04",
+                "14:15 CET UTC+1",
+                "2027-02-04T13:15:00Z",
+            ),
+            (
+                "ecb-mpd-2027-07-22",
+                "14:15 CEST UTC+2",
+                "2027-07-22T12:15:00Z",
+            ),
+            (
+                "boe-mpc-2027-02-04",
+                "12:00 GMT UTC+0",
+                "2027-02-04T12:00:00Z",
+            ),
+            (
+                "boe-mpc-2027-06-17",
+                "12:00 BST UTC+1",
+                "2027-06-17T11:00:00Z",
+            ),
+            (
+                "snb-mpa-2027-12-16",
+                "09:30 CET UTC+1",
+                "2027-12-16T08:30:00Z",
+            ),
+            (
+                "snb-mpa-2027-06-24",
+                "09:30 CEST UTC+2",
+                "2027-06-24T07:30:00Z",
+            ),
+            (
+                "rba-mpb-2027-02-09",
+                "14:30 AEDT UTC+11",
+                "2027-02-09T03:30:00Z",
+            ),
+            (
+                "rba-mpb-2027-06-22",
+                "14:30 AEST UTC+10",
+                "2027-06-22T04:30:00Z",
+            ),
+        ];
+        for (id, local, expected) in cases {
+            assert_eq!(
+                event_by_id(&cal, id).time,
+                EconomicEventTime::At(t(expected)),
+                "{id} ({local})"
+            );
+        }
+    }
+
+    #[test]
+    fn criterion_4_boj_and_boc_lock_the_whole_local_day_across_utc_date_boundary() {
+        let cal = official();
+        // (event id, currency, local-day window in UTC by hand, an instant on the next UTC date
+        // that is still the same local day or on the previous UTC date)
+        let cases = [
+            (
+                "boj-mpm-2027-01-22",
+                "JPY",
+                "2027-01-21T15:00:00Z",
+                "2027-01-22T14:59:59Z",
+                "2027-01-21T16:00:00Z",
+            ),
+            (
+                "boj-mpm-2027-07-22",
+                "JPY",
+                "2027-07-21T15:00:00Z",
+                "2027-07-22T14:59:59Z",
+                "2027-07-21T23:30:00Z",
+            ),
+            (
+                "boc-fad-2027-01-27",
+                "CAD",
+                "2027-01-27T05:00:00Z",
+                "2027-01-28T04:59:59Z",
+                "2027-01-28T02:00:00Z",
+            ),
+            (
+                "boc-fad-2027-06-02",
+                "CAD",
+                "2027-06-02T04:00:00Z",
+                "2027-06-03T03:59:59Z",
+                "2027-06-03T01:00:00Z",
+            ),
+        ];
+        let one = Duration::seconds(1);
+        let half = Duration::minutes(30);
+        for (id, currency, start, end, other_utc_date) in cases {
+            let e = event_by_id(&cal, id);
+            assert_eq!(
+                e.time,
+                EconomicEventTime::Window {
+                    start: t(start),
+                    end: t(end)
+                },
+                "{id}"
+            );
+            for at in [
+                t(start) - half,
+                t(start),
+                t(other_utc_date),
+                t(end),
+                t(end) + half,
+            ] {
+                let a = assess(&cal, currency, "USD", at);
+                assert_eq!(
+                    a.status,
+                    EconomicBlackoutStatus::Lockout,
+                    "{id} at {at}: {}",
+                    a.reason
+                );
+                assert!(
+                    a.causing_events.iter().any(|c| c.event_id == id),
+                    "{id} at {at}"
+                );
+            }
+            for at in [t(start) - half - one, t(end) + half + one] {
+                let a = assess(&cal, currency, currency, at);
+                assert_eq!(
+                    a.status,
+                    EconomicBlackoutStatus::Clear,
+                    "{id} at {at}: {}",
+                    a.reason
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn criterion_5_fed_and_boj_relevance_by_instrument_currency() {
+        let cal = official();
+        let fed = t("2027-01-27T19:00:00Z");
+        for (base, quote) in [("EUR", "USD"), ("USD", "JPY"), ("BTC", "USD")] {
+            let a = assess(&cal, base, quote, fed);
+            assert_eq!(
+                a.status,
+                EconomicBlackoutStatus::Lockout,
+                "{base}{quote}: {}",
+                a.reason
+            );
+            assert_eq!(a.causing_events.len(), 1, "{base}{quote}");
+            assert_eq!(a.causing_events[0].event_id, "fed-fomc-2027-01-27");
+        }
+        let a = assess(&cal, "EUR", "GBP", fed);
+        assert_eq!(
+            a.status,
+            EconomicBlackoutStatus::Clear,
+            "EURGBP: {}",
+            a.reason
+        );
+
+        let boj_noon_tokyo = t("2027-01-22T03:00:00Z");
+        let a = assess(&cal, "EUR", "USD", boj_noon_tokyo);
+        assert_eq!(
+            a.status,
+            EconomicBlackoutStatus::Clear,
+            "EURUSD: {}",
+            a.reason
+        );
+        let a = assess(&cal, "USD", "JPY", boj_noon_tokyo);
+        assert_eq!(
+            a.status,
+            EconomicBlackoutStatus::Lockout,
+            "USDJPY: {}",
+            a.reason
+        );
+        assert_eq!(a.causing_events[0].event_id, "boj-mpm-2027-01-22");
+    }
+
+    #[test]
+    fn criterion_6_nzd_not_covered_before_recorded_unavailable_after_2027_expired() {
+        let cal = official();
+        let a = assess(&cal, "NZD", "USD", t("2027-05-05T12:00:00Z"));
+        assert_eq!(a.status, EconomicBlackoutStatus::NotCovered, "{}", a.reason);
+        assert!(a.reason.contains("NZD"), "{}", a.reason);
+        assert!(
+            a.coverage_gaps.iter().any(|g| g.currency == "NZD"),
+            "{:?}",
+            a.coverage_gaps
+        );
+
+        let before = cal.recorded_at - Duration::seconds(1);
+        let a = assess(&cal, "EUR", "USD", before);
+        assert_eq!(
+            a.status,
+            EconomicBlackoutStatus::Unavailable,
+            "{}",
+            a.reason
+        );
+
+        for at in [
+            "2027-12-31T23:30:00Z",
+            "2028-01-01T00:00:00Z",
+            "2028-06-01T00:00:00Z",
+        ] {
+            let a = assess(&cal, "EUR", "USD", t(at));
+            assert_eq!(
+                a.status,
+                EconomicBlackoutStatus::Expired,
+                "{at}: {}",
+                a.reason
+            );
+        }
+        // Last instant whose whole decision window is covered is still answered.
+        let a = assess(&cal, "EUR", "USD", t("2027-12-31T23:29:59Z"));
+        assert_eq!(a.status, EconomicBlackoutStatus::Clear, "{}", a.reason);
+    }
+
+    #[test]
+    fn policy_v0_2_names_only_btc_without_calendar_and_v0_1_is_unchanged() {
+        let p = policy_v0_2();
+        assert_eq!(p.version, ECONOMIC_EVENT_POLICY_V0_2_VERSION);
+        assert_eq!(p.currencies_without_calendar, vec!["BTC".to_string()]);
+        let v1 = load_economic_event_policy_from_str(POLICY_V0_1_TOML).unwrap();
+        assert!(v1.currencies_without_calendar.is_empty());
+        assert_eq!(v1.required_coverage, p.required_coverage);
+        assert_eq!(
+            (
+                v1.blackout_before_minutes,
+                v1.blackout_after_minutes,
+                &v1.locking_impacts
+            ),
+            (
+                p.blackout_before_minutes,
+                p.blackout_after_minutes,
+                &p.locking_impacts
+            )
+        );
+        // A currency may not be both required and calendar-free; '*' is not a currency.
+        for bad in [
+            POLICY_V0_2_TOML.replace(r#"["BTC"]"#, r#"["BTC", "USD"]"#),
+            POLICY_V0_2_TOML.replace(r#"["BTC"]"#, r#"["*"]"#),
+            POLICY_V0_2_TOML.replace(r#"["BTC"]"#, r#"["BTC", "BTC"]"#),
+        ] {
+            assert!(load_economic_event_policy_from_str(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn criterion_8_content_hash_is_pinned_and_one_changed_date_breaks_it() {
+        let cal = official();
+        assert_eq!(cal.sha256, OFFICIAL_V0_1_SHA256);
+        assert_eq!(config_sha256(OFFICIAL_TOML), OFFICIAL_V0_1_SHA256);
+        let moved = OFFICIAL_TOML.replacen(
+            r#"at_utc = "2027-01-27T19:00:00Z""#,
+            r#"at_utc = "2027-01-28T19:00:00Z""#,
+            1,
+        );
+        assert_ne!(moved, OFFICIAL_TOML);
+        let moved_cal = load_economic_calendar_from_str(&moved).unwrap();
+        assert_ne!(moved_cal.sha256, OFFICIAL_V0_1_SHA256);
+    }
+}
+
+/// `P0A-06-A3`, `-A4`, `-A5` closure tests. They use only the API that existed before the
+/// fix, so they also run (and fail) against the old code (criterion 7).
+#[cfg(test)]
+mod closure_a3_a5_tests {
+    use super::*;
+    use crate::provenance::utc_from_text;
+
+    const POLICY_V0_1_TOML: &str = include_str!("../../../config/economic_event_policy.v0_1.toml");
+    const POLICY_V0_2_TOML: &str = include_str!("../../../config/economic_event_policy.v0_2.toml");
+
+    fn t(raw: &str) -> DateTime<Utc> {
+        utc_from_text(raw).unwrap()
+    }
+
+    fn event_block(
+        id: &str,
+        currency: &str,
+        category: &str,
+        at: &str,
+        url: &str,
+        status: &str,
+    ) -> String {
+        format!(
+            r#"
+[[events]]
+id = "{id}"
+title = "{id} (closure fixture)"
+country = "XX"
+currency = "{currency}"
+category = "{category}"
+impact = "high"
+at_utc = "{at}"
+status = "{status}"
+source_url = "{url}"
+retrieved_at = "2026-12-30T00:00:00Z"
+"#
+        )
+    }
+
+    const FED_URL: &str = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm";
+    const BLS_URL: &str = "https://www.bls.gov/schedule/2027/01_sched.htm";
+    const ECB_URL: &str = "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html";
+
+    fn header(extra_coverage: &str) -> String {
+        format!(
+            r#"version = "closure_fixture"
+recorded_at = "2026-12-30T00:00:00Z"
+[[coverage]]
+source = "fed"
+host = "federalreserve.gov"
+currency = "USD"
+categories = ["policy_rate"]
+covered_from = "2027-01-01T00:00:00Z"
+covered_to = "2027-12-31T23:59:59Z"
+{extra_coverage}
+[[uncovered]]
+source = "fixture"
+currency = "*"
+reason = "fixture: CPI outside US not covered"
+"#
+        )
+    }
+
+    const BLS_COVERAGE: &str = r#"[[coverage]]
+source = "bls"
+host = "bls.gov"
+currency = "USD"
+categories = ["cpi", "employment_situation"]
+covered_from = "2027-01-01T00:00:00Z"
+covered_to = "2027-12-31T23:59:59Z"
+"#;
+
+    #[test]
+    fn a3_coverage_category_without_any_event_is_rejected() {
+        let fed = event_block(
+            "fed-1",
+            "USD",
+            "policy_rate",
+            "2027-01-27T19:00:00Z",
+            FED_URL,
+            "scheduled",
+        );
+        let cpi = event_block(
+            "cpi-1",
+            "USD",
+            "cpi",
+            "2027-01-13T13:30:00Z",
+            BLS_URL,
+            "scheduled",
+        );
+        let emp = event_block(
+            "emp-1",
+            "USD",
+            "employment_situation",
+            "2027-01-08T13:30:00Z",
+            BLS_URL,
+            "scheduled",
+        );
+        let emp_cancelled = event_block(
+            "emp-1",
+            "USD",
+            "employment_situation",
+            "2027-01-08T13:30:00Z",
+            BLS_URL,
+            "cancelled",
+        );
+
+        // Valid: every declared category has a scheduled date.
+        let ok = format!("{}{fed}{cpi}{emp}", header(BLS_COVERAGE));
+        load_economic_calendar_from_str(&ok).expect("fully backed coverage loads");
+
+        // Audit attack: BLS claims CPI and Employment Situation for 2027 with no date at all.
+        let no_bls_dates = format!("{}{fed}", header(BLS_COVERAGE));
+        // Employment Situation claimed, only CPI dates present.
+        let no_emp = format!("{}{fed}{cpi}", header(BLS_COVERAGE));
+        // Only a cancelled date backs the claim.
+        let only_cancelled = format!("{}{fed}{cpi}{emp_cancelled}", header(BLS_COVERAGE));
+        // Fed policy-rate coverage with no FOMC date.
+        let no_fed = format!("{}{cpi}{emp}", header(BLS_COVERAGE));
+        for (name, doc) in [
+            ("no_bls_dates", no_bls_dates),
+            ("no_emp", no_emp),
+            ("only_cancelled", only_cancelled),
+            ("no_fed", no_fed),
+        ] {
+            let err = load_economic_calendar_from_str(&doc).expect_err(name);
+            assert!(
+                err.to_string().contains("no scheduled event"),
+                "{name}: {err}"
+            );
+        }
+
+        // What the audit saw: with that file loaded, USD was Clear in July.
+        let policy = load_economic_event_policy_from_str(POLICY_V0_1_TOML).unwrap();
+        if let Ok(cal) = load_economic_calendar_from_str(&format!("{}{fed}", header(BLS_COVERAGE)))
+        {
+            let a =
+                assess_economic_blackout(&[cal], &policy, "USD", "USD", t("2027-07-14T12:30:00Z"));
+            panic!(
+                "calendar without BLS dates loaded; USD at CPI time answered {:?}",
+                a.status
+            );
+        }
+    }
+
+    #[test]
+    fn a4_central_bank_host_covers_only_its_own_currency() {
+        let fed = event_block(
+            "fed-1",
+            "USD",
+            "policy_rate",
+            "2027-01-27T19:00:00Z",
+            FED_URL,
+            "scheduled",
+        );
+        let ecb = event_block(
+            "ecb-1",
+            "EUR",
+            "policy_rate",
+            "2027-02-04T13:15:00Z",
+            ECB_URL,
+            "scheduled",
+        );
+        let eur_by_fed = event_block(
+            "eur-by-fed",
+            "EUR",
+            "policy_rate",
+            "2027-02-04T13:15:00Z",
+            FED_URL,
+            "scheduled",
+        );
+        let ecb_cov = r#"[[coverage]]
+source = "ecb"
+host = "ecb.europa.eu"
+currency = "EUR"
+categories = ["policy_rate"]
+covered_from = "2027-01-01T00:00:00Z"
+covered_to = "2027-12-31T23:59:59Z"
+"#;
+        let eur_cov_by_fed = ecb_cov.replace("ecb.europa.eu", "federalreserve.gov");
+        let usd_cov_by_ecb = BLS_COVERAGE
+            .replace("bls.gov", "ecb.europa.eu")
+            .replace(r#"["cpi", "employment_situation"]"#, r#"["policy_rate"]"#);
+
+        load_economic_calendar_from_str(&format!("{}{fed}{ecb}", header(ecb_cov)))
+            .expect("own currency loads");
+        for (name, doc) in [
+            (
+                "eur_covered_by_fed",
+                format!("{}{fed}{eur_by_fed}", header(&eur_cov_by_fed)),
+            ),
+            (
+                "usd_covered_by_ecb",
+                format!("{}{fed}{ecb}", header(&usd_cov_by_ecb)),
+            ),
+        ] {
+            let err = load_economic_calendar_from_str(&doc).expect_err(name);
+            assert!(err.to_string().contains("cannot cover"), "{name}: {err}");
+        }
+
+        // A version built in code (not via the loader) gains nothing from a foreign host.
+        let policy = load_economic_event_policy_from_str(POLICY_V0_1_TOML).unwrap();
+        let mut cal =
+            load_economic_calendar_from_str(&format!("{}{fed}{ecb}", header(ecb_cov))).unwrap();
+        for c in &mut cal.coverage {
+            if c.currency == "EUR" {
+                c.host = "federalreserve.gov".to_string();
+            }
+        }
+        cal.coverage.push(EconomicCalendarCoverage {
+            source: "bls".to_string(),
+            host: "bls.gov".to_string(),
+            currency: "USD".to_string(),
+            categories: vec![
+                EconomicEventCategory::Cpi,
+                EconomicEventCategory::EmploymentSituation,
+            ],
+            covered_from: t("2027-01-01T00:00:00Z"),
+            covered_to: t("2027-12-31T23:59:59Z"),
+        });
+        let a = assess_economic_blackout(&[cal], &policy, "EUR", "USD", t("2027-05-05T12:00:00Z"));
+        assert_eq!(a.status, EconomicBlackoutStatus::NotCovered, "{}", a.reason);
+        assert!(a.reason.contains("EUR"), "{}", a.reason);
+    }
+
+    #[test]
+    fn a5_btcusd_is_assessed_on_usd_only_and_other_unlisted_currencies_stay_not_covered() {
+        let fed = event_block(
+            "fed-1",
+            "USD",
+            "policy_rate",
+            "2027-01-27T19:00:00Z",
+            FED_URL,
+            "scheduled",
+        );
+        let cpi = event_block(
+            "cpi-1",
+            "USD",
+            "cpi",
+            "2027-01-13T13:30:00Z",
+            BLS_URL,
+            "scheduled",
+        );
+        let emp = event_block(
+            "emp-1",
+            "USD",
+            "employment_situation",
+            "2027-01-08T13:30:00Z",
+            BLS_URL,
+            "scheduled",
+        );
+        let cal =
+            load_economic_calendar_from_str(&format!("{}{fed}{cpi}{emp}", header(BLS_COVERAGE)))
+                .unwrap();
+        let v1 = load_economic_event_policy_from_str(POLICY_V0_1_TOML).unwrap();
+        let v2 = load_economic_event_policy_from_str(POLICY_V0_2_TOML).expect("policy v0_2 loads");
+        let cals = std::slice::from_ref(&cal);
+        let quiet = t("2027-05-05T12:00:00Z");
+        let fomc = t("2027-01-27T19:00:00Z");
+
+        // v0.1 unchanged: BTCUSD NotCovered.
+        let a = assess_economic_blackout(cals, &v1, "BTC", "USD", quiet);
+        assert_eq!(a.status, EconomicBlackoutStatus::NotCovered, "{}", a.reason);
+        // v0.2: BTC has no calendar by policy; the USD leg decides.
+        let a = assess_economic_blackout(cals, &v2, "BTC", "USD", quiet);
+        assert_eq!(a.status, EconomicBlackoutStatus::Clear, "{}", a.reason);
+        let a = assess_economic_blackout(cals, &v2, "BTC", "USD", fomc);
+        assert_eq!(a.status, EconomicBlackoutStatus::Lockout, "{}", a.reason);
+        assert_eq!(a.causing_events[0].event_id, "fed-1");
+        // USD coverage still required: past the USD coverage BTCUSD is Expired, not Clear.
+        let a = assess_economic_blackout(cals, &v2, "BTC", "USD", t("2028-01-02T00:00:00Z"));
+        assert_eq!(a.status, EconomicBlackoutStatus::Expired, "{}", a.reason);
+        // Other currencies without a calendar are not silently exempt.
+        for base in ["XAU", "SGD", "ETH"] {
+            let a = assess_economic_blackout(cals, &v2, base, "USD", quiet);
+            assert_eq!(
+                a.status,
+                EconomicBlackoutStatus::NotCovered,
+                "{base}USD: {}",
                 a.reason
             );
         }
