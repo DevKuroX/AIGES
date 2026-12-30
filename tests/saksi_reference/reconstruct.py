@@ -7,8 +7,10 @@ only; nothing from the AIGES Rust crates.
     python reconstruct.py LEDGER.sqlite [--records DIR] [--run RUN_ID] [--json]
 
 DIR defaults to `saksi_price_records` beside the database. The free text `notes` is not
-compared. Known differences of the reference evaluator (`P0C-01-A-F3`) are counted
-separately by name, never hidden. Exit code 0 only when nothing else differs.
+compared. No known-difference exceptions are allowed: any field difference, evaluator
+error, missing input field, post-closure result, signal/result mismatch, summary column
+mismatch, or closed run without results while TRADE signals exist is unexplained and
+exits non-zero.
 """
 
 from __future__ import annotations
@@ -28,7 +30,6 @@ import ref_core  # noqa: E402
 
 LEDGER_FORMAT = "aiges-saksi-fill-ledger-v1"
 DIGEST_VERSION = "aiges-saksi-fill-digest-v1"
-KNOWN = "P0C-01-A-F3"
 
 
 def canonical(obj) -> str:
@@ -65,11 +66,6 @@ def differing_fields(stored: dict, ref: dict) -> list:
     return out
 
 
-def known_difference(fields: list) -> bool:
-    """P0C-01-A-F3: the evaluator keeps an earlier `stale_mark` (Bab 4.3, decision 5)."""
-    return fields == ["stale_mark"]
-
-
 def open_ledger(path: pathlib.Path) -> sqlite3.Connection:
     uri = path.resolve().as_uri() + "?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
@@ -82,10 +78,11 @@ def reconstruct(db: pathlib.Path, records: pathlib.Path, run: str | None = None)
     try:
         runs = conn.execute(
             "SELECT r.run_id, r.ledger_format, r.manifest_json, r.manifest_sha256, c.outcome,"
-            " c.results_digest_sha256, c.last_result_seq, c.result_count"
+            " c.results_digest_sha256, c.last_result_seq, c.result_count,"
+            " c.expected_count, c.abstain_count, c.missing_count"
             " FROM saksi_fill_runs r LEFT JOIN saksi_fill_run_closures c ON c.run_id = r.run_id"
             " ORDER BY r.run_id").fetchall()
-        report = {"runs": [], "not_reported": [], "total": 0, "same": 0, KNOWN: 0,
+        report = {"runs": [], "not_reported": [], "total": 0, "same": 0,
                   "differ": [], "errors": []}
         for r in runs:
             if run is not None and r["run_id"] != run:
@@ -109,12 +106,47 @@ def _run(conn, r, records: pathlib.Path, report: dict) -> dict:
         return info
     if sha256_hex(r["manifest_json"].encode("utf-8")) != r["manifest_sha256"]:
         report["errors"].append({"run_id": run_id, "error": "ManifestHashMismatch"})
-    rows = conn.execute(
+    all_rows = conn.execute(
         "SELECT result_seq, signal_id, cohort, account_id, input_json, input_sha256,"
-        " price_record_sha256, output_json, output_sha256 FROM saksi_fill_results"
-        " WHERE run_id = ? ORDER BY result_seq", (run_id,)).fetchall()
+        " price_record_sha256, output_json, output_sha256,"
+        " status, account_ccy, total_pnl, r_multiple"
+        " FROM saksi_fill_results WHERE run_id = ? ORDER BY result_seq", (run_id,)).fetchall()
     last = r["last_result_seq"]
-    rows = [x for x in rows if last is not None and x["result_seq"] <= last]
+    rows = [x for x in all_rows if last is not None and x["result_seq"] <= last]
+    for x in all_rows:
+        if last is None or x["result_seq"] > last:
+            name = f"{run_id}/{x['signal_id']}/{x['cohort']}/{x['account_id']}"
+            report["errors"].append({
+                "run_id": run_id, "result": name, "error": "ResultAfterClosure",
+                "detail": f"result_seq={x['result_seq']} last_result_seq={last}",
+            })
+    sig_rows = conn.execute(
+        "SELECT signal_id, cohort, account_id, decision"
+        " FROM saksi_fill_run_signals WHERE run_id = ?", (run_id,)).fetchall()
+    trade_keys = {(s["signal_id"], s["cohort"], s["account_id"])
+                  for s in sig_rows if s["decision"] == "TRADE"}
+    abstain_count = sum(1 for s in sig_rows if s["decision"] == "ABSTAIN")
+    result_keys = {(x["signal_id"], x["cohort"], x["account_id"]) for x in all_rows}
+    missing = sorted(trade_keys - result_keys)
+    extra = sorted(result_keys - trade_keys)
+    for k in missing:
+        report["errors"].append({"run_id": run_id, "result": f"{run_id}/{k[0]}/{k[1]}/{k[2]}",
+                                 "error": "MissingResultForSignal"})
+    for k in extra:
+        report["errors"].append({"run_id": run_id, "result": f"{run_id}/{k[0]}/{k[1]}/{k[2]}",
+                                 "error": "ResultWithoutTradeSignal"})
+    if trade_keys and not all_rows:
+        report["errors"].append({"run_id": run_id, "error": "ClosedRunWithoutResults",
+                                 "detail": f"expected {len(trade_keys)} TRADE signals"})
+    if r["expected_count"] != len(trade_keys):
+        report["errors"].append({"run_id": run_id, "error": "ClosureCountMismatch",
+                                 "detail": f"expected_count={r['expected_count']} signals={len(trade_keys)}"})
+    if r["abstain_count"] != abstain_count:
+        report["errors"].append({"run_id": run_id, "error": "ClosureCountMismatch",
+                                 "detail": f"abstain_count={r['abstain_count']} signals={abstain_count}"})
+    if r["missing_count"] != 0:
+        report["errors"].append({"run_id": run_id, "error": "ClosureCountMismatch",
+                                 "detail": f"missing_count={r['missing_count']}"})
     entries = [(x["signal_id"], x["cohort"], x["account_id"], x["input_sha256"],
                 x["price_record_sha256"], x["output_sha256"]) for x in rows]
     if results_digest(run_id, entries) != r["results_digest_sha256"] or len(rows) != r["result_count"]:
@@ -149,25 +181,33 @@ def _result(x, run_id: str, records: pathlib.Path, report: dict) -> None:
         return error("InvalidInput", "ticks inside the stored input")
     scenario["ticks"] = json.loads(record_bytes.decode("utf-8"))["ticks"]
     stored = json.loads(x["output_json"])
+
+    summary_ok = True
+    money = stored.get("money") if isinstance(stored.get("money"), dict) else {}
+    for col, expected in (
+        ("status", stored.get("status")),
+        ("account_ccy", scenario.get("account_ccy")),
+        ("total_pnl", money.get("total_pnl")),
+        ("r_multiple", money.get("R")),
+    ):
+        if x[col] != expected:
+            summary_ok = False
+            error("SummaryColumnMismatch", f"{col}: ledger={x[col]!r} json={expected!r}")
+
     try:
         ref = _plain(ref_core.simulate(scenario).as_dict())
-    except (ref_core.FixtureError, ref_core.Undecided, ArithmeticError, KeyError) as e:
-        report[KNOWN] += 1
-        report["differ"].append({"result": name, "known": KNOWN,
-                                 "fields": [f"evaluator error: {type(e).__name__}: {e}"]})
-        return
+    except (ref_core.FixtureError, ref_core.Undecided, ArithmeticError, KeyError, TypeError, ValueError) as e:
+        return error("EvaluatorError", f"{type(e).__name__}: {e}")
     fields = differing_fields(stored, ref)
     if not fields:
-        report["same"] += 1
-    elif known_difference(fields):
-        report[KNOWN] += 1
-        report["differ"].append({"result": name, "known": KNOWN, "fields": fields})
+        if summary_ok:
+            report["same"] += 1
     else:
-        report["differ"].append({"result": name, "known": None, "fields": fields})
+        report["differ"].append({"result": name, "fields": fields})
 
 
 def unexplained(report: dict) -> int:
-    return sum(1 for d in report["differ"] if d["known"] is None) + len(report["errors"])
+    return len(report["differ"]) + len(report["errors"])
 
 
 def main(argv=None) -> int:
@@ -187,12 +227,10 @@ def main(argv=None) -> int:
         for nr in rep["not_reported"]:
             print(f"run {nr['run_id']}: {nr['state']}, not reported")
         for d in rep["differ"]:
-            tag = d["known"] or "UNEXPLAINED"
-            print(f"  differ [{tag}] {d['result']}: {', '.join(d['fields'])}")
+            print(f"  differ [UNEXPLAINED] {d['result']}: {', '.join(d['fields'])}")
         for e in rep["errors"]:
             print(f"  error {e}")
-        print(f"same {rep['same']}/{rep['total']} {KNOWN} {rep[KNOWN]} "
-              f"unexplained {unexplained(rep)}")
+        print(f"same {rep['same']}/{rep['total']} unexplained {unexplained(rep)}")
     return 0 if unexplained(rep) == 0 else 1
 
 

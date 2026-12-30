@@ -5,9 +5,14 @@ arithmetic without running code. Run:  python3 -m unittest -v test_ref
 """
 
 import copy
+import json
+import pathlib
+import sqlite3
+import tempfile
 import unittest
 from decimal import Decimal as D
 
+import reconstruct
 import ref_core
 import ref_market
 import ref_risk
@@ -15,7 +20,7 @@ import scenarios
 
 
 def run(sid):
-    all_sc = scenarios.execution() + scenarios.quality() + scenarios.v12()
+    all_sc = scenarios.execution() + scenarios.quality() + scenarios.v12() + scenarios.v13()
     sc = next(s for s in all_sc if s["id"] == sid)
     return ref_core.simulate(sc)
 
@@ -373,6 +378,273 @@ class V12Contract(unittest.TestCase):
         # non-bool cancel_confirmed
         with self.assertRaises(ref_core.FixtureError):
             ref_core.simulate(scenarios.base("BAD5", cancel_confirmed="false"))
+
+
+class V13Contract(unittest.TestCase):
+    """Suite v1.3: Bab 4.3 lead decisions (P0C-01-A-F2, P0C-01-A-F3), long and short."""
+
+    def test_k40_r_at_fill_empty_when_planned_risk_non_positive(self):
+        # K-40L: fill 110010 below SL 110020; pr_fill = (110010-110020+2)*0.10 + 0.70 = -0.10 <= 0.
+        # exit 109898 -> total_pnl = (109898-110010)*0.10 - 0.70 = -11.90; pr_budget = (50-20+2)*0.10+0.70 = 3.90.
+        rl = run("K-40L")
+        self.assertEqual(rl.status, "FILLED_CLOSED")
+        self.assertEqual(rl.money["planned_risk_at_fill"], D("-0.10"))
+        self.assertIn("R_at_fill", rl.money)
+        self.assertIsNone(rl.money["R_at_fill"])
+        self.assertIn("R_at_fill", rl.as_dict()["money"])
+        self.assertIsNone(rl.as_dict()["money"]["R_at_fill"])
+        self.assertEqual(rl.money["total_pnl"], D("-11.90"))
+        self.assertEqual(rl.money["R"], D("-3.0513"))
+        # K-40S: fill 109990 above SL 109980; pr_fill = -0.10 <= 0; total_pnl = -11.90; pr_budget = 3.90.
+        rs = run("K-40S")
+        self.assertEqual(rs.status, "FILLED_CLOSED")
+        self.assertEqual(rs.money["planned_risk_at_fill"], D("-0.10"))
+        self.assertIn("R_at_fill", rs.money)
+        self.assertIsNone(rs.money["R_at_fill"])
+        self.assertIn("R_at_fill", rs.as_dict()["money"])
+        self.assertIsNone(rs.as_dict()["money"]["R_at_fill"])
+        self.assertEqual(rs.money["total_pnl"], D("-11.90"))
+        self.assertEqual(rs.money["R"], D("-3.0513"))
+
+    def test_k41_missing_fx_is_incomplete_and_sizing_uses_account_eval_t(self):
+        # Missing conversion quote at account_eval_t -> INCOMPLETE (never raises TypeError).
+        self.assertEqual(run("K-41L").status, "INCOMPLETE")
+        self.assertEqual(run("K-41S").status, "INCOMPLETE")
+        # K-41bL: eval_t=at(1000) rate bid=0.80000 (not t0 bid=0.90000).
+        # pr_fill = (280+2)*0.10 / 0.80000 + 0.70 = 35.95; pr_budget = 30.20 / 0.80000 + 0.70 = 38.45.
+        # price_pnl = -29.20 / 0.89740 = -32.5384... -> total = -33.24; R = -0.8645; R_at_fill = -0.9246.
+        rl = run("K-41bL")
+        self.assertEqual(rl.status, "FILLED_CLOSED")
+        self.assertEqual(rl.money["planned_risk_at_fill"], D("35.95"))
+        self.assertEqual(rl.money["planned_risk_budget"], D("38.45"))
+        self.assertEqual(rl.money["total_pnl"], D("-33.24"))
+        self.assertEqual((rl.money["R"], rl.money["R_at_fill"]), (D("-0.8645"), D("-0.9246")))
+        # K-41bS: eval_t=at(1000) rate bid=0.80000; price_pnl = -29.20 / 0.90250 = -32.3545... -> total = -33.05.
+        rs = run("K-41bS")
+        self.assertEqual(rs.status, "FILLED_CLOSED")
+        self.assertEqual(rs.money["planned_risk_at_fill"], D("35.95"))
+        self.assertEqual(rs.money["planned_risk_budget"], D("38.45"))
+        self.assertEqual(rs.money["total_pnl"], D("-33.05"))
+        self.assertEqual((rs.money["R"], rs.money["R_at_fill"]), (D("-0.8597"), D("-0.9195")))
+
+    def test_k42_no_negative_zero_and_zone_flag_only_on_marketable(self):
+        # K-42L/S: 21 nights * -0.0001 * 0.10 = -0.00021 -> 0.00 (no "-0.00" or "-0.0000").
+        for sid in ("K-42L", "K-42S"):
+            r = run(sid)
+            self.assertEqual(r.status, "FILLED_CLOSED")
+            for k in ("swap", "total_pnl"):
+                self.assertEqual(str(r.money[k]), "0.00", (sid, k))
+            for k in ("R", "R_budget", "R_at_fill"):
+                self.assertEqual(str(r.money[k]), "0.0000", (sid, k))
+        # K-42bL/S: resting_crossed beyond favourable bound fills at limit with empty zone_flag.
+        rl = run("K-42bL")
+        self.assertEqual((rl.fill_kind, rl.fill_price, rl.zone_flag), ("resting_crossed", 110050, None))
+        rs = run("K-42bS")
+        self.assertEqual((rs.fill_kind, rs.fill_price, rs.zone_flag), ("resting_crossed", 109950, None))
+
+    def test_k43_stale_mark_last_closure_and_none_on_reopen_fill(self):
+        # Two closures while open; second reopen quote must not overwrite stale_mark.
+        rl = run("K-43L")
+        self.assertEqual((rl.status, rl.stale_mark), ("OPEN_AT_END", 109960))
+        rs = run("K-43S")
+        self.assertEqual((rs.status, rs.stale_mark), ("OPEN_AT_END", 110040))
+        # Filled exactly at reopen boundary -> no closure crossed while open -> stale_mark None.
+        self.assertIsNone(run("K-43bL").stale_mark)
+        self.assertIsNone(run("K-43bS").stale_mark)
+
+    def test_k44_bar_close_gt_last_tick_and_started_before_fill(self):
+        # Bar 1 has close_t == last_tick_t (skipped); bar 2 has open_t < fill_t and hits SL -> ambiguous.
+        rl = run("K-44L")
+        self.assertEqual((rl.status, rl.exit_reason, rl.ambiguous, rl.exit_t),
+                         ("FILLED_CLOSED", "SL", True, scenarios.at(3 * scenarios.H)))
+        rs = run("K-44S")
+        self.assertEqual((rs.status, rs.exit_reason, rs.ambiguous, rs.exit_t),
+                         ("FILLED_CLOSED", "SL", True, scenarios.at(3 * scenarios.H)))
+        # Bar starting before fill hitting TP without SL -> INCOMPLETE.
+        self.assertEqual(run("K-44bL").status, "INCOMPLETE")
+        self.assertEqual(run("K-44bS").status, "INCOMPLETE")
+
+    def test_k45_event_or_timeout_in_bar_without_quote_or_with_tp_is_incomplete(self):
+        rl = run("K-45L")
+        self.assertEqual(rl.status, "INCOMPLETE")
+        self.assertIn({"event_id": "X45L", "result": "pending"}, rl.events)
+        self.assertEqual(run("K-45S").status, "INCOMPLETE")
+        rbl = run("K-45bL")
+        self.assertEqual(rbl.status, "INCOMPLETE")
+        self.assertIn({"event_id": "X45bL", "result": "pending"}, rbl.events)
+        self.assertEqual(run("K-45bS").status, "INCOMPLETE")
+
+    def test_k46_exit_event_no_position_and_pending(self):
+        rl = run("K-46L")
+        self.assertEqual(rl.status, "EXPIRED_UNFILLED")
+        self.assertEqual(rl.events, [{"event_id": "X46L", "result": "not_applicable_no_position"}])
+        rs = run("K-46S")
+        self.assertEqual(rs.status, "OPEN_AT_END")
+        self.assertEqual(rs.events, [{"event_id": "X46S", "result": "pending"}])
+
+
+class ReconstructStrict(unittest.TestCase):
+    """P0C-03-A1: reconstruct.py has no known-difference exemptions."""
+
+    def _make_ledger(self, tmp: pathlib.Path, sc: dict, *,
+                     mutate_input=None, mutate_output=None,
+                     extra_after_close=False, drop_result=False,
+                     extra_signal=False, tamper_summary=None,
+                     closed_zero_results=False) -> tuple[pathlib.Path, pathlib.Path]:
+        db = tmp / "ledger.sqlite"
+        rec_dir = tmp / "saksi_price_records"
+        rec_dir.mkdir(exist_ok=True)
+        conn = sqlite3.connect(db)
+        conn.executescript("""
+            CREATE TABLE saksi_fill_runs (
+                run_id TEXT PRIMARY KEY, simulator_version TEXT, ledger_format TEXT,
+                params_json TEXT, manifest_json TEXT, manifest_sha256 TEXT,
+                dataset_sha256 TEXT, data_origin TEXT, recorded_at TEXT
+            );
+            CREATE TABLE saksi_fill_run_signals (
+                run_id TEXT, signal_id TEXT, cohort TEXT, account_id TEXT,
+                decision TEXT, recorded_at TEXT,
+                PRIMARY KEY (run_id, signal_id, cohort, account_id)
+            );
+            CREATE TABLE saksi_fill_results (
+                result_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT, signal_id TEXT, cohort TEXT, account_id TEXT,
+                input_json TEXT, input_sha256 TEXT, price_record_sha256 TEXT,
+                output_json TEXT, output_sha256 TEXT, status TEXT,
+                account_ccy TEXT, total_pnl TEXT, r_multiple TEXT, recorded_at TEXT
+            );
+            CREATE TABLE saksi_fill_run_closures (
+                run_id TEXT PRIMARY KEY, outcome TEXT, expected_count INTEGER,
+                result_count INTEGER, abstain_count INTEGER, missing_count INTEGER,
+                last_result_seq INTEGER, counts_json TEXT,
+                results_digest_sha256 TEXT, reason TEXT, closed_at TEXT
+            );
+        """)
+        run_id = "r1"
+        manifest = reconstruct.canonical({"run_id": run_id})
+        m_sha = reconstruct.sha256_hex(manifest.encode("utf-8"))
+        conn.execute(
+            "INSERT INTO saksi_fill_runs VALUES (?,?,?,?,?,?,?,?,?)",
+            (run_id, "saksi-fill-v1", reconstruct.LEDGER_FORMAT, "{}",
+             manifest, m_sha, "0" * 64, "synthetic", "2025-01-06T00:00:00Z"),
+        )
+        sc_copy = copy.deepcopy(sc)
+        ticks = sc_copy.pop("ticks")
+        rec_bytes = reconstruct.canonical({"ticks": ticks}).encode("utf-8")
+        rec_sha = reconstruct.sha256_hex(rec_bytes)
+        (rec_dir / f"{rec_sha}.json").write_bytes(rec_bytes)
+
+        out = reconstruct._plain(ref_core.simulate(sc).as_dict())
+        if mutate_input:
+            mutate_input(sc_copy)
+        if mutate_output:
+            mutate_output(out)
+        in_json = reconstruct.canonical(sc_copy)
+        out_json = reconstruct.canonical(out)
+        in_sha = reconstruct.sha256_hex(in_json.encode("utf-8"))
+        out_sha = reconstruct.sha256_hex(out_json.encode("utf-8"))
+        money = out.get("money") if isinstance(out.get("money"), dict) else {}
+        sig_id = sc["signal"]["signal_id"]
+        cohort = "primary_signal_quality"
+        acct = "a1"
+
+        conn.execute("INSERT INTO saksi_fill_run_signals VALUES (?,?,?,?,?,?)",
+                     (run_id, sig_id, cohort, acct, "TRADE", "2025-01-06T00:00:00Z"))
+        if extra_signal:
+            conn.execute("INSERT INTO saksi_fill_run_signals VALUES (?,?,?,?,?,?)",
+                         (run_id, "SIG-MISS", cohort, acct, "TRADE", "2025-01-06T00:00:00Z"))
+
+        entries = []
+        last_seq = None
+        if not drop_result and not closed_zero_results:
+            total_pnl = tamper_summary if tamper_summary is not None else money.get("total_pnl")
+            cur = conn.execute(
+                "INSERT INTO saksi_fill_results"
+                "(run_id,signal_id,cohort,account_id,input_json,input_sha256,price_record_sha256,"
+                "output_json,output_sha256,status,account_ccy,total_pnl,r_multiple,recorded_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, sig_id, cohort, acct, in_json, in_sha, rec_sha,
+                 out_json, out_sha, out["status"], sc["account_ccy"],
+                 total_pnl, money.get("R"), "2025-01-06T00:00:00Z"),
+            )
+            last_seq = cur.lastrowid
+            entries.append((sig_id, cohort, acct, in_sha, rec_sha, out_sha))
+
+        if extra_after_close:
+            conn.execute(
+                "INSERT INTO saksi_fill_results"
+                "(run_id,signal_id,cohort,account_id,input_json,input_sha256,price_record_sha256,"
+                "output_json,output_sha256,status,account_ccy,total_pnl,r_multiple,recorded_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, "SIG-AFTER", cohort, acct, in_json, in_sha, rec_sha,
+                 out_json, out_sha, out["status"], sc["account_ccy"],
+                 money.get("total_pnl"), money.get("R"), "2025-01-06T00:00:00Z"),
+            )
+
+        digest = reconstruct.results_digest(run_id, entries)
+        expected_cnt = 1 if not extra_signal else 2
+        conn.execute(
+            "INSERT INTO saksi_fill_run_closures VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (run_id, "CLOSED", expected_cnt, len(entries), 0, 0,
+             last_seq, "{}", digest, "ok", "2025-01-06T00:00:00Z"),
+        )
+        conn.commit()
+        conn.close()
+        return db, rec_dir
+
+    def _sc_e05(self):
+        return next(s for s in scenarios.execution() if s["id"] == "E-05")
+
+    def test_clean_ledger_exits_zero(self):
+        with tempfile.TemporaryDirectory() as d:
+            db, rec = self._make_ledger(pathlib.Path(d), self._sc_e05())
+            rep = reconstruct.reconstruct(db, rec)
+            self.assertEqual((rep["same"], rep["total"], reconstruct.unexplained(rep)), (1, 1, 0))
+            self.assertEqual(reconstruct.main([str(db), "--records", str(rec)]), 0)
+
+    def test_evaluator_error_is_unexplained_exit_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            db, rec = self._make_ledger(
+                pathlib.Path(d), self._sc_e05(),
+                mutate_input=lambda s: s["params"].pop("slippage_points"),
+            )
+            rep = reconstruct.reconstruct(db, rec)
+            self.assertGreaterEqual(reconstruct.unexplained(rep), 1)
+            self.assertTrue(any(e["error"] == "EvaluatorError" for e in rep["errors"]))
+            self.assertEqual(reconstruct.main([str(db), "--records", str(rec)]), 1)
+
+    def test_stale_mark_diff_is_unexplained_exit_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            db, rec = self._make_ledger(
+                pathlib.Path(d), self._sc_e05(),
+                mutate_output=lambda o: o.update(stale_mark=123456),
+            )
+            rep = reconstruct.reconstruct(db, rec)
+            self.assertEqual(rep["differ"][0]["fields"], ["stale_mark"])
+            self.assertEqual(reconstruct.unexplained(rep), 1)
+            self.assertEqual(reconstruct.main([str(db), "--records", str(rec)]), 1)
+
+    def test_result_after_closure_and_extra_signal_and_summary_and_zero_results(self):
+        with tempfile.TemporaryDirectory() as d:
+            db, rec = self._make_ledger(pathlib.Path(d), self._sc_e05(), extra_after_close=True)
+            rep = reconstruct.reconstruct(db, rec)
+            self.assertTrue(any(e["error"] == "ResultAfterClosure" for e in rep["errors"]))
+            self.assertTrue(any(e["error"] == "ResultWithoutTradeSignal" for e in rep["errors"]))
+            self.assertGreaterEqual(reconstruct.unexplained(rep), 1)
+        with tempfile.TemporaryDirectory() as d:
+            db, rec = self._make_ledger(pathlib.Path(d), self._sc_e05(), extra_signal=True)
+            rep = reconstruct.reconstruct(db, rec)
+            self.assertTrue(any(e["error"] == "MissingResultForSignal" for e in rep["errors"]))
+        with tempfile.TemporaryDirectory() as d:
+            db, rec = self._make_ledger(pathlib.Path(d), self._sc_e05(), tamper_summary="5")
+            rep = reconstruct.reconstruct(db, rec)
+            self.assertTrue(any(e["error"] == "SummaryColumnMismatch" for e in rep["errors"]))
+            self.assertEqual(rep["same"], 0)
+        with tempfile.TemporaryDirectory() as d:
+            db, rec = self._make_ledger(pathlib.Path(d), self._sc_e05(), closed_zero_results=True)
+            rep = reconstruct.reconstruct(db, rec)
+            self.assertTrue(any(e["error"] == "ClosedRunWithoutResults" for e in rep["errors"]))
+            self.assertEqual(reconstruct.main([str(db), "--records", str(rec)]), 1)
 
 
 class Quality(unittest.TestCase):

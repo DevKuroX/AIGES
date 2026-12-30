@@ -80,7 +80,7 @@ Order tidak dibuat, diperiksa berurutan: `LOCKOUT` aktif pada `t0` → `NOT_CREA
 - `cancel_confirmed = false`: order tetap bisa terisi sampai expiry dan diproses sebagai posisi biasa; bila tidak terisi, status `CANCEL_UNCONFIRMED`.
 - Posisi yang sudah terisi tidak terpengaruh `LOCKOUT`.
 
-`R_at_fill` (diagnostik) kosong bila `planned_risk_at_fill <= 0`, misalnya saat harga melompati SL sebelum order terisi. Kecocokan A dan B membandingkan semua field kecuali teks bebas `notes`.
+`R_at_fill` (diagnostik) kosong (ditulis `null` di JSON, sama seperti `exit_t` dan `zone_flag`) bila `planned_risk_at_fill <= 0`, misalnya saat harga melompati SL sebelum order terisi. Kecocokan A dan B membandingkan semua field kecuali teks bebas `notes`.
 
 **Keputusan lead (audit PR #161, wewenang K-57; `P0C-01-B-A1`..`A4`):**
 

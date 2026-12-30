@@ -62,13 +62,14 @@ class Ledger:
             self.conn.execute(
                 "INSERT INTO saksi_fill_run_signals VALUES (?, ?, ?, ?, 'TRADE', ?)",
                 (run_id, i, COHORT, ACCOUNT, T))
+            money = out_obj.get("money") if isinstance(out_obj.get("money"), dict) else {}
             self.conn.execute(
                 "INSERT INTO saksi_fill_results (run_id, signal_id, cohort, account_id, input_json,"
                 " input_sha256, price_record_sha256, output_json, output_sha256, status,"
                 " account_ccy, total_pnl, r_multiple, recorded_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (run_id, i, COHORT, ACCOUNT, inp, e[3], price, out, e[5], out_obj["status"],
-                 fx["account_ccy"], T))
+                 fx["account_ccy"], money.get("total_pnl"), money.get("R"), T))
         if close:
             last = self.conn.execute(
                 "SELECT MAX(result_seq) FROM saksi_fill_results WHERE run_id = ?", (run_id,)).fetchone()[0]
@@ -92,10 +93,10 @@ class ReconstructTest(unittest.TestCase):
 
     def test_all_scenarios_reconstruct_field_for_field(self):
         ids = fixture_ids()
-        self.assertEqual(len(ids), 67)
+        self.assertEqual(len(ids), 91)
         self.ledger.run("all", ids)
         rep = self.ledger.check()
-        self.assertEqual((rep["same"], rep["total"], rep[rc.KNOWN]), (67, 67, 0), rep["differ"])
+        self.assertEqual((rep["same"], rep["total"]), (91, 91), rep["differ"])
         self.assertEqual(rc.unexplained(rep), 0, rep)
         self.assertEqual(rep["runs"][0]["digest"], "ok")
 
@@ -125,18 +126,19 @@ class ReconstructTest(unittest.TestCase):
         self.ledger.run("r", ["E-05"], output=change)
         rep = self.ledger.check()
         self.assertEqual(rep["differ"], [{"result": f"r/E-05/{COHORT}/{ACCOUNT}",
-                                          "known": None, "fields": ["exit_reason"]}])
+                                          "fields": ["exit_reason"]}])
         self.assertEqual(rc.unexplained(rep), 1)
 
-    def test_stale_mark_only_difference_is_counted_as_known_by_name(self):
+    def test_stale_mark_only_difference_is_unexplained(self):
         def change(_id, out):
             out["stale_mark"] = 1
             return out
         self.ledger.run("r", ["E-05"], output=change)
         rep = self.ledger.check()
-        self.assertEqual(rep[rc.KNOWN], 1)
-        self.assertEqual(rep["differ"][0]["known"], rc.KNOWN)
-        self.assertEqual(rc.unexplained(rep), 0)
+        self.assertEqual(rep["differ"], [{"result": f"r/E-05/{COHORT}/{ACCOUNT}",
+                                          "fields": ["stale_mark"]}])
+        self.assertEqual(rep["same"], 0)
+        self.assertEqual(rc.unexplained(rep), 1)
 
     def test_wrong_closure_digest_is_reported(self):
         self.ledger.run("r", ["E-05"], digest="0" * 64)

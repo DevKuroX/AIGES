@@ -7969,18 +7969,11 @@ mod p0c03 {
         panic!("neither python3 nor python is available to run reconstruct.py");
     }
 
-    fn python_counts(rep: &serde_json::Value) -> (i64, i64, i64, usize, usize) {
-        let unexplained = rep["differ"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|d| d["known"].is_null())
-            .count();
+    fn python_counts(rep: &serde_json::Value) -> (i64, i64, usize, usize) {
         (
             rep["same"].as_i64().unwrap(),
             rep["total"].as_i64().unwrap(),
-            rep["P0C-01-A-F3"].as_i64().unwrap(),
-            unexplained,
+            rep["differ"].as_array().unwrap().len(),
             rep["errors"].as_array().unwrap().len(),
         )
     }
@@ -8002,13 +7995,9 @@ mod p0c03 {
         println!("P0C-03 PoC Rust: {same}/{total} output hash sama");
         assert_eq!((same, total), (3, 3));
         let rep = python_reconstruct(&dir.db());
-        let (psame, ptotal, known, unexplained, errors) = python_counts(&rep);
-        println!("P0C-03 PoC Python: {psame}/{ptotal} field sama, P0C-01-A-F3 {known}, lain {unexplained}, galat {errors}");
-        assert_eq!(
-            (psame, ptotal, known, unexplained, errors),
-            (3, 3, 0, 0, 0),
-            "{rep}"
-        );
+        let (psame, ptotal, differ, errors) = python_counts(&rep);
+        println!("P0C-03 PoC Python: {psame}/{ptotal} field sama, beda {differ}, galat {errors}");
+        assert_eq!((psame, ptotal, differ, errors), (3, 3, 0, 0), "{rep}");
     }
 
     /// Criterion 2: all reference scenarios written, closed and reconstructed.
@@ -8016,7 +8005,7 @@ mod p0c03 {
     fn p0c03_all_scenarios_reconstruct_with_rust_and_python() {
         let dir = TempDir::new("p0c03-all");
         let ids = all_fixture_ids();
-        assert_eq!(ids.len(), 67, "reference scenario count changed");
+        assert_eq!(ids.len(), 91, "reference scenario count changed");
         {
             let mut store = SqliteMarketStore::open(&dir.db()).unwrap();
             write_run(&mut store, "all", &ids, true);
@@ -8024,15 +8013,11 @@ mod p0c03 {
         }
         let (same, total) = rust_reconstruct(&dir.db(), "all");
         println!("P0C-03 Rust: {same}/{total} output hash sama");
-        assert_eq!((same, total), (67, 67));
+        assert_eq!((same, total), (91, 91));
         let rep = python_reconstruct(&dir.db());
-        let (psame, ptotal, known, unexplained, errors) = python_counts(&rep);
-        println!("P0C-03 Python: {psame}/{ptotal} field sama, P0C-01-A-F3 {known}, lain {unexplained}, galat {errors}");
-        assert_eq!(
-            (psame, ptotal, known, unexplained, errors),
-            (67, 67, 0, 0, 0),
-            "{rep}"
-        );
+        let (psame, ptotal, differ, errors) = python_counts(&rep);
+        println!("P0C-03 Python: {psame}/{ptotal} field sama, beda {differ}, galat {errors}");
+        assert_eq!((psame, ptotal, differ, errors), (91, 91, 0, 0), "{rep}");
     }
 
     /// M1: every input field survives the ledger (the re-read input is identical).
@@ -8660,7 +8645,7 @@ mod p0c03 {
         assert_eq!(c.result_count, all.len() as i64);
         assert!(store.check_saksi_fill_ledger().unwrap().is_clean());
         drop(store);
-        assert_eq!(rust_reconstruct(&dir.db(), "killed"), (67, 67));
+        assert_eq!(rust_reconstruct(&dir.db(), "killed"), (91, 91));
 
         // Abandon on the copy: nothing is deleted and the run is never reported.
         let mut store = SqliteMarketStore::open(&copy.db()).unwrap();
