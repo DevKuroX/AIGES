@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0C-03 |
-| Status | Siap |
+| Status | Selesai |
 | Task | C-03 |
 | Risiko | Critical |
 | Mode | Single |
