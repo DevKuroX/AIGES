@@ -607,7 +607,7 @@ mod tests {
             before = snapshot(&conn);
         }
         let store = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(store.current_schema_version().unwrap(), 22);
+        assert_eq!(store.current_schema_version().unwrap(), 23);
         let has_registry_version: i64 = store
             .conn
             .query_row(
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(new_counts, (0, 0));
         drop(store);
         let reopened = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(reopened.current_schema_version().unwrap(), 22);
+        assert_eq!(reopened.current_schema_version().unwrap(), 23);
         assert_eq!(snapshot(&reopened.conn), after);
     }
 

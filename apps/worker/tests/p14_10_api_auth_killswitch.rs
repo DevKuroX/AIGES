@@ -1741,7 +1741,11 @@ fn k_migration_v18_to_v19_data_intact() {
              DROP TABLE IF EXISTS listing_registry_versions;
              DROP TABLE IF EXISTS market_profile_versions;
              DROP TABLE IF EXISTS order_assessment_evidence;
-             DROP TABLE IF EXISTS position_stop_loss_changes;",
+             DROP TABLE IF EXISTS position_stop_loss_changes;
+             DROP TABLE IF EXISTS saksi_fill_run_closures;
+             DROP TABLE IF EXISTS saksi_fill_results;
+             DROP TABLE IF EXISTS saksi_fill_run_signals;
+             DROP TABLE IF EXISTS saksi_fill_runs;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1762,7 +1766,7 @@ fn k_migration_v18_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 22, "DB must be upgraded to latest version 22");
+    assert_eq!(ver, 23, "DB must be upgraded to latest version 23");
 
     let has_devices: i64 = conn
         .query_row(
@@ -1832,7 +1836,11 @@ fn k_migration_v17_to_v19_data_intact() {
              DROP TABLE IF EXISTS listing_registry_versions;
              DROP TABLE IF EXISTS market_profile_versions;
              DROP TABLE IF EXISTS order_assessment_evidence;
-             DROP TABLE IF EXISTS position_stop_loss_changes;",
+             DROP TABLE IF EXISTS position_stop_loss_changes;
+             DROP TABLE IF EXISTS saksi_fill_run_closures;
+             DROP TABLE IF EXISTS saksi_fill_results;
+             DROP TABLE IF EXISTS saksi_fill_run_signals;
+             DROP TABLE IF EXISTS saksi_fill_runs;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1852,7 +1860,7 @@ fn k_migration_v17_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 22, "DB must reach latest version 22 from v17");
+    assert_eq!(ver, 23, "DB must reach latest version 23 from v17");
 
     let has_orders: i64 = conn
         .query_row(

@@ -84,7 +84,7 @@ jobs:
       - name: Run reference evaluator tests and self-check
         run: |
           cd tests/saksi_reference
-          python -m unittest test_ref
+          python -m unittest test_ref test_reconstruct
           python run.py
 
       - name: Fixtures and expected results must be unchanged

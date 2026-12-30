@@ -46,6 +46,7 @@ mod jobs;
 mod migrations;
 mod raw_payloads;
 pub mod registry;
+mod saksi_ledger;
 mod saksi_versions;
 mod teams;
 mod tick_segments;
@@ -89,6 +90,12 @@ pub use raw_payloads::{
 pub use registry::{
     load_listing_registry_as_of, load_market_profile_as_of, persist_registry_profile_bundle,
     PersistRegistryOutcome,
+};
+pub use saksi_ledger::{
+    saksi_fill_results_digest, SaksiDataOrigin, SaksiFillClosure, SaksiFillCohort, SaksiFillResult,
+    SaksiFillRun, SaksiFillRunState, SaksiFillSignal, SaksiFillStoredResult,
+    SaksiLedgerIntegrityReport, SaksiResultKey, SaksiSignalDecision, SAKSI_FILL_DIGEST_VERSION,
+    SAKSI_PRICE_RECORD_DIR,
 };
 pub use saksi_versions::{
     hash_daily_bar_version, hash_daily_bar_versions, pick_version_known_at,
@@ -3693,7 +3700,8 @@ mod tests {
                 (19, "api_auth".to_string()),
                 (20, "account_safety".to_string()),
                 (21, "versioned_registry_profiles".to_string()),
-                (22, "position_stop_loss_changes".to_string())
+                (22, "position_stop_loss_changes".to_string()),
+                (23, "saksi_fill_ledger".to_string())
             ]
         );
 
@@ -3706,7 +3714,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 22);
+        assert_eq!(count, 23);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3740,7 +3748,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 23, "rejected database must keep its version rows");
+        assert_eq!(rows, 24, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }
