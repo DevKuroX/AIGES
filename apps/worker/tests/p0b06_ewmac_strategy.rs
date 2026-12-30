@@ -550,7 +550,7 @@ fn criterion1_10_12_13_14_full_pipeline_matches_python_oracle_and_is_reproducibl
     for (table, count) in legacy {
         assert_eq!(count, 0, "EWMAC must never write to {table}");
     }
-    assert_eq!(store1.current_schema_version().unwrap(), 20);
+    assert_eq!(store1.current_schema_version().unwrap(), 21);
 
     // Criterion 1: Compare EVERY decision date's indicator values, direction, levels & timeout
     // against independent Python reference oracle (`tests/ewmac_reference/ewmac_ref.py`).
