@@ -1,4 +1,4 @@
-# Batch P21-04 — P2-E1 pengiriman order manual dari UI
+# Batch P21-04 — P2-E1 order manual lewat Engine API
 
 | Field | Nilai |
 |---|---|
@@ -8,20 +8,20 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/execution/, crates/risk-event/, apps/worker/src/api/, apps/client/, docs/reports/P21-04.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | apps/worker/src/api/, apps/worker/src/manual_ticket.rs, apps/worker/tests/p2104_manual_order_api.rs, crates/storage/src/execution_safety.rs (pembaca), docs/reports/P21-04.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p21-04-p2e1-manual-order |
 | Laporan | docs/reports/P21-04.md |
 
-> **Status Draft.** Batch ini memetakan pekerjaan ke depan agar seluruh jalur 0→live terlihat. Isinya baru kerangka. Auditor melengkapi Bab 3–5 (keputusan owner, pekerjaan rinci, mutasi) dan memvalidasi `Touches` serta `Paralel dengan` saat dependensinya hampir selesai, lalu status naik ke `Siap`. **Jangan dikerjakan selama masih Draft.**
+> **Status Draft**, isi Bab 3–5 dilengkapi lead (30 Des 2026, K-57). Naik ke `Siap` saat P15-02 `Selesai`. Layarnya dipisah ke [P21-06](P21-06-p2e1-manual-order-ui.md).
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
 ## 1. MVP
 
-- **Masalah / tujuan:** P2-E1 pengiriman order manual dari UI. Isi task dan acceptance ada di ROADMAP (P2-E1) dan PRD (§2); tidak disalin ke sini.
-- **Dependensi (harus `Selesai` di STATUS):** P21-02, P14-03
+- **Masalah / tujuan:** pengguna yang sudah masuk bisa menilai, mengonfirmasi, mengirim, dan menutup order manual lewat Engine API. Dispatcher, token, dan penilaian risiko sudah ada, tetapi belum ada yang memanggilnya dari proses nyata.
+- **Dependensi (harus `Selesai` di STATUS):** P15-02, P14-10. P21-01 dan P21-02 sudah lulus uji akun demo.
 - **Keputusan owner yang dibutuhkan:** —
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P2_EXECUTION.md`](../milestones/P2_EXECUTION.md).
 
@@ -29,35 +29,36 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 - PRD: FR-BOT-29, FR-BOT-11, FR-RISK-10, FR-SAKSI-17
 - ARCHITECTURE: ARCHITECTURE Bab 6, 10, 12, ADR-039
-- **Acuan UI wajib (K-20):** [`docs/ui/reference/`](../../ui/reference/README.md), [`design.md`](../../design.md), [`PRODUCT.md`](../../PRODUCT.md)
-- Skill UI wajib (K-19): [`.agent/skills/README.md`](../../../.agent/skills/README.md)
 - ROADMAP: P2-E1; milestone [`milestones/P2_EXECUTION.md`](../milestones/P2_EXECUTION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan
 
 ## 3. Keputusan owner yang berlaku
 
-K-21: pelanggaran batas risiko oleh order manual hanya diperingatkan. K-23: kill switch menolak entry manual, dan akun live dibuka setelah bukti demo batch ini tercatat. K-20 untuk tampilan.
+K-21: pelanggaran batas risiko oleh order manual hanya diperingatkan. K-23: kill switch menolak entry manual; akun live baru dibuka sesudah bukti demo. K-57: hanya akun demo, token 60 detik (sementara), `UNKNOWN` = rekonsiliasi. Jeda penyelesaian manual 30 detik (sementara, butir 8 daftar keputusan).
 
 ## 4. Pekerjaan
 
-Layar acuan: `desktop-02`, `desktop-03`, `desktop-14` sampai `16`, `android-02`, `android-03`, `android-14` sampai `16`.
+Semua perintah memakai penjaga P14-10 (Origin, sesi, CSRF, batas badan, catatan perintah). Pelaku selalu dari sesi, tidak pernah dari badan permintaan.
 
-- Command order manual di Engine API: buka, ubah SL/TP, tutup sebagian, dan tutup.
-- Token asal `MANUAL` yang memuat verdict dan peringatan yang ditampilkan.
-- Pencatatan di ledger dan penilaian SAKSI terpisah dari bot.
-
-_Rincian lain diisi saat batch naik ke Siap._
+1. **`POST /v1/orders/preview`.** Mengumpulkan keadaan akun, kuotasi, spesifikasi, kalender, event, dan kondisi operasional, lalu memanggil `assess_manual_order`. Mengembalikan semua peringatan, rugi bila kena SL (uang dan persen), penolakan, dan `preview_id` yang terikat pada hash permintaan, verdict, dan peringatan. Tidak menerbitkan token.
+2. **`POST /v1/orders/confirm`.** Menerima `preview_id` dan pernyataan bahwa peringatan sudah dibaca. **Menilai ulang** dengan data terbaru. Bila verdict, peringatan, atau harga terburuk berubah, permintaan ditolak dan pengguna harus melihat preview baru. Bila sama: token `MANUAL` terbit dan dipakai sekali oleh `submit_manual_order`.
+3. **`POST /v1/positions/{id}/close`** (penuh atau sebagian) dan **`POST /v1/positions/{id}/tighten-stop`**. Tidak dihalangi batas risiko, kill switch, entry terkunci, atau mismatch (`FR-BOT-29` c). Melebarkan atau menghapus SL belum disediakan.
+4. **`GET /v1/orders`, `/v1/positions`, `/v1/account-safety`** (baca): status order, posisi, perlindungan SL, entry aktif atau terkunci, hasil dan umur rekonsiliasi.
+5. **`POST /v1/entry/activate`, `/deactivate`, `/v1/orders/{id}/resolve`, `/v1/positions/{id}/acknowledge`**: pembungkus fungsi P15-02 dan P21-02.
+6. **Kuotasi** dari aliran tick dengan umur dan spread diperiksa (`FR-RISK-08`). `latest_bid_ask` milik alat uji dilarang dipakai (`P21-01-A12`). Kuotasi tidak ada atau basi = ditolak.
+7. **Klik ganda.** Klien mengirim kunci permintaan; kunci sama mengembalikan hasil yang sama, kunci sama dengan isi berbeda ditolak.
+8. Data yang tidak ada (kalender ekonomi, profil gap, model biaya) ditulis "tidak bisa dihitung" di peringatan, tidak diam-diam dianggap aman.
+9. Hanya satu proses yang memegang adapter dan dispatcher. Jalan bersama siklus `account-safety` milik P15-02.
 
 ## 5. Test dan uji mutasi
 
-- Mutasi wajib: bot, worker, AI, atau MCP meminta token `MANUAL`, dan persetujuan L2 yang mengaku `MANUAL`, harus ditolak dan tercatat.
-- Mutasi wajib: order manual saat kill switch aktif, equity tidak valid, data basi, atau rekonsiliasi mismatch harus ditolak; menutup posisi pada semua kondisi itu tetap berhasil. Melebarkan stop loss saat kill switch aktif ditolak.
-- Akun live terkunci sampai bukti demo tercatat.
-- Mutasi wajib: order bot dengan pelanggaran yang sama tetap ditolak.
-- Order manual di atas batas terkirim hanya setelah peringatannya ditampilkan dan dikonfirmasi.
-- Status order tidak diketahui memicu rekonsiliasi, bukan kirim ulang.
-
-_Rincian lain diisi saat batch naik ke Siap._
+- PoC lebih dulu: harga bergerak melewati harga terburuk antara preview dan confirm, 1.000 urutan acak lawan server tiruan; 0 order terkirim dengan verdict atau harga yang tidak dilihat pengguna.
+- Penolakan yang tercatat: `preview_id` milik sesi lain, kedaluwarsa, dipakai dua kali, atau isinya diubah; bot, worker, AI, MCP, atau persetujuan L2 yang mengaku `MANUAL`; tiap kondisi `FR-BOT-29` (b).
+- Penutupan berhasil pada semua kondisi itu.
+- Order di atas batas risiko terkirim hanya sesudah peringatannya dikonfirmasi; order bot dengan pelanggaran sama ditolak.
+- Server mati di antara confirm dan jawaban: panggilan ulang dengan kunci sama tidak mengirim dua kali.
+- Mutasi wajib: lewati penilaian ulang; terima `preview_id` sesi lain; pelaku dari badan; kuotasi basi diterima; peringatan tidak diikat ke token; kunci permintaan diabaikan; penutupan ikut diblokir; data hilang dianggap aman.
+- Sesudah audit, lead menjalankan alur penuh di akun demo dengan volume minimum.
 
 ## 6. Validation gates
 
