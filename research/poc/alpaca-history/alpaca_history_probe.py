@@ -451,19 +451,24 @@ def uji_4():
 
 def uji_5():
     print("=== Uji 5: Tarik ulang dan hash ===")
-    hasil = {}
+    # Checkpoint: muat hasil yang sudah ada
+    hasil = _ringkasan.get("uji_5", {})
     for sym in SYMBOLS:
         for tf in ("1Day", "1Hour"):
             for adj in ("raw", "split"):
                 label = f"{sym}_{tf}_{adj}"
                 old_path = DATA_DIR / f"{sym}_{tf}_{adj}_run1.json"
+                # Skip bila sudah dibandingkan (run2 selesai)
+                if label in hasil and hasil[label].get("compared"):
+                    print(f"  {label}: sudah dibandingkan, lewati")
+                    continue
                 if not old_path.exists():
                     # Tarikan pertama belum ada — simpan sekarang
                     print(f"  Tarikan pertama {label}...")
                     bars = fetch_all_bars(sym, tf, adj)
                     h = hashlib.sha256(json.dumps(bars, sort_keys=True).encode()).hexdigest()
                     with open(old_path, "w") as f:
-                        json.dump({"hash": h, "count": len(bars)}, f)
+                        json.dump({"hash": h, "count": len(bars), "ts": time.time()}, f)
                     hasil[label] = {"run1_hash": h, "run1_count": len(bars), "compared": False}
                     print(f"    tarikan pertama tersimpan, hash={h[:16]}...")
                 else:
@@ -487,9 +492,16 @@ def uji_5():
                     if not match:
                         print(f"FAIL: {label} hash berbeda antara tarikan 1 dan 2", file=sys.stderr)
                         sys.exit(1)
+                # Checkpoint per label
+                _ringkasan["uji_5"] = hasil
+                _save_ringkasan()
     _ringkasan["uji_5"] = hasil
     _save_ringkasan()
-    print("Uji 5: OK")
+    all_compared = all(v.get("compared") for v in hasil.values())
+    if not all_compared:
+        print("Uji 5: run1 tersimpan, jalankan lagi >=1 jam kemudian untuk run2")
+    else:
+        print("Uji 5: OK")
 
 
 def uji_6():

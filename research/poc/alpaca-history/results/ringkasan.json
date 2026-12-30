@@ -945,5 +945,172 @@
       "max_diff_pct": 2.335,
       "note": "Selisih open > 0 kemungkinan karena bar jam sebelum/sesudah sesi dimasukkan ke hari berbeda"
     }
+  },
+  "uji_5": {
+    "AAPL_1Day_raw": {
+      "run1_hash": "0542400b7ce74f7d502bff6b2f512bf03f9c49f9e0176fb677621f8302f590bc",
+      "run2_hash": "0542400b7ce74f7d502bff6b2f512bf03f9c49f9e0176fb677621f8302f590bc",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "AAPL_1Day_split": {
+      "run1_hash": "f594ca1f15552eaa2d7761ba38353463e09bbc32d8493dde4ae59460898b46f7",
+      "run2_hash": "f594ca1f15552eaa2d7761ba38353463e09bbc32d8493dde4ae59460898b46f7",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "AAPL_1Hour_raw": {
+      "run1_hash": "c3c980a37337c64f396772715cf4184e12ee657d6c259988934582d44937f3d3",
+      "run2_hash": "c3c980a37337c64f396772715cf4184e12ee657d6c259988934582d44937f3d3",
+      "count_run1": 43309,
+      "count_run2": 43309,
+      "match": true,
+      "compared": true
+    },
+    "AAPL_1Hour_split": {
+      "run1_hash": "02d87843740e83ebbf39e2e7fd5584e41e4f5fa2adf6314691a8543d769fe505",
+      "run2_hash": "02d87843740e83ebbf39e2e7fd5584e41e4f5fa2adf6314691a8543d769fe505",
+      "count_run1": 43309,
+      "count_run2": 43309,
+      "match": true,
+      "compared": true
+    },
+    "MSFT_1Day_raw": {
+      "run1_hash": "d758fab11f1216075df102f680c07cb46833836163224451666505f03ef67a91",
+      "run2_hash": "d758fab11f1216075df102f680c07cb46833836163224451666505f03ef67a91",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "MSFT_1Day_split": {
+      "run1_hash": "d758fab11f1216075df102f680c07cb46833836163224451666505f03ef67a91",
+      "run2_hash": "d758fab11f1216075df102f680c07cb46833836163224451666505f03ef67a91",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "MSFT_1Hour_raw": {
+      "run1_hash": "56aceeaf352b3bd02779e5e13c47958da159c51ba75a065ab40106a74452f8c4",
+      "run2_hash": "56aceeaf352b3bd02779e5e13c47958da159c51ba75a065ab40106a74452f8c4",
+      "count_run1": 42133,
+      "count_run2": 42133,
+      "match": true,
+      "compared": true
+    },
+    "MSFT_1Hour_split": {
+      "run1_hash": "56aceeaf352b3bd02779e5e13c47958da159c51ba75a065ab40106a74452f8c4",
+      "run2_hash": "56aceeaf352b3bd02779e5e13c47958da159c51ba75a065ab40106a74452f8c4",
+      "count_run1": 42133,
+      "count_run2": 42133,
+      "match": true,
+      "compared": true
+    },
+    "NVDA_1Day_raw": {
+      "run1_hash": "d9b41710fce920c5a98fc18499d0bab9f81235cdec891189331cef69806d72a7",
+      "run2_hash": "d9b41710fce920c5a98fc18499d0bab9f81235cdec891189331cef69806d72a7",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "NVDA_1Day_split": {
+      "run1_hash": "1d7e0966f88c78d40e38a192e4edf22ee2b0120f7703aad7e6ad5c24a1bf93ac",
+      "run2_hash": "1d7e0966f88c78d40e38a192e4edf22ee2b0120f7703aad7e6ad5c24a1bf93ac",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "NVDA_1Hour_raw": {
+      "run1_hash": "5a6976feed74b374841631661eca76a4ddbef6d1c587f9dd706771c30333312f",
+      "run2_hash": "5a6976feed74b374841631661eca76a4ddbef6d1c587f9dd706771c30333312f",
+      "count_run1": 42084,
+      "count_run2": 42084,
+      "match": true,
+      "compared": true
+    },
+    "NVDA_1Hour_split": {
+      "run1_hash": "0ea68d49db567de1574231d9413468f4066749afc63d41b95a060ce8c100afd4",
+      "run2_hash": "0ea68d49db567de1574231d9413468f4066749afc63d41b95a060ce8c100afd4",
+      "count_run1": 42084,
+      "count_run2": 42084,
+      "match": true,
+      "compared": true
+    },
+    "TSLA_1Day_raw": {
+      "run1_hash": "ae7fe6772ab7cea1cb7996474140d34ffee11e7b0f39d65ac3ae89cc01900f13",
+      "run2_hash": "ae7fe6772ab7cea1cb7996474140d34ffee11e7b0f39d65ac3ae89cc01900f13",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "TSLA_1Day_split": {
+      "run1_hash": "140d1c1c29db1c3ce90d7406efdaba39ee89e5b2c1d9da7ba93569c7a6f59449",
+      "run2_hash": "140d1c1c29db1c3ce90d7406efdaba39ee89e5b2c1d9da7ba93569c7a6f59449",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "TSLA_1Hour_raw": {
+      "run1_hash": "74c65a566c5371c2ec916d12490f56bd78074f12114b3a2129684a674e157356",
+      "run2_hash": "74c65a566c5371c2ec916d12490f56bd78074f12114b3a2129684a674e157356",
+      "count_run1": 42852,
+      "count_run2": 42852,
+      "match": true,
+      "compared": true
+    },
+    "TSLA_1Hour_split": {
+      "run1_hash": "10896c6015f8ef7c2e5ea637c67a7f813e87a6c3b9050bab32a255861960197d",
+      "run2_hash": "10896c6015f8ef7c2e5ea637c67a7f813e87a6c3b9050bab32a255861960197d",
+      "count_run1": 42852,
+      "count_run2": 42852,
+      "match": true,
+      "compared": true
+    },
+    "AMZN_1Day_raw": {
+      "run1_hash": "6c9e5570814bb654571d33740b7e421daaa9b563a6efdad511cf77d70a817b07",
+      "run2_hash": "6c9e5570814bb654571d33740b7e421daaa9b563a6efdad511cf77d70a817b07",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "AMZN_1Day_split": {
+      "run1_hash": "3d85662fc928360a8405da102cfc19f3077f47a69aa5e7429338d8810e9a29f1",
+      "run2_hash": "3d85662fc928360a8405da102cfc19f3077f47a69aa5e7429338d8810e9a29f1",
+      "count_run1": 2761,
+      "count_run2": 2761,
+      "match": true,
+      "compared": true
+    },
+    "AMZN_1Hour_raw": {
+      "run1_hash": "893d650ea17f189b085833e5178d1ab01643dbb9eaef5321ca9e021408fa29bd",
+      "run2_hash": "893d650ea17f189b085833e5178d1ab01643dbb9eaef5321ca9e021408fa29bd",
+      "count_run1": 41416,
+      "count_run2": 41416,
+      "match": true,
+      "compared": true
+    },
+    "AMZN_1Hour_split": {
+      "run1_hash": "0f47a3f1e9d81c64f6383b13745474b993624204598e42b6d5993ca3f5aad00e",
+      "run2_hash": "0f47a3f1e9d81c64f6383b13745474b993624204598e42b6d5993ca3f5aad00e",
+      "count_run1": 41416,
+      "count_run2": 41416,
+      "match": true,
+      "compared": true
+    }
+  },
+  "uji_9": {
+    "total_requests": 0,
+    "http_429": 0,
+    "note": "Dicatat sejak awal sesi ini saja"
   }
 }
