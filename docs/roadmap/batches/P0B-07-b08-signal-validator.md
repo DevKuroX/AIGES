@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-07 |
-| Status | Review |
+| Status | Selesai |
 | Task | B-08 |
 | Risiko | Critical |
 | Mode | Single |
