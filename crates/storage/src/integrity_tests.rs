@@ -1092,7 +1092,7 @@ INSERT INTO ingestion_runs VALUES ('run','v','ReconstructedHistorical','2026-12-
 INSERT INTO raw_artifacts VALUES ('art','run','p','bars_h1','f',1,'sha','ReconstructedHistorical','v','2026-12-20T00:00:00.000000Z','[]');
 INSERT INTO venues VALUES ('EXNESS');
 INSERT INTO providers VALUES ('exness');
-INSERT INTO canonical_instruments VALUES ('FX:EURUSD','forex',NULL,NULL,'[]');
+INSERT OR IGNORE INTO canonical_instruments VALUES ('FX:EURUSD','forex',NULL,NULL,'[]');
 INSERT INTO listings (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
     price_currency, settlement_currency, contract_type, source_product)
 VALUES ('exness:EXNESS:EURUSD','FX:EURUSD','EXNESS','exness','EURUSD','','USD','USD','cfd','bars_h1');
@@ -1634,12 +1634,12 @@ fn append_only_tables_refuse_update_delete_and_replace() {
     // so UPDATE / DELETE / INSERT OR REPLACE are exercised against real rows.
     s.conn
         .execute_batch(
-            "INSERT INTO venues (venue_id) VALUES ('EXNESS_OTC');
-             INSERT INTO providers (provider_id) VALUES ('exness');
+            "INSERT OR IGNORE INTO venues (venue_id) VALUES ('EXNESS_OTC');
+             INSERT OR IGNORE INTO providers (provider_id) VALUES ('exness');
              INSERT INTO canonical_instruments
              (canonical_instrument_id, market_class, underlying, isin, external_ids_json)
              VALUES ('EURUSD', 'forex', NULL, NULL, '[]');
-             INSERT INTO listings
+             INSERT OR IGNORE INTO listings
              (listing_id, canonical_instrument_id, venue_id, provider_id, symbol, venue_segment,
               price_currency, settlement_currency, contract_type, valid_from, valid_to, name,
               isin, source_product)
