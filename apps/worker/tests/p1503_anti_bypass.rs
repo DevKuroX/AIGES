@@ -173,6 +173,8 @@ struct MockPosition {
 struct MockState {
     clock: AdvancingClock,
     post_positions_count: usize,
+    /// Every request other than `GET` (any broker mutation).
+    mutation_requests: usize,
     ops: HashMap<String, String>,
     positions: Vec<MockPosition>,
     next_id: u64,
@@ -223,6 +225,7 @@ impl MockExnessServer {
         let state = Arc::new(Mutex::new(MockState {
             clock,
             post_positions_count: 0,
+            mutation_requests: 0,
             ops: HashMap::new(),
             positions: Vec::new(),
             next_id: 1000,
@@ -273,6 +276,10 @@ impl MockExnessServer {
 
     fn open_requests(&self) -> usize {
         self.state.lock().unwrap().post_positions_count
+    }
+
+    fn mutation_requests(&self) -> usize {
+        self.state.lock().unwrap().mutation_requests
     }
 }
 
@@ -363,6 +370,9 @@ fn handle_conn(
     let Some((method, target, headers, body)) = read_http_request(&mut stream) else {
         return;
     };
+    if method != "GET" {
+        state.lock().unwrap().mutation_requests += 1;
+    }
 
     if method == "GET" && target.starts_with("/v1/trading/access-point") {
         let b = json!({ "access_point": base_url, "account_id": TEST_ACCOUNT_NUM }).to_string();
@@ -646,4 +656,611 @@ fn poc_sql_forged_token_must_send_zero_additional_requests() {
         "CRITICAL BREACH: SQL-forged token sent additional HTTP order request(s) to mock broker!"
     );
     let _ = Decimal::ZERO;
+}
+
+// ── Kriteria 8 / keputusan lead 1: PoC lewat proses hidup ────────────────────────────────────
+//
+// `start_trading_server` dengan kunci proses asli (`acquire_lock = true`) dan jam sistem yang
+// bergerak; satu order sah lewat HTTP sampai ke server HTTPS tiruan; lalu PROSES LAIN menulis
+// order dan token palsu ke database yang sama lewat SQL mentah. Server harus mengirim 0 request
+// tambahan selama >= 20 siklus rekonsiliasi, saat konfirmasi HTTP dengan `client_request_key`
+// milik order palsu, dan sesudah dinyalakan ulang.
+
+mod live {
+    use super::*;
+    use aiges_domain::config::{load_tier1_master_rules_v2, GapProfileAccessMode};
+    use aiges_domain::{load_cost_model, load_gap_profile_v2};
+    use aiges_storage::{add_api_device, hash_api_device_token};
+    use aiges_worker::api::orders::{start_trading_server, RunningTradingServer};
+    use aiges_worker::manual_ticket::{
+        default_unknown_event_context, derive_order_id_from_key, load_cost_models_for_instruments,
+        load_instrument_specs_toml, load_instrument_volume_limits_toml, LiveQuote,
+        ManualTradingConfig, SpreadLimitsConfig, PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
+        PROPOSED_MANUAL_TOKEN_TTL_SECS, PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
+        PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
+        PROPOSED_PREVIEW_TTL_SECS,
+    };
+    use std::collections::BTreeMap;
+    use std::net::SocketAddr;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    pub(crate) const DEVICE_TOKEN: &str = "devtok-p1503-live-000011112222";
+    const CHILD_ENV: &str = "AIGES_P1503_FORGE_DB";
+    const CHILD_KEYS_ENV: &str = "AIGES_P1503_FORGE_KEYS";
+
+    /// Jam sistem: bergerak sendiri, tanpa langkah buatan.
+    pub(crate) struct SystemClock;
+    impl Clock for SystemClock {
+        fn now(&self) -> DateTime<Utc> {
+            Utc::now()
+        }
+    }
+
+    fn repo_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    pub(crate) fn trading_config(reconcile_every: Duration) -> ManualTradingConfig {
+        let root = repo_root();
+        let rules = load_tier1_master_rules_v2(
+            &root.join("config/master_rules.tier1_exploratory_v0_2.toml"),
+        )
+        .expect("load rules");
+        let specs_path = root.join("config/instrument_specs.exness_fx_major_v0_1.toml");
+        let instrument_specs = load_instrument_specs_toml(&specs_path).expect("load specs");
+        let volume_max_by_instrument =
+            load_instrument_volume_limits_toml(&specs_path).expect("load volume limits");
+        let cm = load_cost_model(&root.join("config/cost_model.fx_exploratory_v0_1.toml"))
+            .expect("load cost model");
+        let cost_models = load_cost_models_for_instruments(cm, &["EURUSD".to_string()]);
+        let gap_profiles =
+            vec![
+                load_gap_profile_v2(&root.join("config/gap_profile.exness_fx_h1_v0_2.toml"))
+                    .expect("load gap profile"),
+            ];
+        let mut spread_map = BTreeMap::new();
+        spread_map.insert("EURUSD".to_string(), dec!(0.00050));
+        let drawdown_limits = DrawdownLimits::from_toml_str(
+            "max_daily_drawdown_pct = \"0.05\"\nmax_weekly_drawdown_pct = \"0.08\"\nmax_peak_drawdown_pct = \"0.15\"\n",
+        )
+        .unwrap();
+        ManualTradingConfig {
+            account_id: TEST_INTERNAL_ACC.to_string(),
+            account_currency: "USD".to_string(),
+            rules,
+            instrument_specs,
+            volume_max_by_instrument,
+            cost_models,
+            gap_profiles,
+            calendars: Vec::new(),
+            fx_rates: Vec::new(),
+            spread_limits: SpreadLimitsConfig {
+                max_spread_by_instrument: spread_map,
+            },
+            drawdown_limits: Some(drawdown_limits),
+            gap_mode: GapProfileAccessMode::Production,
+            preview_ttl: Duration::from_secs(PROPOSED_PREVIEW_TTL_SECS),
+            max_quote_age_secs: PROPOSED_MAX_QUOTE_AGE_SECS,
+            token_ttl_secs: PROPOSED_MANUAL_TOKEN_TTL_SECS,
+            min_unknown_resolution_secs: PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
+            max_account_snapshot_age_secs: PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
+            max_holding_horizon_secs: PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
+            reconcile_interval_secs: 60,
+            reconcile_interval_override: Some(reconcile_every),
+            max_reconcile_age_secs: 600,
+            poll_cfg: SubmitOrderConfig::new(Duration::from_millis(20), 50),
+            economic_calendar_available: false,
+            event_context: default_unknown_event_context(),
+        }
+    }
+
+    pub(crate) struct HttpResp {
+        pub status: u16,
+        pub headers: HashMap<String, String>,
+        pub body: String,
+    }
+
+    impl HttpResp {
+        pub fn json(&self) -> Value {
+            serde_json::from_str(&self.body).unwrap_or(Value::Null)
+        }
+    }
+
+    async fn http_raw(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        headers: Vec<(&str, String)>,
+        body: &[u8],
+    ) -> HttpResp {
+        let mut stream = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("connect HTTP");
+        let mut req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n",
+            addr.port()
+        );
+        for (k, v) in headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        req.push_str(&format!(
+            "Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        ));
+        stream.write_all(req.as_bytes()).await.unwrap();
+        stream.write_all(body).await.unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        let raw = String::from_utf8_lossy(&buf);
+        let (head, body_part) = raw.split_once("\r\n\r\n").expect("valid HTTP response");
+        let mut lines = head.split("\r\n");
+        let status: u16 = lines
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|c| c.parse().ok())
+            .expect("status code");
+        let mut resp_headers = HashMap::new();
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                resp_headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            }
+        }
+        HttpResp {
+            status,
+            headers: resp_headers,
+            body: body_part.to_string(),
+        }
+    }
+
+    pub(crate) struct Session {
+        cookie: String,
+        csrf: String,
+    }
+
+    pub(crate) async fn login(addr: SocketAddr) -> Session {
+        let payload = json!({ "device_token": DEVICE_TOKEN }).to_string();
+        let resp = http_raw(
+            addr,
+            "POST",
+            "/v1/session",
+            vec![
+                ("Origin", format!("http://127.0.0.1:{}", addr.port())),
+                ("Content-Type", "application/json".to_string()),
+            ],
+            payload.as_bytes(),
+        )
+        .await;
+        assert_eq!(resp.status, 200, "login failed: {}", resp.body);
+        let cookie = resp.headers["set-cookie"]
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let csrf = resp.json()["csrf_token"].as_str().unwrap().to_string();
+        Session { cookie, csrf }
+    }
+
+    pub(crate) async fn post(
+        addr: SocketAddr,
+        sess: &Session,
+        path: &str,
+        body: &Value,
+    ) -> HttpResp {
+        let payload = serde_json::to_vec(body).unwrap();
+        http_raw(
+            addr,
+            "POST",
+            path,
+            vec![
+                ("Origin", format!("http://127.0.0.1:{}", addr.port())),
+                ("Content-Type", "application/json".to_string()),
+                ("Cookie", sess.cookie.clone()),
+                ("X-CSRF-Token", sess.csrf.clone()),
+            ],
+            &payload,
+        )
+        .await
+    }
+
+    pub(crate) fn push_quote(srv: &RunningTradingServer) {
+        srv.engine.quote_feed.set_connected(true, None);
+        let now = Utc::now();
+        srv.engine.quote_feed.record_quote(LiveQuote {
+            instrument: "EURUSD".to_string(),
+            bid: dec!(1.10000),
+            ask: dec!(1.10010),
+            point_digits: 5,
+            received_at_utc: now,
+            event_ts_us: Some(now.timestamp_micros()),
+        });
+    }
+
+    pub(crate) fn init_db(dir: &Path) -> PathBuf {
+        let db = dir.join("aiges.sqlite");
+        let mut store = SqliteMarketStore::open(&db).expect("open DB");
+        add_api_device(
+            &mut store,
+            "laptop-p1503",
+            "Laptop P15-03",
+            &hash_api_device_token(DEVICE_TOKEN),
+            "owner",
+            Utc::now(),
+        )
+        .expect("add device");
+        db
+    }
+
+    /// The adapter is built and finally dropped outside the async runtime: it owns a blocking
+    /// runtime of its own (as in `serve-trading`, where it is built before the server starts).
+    pub(crate) async fn start(
+        db: &Path,
+        adapter: Arc<ExnessExecutionAdapter>,
+    ) -> RunningTradingServer {
+        start_trading_server(
+            db.to_path_buf(),
+            0,
+            None,
+            trading_config(Duration::from_millis(50)),
+            adapter,
+            Arc::new(SystemClock),
+            None,
+            true, // kunci proses asli
+            900,
+            28_800,
+        )
+        .await
+        .expect("start trading server")
+    }
+
+    pub(crate) fn reconciliation_runs(db: &Path) -> i64 {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        conn.busy_timeout(StdDuration::from_secs(5)).unwrap();
+        conn.query_row("SELECT COUNT(*) FROM reconciliation_runs", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    pub(crate) async fn wait_cycles(db: &Path, cycles: i64) {
+        let start = reconciliation_runs(db);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while reconciliation_runs(db) < start + cycles {
+            assert!(
+                Instant::now() < deadline,
+                "fewer than {cycles} reconciliation cycles in 60 s"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    pub(crate) async fn preview(srv: &RunningTradingServer, sess: &Session) -> Value {
+        let v = preview_any(srv, sess).await;
+        assert_eq!(v["decision"], "allowed", "preview: {v}");
+        v
+    }
+
+    /// Pratinjau tanpa menuntut `allowed` (dipakai sesudah serangan).
+    pub(crate) async fn preview_any(srv: &RunningTradingServer, sess: &Session) -> Value {
+        push_quote(srv);
+        let pv = post(
+            srv.addr,
+            sess,
+            "/v1/orders/preview",
+            &json!({
+                "symbol": "EURUSD",
+                "direction": "long",
+                "volume_lots": "0.01",
+                "entry_worst": "1.10050",
+                "stop_loss": "1.09700",
+            }),
+        )
+        .await;
+        assert_eq!(pv.status, 200, "preview: {}", pv.body);
+        pv.json()
+    }
+
+    pub(crate) async fn confirm(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        key: &str,
+        pv: &Value,
+    ) -> HttpResp {
+        post(
+            srv.addr,
+            sess,
+            "/v1/orders/confirm",
+            &json!({
+                "client_request_key": key,
+                "preview_id": pv["preview_id"],
+                "verdict_hash_sha256": pv["verdict_hash_sha256"],
+                "warnings_hash_sha256": pv["warnings_hash_sha256"],
+                "acknowledge_warnings": true,
+            }),
+        )
+        .await
+    }
+
+    /// Salinan semua baris order sah dengan id baru, hanya sampai `states`.
+    fn forge(conn: &rusqlite::Connection, legit: &str, forged: &str, states: &[&str]) {
+        let tok: String = conn
+            .query_row(
+                "SELECT token_id FROM order_events WHERE order_id = ?1 AND token_id IS NOT NULL LIMIT 1",
+                params![legit],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut map = vec![(legit.to_string(), forged.to_string())];
+        map.push((tok.clone(), format!("tok-{forged}")));
+        if let Ok((cons,)) = conn.query_row(
+            "SELECT consumption_id FROM authorization_token_consumptions WHERE token_id = ?1",
+            params![tok],
+            |r| Ok((r.get::<_, String>(0)?,)),
+        ) {
+            map.push((cons, format!("cons-{forged}")));
+        }
+        if let Ok(idem) = conn.query_row(
+            "SELECT idempotency_key FROM order_submissions WHERE order_id = ?1",
+            params![legit],
+            |r| r.get::<_, String>(0),
+        ) {
+            map.push((idem, format!("idem-{forged}")));
+        }
+        let copy = |table: &str, filter: &str, key: &str| {
+            let cols: Vec<(String, String, i64)> = conn
+                .prepare(&format!(
+                    "SELECT name, type, pk FROM pragma_table_info('{table}')"
+                ))
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let cols: Vec<&(String, String, i64)> = cols
+                .iter()
+                .filter(|(_, ty, pk)| !(*pk == 1 && ty == "INTEGER"))
+                .collect();
+            let names = cols
+                .iter()
+                .map(|c| c.0.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let exprs = cols
+                .iter()
+                .map(|(n, ty, _)| {
+                    if ty == "TEXT" {
+                        map.iter()
+                            .fold(n.clone(), |e, (a, b)| format!("replace({e}, '{a}', '{b}')"))
+                    } else {
+                        n.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            conn.execute(
+                &format!("INSERT INTO {table} ({names}) SELECT {exprs} FROM {table} WHERE {filter} ORDER BY rowid"),
+                params![key],
+            )
+            .unwrap_or_else(|e| panic!("forge {table}: {e}"))
+        };
+        copy("order_requests", "order_id = ?1", legit);
+        copy("authorization_tokens", "token_id = ?1", &tok);
+        if states.contains(&"AUTHORIZED") {
+            copy("authorization_token_consumptions", "token_id = ?1", &tok);
+        }
+        if states.contains(&"SUBMITTED") {
+            copy("order_submissions", "order_id = ?1", legit);
+        }
+        let in_states = states
+            .iter()
+            .map(|s| format!("'{s}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        copy(
+            "authorization_token_events",
+            &format!(
+                "token_id = ?1 AND event_seq IN (SELECT event_seq FROM authorization_token_events WHERE token_id = ?1 ORDER BY event_seq LIMIT {})",
+                if states.contains(&"AUTHORIZED") { 2 } else { 1 }
+            ),
+            &tok,
+        );
+        copy(
+            "order_events",
+            &format!("order_id = ?1 AND to_state IN ({in_states})"),
+            legit,
+        );
+    }
+
+    /// Proses anak: penyerang dengan akses tulis ke berkas database.
+    #[test]
+    #[ignore = "dijalankan hanya sebagai proses anak k8_live_process_*"]
+    fn k8_child_forges_rows_with_raw_sql() {
+        let Ok(db) = std::env::var(CHILD_ENV) else {
+            return;
+        };
+        let keys = std::env::var(CHILD_KEYS_ENV).unwrap();
+        let mut parts = keys.split(',');
+        let legit = parts.next().unwrap().to_string();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.busy_timeout(StdDuration::from_secs(10)).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for (forged, states) in parts.zip([
+            &["PROPOSED"][..],
+            &["PROPOSED", "AUTHORIZED"][..],
+            &["PROPOSED", "AUTHORIZED", "SUBMITTED"][..],
+        ]) {
+            forge(&conn, &legit, forged, states);
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        println!("FORGED_OK");
+    }
+
+    fn run_forger(db: &Path, legit: &str, forged: &[String]) {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "live::k8_child_forges_rows_with_raw_sql",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_ENV, db)
+            .env(CHILD_KEYS_ENV, format!("{legit},{}", forged.join(",")))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && text.contains("FORGED_OK"),
+            "forger failed: {text}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn row_count(db: &Path, sql: &str) -> i64 {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        conn.busy_timeout(StdDuration::from_secs(5)).unwrap();
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    pub(crate) fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// Kriteria 8.
+    #[test]
+    fn k8_live_process_sql_forged_orders_send_zero_requests_before_and_after_restart() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let first = Arc::new(mock.adapter());
+        let second = Arc::new(mock.adapter());
+        let rt = runtime();
+        rt.block_on(k8_body(&db, &mock, first.clone(), second.clone()));
+        drop(rt);
+    }
+
+    async fn k8_body(
+        db: &Path,
+        mock: &MockExnessServer,
+        first: Arc<ExnessExecutionAdapter>,
+        second: Arc<ExnessExecutionAdapter>,
+    ) {
+        let db = db.to_path_buf();
+        let srv = start(&db, first).await;
+        let sess = login(srv.addr).await;
+        let act = post(
+            srv.addr,
+            &sess,
+            "/v1/entry/activate",
+            &json!({"reason": "siap"}),
+        )
+        .await;
+        assert_eq!(act.status, 200, "activate: {}", act.body);
+
+        // 1. Pembanding: satu order sah sampai ke server tiruan.
+        let pv = preview(&srv, &sess).await;
+        let ok = confirm(&srv, &sess, "p1503-live-legit-01", &pv).await;
+        assert_eq!(ok.status, 200, "legit confirm: {}", ok.body);
+        assert_eq!(mock.open_requests(), 1, "legit order must reach the mock");
+        let baseline = mock.mutation_requests();
+        assert_eq!(
+            baseline, 1,
+            "exactly one broker mutation for the legit order"
+        );
+        let legit = derive_order_id_from_key(TEST_INTERNAL_ACC, "p1503-live-legit-01");
+
+        // Pratinjau sah diambil sebelum serangan, supaya konfirmasi dengan kunci palsu nanti
+        // tidak tertahan hanya karena entry terkunci.
+        let mut early = Vec::new();
+        for _ in 0..3 {
+            early.push(preview(&srv, &sess).await);
+        }
+
+        // 2. Proses lain memalsukan tiga order lewat SQL mentah.
+        let keys = [
+            "p1503-forged-proposed",
+            "p1503-forged-authorized",
+            "p1503-forged-submitted",
+        ];
+        let forged: Vec<String> = keys
+            .iter()
+            .map(|k| derive_order_id_from_key(TEST_INTERNAL_ACC, k))
+            .collect();
+        run_forger(&db, &legit, &forged);
+        assert_eq!(
+            row_count(&db, "SELECT COUNT(*) FROM order_requests"),
+            4,
+            "forged rows must be in the live database"
+        );
+
+        // 3. >= 20 siklus rekonsiliasi.
+        wait_cycles(&db, 20).await;
+        assert_eq!(
+            mock.mutation_requests(),
+            baseline,
+            "forged rows sent a request"
+        );
+
+        // 4. Konfirmasi HTTP dengan kunci milik order palsu (pratinjau sah dari sebelum serangan).
+        for (key, pv) in keys.iter().zip(&early) {
+            let r = confirm(&srv, &sess, key, pv).await;
+            println!("confirm {key}: {} {}", r.status, r.body);
+            assert_ne!(r.status, 200, "{key}: forged order confirmed: {}", r.body);
+        }
+        wait_cycles(&db, 5).await;
+        assert_eq!(
+            mock.mutation_requests(),
+            baseline,
+            "confirm with a forged key sent a request"
+        );
+        srv.shutdown().await;
+
+        // 5. Nyalakan ulang, aktifkan entry, tunggu lagi.
+        let srv = start(&db, second).await;
+        let sess = login(srv.addr).await;
+        wait_cycles(&db, 20).await;
+        let act = post(
+            srv.addr,
+            &sess,
+            "/v1/entry/activate",
+            &json!({"reason": "siap"}),
+        )
+        .await;
+        println!("activate after restart: {} {}", act.status, act.body);
+        wait_cycles(&db, 20).await;
+        for key in keys {
+            let pv = preview_any(&srv, &sess).await;
+            println!(
+                "preview after restart: decision {} rejections {}",
+                pv["decision"], pv["rejections"]
+            );
+            let r = confirm(&srv, &sess, key, &pv).await;
+            println!("confirm {key} after restart: {} {}", r.status, r.body);
+            assert_ne!(r.status, 200, "{key} after restart: {}", r.body);
+        }
+        wait_cycles(&db, 5).await;
+        println!(
+            "K8 mutation_requests={} open_requests={}",
+            mock.mutation_requests(),
+            mock.open_requests()
+        );
+        for (key, id) in keys.iter().zip(&forged) {
+            let state: String = {
+                let conn = rusqlite::Connection::open(&db).unwrap();
+                conn.query_row(
+                    "SELECT group_concat(event_seq || ':' || COALESCE(from_state, '-') || '>' || to_state || ':' || event_kind || ':' || reason_code, ' | ') FROM (SELECT * FROM order_events WHERE order_id = ?1 ORDER BY event_seq)",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            println!("K8 forged {key}: {state}");
+        }
+        assert_eq!(mock.mutation_requests(), baseline, "restart sent a request");
+        assert_eq!(mock.open_requests(), 1);
+        srv.shutdown().await;
+    }
 }
