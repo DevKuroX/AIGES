@@ -1497,11 +1497,44 @@ async fn a2_uncertain_tighten_resolves_from_broker_snapshot() {
         drop(store);
 
         let safety = siklus(&env, "c2").await;
-        assert_eq!(
-            safety["latest_reconciliation_status"], "CLEAN",
-            "mode {mode:?}: {safety}"
-        );
-        assert_eq!(safety["entry_allowed"], true, "mode {mode:?}: {safety}");
+        if mode == TightenMode::UnknownNoApply {
+            // P21-04-FIX2 A9: before 30s, unchanged broker SL stays UNCERTAIN and blocks entry.
+            assert_eq!(
+                safety["latest_reconciliation_status"], "MISMATCH",
+                "mode {mode:?} before 30s: {safety}"
+            );
+            assert_eq!(
+                safety["entry_allowed"], false,
+                "mode {mode:?} before 30s: {safety}"
+            );
+            let store = SqliteMarketStore::open(&env.db_path).unwrap();
+            let rows = store
+                .list_position_stop_loss_changes_for_key(TEST_ACCOUNT_ID, "unc-ketat-01")
+                .unwrap();
+            assert_eq!(
+                rows.last().unwrap().state,
+                StopLossChangeState::Uncertain,
+                "mode {mode:?} before 30s: rows={rows:?}"
+            );
+            drop(store);
+
+            env.clock.advance(PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS);
+            let safety_after = siklus(&env, "c3").await;
+            assert_eq!(
+                safety_after["latest_reconciliation_status"], "CLEAN",
+                "mode {mode:?} at 30s: {safety_after}"
+            );
+            assert_eq!(
+                safety_after["entry_allowed"], true,
+                "mode {mode:?} at 30s: {safety_after}"
+            );
+        } else {
+            assert_eq!(
+                safety["latest_reconciliation_status"], "CLEAN",
+                "mode {mode:?}: {safety}"
+            );
+            assert_eq!(safety["entry_allowed"], true, "mode {mode:?}: {safety}");
+        }
 
         let store = SqliteMarketStore::open(&env.db_path).unwrap();
         let rows = store

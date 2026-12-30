@@ -577,8 +577,9 @@ async fn handle_list_positions(State(state): State<ApiState>) -> Response {
         Ok(e) => e,
         Err(r) => return r,
     };
+    let cached = engine.cached_snapshot();
     let now = engine.clock.now();
-    match engine.cached_snapshot() {
+    match cached {
         Some((obs_at, snap)) => {
             let age_secs = (now - obs_at).num_seconds().max(0);
             let positions: Vec<serde_json::Value> = snap
@@ -684,6 +685,11 @@ impl RunningTradingServer {
 
 type WsFeedConfig = (String, ExnessCredentials, Vec<String>, BTreeMap<String, u8>);
 
+fn acquire_trading_lock(db_path: &std::path::Path) -> Result<InstanceLock, String> {
+    let (_, dir) = canonicalize_db_path(db_path)?;
+    InstanceLock::acquire(&dir)
+}
+
 /// Starts a complete single-process trading server (Engine API + `account-safety` loop +
 /// optional `/ws/ticks` feed) bound strictly to `127.0.0.1:<port>`.
 #[allow(clippy::too_many_arguments)]
@@ -705,8 +711,7 @@ pub async fn start_trading_server(
     validate_safe_id("account_id", &config.account_id)?;
 
     let lock = if acquire_lock {
-        let (dir, _) = canonicalize_db_path(&db_path)?;
-        Some(InstanceLock::acquire(&dir)?)
+        Some(acquire_trading_lock(&db_path)?)
     } else {
         None
     };
@@ -951,6 +956,9 @@ pub fn run_serve_trading_cli(
         None => None,
     };
 
+    // A6: acquire single-process lock on the DB directory BEFORE loading broker credentials.
+    let _lock = acquire_trading_lock(&args.db)?;
+
     let creds = load_exness_demo_credentials()?;
     let access_point = ExnessBlockingClient::new(creds.clone())
         .map_err(|e| format!("failed to init Exness read client: {e}"))?
@@ -1007,7 +1015,7 @@ pub fn run_serve_trading_cli(
             adapter,
             Arc::new(SystemClock),
             Some((access_point, creds, instruments, digits_map)),
-            true,
+            false,
             args.session_idle_seconds,
             args.session_absolute_seconds,
         )

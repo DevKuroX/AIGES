@@ -342,9 +342,94 @@ pub struct QuoteFeedStore {
     inner: Arc<Mutex<QuoteFeedInner>>,
 }
 
+#[derive(Debug, Clone)]
+pub struct QuoteFeedSnapshot {
+    connected: bool,
+    quotes: BTreeMap<String, LiveQuote>,
+}
+
+impl QuoteFeedSnapshot {
+    pub fn status_connected(&self) -> bool {
+        self.connected
+    }
+
+    pub fn latest(&self, instrument: &str) -> Option<&LiveQuote> {
+        let key = instrument.trim().to_ascii_uppercase();
+        self.quotes.get(&key)
+    }
+
+    pub fn validate_live_quote(
+        &self,
+        instrument: &str,
+        now: DateTime<Utc>,
+        max_age_secs: i64,
+        max_spread: Option<Decimal>,
+    ) -> Result<LiveQuote, QuoteValidationError> {
+        let norm = instrument.trim().to_ascii_uppercase();
+        validate_live_quote_value(&norm, self.quotes.get(&norm), now, max_age_secs, max_spread)
+    }
+}
+
+fn validate_live_quote_value(
+    norm: &str,
+    quote: Option<&LiveQuote>,
+    now: DateTime<Utc>,
+    max_age_secs: i64,
+    max_spread: Option<Decimal>,
+) -> Result<LiveQuote, QuoteValidationError> {
+    let Some(quote) = quote else {
+        return Err(QuoteValidationError::Missing(norm.to_string()));
+    };
+    if quote.received_at_utc > now {
+        let age_secs = (now - quote.received_at_utc).num_seconds();
+        return Err(QuoteValidationError::Stale {
+            instrument: norm.to_string(),
+            age_secs,
+            max_age_secs,
+        });
+    }
+    let age = now - quote.received_at_utc;
+    if age > chrono::Duration::seconds(max_age_secs) {
+        return Err(QuoteValidationError::Stale {
+            instrument: norm.to_string(),
+            age_secs: age.num_seconds(),
+            max_age_secs,
+        });
+    }
+    if quote.bid <= Decimal::ZERO || quote.ask <= Decimal::ZERO || quote.bid >= quote.ask {
+        return Err(QuoteValidationError::InvalidBidAsk {
+            instrument: norm.to_string(),
+            bid: quote.bid,
+            ask: quote.ask,
+        });
+    }
+    let Some(limit) = max_spread else {
+        return Err(QuoteValidationError::SpreadLimitNotConfigured(
+            norm.to_string(),
+        ));
+    };
+    let spread = quote.ask - quote.bid;
+    if spread > limit {
+        return Err(QuoteValidationError::SpreadTooWide {
+            instrument: norm.to_string(),
+            spread,
+            max_spread: limit,
+        });
+    }
+    Ok(quote.clone())
+}
+
 impl QuoteFeedStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn snapshot(&self) -> QuoteFeedSnapshot {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        QuoteFeedSnapshot {
+            connected: inner.connected,
+            quotes: inner.quotes.clone(),
+        }
     }
 
     pub fn record_quote(&self, quote: LiveQuote) {
@@ -399,44 +484,14 @@ impl QuoteFeedStore {
         max_spread: Option<Decimal>,
     ) -> Result<LiveQuote, QuoteValidationError> {
         let norm = instrument.trim().to_ascii_uppercase();
-        let Some(quote) = self.latest(&norm) else {
-            return Err(QuoteValidationError::Missing(norm));
-        };
-        if quote.received_at_utc > now {
-            let age_secs = (now - quote.received_at_utc).num_seconds();
-            return Err(QuoteValidationError::Stale {
-                instrument: norm,
-                age_secs,
-                max_age_secs,
-            });
-        }
-        let age = now - quote.received_at_utc;
-        if age > chrono::Duration::seconds(max_age_secs) {
-            return Err(QuoteValidationError::Stale {
-                instrument: norm,
-                age_secs: age.num_seconds(),
-                max_age_secs,
-            });
-        }
-        if quote.bid <= Decimal::ZERO || quote.ask <= Decimal::ZERO || quote.bid >= quote.ask {
-            return Err(QuoteValidationError::InvalidBidAsk {
-                instrument: norm,
-                bid: quote.bid,
-                ask: quote.ask,
-            });
-        }
-        let Some(limit) = max_spread else {
-            return Err(QuoteValidationError::SpreadLimitNotConfigured(norm));
-        };
-        let spread = quote.ask - quote.bid;
-        if spread > limit {
-            return Err(QuoteValidationError::SpreadTooWide {
-                instrument: norm,
-                spread,
-                max_spread: limit,
-            });
-        }
-        Ok(quote)
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        validate_live_quote_value(
+            &norm,
+            inner.quotes.get(&norm),
+            now,
+            max_age_secs,
+            max_spread,
+        )
     }
 }
 
@@ -941,10 +996,10 @@ impl ManualTradingEngine {
     }
 
     pub fn refresh_snapshot_blocking(&self) -> Result<(DateTime<Utc>, TradingSnapshot), String> {
+        let obs = self.clock.now();
         let snap = self.adapter.snapshot().map_err(|e| e.to_string())?;
-        let now = self.clock.now();
-        self.set_latest_snapshot(now, snap.clone());
-        Ok((now, snap))
+        self.set_latest_snapshot(obs, snap.clone());
+        Ok((obs, snap))
     }
 
     /// Serialized periodic reconciliation cycle (`P15-02`). Never blocks kill switch or reads.
@@ -991,9 +1046,10 @@ impl ManualTradingEngine {
                     clock.as_ref(),
                 );
             }
+            let obs = clock.now();
             if let Ok(snap) = adapter.snapshot() {
                 if let Ok(mut slot) = latest_snapshot.lock() {
-                    *slot = Some((clock.now(), snap));
+                    *slot = Some((obs, snap));
                 }
             }
         })
@@ -1008,12 +1064,14 @@ impl ManualTradingEngine {
         device_id: &str,
         params: PreviewOrderParams,
     ) -> EngineResponse {
+        // A7/A8: read snapshot & quotes first, then take clock.now() so assessment never sees
+        // an observation timestamp ahead of now_utc.
+        let snap_res = self.read_snapshot_for_assessment().await;
+        let quote_snap = self.quote_feed.snapshot();
         let now_utc = self.clock.now();
         let now_instant = Instant::now();
-        let snap_res = self.read_snapshot_for_assessment().await;
         let db_path = self.db_path.clone();
         let config = self.config.clone();
-        let quote_feed = self.quote_feed.clone();
         let health = self
             .health
             .lock()
@@ -1024,10 +1082,10 @@ impl ManualTradingEngine {
         let eff = match tokio::task::spawn_blocking(move || {
             let store = open_api_write_store(&db_path, TRADING_DB_BUSY_MS)
                 .map_err(|e| format!("database unavailable: {e}"))?;
-            Ok::<_, String>(assess_ticket_honestly(
+            Ok::<_, String>(assess_ticket_honestly_with_quotes(
                 &store,
                 &config,
-                &quote_feed,
+                &quote_snap,
                 &health,
                 snap_res.as_ref().ok().map(|(t, s)| (*t, s)),
                 &params_clone,
@@ -1140,12 +1198,12 @@ impl ManualTradingEngine {
         let clock = Arc::clone(&self.clock);
         let cache = Arc::clone(&self.latest_snapshot);
         tokio::task::spawn_blocking(move || {
+            let obs = clock.now();
             let snap = adapter.snapshot().map_err(|e| e.to_string())?;
-            let now = clock.now();
             if let Ok(mut slot) = cache.lock() {
-                *slot = Some((now, snap.clone()));
+                *slot = Some((obs, snap.clone()));
             }
-            Ok((now, snap))
+            Ok((obs, snap))
         })
         .await
         .map_err(|e| format!("snapshot join error: {e}"))?
@@ -1398,17 +1456,21 @@ impl ManualTradingEngine {
                 ))?;
 
             // Re-read fresh broker snapshot & live quote & DB state immediately before minting token.
-            let snap_res = adapter.snapshot().map(|s| (clock.now(), s));
+            // A7/A8: capture snapshot observation time before broker call, snapshot quotes once,
+            // then read now_utc.
+            let snap_obs = clock.now();
+            let snap_res = adapter.snapshot().map(|s| (snap_obs, s));
             if let Ok((obs, ref s)) = snap_res {
                 if let Ok(mut slot) = latest_snapshot.lock() {
                     *slot = Some((obs, s.clone()));
                 }
             }
+            let quote_snap = quote_feed.snapshot();
             let now_utc = clock.now();
-            let reassessed = assess_ticket_honestly(
+            let reassessed = assess_ticket_honestly_with_quotes(
                 &store,
                 &config,
-                &quote_feed,
+                &quote_snap,
                 &health,
                 snap_res.as_ref().ok().map(|(t, s)| (*t, s)),
                 &preview.params,
@@ -1597,9 +1659,10 @@ impl ManualTradingEngine {
                 clock.as_ref(),
             );
 
+            let obs = clock.now();
             if let Ok(snap) = adapter.snapshot() {
                 if let Ok(mut slot) = latest_snapshot.lock() {
-                    *slot = Some((clock.now(), snap));
+                    *slot = Some((obs, snap));
                 }
             }
             fire_hook(&stage_hook, ManualStage::AfterAccepted);
@@ -1937,9 +2000,10 @@ impl ManualTradingEngine {
                 poll_cfg,
                 clock.as_ref(),
             );
+            let obs = clock.now();
             if let Ok(snap) = adapter.snapshot() {
                 if let Ok(mut slot) = latest_snapshot.lock() {
-                    *slot = Some((clock.now(), snap));
+                    *slot = Some((obs, snap));
                 }
             }
             fire_hook(&stage_hook, ManualStage::AfterAccepted);
@@ -2224,6 +2288,7 @@ impl ManualTradingEngine {
                 }
             };
             fire_hook(&stage_hook, ManualStage::BeforeRecord);
+            let snap_obs = clock.now();
             let snap = match adapter.snapshot() {
                 Ok(s) => s,
                 Err(e) => {
@@ -2235,7 +2300,7 @@ impl ManualTradingEngine {
                 }
             };
             if let Ok(mut slot) = latest_snapshot.lock() {
-                *slot = Some((clock.now(), snap.clone()));
+                *slot = Some((snap_obs, snap.clone()));
             }
             let Some(pos) = snap
                 .positions
@@ -2382,9 +2447,10 @@ impl ManualTradingEngine {
                     format!("gagal mencatat hasil tighten-stop: {e}"),
                 );
             }
+            let snap2_obs = clock.now();
             if let Ok(snap2) = adapter.snapshot() {
                 if let Ok(mut slot) = latest_snapshot.lock() {
-                    *slot = Some((clock.now(), snap2));
+                    *slot = Some((snap2_obs, snap2));
                 }
             }
             fire_hook(&stage_hook, ManualStage::AfterAccepted);
@@ -2556,6 +2622,7 @@ impl ManualTradingEngine {
                     "database tidak tersedia",
                 )
             })?;
+            let observed_at = clock.now();
             let snapshot = adapter.snapshot().map_err(|e| {
                 EngineResponse::err(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -2563,7 +2630,6 @@ impl ManualTradingEngine {
                     format!("gagal membaca snapshot broker: {e}"),
                 )
             })?;
-            let observed_at = clock.now();
             if let Ok(mut slot) = latest_snapshot.lock() {
                 *slot = Some((observed_at, snapshot.clone()));
             }
@@ -2892,16 +2958,37 @@ pub fn assess_ticket_honestly(
     params: &PreviewOrderParams,
     now_utc: DateTime<Utc>,
 ) -> EffectiveAssessment {
+    let quote_snap = quote_feed.snapshot();
+    assess_ticket_honestly_with_quotes(
+        store,
+        config,
+        &quote_snap,
+        health,
+        snapshot,
+        params,
+        now_utc,
+    )
+}
+
+pub fn assess_ticket_honestly_with_quotes(
+    store: &SqliteMarketStore,
+    config: &ManualTradingConfig,
+    quote_snap: &QuoteFeedSnapshot,
+    health: &OperationalHealth,
+    snapshot: Option<(DateTime<Utc>, &TradingSnapshot)>,
+    params: &PreviewOrderParams,
+    now_utc: DateTime<Utc>,
+) -> EffectiveAssessment {
     let norm_symbol = params.symbol.trim().to_ascii_uppercase();
     let max_spread = config.spread_limits.max_spread_for(&norm_symbol);
-    let quote_res = quote_feed.validate_live_quote(
+    let quote_res = quote_snap.validate_live_quote(
         &norm_symbol,
         now_utc,
         config.max_quote_age_secs,
         max_spread,
     );
 
-    let (ws_connected, _) = quote_feed.status();
+    let ws_connected = quote_snap.status_connected();
     let ks_report = store
         .query_kill_switch_status_fail_closed(&KillSwitchScope::Account(config.account_id.clone()));
     let safety = store.query_account_safety_status(
@@ -2961,7 +3048,7 @@ pub fn assess_ticket_honestly(
                     continue;
                 };
                 let sl = effective_broker_stop_loss(snap, &pos.position_id);
-                let (bid, ask, q_ts) = quote_feed
+                let (bid, ask, q_ts) = quote_snap
                     .latest(&pos.instrument)
                     .map(|q| (q.bid, q.ask, q.received_at_utc))
                     .unwrap_or_else(|| {
