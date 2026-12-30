@@ -45,6 +45,7 @@ mod intraday;
 mod jobs;
 mod migrations;
 mod raw_payloads;
+pub mod registry;
 mod saksi_versions;
 mod teams;
 mod tick_segments;
@@ -83,6 +84,10 @@ pub use raw_payloads::{
     encode_single_entry_zip_deflate, mask_locator_account_ids, raw_payload_relative_path,
     read_and_verify_raw_payload, read_single_zip_entry_utf8, sha256_hex_bytes,
     write_raw_payload_file, RawPayloadPageRecord, RawPayloadRecord, StoredRawPayloadPage,
+};
+pub use registry::{
+    load_listing_registry_as_of, load_market_profile_as_of, persist_registry_profile_bundle,
+    PersistRegistryOutcome,
 };
 pub use saksi_versions::{
     hash_daily_bar_version, hash_daily_bar_versions, pick_version_known_at,
@@ -3627,7 +3632,8 @@ mod tests {
                 (17, "execution_safety".to_string()),
                 (18, "order_execution".to_string()),
                 (19, "api_auth".to_string()),
-                (20, "account_safety".to_string())
+                (20, "account_safety".to_string()),
+                (21, "versioned_registry_profiles".to_string())
             ]
         );
 
@@ -3640,7 +3646,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(count, 20);
+        assert_eq!(count, 21);
         assert_eq!(unchanged_applied_at, applied_at);
         drop(store);
         cleanup_sqlite(&path);
@@ -3674,7 +3680,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 21, "rejected database must keep its version rows");
+        assert_eq!(rows, 22, "rejected database must keep its version rows");
         drop(conn);
         cleanup_sqlite(&path);
     }
