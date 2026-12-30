@@ -57,3 +57,7 @@ rustls.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 tokio-rustls.workspace = true
+
+[[example]]
+name = "order_dispatch_demo"
+required-features = ["test-support"]

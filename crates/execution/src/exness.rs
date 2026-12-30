@@ -12,9 +12,12 @@ use std::str::FromStr;
 #[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
+#[cfg(any(test, feature = "test-support"))]
+use aiges_data::providers::exness::ExnessCandleSource;
 use aiges_data::providers::exness::{
-    AccountSummary, ExnessBlockingClient, ExnessCandleSource, ExnessClientError, ExnessCredentials,
+    AccountSummary, ExnessBlockingClient, ExnessClientError, ExnessCredentials,
 };
+#[cfg(any(test, feature = "test-support"))]
 use aiges_data::recorder::parse_price_json_to_points;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -882,13 +885,19 @@ pub(crate) fn parse_operation_status(value: &Value) -> Result<OperationStatus, E
 }
 
 /// Live Exness orders report a removed SL/TP as `0`, not `null` (`P21-01-A8`). Zero is therefore
-/// "no protection", so a position without a stop loss never looks protected.
+/// "no protection", so a position without a stop loss never looks protected. A negative price is
+/// a malformed response (`P21-01-A13`).
 fn opt_protection_price(
     obj: &serde_json::Map<String, Value>,
     key: &str,
     context: &str,
 ) -> Result<Option<Decimal>, ExecutionError> {
-    Ok(opt_nullable_decimal(obj, key, context)?.filter(|price| !price.is_zero()))
+    match opt_nullable_decimal(obj, key, context)? {
+        Some(price) if price < Decimal::ZERO => Err(ExecutionError::InvalidResponse(format!(
+            "field '{key}' in {context} must not be negative"
+        ))),
+        price => Ok(price.filter(|price| !price.is_zero())),
+    }
 }
 
 fn parse_order_snapshot(value: &Value) -> Result<OrderSnapshot, ExecutionError> {
@@ -1004,6 +1013,7 @@ pub(crate) fn parse_trading_snapshot(value: &Value) -> Result<TradingSnapshot, E
 /// Exness sends some quotes as JSON numbers carrying binary-float noise, for example
 /// `1.0627900000000001` (`P0A-01-F1`). Recovers the `point_digits` grid value the same way the
 /// recorder does; real extra precision is rejected, never rounded.
+#[cfg(any(test, feature = "test-support"))]
 fn parse_quote_price(
     value: &Value,
     point_digits: u32,
@@ -1181,8 +1191,10 @@ impl ExnessExecutionAdapter {
         Ok(constraints)
     }
 
-    /// Reads the latest M1 bid/ask close for a reference price (read-only GET helper for the
-    /// demo probe).
+    /// Reads the latest M1 bid/ask close for a reference price. Demo probes only: the close can be
+    /// up to ten minutes old and carries no freshness or spread check, so production order paths
+    /// must use a gated quote (`FR-RISK-08`, `P21-01-A12`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn latest_bid_ask(&self, instrument: &str) -> Result<(Decimal, Decimal), ExecutionError> {
         let point_digits = self.instrument_constraints(instrument)?.point_digits;
         let from = (Utc::now() - chrono::Duration::minutes(10))
@@ -1526,10 +1538,12 @@ mod tests {
     /// `P21-01-A8`: a removed SL/TP arrives as zero and must read as absent.
     #[test]
     fn zero_protection_price_reads_as_absent() {
-        let read = |raw: &str| {
+        let parse = |raw: &str| {
             let value: Value = serde_json::from_str(raw).unwrap();
-            opt_protection_price(value.as_object().unwrap(), "stop_loss_price", "order").unwrap()
+            opt_protection_price(value.as_object().unwrap(), "stop_loss_price", "order")
         };
+        assert!(parse(r#"{"stop_loss_price":"-1.0623"}"#).is_err());
+        let read = |raw: &str| parse(raw).unwrap();
         for raw in [
             r#"{"stop_loss_price":"0"}"#,
             r#"{"stop_loss_price":"0.00000"}"#,

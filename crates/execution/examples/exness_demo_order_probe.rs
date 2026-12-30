@@ -229,8 +229,8 @@ fn run_probe(
             "test 4 (PATCH SL moved 10 pips further)",
             "test 5 (PATCH SL null removes SL)",
             "test 6 (DELETE partial volume below step rejected)",
-            "test 7 (DELETE partial valid volume)",
-            "test 8 (DELETE without volume full close)",
+            "test 7 (DELETE with explicit volume equal to the whole position)",
+            "test 8 (DELETE on an already closed position is refused)",
         ] {
             results.push(StepResult::fail(
                 name,
@@ -253,8 +253,8 @@ fn run_probe(
     results.push(step4);
     results.push(step5_remove_sl(adapter, &key_remove_sl, &state));
     results.push(step6_invalid_step(adapter, &state, &key_bad_volume));
-    results.push(step7_partial_close(adapter, &state, &key_partial));
-    results.push(step8_full_close(adapter, &state, &key_full));
+    results.push(step7_close_whole_volume(adapter, &state, &key_partial));
+    results.push(step8_close_again(adapter, &state, &key_full));
     results.push(step10_limits(adapter));
     results
 }
@@ -608,9 +608,15 @@ fn step5_remove_sl(adapter: &ExnessExecutionAdapter, key: &str, state: &OpenStat
         Err(err) => return StepResult::fail(NAME, format!("snapshot error: {err}")),
     };
     let order = snapshot.orders.iter().find(|o| o.order_id == order_id);
-    let still_has_sl = order
-        .map(|o| o.stop_loss_price.is_some() && o.state == OrderState::Placed)
-        .unwrap_or(false);
+    let position_open = snapshot
+        .positions
+        .iter()
+        .any(|p| p.position_id == state.position_id && p.state == PositionState::Open);
+    if !position_open {
+        return StepResult::fail(NAME, "position disappeared, SL removal is not proven");
+    }
+    let still_has_sl =
+        order.is_some_and(|o| o.stop_loss_price.is_some() && o.state == OrderState::Placed);
     let detail = format!(
         "Accepted operation_id={operation_id}; confirmed; order_id={order_id} still_has_sl={still_has_sl}"
     );
@@ -664,12 +670,12 @@ fn step6_invalid_step(
     }
 }
 
-fn step7_partial_close(
+fn step7_close_whole_volume(
     adapter: &ExnessExecutionAdapter,
     state: &OpenState,
     key: &str,
 ) -> StepResult {
-    const NAME: &str = "test 7 (DELETE partial valid volume)";
+    const NAME: &str = "test 7 (DELETE with explicit volume equal to the whole position)";
     let outcome = match adapter.close_position(&state.position_id, Some(OPEN_VOLUME), key) {
         Ok(outcome) => outcome,
         Err(err) => return StepResult::fail(NAME, format!("request error: {err}")),
@@ -711,49 +717,26 @@ fn step7_partial_close(
     }
 }
 
-fn step8_full_close(adapter: &ExnessExecutionAdapter, state: &OpenState, key: &str) -> StepResult {
-    const NAME: &str = "test 8 (DELETE without volume full close)";
-    let open_before = match find_position(adapter, &state.position_id) {
-        Ok(pos) => pos.map(|p| p.state == PositionState::Open).unwrap_or(false),
-        Err(err) => return StepResult::fail(NAME, format!("snapshot error: {err}")),
+fn step8_close_again(adapter: &ExnessExecutionAdapter, state: &OpenState, key: &str) -> StepResult {
+    const NAME: &str = "test 8 (DELETE on an already closed position is refused)";
+    let open = |adapter: &ExnessExecutionAdapter| {
+        find_position(adapter, &state.position_id)
+            .map(|pos| pos.is_some_and(|p| p.state == PositionState::Open))
     };
+    match open(adapter) {
+        Ok(false) => {}
+        Ok(true) => return StepResult::fail(NAME, "test 7 left the position open"),
+        Err(err) => return StepResult::fail(NAME, format!("snapshot error: {err}")),
+    }
     let outcome = match adapter.close_position(&state.position_id, None, key) {
         Ok(outcome) => outcome,
         Err(err) => return StepResult::fail(NAME, format!("request error: {err}")),
     };
-    let outcome_note = describe_outcome(&outcome);
-    if open_before {
-        let operation_id = match &outcome {
-            MutationOutcome::Accepted { operation_id, .. } => operation_id.clone(),
-            _ => return StepResult::fail(NAME, format!("expected Accepted, got {outcome_note}")),
-        };
-        match await_operation(adapter, &operation_id) {
-            Ok(status) if status.status == OperationState::Confirmed => {}
-            Ok(status) => {
-                return StepResult::fail(
-                    NAME,
-                    format!("operation not confirmed: {}", op_summary(&status)),
-                )
-            }
-            Err(err) => return StepResult::fail(NAME, format!("operation status error: {err}")),
-        }
-    }
-    let still_open = match find_position(adapter, &state.position_id) {
-        Ok(pos) => pos.map(|p| p.state == PositionState::Open).unwrap_or(false),
-        Err(err) => return StepResult::fail(NAME, format!("snapshot error: {err}")),
-    };
-    let detail = if open_before {
-        format!("outcome={outcome_note}; position still open={still_open}")
-    } else {
-        format!(
-            "position already closed by test 7; DELETE without volume outcome={outcome_note}; \
-             position still open={still_open}"
-        )
-    };
-    if !still_open {
+    let detail = describe_outcome(&outcome);
+    if matches!(outcome, MutationOutcome::Rejected { .. }) {
         StepResult::pass(NAME, detail)
     } else {
-        StepResult::fail(NAME, detail)
+        StepResult::fail(NAME, format!("expected Rejected, got {detail}"))
     }
 }
 

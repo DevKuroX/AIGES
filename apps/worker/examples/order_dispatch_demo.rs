@@ -33,12 +33,14 @@ const SYMBOL: &str = "EURUSD";
 /// Temporary demo value (`K-57`).
 const TOKEN_TTL_SECONDS: i64 = 60;
 
+const DEATH: &str = "simulated engine death after send";
+
 struct DieAfterSend;
 
 impl SubmissionCrashHook for DieAfterSend {
     fn on_point(&self, point: CrashHookPoint, _store: &mut SqliteMarketStore) {
         if point == CrashHookPoint::AfterSendBeforeRecordOutcome {
-            panic!("simulated engine death after send");
+            std::panic::panic_any(DEATH);
         }
     }
 }
@@ -265,13 +267,18 @@ impl Bench {
         let open = self.open_ids().len();
         self.check(
             "order yang sama tidak terkirim dua kali",
-            !matches!(again, Ok(OrderSubmissionOutcome::Filled { .. })) && open == 1,
+            matches!(&again, Err(err) if err.contains("token_already_consumed")) && open == 1,
             format!("{again:?}; posisi baru {open}"),
         );
 
         // 5. Closing stays possible while the kill switch is active.
         self.kill_switch(true);
-        for (i, id) in self.open_ids().into_iter().enumerate() {
+        self.check(
+            "satu posisi siap ditutup",
+            ids.len() == 1,
+            format!("posisi baru {}", ids.len()),
+        );
+        for (i, id) in ids.into_iter().enumerate() {
             let out = self.close(&format!("tutup{i}"), &id);
             let open = self.open_ids().len();
             self.check(
@@ -298,7 +305,7 @@ impl Bench {
                 &DieAfterSend,
             )
         }))
-        .is_err();
+        .is_err_and(|payload| payload.downcast_ref::<&str>() == Some(&DEATH));
         let op = self.operation_id(&t.id);
         self.check(
             "engine mati sesudah kirim, sebelum mencatat hasil",
@@ -317,9 +324,10 @@ impl Bench {
         self.check(
             "rekonsiliasi menemukan posisi tanpa kirim ulang",
             ids.len() == 1
-                && rec
-                    .iter()
-                    .any(|r| r.protection == Some(ProtectionStatus::Protected)),
+                && rec.len() == 1
+                && rec[0].order_id == t.id
+                && rec[0].protection == Some(ProtectionStatus::Protected)
+                && rec[0].detail.contains(&format!("position_id={}", ids[0])),
             format!("{rec:?}; posisi baru {}", ids.len()),
         );
         for (i, id) in ids.into_iter().enumerate() {
