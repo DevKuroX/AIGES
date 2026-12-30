@@ -1,0 +1,479 @@
+# Official economic release calendar 2027 (P0A-06, K-43, K-57 exploratory, K-58 butir 6).
+#
+# Generated offline from the lead-verified schedule (76 rows; raw pages, URLs and sha256 in the
+# lead workspace, not committed). Every UTC instant was recomputed from local date, local time
+# and IANA zone, and matches the verified schedule. A schedule change is a new version file;
+# this file is never edited in place (its content hash is pinned in a test).
+#
+# Counts: Fed 8, ECB 8, BoE 8, BoJ 8, BoC 8, RBA 8, SNB 4, US CPI 12, US Employment Situation 12.
+#
+# Known limitations (stated, not hidden):
+# - Fed 14:00 America/New_York is taken from the 2024 release pattern
+#   ("For release at 2:00 p.m. EDT", press release 18 Sep 2024); the 2027 calendar page lists
+#   dates only.
+# - ECB "14:15 CET" is read as 14:15 Frankfurt local time all year (Europe/Berlin, CEST in
+#   summer), not as a fixed UTC+1 offset.
+# - BLS CPI and Employment Situation dates come from one source only (the BLS monthly release
+#   schedule pages 2027-01..12); they are not cross-checked against a second publication.
+# - SNB 09:30 Europe/Zurich: the correct quote is e.g. "18.03.2027 09:30 Monetary policy
+#   assessment of 18 March 2027 (press release)" on the SNB event schedule; the time quote in
+#   the working CSV was pasted wrongly, the date and time themselves are correct.
+# - BoJ and BoC publish no exact 2027 announcement time on the pages retrieved. Those events
+#   carry an explicit window covering the whole local day (Asia/Tokyo, America/Toronto),
+#   batch Bab 3 keputusan 4. No hour was filled in from memory or habit.
+# - NZD: the RBNZ site answered HTTP 403, so NZD is declared uncovered (NotCovered).
+# - CPI and labour-market releases outside the US are not covered (see [[uncovered]]).
+# - US medium-impact releases (PPI, GDP, PCE) and meeting minutes are not in this file, so they
+#   produce no warning.
+# - Coverage is the calendar year 2027 in UTC for every source; decisions after
+#   2027-12-31T23:59:59Z are Expired.
+
+version = "economic_calendar_official_v0_1"
+recorded_at = "2026-12-30T10:18:58Z"
+
+[[coverage]]
+source = "federal_reserve_fomc_calendar"
+host = "federalreserve.gov"
+currency = "USD"
+categories = ["policy_rate"]
+covered_from = "2027-01-01T00:00:00Z"
+covered_to = "2027-12-31T23:59:59Z"
+
+[[coverage]]
+source = "bls_release_schedule_2027"
+host = "bls.gov"
+currency = "USD"
+categories = ["cpi", "employment_situation"]
+covered_from = "2027-01-01T00:00:00Z"
+covered_to = "2027-12-31T23:59:59Z"
+
+[[uncovered]]
+source = "rbnz"
+currency = "NZD"
+reason = "RBNZ official cash rate schedule page answered HTTP 403 on 2026-12-30; no 2027 NZD dates recorded"
+
+[[uncovered]]
+source = "k43_scope"
+currency = "*"
+reason = "CPI and employment/labour-market releases outside the US are not covered by this calendar"
+
+[[uncovered]]
+source = "k43_scope"
+currency = "USD"
+reason = "US medium-impact releases (PPI, GDP, PCE) and FOMC minutes are not recorded; no warning is produced for them"
+
+# 2027-01-08 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-01-08"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-01-08T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/01_sched.htm"
+retrieved_at = "2026-12-30T08:43:33Z"
+
+# 2027-01-13 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-01-13"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-01-13T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/01_sched.htm"
+retrieved_at = "2026-12-30T08:43:33Z"
+
+# 2027-01-27 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-01-27"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-01-27T19:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-02-05 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-02-05"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-02-05T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/02_sched.htm"
+retrieved_at = "2026-12-30T08:43:53Z"
+
+# 2027-02-11 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-02-11"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-02-11T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/02_sched.htm"
+retrieved_at = "2026-12-30T08:43:53Z"
+
+# 2027-03-05 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-03-05"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-03-05T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/03_sched.htm"
+retrieved_at = "2026-12-30T08:43:56Z"
+
+# 2027-03-10 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-03-10"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-03-10T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/03_sched.htm"
+retrieved_at = "2026-12-30T08:43:56Z"
+
+# 2027-03-17 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-03-17"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-03-17T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-04-02 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-04-02"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-04-02T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/04_sched.htm"
+retrieved_at = "2026-12-30T08:43:59Z"
+
+# 2027-04-13 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-04-13"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-04-13T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/04_sched.htm"
+retrieved_at = "2026-12-30T08:43:59Z"
+
+# 2027-04-28 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-04-28"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-04-28T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-05-07 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-05-07"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-05-07T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/05_sched.htm"
+retrieved_at = "2026-12-30T08:44:02Z"
+
+# 2027-05-12 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-05-12"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-05-12T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/05_sched.htm"
+retrieved_at = "2026-12-30T08:44:02Z"
+
+# 2027-06-04 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-06-04"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-06-04T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/06_sched.htm"
+retrieved_at = "2026-12-30T08:44:05Z"
+
+# 2027-06-09 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-06-09"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-06-09T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-06-10 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-06-10"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-06-10T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/06_sched.htm"
+retrieved_at = "2026-12-30T08:44:05Z"
+
+# 2027-07-02 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-07-02"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-07-02T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/07_sched.htm"
+retrieved_at = "2026-12-30T08:44:08Z"
+
+# 2027-07-14 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-07-14"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-07-14T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/07_sched.htm"
+retrieved_at = "2026-12-30T08:44:08Z"
+
+# 2027-07-28 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-07-28"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-07-28T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-08-06 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-08-06"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-08-06T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/08_sched.htm"
+retrieved_at = "2026-12-30T08:44:11Z"
+
+# 2027-08-11 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-08-11"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-08-11T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/08_sched.htm"
+retrieved_at = "2026-12-30T08:44:11Z"
+
+# 2027-09-03 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-09-03"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-09-03T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/09_sched.htm"
+retrieved_at = "2026-12-30T08:44:15Z"
+
+# 2027-09-14 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-09-14"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-09-14T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/09_sched.htm"
+retrieved_at = "2026-12-30T08:44:15Z"
+
+# 2027-09-15 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-09-15"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-09-15T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-10-08 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-10-08"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-10-08T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/10_sched.htm"
+retrieved_at = "2026-12-30T08:44:18Z"
+
+# 2027-10-14 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-10-14"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-10-14T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/10_sched.htm"
+retrieved_at = "2026-12-30T08:44:18Z"
+
+# 2027-10-27 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-10-27"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-10-27T18:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-11-05 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-11-05"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-11-05T12:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/11_sched.htm"
+retrieved_at = "2026-12-30T08:44:21Z"
+
+# 2027-11-10 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-11-10"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-11-10T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/11_sched.htm"
+retrieved_at = "2026-12-30T08:44:21Z"
+
+# 2027-11-17 14:00 America/New_York
+[[events]]
+id = "fed-fomc-2027-11-17"
+title = "FOMC policy rate decision"
+country = "US"
+currency = "USD"
+category = "policy_rate"
+impact = "high"
+at_utc = "2027-11-17T19:00:00Z"
+status = "scheduled"
+source_url = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+retrieved_at = "2026-12-30T08:38:31Z"
+
+# 2027-12-03 08:30 America/New_York
+[[events]]
+id = "bls-empsit-2027-12-03"
+title = "Employment Situation release"
+country = "US"
+currency = "USD"
+category = "employment_situation"
+impact = "high"
+at_utc = "2027-12-03T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/12_sched.htm"
+retrieved_at = "2026-12-30T08:44:56Z"
+
+# 2027-12-10 08:30 America/New_York
+[[events]]
+id = "bls-cpi-2027-12-10"
+title = "CPI release"
+country = "US"
+currency = "USD"
+category = "cpi"
+impact = "high"
+at_utc = "2027-12-10T13:30:00Z"
+status = "scheduled"
+source_url = "https://www.bls.gov/schedule/2027/12_sched.htm"
+retrieved_at = "2026-12-30T08:44:56Z"

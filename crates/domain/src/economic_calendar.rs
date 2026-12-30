@@ -2515,3 +2515,89 @@ retrieved_at = "2026-12-31T00:00:00Z"
         assert!(load_economic_event_policy_from_str(&policy_missing).is_err());
     }
 }
+
+#[cfg(test)]
+mod official_2027_tests {
+    use super::*;
+    use crate::provenance::utc_from_text;
+
+    const OFFICIAL_TOML: &str =
+        include_str!("../../../config/economic_calendar.official_v0_1.toml");
+    const POLICY_V0_1_TOML: &str = include_str!("../../../config/economic_event_policy.v0_1.toml");
+
+    /// UTC instants of the Fed and BLS rows, copied by hand from the lead-verified schedule
+    /// (`waktu_utc` column), independent of the generator that wrote the TOML.
+    const FED_BLS_UTC_FROM_SCHEDULE: [&str; 32] = [
+        "2027-01-08T13:30:00Z",
+        "2027-01-13T13:30:00Z",
+        "2027-01-27T19:00:00Z",
+        "2027-02-05T13:30:00Z",
+        "2027-02-11T13:30:00Z",
+        "2027-03-05T13:30:00Z",
+        "2027-03-10T13:30:00Z",
+        "2027-03-17T18:00:00Z",
+        "2027-04-02T12:30:00Z",
+        "2027-04-13T12:30:00Z",
+        "2027-04-28T18:00:00Z",
+        "2027-05-07T12:30:00Z",
+        "2027-05-12T12:30:00Z",
+        "2027-06-04T12:30:00Z",
+        "2027-06-09T18:00:00Z",
+        "2027-06-10T12:30:00Z",
+        "2027-07-02T12:30:00Z",
+        "2027-07-14T12:30:00Z",
+        "2027-07-28T18:00:00Z",
+        "2027-08-06T12:30:00Z",
+        "2027-08-11T12:30:00Z",
+        "2027-09-03T12:30:00Z",
+        "2027-09-14T12:30:00Z",
+        "2027-09-15T18:00:00Z",
+        "2027-10-08T12:30:00Z",
+        "2027-10-14T12:30:00Z",
+        "2027-10-27T18:00:00Z",
+        "2027-11-05T12:30:00Z",
+        "2027-11-10T13:30:00Z",
+        "2027-11-17T19:00:00Z",
+        "2027-12-03T13:30:00Z",
+        "2027-12-10T13:30:00Z",
+    ];
+
+    fn t(raw: &str) -> DateTime<Utc> {
+        utc_from_text(raw).unwrap()
+    }
+
+    fn official() -> EconomicCalendarVersion {
+        load_economic_calendar_from_str(OFFICIAL_TOML).expect("official calendar loads")
+    }
+
+    fn host_of(event: &EconomicEvent) -> String {
+        official_host_from_url(&event.source_url).expect("official host")
+    }
+
+    #[test]
+    fn poc_fed_and_bls_load_and_match_schedule_utc() {
+        let cal = official();
+        let mut got: Vec<String> = cal
+            .events
+            .iter()
+            .filter(|e| matches!(host_of(e).as_str(), "federalreserve.gov" | "bls.gov"))
+            .map(|e| match &e.time {
+                EconomicEventTime::At(at) => at.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                other => panic!("{} must carry an exact time, got {other:?}", e.id),
+            })
+            .collect();
+        got.sort();
+        assert_eq!(got, FED_BLS_UTC_FROM_SCHEDULE.to_vec());
+        let policy = load_economic_event_policy_from_str(POLICY_V0_1_TOML).unwrap();
+        for at in FED_BLS_UTC_FROM_SCHEDULE {
+            let a =
+                assess_economic_blackout(std::slice::from_ref(&cal), &policy, "USD", "USD", t(at));
+            assert_eq!(
+                a.status,
+                EconomicBlackoutStatus::Lockout,
+                "{at}: {}",
+                a.reason
+            );
+        }
+    }
+}
