@@ -2395,3 +2395,488 @@ mod attack {
         drop(rt);
     }
 }
+
+// ── Kriteria 4: pemeriksaan sebelum entry (`FR-RISK-08`) ────────────────────────────────────
+
+mod risk08 {
+    use super::attack::{activate_entry, legit};
+    use super::live::*;
+    use super::*;
+    use aiges_domain::Decimal;
+    use aiges_worker::api::orders::RunningTradingServer;
+    use aiges_worker::manual_ticket::LiveQuote;
+    use std::time::Duration;
+
+    fn push_bad_quote(srv: &RunningTradingServer, bid: Decimal, ask: Decimal, age_secs: i64) {
+        srv.engine.quote_feed.set_connected(true, None);
+        let at = Utc::now() - chrono::Duration::seconds(age_secs);
+        srv.engine.quote_feed.record_quote(LiveQuote {
+            instrument: "EURUSD".to_string(),
+            bid,
+            ask,
+            point_digits: 5,
+            received_at_utc: at,
+            event_ts_us: Some(at.timestamp_micros()),
+        });
+    }
+
+    async fn close_works(srv: &RunningTradingServer, sess: &Session, pos: &str, key: &str) {
+        let r = post(
+            srv.addr,
+            sess,
+            &format!("/v1/positions/{pos}/close"),
+            &json!({"client_request_key": key, "volume_lots": null}),
+        )
+        .await;
+        println!(
+            "K4 close {pos}: {} {}",
+            r.status,
+            r.body.chars().take(160).collect::<String>()
+        );
+        assert_eq!(r.status, 200, "close {pos}: {}", r.body);
+        assert_eq!(r.json()["state"], "CLOSED", "close {pos}: {}", r.body);
+    }
+
+    /// Kriteria 4: spread tidak wajar, harga basi, dan kesehatan provider (pembacaan broker
+    /// gagal, aliran kuotasi putus) masing-masing menahan order baru yang sudah di-preview sah;
+    /// tutup posisi tetap jalan di bawah kondisi yang sama. Latency: `k10_*`.
+    #[test]
+    fn k4_spread_stale_price_and_provider_health_hold_new_order_but_close_works() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let a1 = Arc::new(mock.adapter());
+        let rt = runtime();
+        rt.block_on(async {
+            // Latency diuji di `k10_*`; di sini ambangnya longgar supaya tiap kondisi ditahan
+            // oleh pemeriksaannya sendiri.
+            let mut cfg = trading_config(Duration::from_millis(50));
+            cfg.max_broker_latency_ms = 60_000;
+            let srv = start_cfg(&db, a1.clone(), cfg).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            // Pembanding: empat order sah (satu posisi ditutup per kondisi).
+            legit(&srv, &sess, "p1503-k4-legit-01").await;
+            legit(&srv, &sess, "p1503-k4-legit-02").await;
+            legit(&srv, &sess, "p1503-k4-legit-03").await;
+            legit(&srv, &sess, "p1503-k4-legit-04").await;
+            let base = mock.mutation_requests();
+            assert_eq!(base, 4);
+            let mut closes = 0;
+
+            type Bad = (&'static str, fn(&RunningTradingServer, &MockExnessServer));
+            let conditions: Vec<Bad> = vec![
+                ("spread_too_wide", |srv, _| {
+                    push_bad_quote(srv, Decimal::new(110000, 5), Decimal::new(110100, 5), 0)
+                }),
+                ("price_stale", |srv, _| {
+                    push_bad_quote(srv, Decimal::new(110000, 5), Decimal::new(110010, 5), 30)
+                }),
+                ("quote_feed_disconnected", |srv, _| {
+                    srv.engine
+                        .quote_feed
+                        .set_connected(false, Some("p1503 ws down".to_string()))
+                }),
+                ("broker_read_failing", |_, mock| {
+                    mock.set_fail_snapshot(true)
+                }),
+            ];
+            for (i, (name, apply)) in conditions.into_iter().enumerate() {
+                let pv = preview(&srv, &sess).await;
+                // Langsung konfirmasi: pembacaan broker di dalam konfirmasi yang gagal.
+                apply(&srv, &mock);
+                let r = confirm(&srv, &sess, &format!("p1503-k4-{name}"), &pv).await;
+                println!(
+                    "K4 {name}: confirm {} {}",
+                    r.status,
+                    r.body.chars().take(220).collect::<String>()
+                );
+                assert_ne!(r.status, 200, "{name}: {}", r.body);
+                assert_eq!(
+                    mock.mutation_requests(),
+                    base + closes,
+                    "{name}: new order sent"
+                );
+                if name != "broker_read_failing" {
+                    // Tutup posisi di bawah kondisi yang sama.
+                    close_works(
+                        &srv,
+                        &sess,
+                        &format!("{}", 1000 + i),
+                        &format!("p1503-k4-close-{i}"),
+                    )
+                    .await;
+                    closes += 1;
+                    assert_eq!(mock.close_requests(), closes);
+                }
+                mock.set_fail_snapshot(false);
+                push_quote(&srv);
+                wait_cycles(&db, 2).await;
+            }
+            assert_eq!(mock.open_requests(), 4, "no new order under any condition");
+            srv.shutdown().await;
+        });
+        drop(rt);
+    }
+
+    /// Kriteria 4: ambang yang belum diputuskan (spread EURUSD tidak ada di config) menahan
+    /// order dengan alasan yang disebut.
+    #[test]
+    fn k4_missing_threshold_holds_new_order_with_reason() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let a1 = Arc::new(mock.adapter());
+        let a2 = Arc::new(mock.adapter());
+        let rt = runtime();
+        rt.block_on(async {
+            // Pembanding dengan config lengkap.
+            let srv = start(&db, a1.clone()).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            legit(&srv, &sess, "p1503-k4m-legit-01").await;
+            assert_eq!(mock.mutation_requests(), 1);
+            srv.shutdown().await;
+
+            let mut cfg = trading_config(Duration::from_millis(50));
+            cfg.spread_limits.max_spread_by_instrument.clear();
+            let srv = start_cfg(&db, a2.clone(), cfg).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            let pv = preview_any(&srv, &sess).await;
+            let reasons = pv["rejections"].to_string();
+            println!(
+                "K4 missing threshold: decision {} rejections {reasons}",
+                pv["decision"]
+            );
+            assert_eq!(pv["decision"], "rejected");
+            assert!(
+                reasons.contains("spread"),
+                "reason must name the spread threshold: {reasons}"
+            );
+            let r = confirm(&srv, &sess, "p1503-k4m-attack", &pv).await;
+            assert_ne!(r.status, 200);
+            assert_eq!(mock.mutation_requests(), 1, "missing threshold");
+            srv.shutdown().await;
+        });
+        drop(rt);
+    }
+}
+
+// ── Kriteria 5: skenario pipeline (`FR-SAKSI-12`) ────────────────────────────────────────────
+//
+// Lima skenario, hasil tercatat per skenario (tabel di stdout dan, bila
+// `AIGES_P1503_SAKSI12_REPORT` diisi, berkas JSON); test gagal (exit bukan nol) bila satu gagal.
+// HOLD di jalur order dibaca sebagai: pratinjau sah yang tidak dikonfirmasi (tafsiran pelaksana).
+
+mod saksi12 {
+    use super::attack::{activate_entry, legit};
+    use super::live::*;
+    use super::*;
+    use aiges_worker::manual_ticket::{ManualStage, ManualStageHook};
+    use std::path::Path;
+    use std::time::Duration;
+
+    const CHILD_DB: &str = "AIGES_P1503_CRASH_DB";
+    const CHILD_URL: &str = "AIGES_P1503_CRASH_URL";
+    const CHILD_PEM: &str = "AIGES_P1503_CRASH_PEM";
+
+    fn order_rows(db: &Path) -> i64 {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        conn.busy_timeout(StdDuration::from_secs(5)).unwrap();
+        conn.query_row("SELECT COUNT(*) FROM order_requests", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    struct AbortAt(ManualStage);
+    impl ManualStageHook for AbortAt {
+        fn on_stage(&self, stage: ManualStage) {
+            if stage == self.0 {
+                println!("CHILD_ABORT_AT {stage:?}");
+                std::process::abort();
+            }
+        }
+    }
+
+    /// Proses anak: server sungguhan yang mati mendadak (`abort`) sesudah broker menerima order,
+    /// sebelum hasilnya dicatat.
+    #[test]
+    #[ignore = "dijalankan hanya sebagai proses anak k5_*"]
+    fn k5_child_server_aborts_after_broker_accepted() {
+        let Ok(db) = std::env::var(CHILD_DB) else {
+            return;
+        };
+        let url = std::env::var(CHILD_URL).unwrap();
+        let pem = std::fs::read(std::env::var(CHILD_PEM).unwrap()).unwrap();
+        let adapter = Arc::new(
+            ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+                TEST_INTERNAL_ACC,
+                test_creds(&url),
+                &pem,
+                StdDuration::from_secs(2),
+            )
+            .unwrap(),
+        );
+        let rt = runtime();
+        rt.block_on(async {
+            let db = PathBuf::from(db);
+            let srv = start(&db, adapter.clone()).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            srv.engine
+                .set_stage_hook(Some(Arc::new(AbortAt(ManualStage::AfterAccepted))));
+            let pv = preview(&srv, &sess).await;
+            let _ = confirm(&srv, &sess, "p1503-k5-crash", &pv).await;
+            unreachable!("process should have aborted");
+        });
+    }
+    use std::path::PathBuf;
+
+    /// Penolakan Risk: (a) penolakan keras — SL di sisi yang salah untuk long; (b) pelanggaran
+    /// batas risiko di jalur manual adalah peringatan yang wajib di-ack (desain P21-04), jadi
+    /// konfirmasi tanpa ack harus ditolak. Keduanya 0 request.
+    async fn risk_rejection(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        mock: &MockExnessServer,
+    ) -> Result<String, String> {
+        let before = mock.mutation_requests();
+        let pv_of = |sl: &'static str, vol: &'static str| {
+            json!({"symbol": "EURUSD", "direction": "long", "volume_lots": vol,
+                   "entry_worst": "1.10050", "stop_loss": sl})
+        };
+        push_quote(srv);
+        let hard = post(
+            srv.addr,
+            sess,
+            "/v1/orders/preview",
+            &pv_of("1.20000", "0.01"),
+        )
+        .await;
+        let hard_v = hard.json();
+        if hard.status == 200 && hard_v["decision"] == "allowed" {
+            return Err(format!("wrong-side SL allowed: {}", hard.body));
+        }
+        let r1 = confirm(srv, sess, "p1503-k5-risk-hard", &hard_v).await;
+        push_quote(srv);
+        let breach = post(
+            srv.addr,
+            sess,
+            "/v1/orders/preview",
+            &pv_of("1.05000", "1.00"),
+        )
+        .await;
+        let breach_v = breach.json();
+        let breached = breach_v["warnings"].to_string().contains("breached");
+        let r2 = post(
+            srv.addr,
+            sess,
+            "/v1/orders/confirm",
+            &json!({
+                "client_request_key": "p1503-k5-risk-noack",
+                "preview_id": breach_v["preview_id"],
+                "verdict_hash_sha256": breach_v["verdict_hash_sha256"],
+                "warnings_hash_sha256": breach_v["warnings_hash_sha256"],
+                "acknowledge_warnings": false,
+            }),
+        )
+        .await;
+        if !breached || r1.status == 200 || r2.status == 200 || mock.mutation_requests() != before {
+            return Err(format!(
+                "risk not enforced: breached={breached} hard={} {} noack={} {}",
+                r1.status, r1.body, r2.status, r2.body
+            ));
+        }
+        Ok(format!(
+            "wrong-side SL: preview {} {} confirm {}; breach without ack: confirm {} {}",
+            hard.status,
+            hard_v["decision"]
+                .as_str()
+                .unwrap_or(hard_v["error"].as_str().unwrap_or("")),
+            r1.status,
+            r2.status,
+            r2.json()["error"]
+        ))
+    }
+
+    async fn expiry(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        mock: &MockExnessServer,
+    ) -> Result<String, String> {
+        let before = mock.mutation_requests();
+        let pv = preview(srv, sess).await;
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        let r = confirm(srv, sess, "p1503-k5-expired", &pv).await;
+        if r.status == 200 || mock.mutation_requests() != before {
+            return Err(format!("expired preview sent: {} {}", r.status, r.body));
+        }
+        Ok(format!("confirm={} {}", r.status, r.json()["error"]))
+    }
+
+    async fn replay(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        mock: &MockExnessServer,
+    ) -> Result<String, String> {
+        let before = mock.mutation_requests();
+        let pv = preview(srv, sess).await;
+        let first = confirm(srv, sess, "p1503-k5-replay", &pv).await;
+        if first.status != 200 || mock.mutation_requests() != before + 1 {
+            return Err(format!(
+                "comparison order failed: {} {}",
+                first.status, first.body
+            ));
+        }
+        let again = confirm(srv, sess, "p1503-k5-replay", &pv).await;
+        let pv2 = preview(srv, sess).await;
+        let other = confirm(srv, sess, "p1503-k5-replay", &pv2).await;
+        if mock.mutation_requests() != before + 1 {
+            return Err(format!(
+                "replay sent again: {} / {}",
+                again.body, other.body
+            ));
+        }
+        Ok(format!(
+            "same body={} replayed={} ; new preview same key={} {}",
+            again.status,
+            again.json()["replayed"],
+            other.status,
+            other.json()["error"]
+        ))
+    }
+
+    async fn hold(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        mock: &MockExnessServer,
+        db: &Path,
+    ) -> Result<String, String> {
+        let before = mock.mutation_requests();
+        let rows = order_rows(db);
+        let _pv = preview(srv, sess).await;
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        wait_cycles(db, 20).await;
+        if mock.mutation_requests() != before || order_rows(db) != rows {
+            return Err("HOLD produced an order".to_string());
+        }
+        Ok("preview allowed, not confirmed; 20 cycles: 0 requests, 0 order rows".to_string())
+    }
+
+    use aiges_worker::api::orders::RunningTradingServer;
+
+    fn crash_recovery(
+        db: &Path,
+        mock: &MockExnessServer,
+        adapter: Arc<ExnessExecutionAdapter>,
+        rt: &tokio::runtime::Runtime,
+    ) -> Result<String, String> {
+        let before = mock.mutation_requests();
+        let pem_path = db.with_extension("pem");
+        std::fs::write(&pem_path, &mock.cert_pem).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "saksi12::k5_child_server_aborts_after_broker_accepted",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_DB, db)
+            .env(CHILD_URL, &mock.base_url)
+            .env(CHILD_PEM, &pem_path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        if out.status.success() || !text.contains("CHILD_ABORT_AT AfterAccepted") {
+            return Err(format!("child did not crash at AfterAccepted: {text}"));
+        }
+        if mock.mutation_requests() != before + 1 {
+            return Err(format!(
+                "child should have sent exactly one order before crashing (sent {})",
+                mock.mutation_requests() - before
+            ));
+        }
+        let sent_by_child = mock.mutation_requests();
+        rt.block_on(async {
+            let srv = start(db, adapter).await;
+            let sess = login(srv.addr).await;
+            wait_cycles(db, 20).await;
+            let r = post(srv.addr, &sess, "/v1/entry/activate", &json!({"reason": "siap"})).await;
+            wait_cycles(db, 5).await;
+            let pv = preview_any(&srv, &sess).await;
+            let replay = confirm(&srv, &sess, "p1503-k5-crash", &pv).await;
+            srv.shutdown().await;
+            if mock.mutation_requests() != sent_by_child {
+                return Err(format!(
+                    "recovery resent: {} extra",
+                    mock.mutation_requests() - sent_by_child
+                ));
+            }
+            Ok(format!(
+                "child aborted after broker accept; restart + 25 cycles: 0 resend; activate={} ; confirm same key={} {}",
+                r.status,
+                replay.status,
+                replay.body.chars().take(80).collect::<String>()
+            ))
+        })
+    }
+
+    /// Kriteria 5.
+    #[test]
+    fn k5_fr_saksi_12_pipeline_scenarios_recorded_per_scenario() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let a1 = Arc::new(mock.adapter());
+        let a2 = Arc::new(mock.adapter());
+        let rt = runtime();
+        let mut results: Vec<(&str, Result<String, String>)> = Vec::new();
+        rt.block_on(async {
+            let mut cfg = trading_config(Duration::from_millis(50));
+            cfg.preview_ttl = Duration::from_secs(2);
+            let srv = start_cfg(&db, a1.clone(), cfg).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            legit(&srv, &sess, "p1503-k5-legit-01").await;
+            assert_eq!(
+                mock.mutation_requests(),
+                1,
+                "comparison order must reach the mock"
+            );
+            results.push(("risk_rejection", risk_rejection(&srv, &sess, &mock).await));
+            results.push(("expiry", expiry(&srv, &sess, &mock).await));
+            results.push(("replay", replay(&srv, &sess, &mock).await));
+            results.push(("hold", hold(&srv, &sess, &mock, &db).await));
+            srv.shutdown().await;
+        });
+        results.push((
+            "crash_recovery",
+            crash_recovery(&db, &mock, a2.clone(), &rt),
+        ));
+        drop(rt);
+
+        println!("FR-SAKSI-12 | skenario | hasil | bukti");
+        let mut json_rows = Vec::new();
+        for (name, r) in &results {
+            let (ok, detail) = match r {
+                Ok(d) => ("PASS", d.as_str()),
+                Err(e) => ("FAIL", e.as_str()),
+            };
+            println!("FR-SAKSI-12 | {name} | {ok} | {detail}");
+            json_rows.push(json!({"scenario": name, "result": ok, "detail": detail}));
+        }
+        if let Ok(path) = std::env::var("AIGES_P1503_SAKSI12_REPORT") {
+            std::fs::write(path, serde_json::to_vec_pretty(&json_rows).unwrap()).unwrap();
+        }
+        let failed: Vec<_> = results
+            .iter()
+            .filter(|(_, r)| r.is_err())
+            .map(|(n, _)| *n)
+            .collect();
+        assert!(
+            failed.is_empty(),
+            "FR-SAKSI-12 failed scenarios: {failed:?}"
+        );
+    }
+}
