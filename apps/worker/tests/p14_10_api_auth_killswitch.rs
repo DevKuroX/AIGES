@@ -304,6 +304,9 @@ fn token_revoked_count(db: &Path, token_id: &str) -> i64 {
 fn issue_unused_token(db: &Path, token_id: &str, account_id: &str) {
     let clock = SystemClock;
     let mut store = SqliteMarketStore::open(db).unwrap();
+    store
+        .seed_ready_entry_safety_for_test(account_id, &clock)
+        .unwrap();
     let req = IssueAuthorizationTokenRequest {
         token_id: token_id.to_string(),
         request_hash_sha256: "1".repeat(64),
@@ -1720,13 +1723,19 @@ fn k_migration_v18_to_v19_data_intact() {
             .unwrap();
     }
 
-    // Simulasi DB v18: hapus entri migrasi v19 dan drop tabel v19
+    // Simulasi DB v18: hapus entri migrasi v19–v20 dan drop tabel v19–v20
     {
         let conn = db_conn(&db);
-        conn.execute("DELETE FROM schema_migrations WHERE version = 19", [])
+        conn.execute("DELETE FROM schema_migrations WHERE version >= 19", [])
             .unwrap();
         conn.execute_batch(
-            "DROP TABLE IF EXISTS api_device_events;
+            "DROP TABLE IF EXISTS equity_observations;
+             DROP TABLE IF EXISTS position_reconciliation_events;
+             DROP TABLE IF EXISTS reconciliation_findings;
+             DROP TABLE IF EXISTS reconciliation_runs;
+             DROP TABLE IF EXISTS entry_activation_events;
+             DROP TABLE IF EXISTS engine_runs;
+             DROP TABLE IF EXISTS api_device_events;
              DROP TABLE IF EXISTS api_command_events;",
         )
         .unwrap();
@@ -1738,17 +1747,17 @@ fn k_migration_v18_to_v19_data_intact() {
         assert_eq!(ver, 18, "DB must be at version 18 after simulated rollback");
     }
 
-    // Buka kembali: migrasi v19 harus berjalan otomatis
+    // Buka kembali: migrasi v19 dan v20 harus berjalan otomatis
     SqliteMarketStore::open(&db).unwrap();
 
-    // Verifikasi v19 terpasang (via rusqlite langsung)
+    // Verifikasi v20 terpasang (via rusqlite langsung)
     let conn = db_conn(&db);
     let ver: i64 = conn
         .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 19, "DB must be upgraded to version 19");
+    assert_eq!(ver, 20, "DB must be upgraded to latest version 20");
 
     let has_devices: i64 = conn
         .query_row(
@@ -1795,13 +1804,19 @@ fn k_migration_v17_to_v19_data_intact() {
             .unwrap();
     }
 
-    // Simulasi DB v17: hapus v18 dan v19, drop tabel mereka
+    // Simulasi DB v17: hapus v18–v20, drop tabel mereka
     {
         let conn = db_conn(&db);
         conn.execute("DELETE FROM schema_migrations WHERE version >= 18", [])
             .unwrap();
         conn.execute_batch(
-            "DROP TABLE IF EXISTS api_device_events;
+            "DROP TABLE IF EXISTS equity_observations;
+             DROP TABLE IF EXISTS position_reconciliation_events;
+             DROP TABLE IF EXISTS reconciliation_findings;
+             DROP TABLE IF EXISTS reconciliation_runs;
+             DROP TABLE IF EXISTS entry_activation_events;
+             DROP TABLE IF EXISTS engine_runs;
+             DROP TABLE IF EXISTS api_device_events;
              DROP TABLE IF EXISTS api_command_events;
              DROP TABLE IF EXISTS order_submissions;
              DROP TABLE IF EXISTS order_broker_updates;
@@ -1817,7 +1832,7 @@ fn k_migration_v17_to_v19_data_intact() {
         assert_eq!(ver, 17, "DB must be at version 17 after simulated rollback");
     }
 
-    // Buka kembali: migrasi v18 dan v19 harus berjalan
+    // Buka kembali: migrasi v18, v19, dan v20 harus berjalan
     SqliteMarketStore::open(&db).unwrap();
 
     let conn = db_conn(&db);
@@ -1826,7 +1841,7 @@ fn k_migration_v17_to_v19_data_intact() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(ver, 19, "DB must reach version 19 from v17");
+    assert_eq!(ver, 20, "DB must reach latest version 20 from v17");
 
     let has_orders: i64 = conn
         .query_row(
