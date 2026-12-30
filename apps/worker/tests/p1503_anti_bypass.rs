@@ -3041,3 +3041,357 @@ mod v20 {
         drop(rt);
     }
 }
+
+// ── Kriteria 1: daftar jalur order dijaga test ──────────────────────────────────────────────
+//
+// Membaca kode sumber dan membandingkan semua pemanggil mutasi broker, implementasi
+// `ExecutionAdapter`, subcommand CLI, rute API, dan berkas `examples/` dengan daftar terdaftar.
+// Pemanggil, rute, subcommand, atau contoh baru membuat test ini gagal sampai didaftarkan di
+// sini dan di tabel jalur laporan `docs/reports/P15-03.md`. Berkas di `tests/` tidak dipindai:
+// hanya dikompilasi untuk `cargo test`.
+
+mod paths {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    const MUTATION_PATTERNS: &[&str] = &[
+        ".open_position(",
+        ".close_position(",
+        ".tighten_stop_loss(",
+        ".amend_for_test(",
+        "send_signed_mutation_once(",
+        "submit_manual_order(",
+        "submit_manual_order_with_hook(",
+        "close_manual_position(",
+        "close_manual_position_with_hook(",
+        "tighten_manual_stop_loss(",
+    ];
+
+    /// (berkas, pola, jumlah pemanggilan). Lihat tabel jalur di `docs/reports/P15-03.md`.
+    const REGISTERED_CALLS: &[(&str, &str, usize)] = &[
+        (
+            "apps/worker/examples/order_dispatch_demo.rs",
+            "close_manual_position(",
+            1,
+        ),
+        (
+            "apps/worker/examples/order_dispatch_demo.rs",
+            "submit_manual_order(",
+            1,
+        ),
+        (
+            "apps/worker/examples/order_dispatch_demo.rs",
+            "submit_manual_order_with_hook(",
+            1,
+        ),
+        (
+            "apps/worker/src/manual_ticket.rs",
+            "close_manual_position(",
+            1,
+        ),
+        (
+            "apps/worker/src/manual_ticket.rs",
+            "close_manual_position_with_hook(",
+            1,
+        ),
+        (
+            "apps/worker/src/manual_ticket.rs",
+            "submit_manual_order(",
+            1,
+        ),
+        (
+            "apps/worker/src/manual_ticket.rs",
+            "tighten_manual_stop_loss(",
+            1,
+        ),
+        ("apps/worker/src/orders.rs", ".close_position(", 1),
+        ("apps/worker/src/orders.rs", ".open_position(", 1),
+        ("apps/worker/src/orders.rs", ".tighten_stop_loss(", 1),
+        (
+            "apps/worker/src/orders.rs",
+            "close_manual_position_with_hook(",
+            1,
+        ),
+        (
+            "apps/worker/src/orders.rs",
+            "submit_manual_order_with_hook(",
+            1,
+        ),
+        (
+            "crates/execution/examples/exness_demo_order_probe.rs",
+            ".amend_for_test(",
+            2,
+        ),
+        (
+            "crates/execution/examples/exness_demo_order_probe.rs",
+            ".close_position(",
+            3,
+        ),
+        (
+            "crates/execution/examples/exness_demo_order_probe.rs",
+            ".open_position(",
+            3,
+        ),
+        ("crates/execution/src/exness.rs", ".amend_for_test(", 1),
+        ("crates/execution/src/exness.rs", ".close_position(", 4),
+        ("crates/execution/src/exness.rs", ".open_position(", 10),
+        ("crates/execution/src/exness.rs", ".tighten_stop_loss(", 3),
+        (
+            "crates/execution/src/exness.rs",
+            "send_signed_mutation_once(",
+            4,
+        ),
+        (
+            "crates/execution/src/mutation.rs",
+            "send_signed_mutation_once(",
+            5,
+        ),
+        (
+            "crates/execution/src/poc_tests.rs",
+            "send_signed_mutation_once(",
+            7,
+        ),
+        (
+            "crates/execution/src/probe_cleanup.rs",
+            ".close_position(",
+            1,
+        ),
+    ];
+
+    const REGISTERED_ADAPTERS: &[&str] = &["crates/execution/src/exness.rs:ExnessExecutionAdapter"];
+
+    const REGISTERED_ROUTES: &[&str] = &[
+        "apps/worker/src/api/orders.rs /v1/account-safety",
+        "apps/worker/src/api/orders.rs /v1/entry/activate",
+        "apps/worker/src/api/orders.rs /v1/entry/deactivate",
+        "apps/worker/src/api/orders.rs /v1/orders",
+        "apps/worker/src/api/orders.rs /v1/orders/confirm",
+        "apps/worker/src/api/orders.rs /v1/orders/preview",
+        "apps/worker/src/api/orders.rs /v1/orders/{id}/resolve",
+        "apps/worker/src/api/orders.rs /v1/positions",
+        "apps/worker/src/api/orders.rs /v1/positions/{id}/acknowledge",
+        "apps/worker/src/api/orders.rs /v1/positions/{id}/close",
+        "apps/worker/src/api/orders.rs /v1/positions/{id}/tighten-stop",
+        "apps/worker/src/api/server.rs /v1/kill-switch",
+        "apps/worker/src/api/server.rs /v1/kill-switch/activate",
+        "apps/worker/src/api/server.rs /v1/kill-switch/deactivate",
+        "apps/worker/src/api/server.rs /v1/session",
+        "apps/worker/src/api/server.rs /v1/signals",
+        "apps/worker/src/api/server.rs /v1/status",
+    ];
+
+    const REGISTERED_COMMANDS: &[&str] = &[
+        "IngestBei",
+        "VerifyReproducibility",
+        "RunResearchBaseline",
+        "RunSaksiShadow",
+        "BackfillBinance",
+        "Daemon",
+        "StopDaemon",
+        "SubmitJob",
+        "JobStatus",
+        "IntradaySummary",
+        "DeriveDailyBars",
+        "RebuildFromRaw",
+        "MarketClockStatus",
+        "RecordTicks",
+        "ServiceRun",
+        "ServiceInstall",
+        "RunEwmac",
+        "ValidateSignals",
+        "ServiceUninstall",
+        "TeamRegister",
+        "TeamList",
+        "TeamStart",
+        "TeamStop",
+        "TeamLimit",
+        "ServeApi",
+        "ServeTrading",
+        "ApiDevice",
+        "KillSwitch",
+        "AccountSafety",
+    ];
+
+    const REGISTERED_EXAMPLES: &[&str] = &[
+        "apps/worker/examples/ewmac_synthetic_demo.rs",
+        "apps/worker/examples/exness_condition_probe.rs",
+        "apps/worker/examples/order_dispatch_demo.rs",
+        "crates/execution/examples/exness_demo_order_probe.rs",
+        "crates/storage/examples/db_inspect.rs",
+    ];
+
+    fn root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if p.is_dir() {
+                if name != "target"
+                    && name != "tests"
+                    && name != "node_modules"
+                    && !name.starts_with('.')
+                {
+                    rust_files(&p, out);
+                }
+            } else if name.ends_with(".rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    fn rel(p: &Path) -> String {
+        p.strip_prefix(root().canonicalize().unwrap())
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+
+    fn sources() -> Vec<(String, String)> {
+        let mut files = Vec::new();
+        let r = root().canonicalize().unwrap();
+        rust_files(&r.join("apps"), &mut files);
+        rust_files(&r.join("crates"), &mut files);
+        files.sort();
+        files
+            .into_iter()
+            .map(|p| (rel(&p), std::fs::read_to_string(&p).unwrap()))
+            .collect()
+    }
+
+    fn code_lines(src: &str) -> impl Iterator<Item = &str> {
+        src.lines()
+            .map(str::trim_start)
+            .filter(|l| !l.starts_with("//") && !l.starts_with("///") && !l.starts_with("//!"))
+    }
+
+    fn found_calls() -> BTreeMap<(String, String), usize> {
+        let mut m = BTreeMap::new();
+        for (file, src) in sources() {
+            for line in code_lines(&src) {
+                for pat in MUTATION_PATTERNS {
+                    let name = pat.trim_start_matches('.').trim_end_matches('(');
+                    if line.contains(pat) && !line.contains(&format!("fn {name}")) {
+                        *m.entry((file.clone(), pat.to_string())).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        m
+    }
+
+    fn found_adapters() -> Vec<String> {
+        let mut v = Vec::new();
+        for (file, src) in sources() {
+            for line in code_lines(&src) {
+                if let Some(rest) = line.split("impl ExecutionAdapter for ").nth(1) {
+                    let ty = rest.split(|c: char| c == ' ' || c == '{').next().unwrap();
+                    v.push(format!("{file}:{ty}"));
+                }
+            }
+        }
+        v
+    }
+
+    fn found_routes() -> Vec<String> {
+        let mut v = Vec::new();
+        for (file, src) in sources() {
+            if !file.starts_with("apps/") {
+                continue;
+            }
+            let mut rest = src.as_str();
+            while let Some(i) = rest.find(".route(") {
+                rest = &rest[i + 7..];
+                let q = rest.find('"').unwrap();
+                let r2 = &rest[q + 1..];
+                let e = r2.find('"').unwrap();
+                v.push(format!("{file} {}", &r2[..e]));
+            }
+        }
+        v.sort();
+        v
+    }
+
+    fn found_commands() -> Vec<String> {
+        let src = std::fs::read_to_string(root().join("apps/worker/src/main.rs")).unwrap();
+        let start = src.find("enum Commands {").expect("enum Commands");
+        let body = &src[start..];
+        let end = body.find("\n}\n").unwrap();
+        let mut v = Vec::new();
+        for line in body[..end].lines().skip(1) {
+            if line.starts_with("    ") && !line.starts_with("     ") {
+                let t = line.trim();
+                if t.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    let name: String = t.chars().take_while(|c| c.is_alphanumeric()).collect();
+                    v.push(name);
+                }
+            }
+        }
+        v
+    }
+
+    fn found_examples() -> Vec<String> {
+        let mut v = Vec::new();
+        for base in ["apps", "crates"] {
+            for e in std::fs::read_dir(root().join(base)).unwrap() {
+                let ex = e.unwrap().path().join("examples");
+                if ex.is_dir() {
+                    for f in std::fs::read_dir(&ex).unwrap() {
+                        v.push(rel(&f.unwrap().path().canonicalize().unwrap()));
+                    }
+                }
+            }
+        }
+        v.sort();
+        v
+    }
+
+    /// Kriteria 1.
+    #[test]
+    fn k1_order_path_list_matches_code() {
+        let calls = found_calls();
+        let registered: BTreeMap<(String, String), usize> = REGISTERED_CALLS
+            .iter()
+            .map(|(f, p, n)| ((f.to_string(), p.to_string()), *n))
+            .collect();
+        let adapters = found_adapters();
+        let routes = found_routes();
+        let commands = found_commands();
+        let examples = found_examples();
+        let mut problems = Vec::new();
+        if calls != registered {
+            problems.push(format!(
+                "mutation callers differ.\nfound:\n{}",
+                calls
+                    .iter()
+                    .map(|((f, p), n)| format!("        (\"{f}\", \"{p}\", {n}),"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ));
+        }
+        let cmp = |name: &str, found: &[String], reg: &[&str], problems: &mut Vec<String>| {
+            let reg: Vec<String> = reg.iter().map(|s| s.to_string()).collect();
+            if found != reg.as_slice() {
+                problems.push(format!(
+                    "{name} differ.\nfound:\n{}",
+                    found
+                        .iter()
+                        .map(|s| format!("        \"{s}\","))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ));
+            }
+        };
+        cmp("adapters", &adapters, REGISTERED_ADAPTERS, &mut problems);
+        cmp("routes", &routes, REGISTERED_ROUTES, &mut problems);
+        cmp("commands", &commands, REGISTERED_COMMANDS, &mut problems);
+        cmp("examples", &examples, REGISTERED_EXAMPLES, &mut problems);
+        assert!(
+            problems.is_empty(),
+            "order path list out of date (register in p1503 and docs/reports/P15-03.md):\n{}",
+            problems.join("\n\n")
+        );
+    }
+}
