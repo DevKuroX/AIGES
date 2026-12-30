@@ -3368,16 +3368,55 @@ mod paths {
             .replace('\\', "/")
     }
 
-    fn sources() -> Vec<(String, String)> {
+    /// The one place where source text is normalised: CRLF (Windows checkout without a
+    /// `*.rs` rule in `.gitattributes`) and lone CR become LF, so every guard below sees the
+    /// same text on every platform (`P15-03-FIX2`).
+    fn normalize_source(raw: &str) -> String {
+        raw.replace("\r\n", "\n").replace('\r', "\n")
+    }
+
+    /// Raw files as checked out (path relative to the repo root with `/`, sorted).
+    fn raw_sources() -> Vec<(String, String)> {
         let mut files = Vec::new();
         let r = root().canonicalize().unwrap();
         rust_files(&r.join("apps"), &mut files);
         rust_files(&r.join("crates"), &mut files);
-        files.sort();
-        files
+        let mut v: Vec<(String, String)> = files
             .into_iter()
             .map(|p| (rel(&p), std::fs::read_to_string(&p).unwrap()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn normalized(raw: Vec<(String, String)>) -> Vec<(String, String)> {
+        raw.into_iter()
+            .map(|(f, src)| (f, normalize_source(&src)))
             .collect()
+    }
+
+    fn sources() -> Vec<(String, String)> {
+        normalized(raw_sources())
+    }
+
+    /// What the path guard finds in the code (examples come from the directory listing).
+    #[derive(Debug, PartialEq, Eq)]
+    struct GuardLists {
+        calls: BTreeMap<(String, String), usize>,
+        adapters: Vec<String>,
+        routes: Vec<String>,
+        commands: Vec<String>,
+    }
+
+    /// Every content guard reads its sources through here, normalised once.
+    fn guard_lists(raw: Vec<(String, String)>) -> GuardLists {
+        let srcs = normalized(raw);
+        GuardLists {
+            calls: found_calls(&srcs),
+            adapters: found_adapters(&srcs),
+            routes: found_routes(&srcs),
+            commands: found_commands(&srcs),
+        }
     }
 
     fn code_lines(src: &str) -> impl Iterator<Item = &str> {
@@ -3430,10 +3469,10 @@ mod paths {
         m
     }
 
-    fn found_calls() -> BTreeMap<(String, String), usize> {
+    fn found_calls(srcs: &[(String, String)]) -> BTreeMap<(String, String), usize> {
         let mut m = BTreeMap::new();
-        for (file, src) in sources() {
-            for (name, n) in mutation_refs(&src) {
+        for (file, src) in srcs {
+            for (name, n) in mutation_refs(src) {
                 m.insert((file.clone(), name), n);
             }
         }
@@ -3506,10 +3545,10 @@ mod paths {
         }
     }
 
-    fn found_adapters() -> Vec<String> {
+    fn found_adapters(srcs: &[(String, String)]) -> Vec<String> {
         let mut v = Vec::new();
-        for (file, src) in sources() {
-            for line in code_lines(&src) {
+        for (file, src) in srcs {
+            for line in code_lines(src) {
                 if let Some(rest) = line.split("impl ExecutionAdapter for ").nth(1) {
                     let ty = rest.split([' ', '{']).next().unwrap();
                     v.push(format!("{file}:{ty}"));
@@ -3519,9 +3558,9 @@ mod paths {
         v
     }
 
-    fn found_routes() -> Vec<String> {
+    fn found_routes(srcs: &[(String, String)]) -> Vec<String> {
         let mut v = Vec::new();
-        for (file, src) in sources() {
+        for (file, src) in srcs {
             if !file.starts_with("apps/") {
                 continue;
             }
@@ -3538,8 +3577,12 @@ mod paths {
         v
     }
 
-    fn found_commands() -> Vec<String> {
-        let src = std::fs::read_to_string(root().join("apps/worker/src/main.rs")).unwrap();
+    fn found_commands(srcs: &[(String, String)]) -> Vec<String> {
+        let src = &srcs
+            .iter()
+            .find(|(f, _)| f == "apps/worker/src/main.rs")
+            .expect("apps/worker/src/main.rs")
+            .1;
         let start = src.find("enum Commands {").expect("enum Commands");
         let body = &src[start..];
         let end = body.find("\n}\n").unwrap();
@@ -3572,14 +3615,53 @@ mod paths {
         v
     }
 
+    /// `P15-03-FIX2`: the guard gives the same lists for the sources as checked out, an LF
+    /// copy and a CRLF copy in memory (a Windows checkout without a `*.rs` rule is CRLF).
+    #[test]
+    fn k1_guard_lists_identical_for_lf_and_crlf_sources() {
+        let raw = raw_sources();
+        let lf: Vec<(String, String)> = raw
+            .iter()
+            .map(|(f, s)| (f.clone(), s.replace("\r\n", "\n")))
+            .collect();
+        let crlf: Vec<(String, String)> = lf
+            .iter()
+            .map(|(f, s)| (f.clone(), s.replace('\n', "\r\n")))
+            .collect();
+        assert!(crlf
+            .iter()
+            .any(|(f, s)| f == "apps/worker/src/main.rs" && s.contains("\r\n}\r\n")));
+        let as_checked_out = guard_lists(raw);
+        let from_lf = guard_lists(lf);
+        let from_crlf = guard_lists(crlf);
+        assert_eq!(from_lf, as_checked_out, "LF copy differs from checkout");
+        assert_eq!(from_crlf, from_lf, "CRLF copy differs from LF");
+        assert!(
+            !from_lf.calls.is_empty()
+                && !from_lf.adapters.is_empty()
+                && !from_lf.routes.is_empty()
+                && !from_lf.commands.is_empty(),
+            "guard found nothing: {from_lf:?}"
+        );
+        // Examples come from a directory listing: sorted, '/' separators on every platform.
+        let ex = found_examples();
+        assert!(
+            !ex.is_empty() && ex.windows(2).all(|w| w[0] < w[1]),
+            "{ex:?}"
+        );
+        assert!(ex.iter().all(|p| !p.contains('\\')), "{ex:?}");
+    }
+
     /// Kriteria 1.
     #[test]
     fn k1_order_path_list_matches_code() {
-        let calls = found_calls();
+        let GuardLists {
+            calls,
+            adapters,
+            routes,
+            commands,
+        } = guard_lists(raw_sources());
         let registered = registered_calls();
-        let adapters = found_adapters();
-        let routes = found_routes();
-        let commands = found_commands();
         let examples = found_examples();
         let mut problems = Vec::new();
         if calls != registered {
