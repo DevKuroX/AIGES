@@ -932,8 +932,9 @@ mod live {
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         ));
-        stream.write_all(req.as_bytes()).await.unwrap();
-        stream.write_all(body).await.unwrap();
+        let mut wire = req.into_bytes();
+        wire.extend_from_slice(body);
+        stream.write_all(&wire).await.unwrap();
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await.unwrap();
         let raw = String::from_utf8_lossy(&buf);

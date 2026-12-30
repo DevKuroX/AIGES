@@ -160,8 +160,11 @@ fn send_req(
         req.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     req.push_str("\r\n");
-    s.write_all(req.as_bytes()).unwrap();
-    s.write_all(body).unwrap();
+    // Header dan body dalam satu kiriman: server boleh menolak sebelum membaca body lalu
+    // menutup sambungan; body yang datang terpisah sesudahnya dibalas RST (P14-10-T2).
+    let mut wire = req.into_bytes();
+    wire.extend_from_slice(body);
+    s.write_all(&wire).unwrap();
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
     let raw = String::from_utf8_lossy(&raw).to_string();
