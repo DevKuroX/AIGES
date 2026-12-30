@@ -80,6 +80,8 @@ Order tidak dibuat, diperiksa berurutan: `LOCKOUT` aktif pada `t0` → `NOT_CREA
 - `cancel_confirmed = false`: order tetap bisa terisi sampai expiry dan diproses sebagai posisi biasa; bila tidak terisi, status `CANCEL_UNCONFIRMED`.
 - Posisi yang sudah terisi tidak terpengaruh `LOCKOUT`.
 
+`R_at_fill` (diagnostik) kosong bila `planned_risk_at_fill <= 0`, misalnya saat harga melompati SL sebelum order terisi. Kecocokan A dan B membandingkan semua field kecuali teks bebas `notes`.
+
 **Di luar scope:** portfolio (`P0C-02`), penulisan ledger dan migrasi (`P0C-03`), sweep sensitivitas (`P0C-04`), pemanggilan dari job. Sampai `P0C-02` dan `P0C-03` selesai, hasil batch ini ditulis **"Modul saja"** di STATUS.
 
 **Tidak boleh disentuh:** `crates/risk-event/`, `crates/research/`, `apps/worker/src/ewmac_job.rs` (beku selama forward, K-57).
