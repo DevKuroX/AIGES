@@ -264,10 +264,9 @@ async fn http_raw(
         "Content-Length: {}\r\nConnection: close\r\n\r\n",
         body_bytes.len()
     ));
-    stream.write_all(req.as_bytes()).await.unwrap();
-    if !body_bytes.is_empty() {
-        stream.write_all(body_bytes).await.unwrap();
-    }
+    let mut wire = req.into_bytes();
+    wire.extend_from_slice(body_bytes);
+    stream.write_all(&wire).await.unwrap();
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await.unwrap();
     let raw = String::from_utf8_lossy(&buf);

@@ -552,10 +552,9 @@ async fn http_raw(
     }
     req.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
     req.push_str("Connection: close\r\n\r\n");
-    stream.write_all(req.as_bytes()).await.unwrap();
-    if !body_bytes.is_empty() {
-        stream.write_all(body_bytes).await.unwrap();
-    }
+    let mut wire = req.into_bytes();
+    wire.extend_from_slice(body_bytes);
+    stream.write_all(&wire).await.unwrap();
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await.unwrap();
     let raw = String::from_utf8_lossy(&buf);
@@ -597,8 +596,9 @@ async fn send_request_and_leave_open(
         sess.csrf,
         payload.len()
     );
-    stream.write_all(req.as_bytes()).await.unwrap();
-    stream.write_all(&payload).await.unwrap();
+    let mut wire = req.into_bytes();
+    wire.extend_from_slice(&payload);
+    stream.write_all(&wire).await.unwrap();
     stream
 }
 
