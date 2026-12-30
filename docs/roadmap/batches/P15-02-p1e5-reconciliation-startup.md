@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P15-02 |
-| Status | Review |
+| Status | Selesai |
 | Task | P1-E5 |
 | Risiko | Critical |
 | Mode | Single |
@@ -14,7 +14,7 @@
 | Branch | feat/p15-02-p1e5-reconciliation-startup |
 | Laporan | docs/reports/P15-02.md |
 
-> **Status Review.** Kode, migrasi `0020_account_safety.sql` (versi `20`, 8 tabel append-only), perbaikan audit `P15-02-A1` s.d. `-A5` (`de025b4`), PoC `SIGKILL` + PoC penghalang dua proses (200 urutan acak), kriteria terima 1–9 + 1–7, dan 16/16 mutasi `KILLED` sudah selesai di atas `origin/main` `05a6261`. Menunggu audit ulang sesi lain sebelum merge.
+> **Status Selesai (30 Des 2026).** Kode masuk lewat PR #154 dan lulus audit lead. Uji akun demo di PR #156 ditulis lead dan lulus pemeriksaan `cb`. Batas drawdown akun demo: K-58.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 

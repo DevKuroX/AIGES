@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P15-03 |
-| Status | Draft |
+| Status | Siap |
 | Task | P1-E5 |
 | Risiko | Critical |
 | Mode | Single |
@@ -14,7 +14,7 @@
 | Branch | feat/p15-03-p1e5-dry-run-anti-bypass |
 | Laporan | docs/reports/P15-03.md |
 
-> **Status Draft**, isi Bab 3–5 sudah dilengkapi lead (30 Des 2026). Naik ke `Siap` saat P15-02 `Selesai`. Jangan dikerjakan selama masih Draft.
+> **Status Siap (30 Des 2026, lead).** P15-02 `Selesai`; endpoint order (P21-04) ikut diperiksa.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
