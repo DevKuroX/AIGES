@@ -35,3 +35,20 @@ Alasan diaudit: kode ini mengirim order. Salah di sini berarti order ganda, orde
 - Belum ada request yang dikirim ke Exness, demo sekalipun. Server uji adalah tiruan.
 - Perilaku bila SL ditolak, konflik kunci idempotensi, dan status operasi di server nyata: `NOT PROVEN`.
 - `OrderAuthorization` belum terikat ke isi order; pengikatan dikerjakan P21-02 dengan tipe dari P15-01.
+
+---
+
+## Audit PR #151 (uji akun demo, 30 Des 2026)
+
+Kode PR ini ditulis lead, jadi diaudit sesi `cb` (DeepSeek), bukan lead (K-57).
+
+**Verdict `cb` pada `c81c6e1`: PASS WITH FINDINGS.** Ringkasan buktinya:
+
+- 120.000 harga acak bernoise biner: 0 salah satu tick, selalu sama dengan `parse_price_json_to_points`; presisi berlebih asli, teks, dan notasi ilmiah ditolak.
+- Semua `operation_id` di laporan cocok dengan log; alat uji tidak ikut di build rilis dan menolak jalan tanpa `--kirim-order-demo` tanpa mencetak rahasia.
+- Tiga mutasi tertangkap oleh assert. Mutasi keempat (`check_refused` tanpa kode alasan) **NOT RUN**: butuh broker.
+- Temuan: `P21-01-A10` s.d. `-A13`. Semuanya diterima lead dan diperbaiki.
+
+**Verifikasi ulang `cb` pada `1cce72c`: PASS**, tidak ada temuan baru. `P21-01-A7` s.d. `-A13` ditutup.
+
+Dengan uji akun demo lulus, syarat `FR-BOT-22` untuk P21-01 dan P21-02 terpenuhi **untuk akun demo**. Akun live tetap terkunci. `P21-01-A6` tetap terbuka.

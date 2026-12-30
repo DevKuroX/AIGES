@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P21-02 |
-| Status | Review |
+| Status | Selesai |
 | Task | P2-E1 |
 | Risiko | Critical |
 | Mode | Single |

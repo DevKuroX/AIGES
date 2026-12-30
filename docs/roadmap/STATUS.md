@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu akun live. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, P14-10, P15-04, dan P21-06 = **87 = 38 `Selesai` + 3 `Review` + 2 `Siap` + 0 `Berjalan` + 44 `Draft`**. Per fase: P0 50, P1 22, P2 12. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, P14-10, P15-04, dan P21-06 = **87 = 40 `Selesai` + 1 `Review` + 2 `Siap` + 0 `Berjalan` + 44 `Draft`**. Per fase: P0 50, P1 22, P2 12. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -242,8 +242,8 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 | Batch | Isi | Task | Risiko | Status | Menunggu |
 |---|---|---|---|---|---|
-| [P21-01](batches/P21-01-p2e1-exness-adapter.md) | P2-E1 adapter eksekusi Exness Trader API + contract test | P2-E1 | Critical | Review | PR #145 ([`P21-01.md`](../reports/P21-01.md), [audit](../reports/P21-01-audit.md) lulus). Menunggu contract test di akun demo (`FR-BOT-22`) |
-| [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Review | PR #148 ([`P21-02.md`](../reports/P21-02.md), [audit](../reports/P21-02-audit.md) lulus). Menunggu contract test di akun demo (`FR-BOT-22`) |
+| [P21-01](batches/P21-01-p2e1-exness-adapter.md) | P2-E1 adapter eksekusi Exness Trader API + contract test | P2-E1 | Critical | Selesai | PR #145, uji akun demo PR #151 ([`P21-01.md`](../reports/P21-01.md), [audit](../reports/P21-01-audit.md)). `P21-01-A6` terbuka (Medium) |
+| [P21-02](batches/P21-02-p2e1-order-state-machine.md) | P2-E1 state machine order, token, rekonsiliasi eksekusi | P2-E1 | Critical | Selesai | PR #148, uji akun demo PR #151 ([`P21-02.md`](../reports/P21-02.md), [audit](../reports/P21-02-audit.md)) |
 | [P21-03](batches/P21-03-p2e1-execution-report.md) | P2-E1 rapor kualitas eksekusi vs SAKSI | P2-E1 | Critical | Draft | P21-02 |
 | [P21-04](batches/P21-04-p2e1-manual-order.md) | P2-E1 order manual lewat Engine API: preview, konfirmasi, kirim, tutup | P2-E1 | Critical | Draft | P15-02, P14-10 |
 | [P21-06](batches/P21-06-p2e1-manual-order-ui.md) | P2-E1 layar order manual dan kill switch | P2-E1 | Critical | Draft | P21-04, P14-10, P14-09 |
