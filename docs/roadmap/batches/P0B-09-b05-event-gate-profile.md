@@ -3,18 +3,18 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-09 |
-| Status | Draft |
+| Status | Berjalan |
 | Task | B-05 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/risk-event/src/lib.rs, apps/worker/src/runner.rs, apps/worker/tests/, docs/reports/P0B-09.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | **Bagian A:** crates/risk-event/src/event_gate_v1.rs (baru), crates/risk-event/src/lib.rs (deklarasi modul dan ekspor saja), crates/risk-event/Cargo.toml (dependency `toml`; dev-dependency `aiges-research` hanya untuk PoC), crates/risk-event/tests/p0b09a_*.rs, config/event_gate.fx_crypto_exploratory_v0_1.toml (baru), Cargo.lock, docs/reports/P0B-09.md, docs/roadmap/batches/P0B-09-b05-event-gate-profile.md, docs/roadmap/STATUS.md. **Bagian B (belum):** apps/worker/src/runner.rs, apps/worker/tests/, crates/domain/src/decision.rs dan crate SAKSI (dimensi `FR-EVENT-05` di sinyal), docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
-| Branch | feat/p0b-09-b05-event-gate-profile |
+| Branch | feat/p0b-09-a-gerbang-event (bagian A) |
 | Laporan | docs/reports/P0B-09.md |
 
-> **Status Draft.** Diperiksa terhadap kode `32790b5` pada 26 Des 2026 dan **belum bisa `Siap`**. Yang menahan ada di Bab 1. Auditor melengkapi Bab 4 dan 5 serta memvalidasi `Touches` sesudah penahannya selesai. **Jangan dikerjakan selama masih Draft.**
+> **30 Des 2026: bagian A dikerjakan atas perintah lead (K-57), status `Berjalan`.** Bagian B (penyambungan) belum. Catatan Draft lama: diperiksa terhadap kode `32790b5` pada 26 Des 2026 dan **belum bisa `Siap`**. Yang menahan ada di Bab 1. Auditor melengkapi Bab 4 dan 5 serta memvalidasi `Touches` sesudah penahannya selesai. **Jangan dikerjakan selama masih Draft.**
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat satu task, uji mutasi, audit independen sebelum merge.
 
@@ -43,9 +43,35 @@ K-16, K-25 (kalender per instrumen), K-26 (bar harian 00:00 UTC), K-32 (Critical
 
 - **K-51 (28 Des 2026):** implementasikan `WARM_UP` (`A9`), pemeriksaan `LOCKOUT` pada waktu sinyal/penilaian/aktivasi, dan pembatalan order bot yang dapat diaudit tanpa menutup posisi terbuka dengan pengecualian order manual `FR-BOT-29` (`A10`, `FR-EVENT-03`); kasus uji [`ewmac-16-64-v1.md`](../../research/strategies/ewmac-16-64-v1.md) Bab 10: #8–#14.
 
+- **K-57:** lead berwenang menetapkan aturan berlabel `exploratory`; tabel keputusan Bab 4.2 berasal dari lead (prompt P0B-09-A, 30 Des 2026).
+- **K-58 butir 5:** shock = TR bar harian selesai terakhir >= 3 × ATR(20); satu rumus ATR (rumus EWMAC). **Butir 6:** blackout 30 menit sebelum dan sesudah event; kalender gagal dimuat berarti bot ditahan.
+
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._ Fakta kode yang harus dijawab saat itu:
+### 4.1 Pembagian A/B
+
+- **Bagian A (modul saja, PR `feat(P0B-09): gerbang event waktu keputusan, bagian A`):** fungsi murni `evaluate_event_gate_v1` di `crates/risk-event/src/event_gate_v1.rs`, config `config/event_gate.fx_crypto_exploratory_v0_1.toml`, dan `apply_event_gate_to_origin` (`FR-BOT-29`). Tidak ada pemanggil; `evaluate_event_gate`, `EventAssessment`, `runner.rs`, `crates/research/`, `economic_calendar.rs`, dan `calendar.rs` tidak diubah.
+- **Bagian B (belum):** menyambung modul ke `runner.rs` (fakta 1–4 di 4.3), menaruh dimensi `FR-EVENT-05` di sinyal dan potongan SAKSI, `WARM_UP` (`A9`), dan pembatalan order bot (`A10`). B butuh batch `Siap` sendiri.
+
+### 4.2 Tabel keputusan (lead, K-57, `exploratory`)
+
+| Kondisi | Keputusan | Bot boleh masuk |
+|---|---|---|
+| Pasar tidak `OPEN` | `LOCKOUT` | tidak |
+| Kalender venue tidak ada (`availability` kosong) | `WARNING` | tidak |
+| Kalender ekonomi `Lockout` | `LOCKOUT` | tidak |
+| Kalender ekonomi `Unavailable` / `Expired` / `NotCovered` | `WARNING` beralasan (bukan `LOCKOUT` otomatis, FR-EVENT-08) | tidak (K-58 butir 6) |
+| Kalender ekonomi `Warning` | `WARNING` | ya |
+| Shock: TR bar harian selesai terakhir >= 3 × ATR(20) bar sebelumnya, tanpa event `high` relevan di periode bar itu | `LOCKOUT` | tidak |
+| Shock sama, ada event `high` relevan di periode bar itu | `WARNING` | ya |
+| Bar kurang (perlu 22: ATR(20) bar sebelumnya butuh 21 bar), bar terakhir basi, atau harga tidak valid | `WARNING`, `shock_check_unavailable` | tidak |
+| Selain itu | `CLEAR` | ya |
+
+Semua alasan dicatat; keputusan akhir yang paling ketat, dan bot boleh masuk hanya bila semua alasan membolehkan. Bar yang tersedia sesudah waktu keputusan tidak dipakai; bar ganda, tidak urut, atau mengaku tersedia sebelum periodenya selesai ditolak dengan error. Order manual: `LOCKOUT` menjadi peringatan dengan alasan asli; asal lain tidak pernah dilonggarkan. Shock volume dan spread: `not_configured`.
+
+### 4.3 Fakta kode untuk bagian B
+
+Fakta kode yang harus dijawab saat itu:
 
 1. **Waktu yang dinilai.** Kedua pemanggil memakai `evaluate_market_clock`, yang menilai tanggal bar. Menurut usulan spesifikasi EWMAC (belum dikunci), keputusan harian forex terbit pada hari bursa berikutnya, jadi pasarnya perlu dinilai pada waktu keputusan (`evaluate_market_clock_at`). Hasil saham IDX tidak boleh berubah.
 2. **Kalender untuk histori.** Kalender yang dicatat sesudah waktu keputusan tidak dipakai. Akibatnya keputusan lama akan `WARNING` (`deferred_no_provider`), termasuk hari libur. Tetapkan apakah itu diterima atau ditangani.
@@ -55,7 +81,21 @@ _Diisi saat batch naik ke Siap._ Fakta kode yang harus dijawab saat itu:
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+**Bagian A** (`crates/risk-event/tests/`):
+
+| Kriteria | Test |
+|---|---|
+| PoC ATR = EWMAC `atr20` di setiap bar | `p0b09a_atr_poc::poc_atr_matches_ewmac_atr20_on_every_bar` (3 deret, 1.020 bar) |
+| 1. Setiap baris tabel, semua kombinasi, paling ketat | `k1_every_row_and_every_combination_yields_the_strictest_decision` (180 kombinasi, oracle terpisah) |
+| 2. Batas 3 × ATR dan 30 menit | `k2_shock_boundary_exactly_three_atr_locks_one_tick_below_does_not`, `k2_blackout_thirty_minutes_inclusive_one_second_outside_clear` |
+| 3. Kalender 2027 asli | `k3_real_calendar_fed_locks_eurusd_btcusd_not_eurgbp_and_nzdusd_bot_held` |
+| 4. 1.000 kasus acak, bar masa depan | `k4_random_future_bars_never_change_the_result` |
+| 5. Manual | `k5_manual_lockout_becomes_warning_other_origins_stay_lockout` |
+| 6. Input hilang | `k6_no_combination_of_missing_inputs_is_clear_or_bot_allowed` |
+| Bar ganda/tidak urut, `FR-EVENT-05`, config | `bars_duplicate_unordered_or_early_are_rejected_with_error`, `fr_event_05_dimensions_and_result_provenance`, `config_loads_with_hash_and_rejects_unknown_fields` |
+| 7. Gerbang lama | seluruh test `aiges-risk-event`, `p0b06_*`, `p0a_vertical_slice` tanpa edit |
+
+Mutasi M1–M8: log `ws/opus/mutasi-p0b09a.log` (lihat `docs/reports/P0B-09.md` Bab 6.3).
 
 ## 6. Validation gates
 

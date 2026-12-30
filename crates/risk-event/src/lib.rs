@@ -6,6 +6,7 @@ use aiges_domain::{
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal_macros::dec;
 
+pub mod event_gate_v1;
 pub mod gapcal;
 pub mod manual_order;
 pub mod portfolio;
@@ -13,6 +14,15 @@ pub mod signal_card;
 pub mod tier1;
 
 pub use aiges_domain::{evaluate_market_clock, MarketClockAssessment, DEFERRED_NO_PROVIDER};
+pub use event_gate_v1::{
+    apply_event_gate_to_origin, daily_atr_series, evaluate_event_gate_v1, event_class_for,
+    load_event_gate_v1_config, load_event_gate_v1_config_from_str, DailyBarInput, EventClass,
+    EventDistance, EventGateOrigin, EventGateV1Assessment, EventGateV1Config,
+    EventGateV1Dimensions, EventGateV1Error, EventGateV1Input, EventGateV1Reason,
+    EventGateV1ReasonCode, MarketConditionLabel, OriginEventDecision, SessionWindowUtc, ShockCheck,
+    EVENT_GATE_FX_CRYPTO_V0_1_PATH, EVENT_GATE_FX_CRYPTO_V0_1_VERSION, EVENT_GATE_V1_LOGIC_VERSION,
+    NOT_CONFIGURED,
+};
 pub use gapcal::{
     calibrate_instrument, nearest_rank_quantile, render_gap_profile_v2_toml, CalibrationBar,
     CalibrationInput, CalibrationOutcome, CROSS_CLOSE_MIN_GAP_SECONDS,

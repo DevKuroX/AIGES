@@ -1,0 +1,41 @@
+# Event Gate v1 config for forex and crypto (P0B-09 part A; K-57 exploratory, K-58 butir 5).
+#
+# Shock: true range of the last completed daily bar >= shock_atr_multiple x ATR(atr_period)
+# of the previous bar. ATR is the one EWMAC formula (K-58 butir 5): TR = max(high, prev close)
+# - min(low, prev close); first ATR = mean of 20 TR; then ATR + (TR - ATR) / 20; daily bars
+# 00:00 UTC (K-26). The multiple 3 is the owner's starting value (K-58 butir 5).
+#
+# max_last_bar_age_hours and the session windows below are the executor's proposal, NOT an
+# owner or lead decision; they await lead confirmation:
+# - 72 h lets a Friday bar (ending Saturday 00:00 UTC) still count on Monday until 23:59 UTC.
+# - Sessions are fixed UTC windows, labelled, WITHOUT any DST adjustment (FR-EVENT-05 metadata
+#   only; they do not change the decision).
+#
+# Volume and spread shock thresholds are not decided (FR-EVENT-02): results carry
+# "not_configured" for both. Blackout minutes come from the economic event policy, not here.
+
+version = "event_gate_fx_crypto_exploratory_v0_1"
+status = "exploratory_k57_k58"
+atr_period = 20
+shock_atr_multiple = "3"
+max_last_bar_age_hours = 72
+
+[[sessions]]
+label = "sydney_utc_fixed"
+start_utc = "21:00"
+end_utc = "06:00"
+
+[[sessions]]
+label = "tokyo_utc_fixed"
+start_utc = "00:00"
+end_utc = "09:00"
+
+[[sessions]]
+label = "london_utc_fixed"
+start_utc = "07:00"
+end_utc = "16:00"
+
+[[sessions]]
+label = "new_york_utc_fixed"
+start_utc = "12:00"
+end_utc = "21:00"

@@ -94,6 +94,7 @@ name = "aiges-risk-event"
 version = "0.1.0"
 dependencies = [
  "aiges-domain",
+ "aiges-research",
  "chrono",
  "hex",
  "rust_decimal",
@@ -101,6 +102,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "toml",
 ]
 
 [[package]]
