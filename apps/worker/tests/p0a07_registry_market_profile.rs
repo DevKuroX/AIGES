@@ -545,6 +545,172 @@ fn t4_distinct_listings_never_swap_or_merge() {
 }
 
 #[test]
+fn bitemporal_c1_new_version_after_original_import_is_selected_by_valid_from() {
+    let (_dir, _db, mut conn) = new_db("bitemporal-c1");
+    let fx = load_registry_profile_bundle_from_str(FX_TOML).unwrap();
+    seed_bundle(&conn, &fx);
+    persist_registry_profile_bundle(&mut conn, &fx).unwrap();
+    let old = first_fx_profile();
+    let id = old.listing_id.clone();
+
+    let mut new_version = old.clone();
+    new_version.profile_version = "market-profile-exness-fx-v0.2".to_string();
+    new_version.observed_at = utc("2027-02-19T00:00:00Z");
+    new_version.recorded_at = utc("2027-02-20T00:00:00Z");
+    new_version.valid_from = utc("2027-03-01T00:00:00Z");
+    new_version.valid_to = None;
+    new_version.lot_max = Some(dec!(250));
+    persist_registry_profile_bundle(&mut conn, &bundle_with(new_version)).unwrap();
+
+    let before_switch = load_market_profile_as_of(
+        &conn,
+        &id,
+        utc("2027-02-28T23:59:59Z"),
+        LookupPolicy::StrictPointInTime,
+    )
+    .unwrap();
+    assert_eq!(
+        before_switch.profile.profile_version,
+        "market-profile-exness-fx-v0.1"
+    );
+    assert_eq!(before_switch.profile.lot_max, Some(dec!(200)));
+    let at_switch = load_market_profile_as_of(
+        &conn,
+        &id,
+        utc("2027-03-01T00:00:00Z"),
+        LookupPolicy::StrictPointInTime,
+    )
+    .unwrap();
+    assert_eq!(
+        at_switch.profile.profile_version,
+        "market-profile-exness-fx-v0.2"
+    );
+    assert_eq!(at_switch.profile.lot_max, Some(dec!(250)));
+    let counts: (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM listing_registry_versions WHERE listing_id = ?1),
+                    (SELECT COUNT(*) FROM market_profile_versions WHERE listing_id = ?1)",
+            params![id.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (2, 2));
+}
+
+#[test]
+fn bitemporal_c2_correction_keeps_february_and_never_beats_newer_valid_from_in_june() {
+    let (_dir, _db, mut conn) = new_db("bitemporal-c2");
+    let fx = load_registry_profile_bundle_from_str(FX_TOML).unwrap();
+    seed_bundle(&conn, &fx);
+    persist_registry_profile_bundle(&mut conn, &fx).unwrap();
+    let old = first_fx_profile();
+    let id = old.listing_id.clone();
+
+    let mut new_version = old.clone();
+    new_version.profile_version = "market-profile-exness-fx-v0.2".to_string();
+    new_version.observed_at = utc("2027-02-19T00:00:00Z");
+    new_version.recorded_at = utc("2027-02-20T00:00:00Z");
+    new_version.valid_from = utc("2027-03-01T00:00:00Z");
+    new_version.valid_to = None;
+    new_version.lot_max = Some(dec!(250));
+    persist_registry_profile_bundle(&mut conn, &bundle_with(new_version)).unwrap();
+
+    let mut correction = old.clone();
+    correction.profile_version = "market-profile-exness-fx-correction-v0.2".to_string();
+    correction.observed_at = utc("2027-05-01T00:00:00Z");
+    correction.recorded_at = utc("2027-05-15T00:00:00Z");
+    correction.valid_from = utc("2019-01-01T00:00:00Z");
+    correction.valid_to = None;
+    correction.lot_max = Some(dec!(900));
+    persist_registry_profile_bundle(&mut conn, &bundle_with(correction)).unwrap();
+
+    for policy in [
+        LookupPolicy::StrictPointInTime,
+        LookupPolicy::AllowRetrospective,
+    ] {
+        let feb =
+            load_market_profile_as_of(&conn, &id, utc("2027-02-28T12:00:00Z"), policy).unwrap();
+        assert_eq!(
+            feb.profile.profile_version, "market-profile-exness-fx-v0.1",
+            "May correction must not change the February decision ({policy:?})"
+        );
+        let june =
+            load_market_profile_as_of(&conn, &id, utc("2027-06-15T12:00:00Z"), policy).unwrap();
+        assert_eq!(
+            june.profile.profile_version, "market-profile-exness-fx-v0.2",
+            "May correction must not beat the newer valid_from in June ({policy:?})"
+        );
+        assert_eq!(june.profile.lot_max, Some(dec!(250)));
+    }
+}
+
+#[test]
+fn bitemporal_rejects_same_recorded_at_overlap_backdated_and_in_file_overlap() {
+    let (_dir, _db, mut conn) = new_db("bitemporal-reject");
+    let mut base = first_fx_profile();
+    base.profile_version = "market-profile-exness-fx-v1".to_string();
+    base.valid_from = utc("2026-01-01T00:00:00Z");
+    base.valid_to = Some(utc("2026-02-01T00:00:00Z"));
+    base.recorded_at = utc("2026-12-30T02:06:00Z");
+    base.observed_at = utc("2026-12-30T02:05:00Z");
+    seed_listing(&conn, &base);
+    persist_registry_profile_bundle(&mut conn, &bundle_with(base.clone())).unwrap();
+
+    let mut same_recorded_overlap = base.clone();
+    same_recorded_overlap.profile_version = "market-profile-exness-fx-v2".to_string();
+    same_recorded_overlap.valid_from = utc("2026-01-15T00:00:00Z");
+    same_recorded_overlap.valid_to = Some(utc("2026-03-01T00:00:00Z"));
+    let err = persist_registry_profile_bundle(&mut conn, &bundle_with(same_recorded_overlap))
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("same recorded_at must not overlap"),
+        "{err}"
+    );
+
+    let mut same_recorded_adjacent = base.clone();
+    same_recorded_adjacent.profile_version = "market-profile-exness-fx-v3".to_string();
+    same_recorded_adjacent.valid_from = utc("2026-02-01T00:00:00Z");
+    same_recorded_adjacent.valid_to = Some(utc("2026-03-01T00:00:00Z"));
+    persist_registry_profile_bundle(&mut conn, &bundle_with(same_recorded_adjacent)).unwrap();
+
+    let mut backdated = base.clone();
+    backdated.profile_version = "market-profile-exness-fx-v4".to_string();
+    backdated.valid_from = utc("2026-03-01T00:00:00Z");
+    backdated.valid_to = Some(utc("2026-04-01T00:00:00Z"));
+    backdated.observed_at = utc("2026-11-01T00:00:00Z");
+    backdated.recorded_at = utc("2026-12-01T00:00:00Z");
+    let err = persist_registry_profile_bundle(&mut conn, &bundle_with(backdated)).unwrap_err();
+    assert!(
+        err.to_string().contains("recorded_at must not precede"),
+        "{err}"
+    );
+
+    let first_start = FX_TOML.find("[[profiles]]").unwrap();
+    let second_start = FX_TOML[first_start + 1..].find("[[profiles]]").unwrap() + first_start + 1;
+    let block = &FX_TOML[first_start..second_start];
+    let dup = block
+        .replace(
+            "profile_version = \"market-profile-exness-fx-v0.1\"",
+            "profile_version = \"market-profile-exness-fx-dup-v0.1\"",
+        )
+        .replace(
+            "recorded_at = \"2026-12-30T02:06:00Z\"",
+            "recorded_at = \"2027-01-01T00:00:00Z\"",
+        );
+    let overlap = format!(
+        "{}{}{}",
+        &FX_TOML[..second_start],
+        dup,
+        &FX_TOML[second_start..]
+    );
+    assert!(
+        load_registry_profile_bundle_from_str(&overlap).is_err(),
+        "overlap inside one TOML bundle must stay rejected even with different recorded_at"
+    );
+}
+
+#[test]
 fn t5_persist_is_idempotent_and_rejects_conflicting_same_key() {
     let (_dir, _db, mut conn) = new_db("t5-idempotent");
     let fx = load_registry_profile_bundle_from_str(FX_TOML).unwrap();

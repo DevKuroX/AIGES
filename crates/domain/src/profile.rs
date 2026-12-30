@@ -624,7 +624,12 @@ impl RegistryProfileBundle {
 
 /// Resolves exactly one versioned profile for `(listing_id, decision_time)`.
 ///
-/// Fails closed: never falls back to a default or a profile from another date.
+/// Bitemporal selection: among versions with `valid_from <= decision_time < valid_to`
+/// and `recorded_at <= decision_time`, choose the largest `valid_from`, then the largest
+/// `recorded_at`. A later-recorded correction over an old range therefore never beats a
+/// specification with a newer `valid_from`. The same ordering applies to the
+/// retrospective fallback. Fails closed: never falls back to a default or a profile from
+/// another date.
 pub fn resolve_profile_at(
     profiles: &[ListingMarketProfile],
     listings: &[Listing],
@@ -663,9 +668,9 @@ pub fn resolve_profile_at(
         .filter(|p| p.recorded_at <= decision_time)
         .collect();
     let chosen = if let Some(best) = point_in_time.iter().copied().max_by(|a, b| {
-        (a.recorded_at, a.valid_from, a.profile_version.as_str()).cmp(&(
-            b.recorded_at,
+        (a.valid_from, a.recorded_at, a.profile_version.as_str()).cmp(&(
             b.valid_from,
+            b.recorded_at,
             b.profile_version.as_str(),
         ))
     }) {
@@ -686,9 +691,9 @@ pub fn resolve_profile_at(
             .iter()
             .copied()
             .max_by(|a, b| {
-                (a.recorded_at, a.valid_from, a.profile_version.as_str()).cmp(&(
-                    b.recorded_at,
+                (a.valid_from, a.recorded_at, a.profile_version.as_str()).cmp(&(
                     b.valid_from,
+                    b.recorded_at,
                     b.profile_version.as_str(),
                 ))
             })
@@ -1313,6 +1318,78 @@ mod tests {
             ..bundle
         };
         ok.validate().unwrap();
+    }
+
+    #[test]
+    fn bitemporal_property_adding_later_recorded_version_keeps_prior_decisions() {
+        let listings = vec![fx_listing()];
+        let id = ListingId::new("exness:EXNESS_OTC:EURUSD:SPOT").unwrap();
+        let mut v1 = fx_profile();
+        v1.profile_version = "v1".to_string();
+        v1.origin_mode = ProfileOriginMode::ObservedPointInTime;
+        v1.observed_at = utc("2026-12-01T00:00:00Z");
+        v1.recorded_at = utc("2026-12-30T02:06:00Z");
+        v1.valid_from = utc("2019-01-01T00:00:00Z");
+        v1.valid_to = None;
+        let mut v2 = v1.clone();
+        v2.profile_version = "v2".to_string();
+        v2.observed_at = utc("2027-02-19T00:00:00Z");
+        v2.recorded_at = utc("2027-02-20T00:00:00Z");
+        v2.valid_from = utc("2027-03-01T00:00:00Z");
+        v2.lot_max = Some(dec!(300));
+        let base = vec![v1, v2];
+        let decisions = [
+            "2026-12-30T02:06:00Z",
+            "2027-02-28T23:59:59Z",
+            "2027-03-01T00:00:00Z",
+            "2027-06-15T12:00:00Z",
+            "2028-01-01T00:00:00Z",
+        ];
+        let valid_froms = [
+            "2019-01-01T00:00:00Z",
+            "2026-06-01T00:00:00Z",
+            "2027-03-01T00:00:00Z",
+            "2027-07-01T00:00:00Z",
+        ];
+        let recorded_ats = [
+            "2027-07-01T00:00:00Z",
+            "2027-12-31T00:00:00Z",
+            "2028-06-01T00:00:00Z",
+        ];
+        for decision in decisions {
+            let t = utc(decision);
+            for policy in [
+                LookupPolicy::StrictPointInTime,
+                LookupPolicy::AllowRetrospective,
+            ] {
+                let before = resolve_profile_at(&base, &listings, &id, t, policy).unwrap();
+                for (i, valid_from) in valid_froms.iter().enumerate() {
+                    for (j, recorded_at) in recorded_ats.iter().enumerate() {
+                        let recorded = utc(recorded_at);
+                        if recorded <= t {
+                            continue;
+                        }
+                        let mut added = fx_profile();
+                        added.profile_version = format!("added-{i}-{j}");
+                        added.origin_mode = ProfileOriginMode::RetrospectiveStaticAssumption;
+                        added.observed_at = utc("2026-12-01T00:00:00Z");
+                        added.recorded_at = recorded;
+                        added.valid_from = utc(valid_from);
+                        added.valid_to = None;
+                        added.lot_max = Some(dec!(999));
+                        let mut extended = base.clone();
+                        extended.push(added);
+                        let after =
+                            resolve_profile_at(&extended, &listings, &id, t, policy).unwrap();
+                        assert_eq!(
+                            before.profile.profile_version, after.profile.profile_version,
+                            "adding a version recorded after decision_time must not change it (decision={decision}, policy={policy:?}, valid_from={valid_from}, recorded_at={recorded_at})"
+                        );
+                        assert_eq!(before.is_retrospective, after.is_retrospective);
+                    }
+                }
+            }
+        }
     }
 
     fn health_thresholds() -> ProviderHealthThresholdsSpec {

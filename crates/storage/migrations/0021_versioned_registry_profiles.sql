@@ -7,8 +7,11 @@
 --   the BEFORE INSERT `no_replace` trigger checks the primary key, the UNIQUE key,
 --   and `rowid`, so `INSERT OR REPLACE` is rejected even without `recursive_triggers`.
 -- - BEFORE UPDATE and BEFORE DELETE reject mutation and deletion.
--- - A BEFORE INSERT overlap trigger rejects overlapping `[valid_from, valid_to)`
---   intervals for the same `listing_id`.
+-- - Bitemporal insert rules: a version recorded later (`recorded_at` greater) may
+--   supersede an older version's validity range without modifying old rows. Still
+--   rejected: a `recorded_at` earlier than an existing version for the same listing
+--   (backdating history) and overlapping `[valid_from, valid_to)` intervals that share
+--   the same `recorded_at`.
 
 CREATE TABLE listing_registry_versions (
     registry_version_id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -103,11 +106,23 @@ BEGIN
     SELECT RAISE(ABORT, 'listing_registry_versions is append-only');
 END;
 
-CREATE TRIGGER trg_listing_registry_versions_no_overlap
+CREATE TRIGGER trg_listing_registry_versions_no_backdated
 BEFORE INSERT ON listing_registry_versions
 WHEN EXISTS (
     SELECT 1 FROM listing_registry_versions AS p
     WHERE p.listing_id = NEW.listing_id
+      AND p.recorded_at > NEW.recorded_at
+)
+BEGIN
+    SELECT RAISE(ABORT, 'listing_registry_versions recorded_at must not precede an existing version for the listing');
+END;
+
+CREATE TRIGGER trg_listing_registry_versions_no_overlap_same_recorded_at
+BEFORE INSERT ON listing_registry_versions
+WHEN EXISTS (
+    SELECT 1 FROM listing_registry_versions AS p
+    WHERE p.listing_id = NEW.listing_id
+      AND p.recorded_at = NEW.recorded_at
       AND NOT (
           p.listing_id = NEW.listing_id
           AND p.profile_version = NEW.profile_version
@@ -117,7 +132,7 @@ WHEN EXISTS (
       AND NEW.valid_from < COALESCE(p.valid_to, '9999-12-31T23:59:59.999999999Z')
 )
 BEGIN
-    SELECT RAISE(ABORT, 'listing_registry_versions intervals must not overlap for one listing');
+    SELECT RAISE(ABORT, 'listing_registry_versions versions with the same recorded_at must not overlap for one listing');
 END;
 
 -- Append-only triggers: market_profile_versions
@@ -152,11 +167,23 @@ BEGIN
     SELECT RAISE(ABORT, 'market_profile_versions is append-only');
 END;
 
-CREATE TRIGGER trg_market_profile_versions_no_overlap
+CREATE TRIGGER trg_market_profile_versions_no_backdated
 BEFORE INSERT ON market_profile_versions
 WHEN EXISTS (
     SELECT 1 FROM market_profile_versions AS p
     WHERE p.listing_id = NEW.listing_id
+      AND p.recorded_at > NEW.recorded_at
+)
+BEGIN
+    SELECT RAISE(ABORT, 'market_profile_versions recorded_at must not precede an existing version for the listing');
+END;
+
+CREATE TRIGGER trg_market_profile_versions_no_overlap_same_recorded_at
+BEFORE INSERT ON market_profile_versions
+WHEN EXISTS (
+    SELECT 1 FROM market_profile_versions AS p
+    WHERE p.listing_id = NEW.listing_id
+      AND p.recorded_at = NEW.recorded_at
       AND NOT (
           p.listing_id = NEW.listing_id
           AND p.profile_version = NEW.profile_version
@@ -166,5 +193,5 @@ WHEN EXISTS (
       AND NEW.valid_from < COALESCE(p.valid_to, '9999-12-31T23:59:59.999999999Z')
 )
 BEGIN
-    SELECT RAISE(ABORT, 'market_profile_versions intervals must not overlap for one listing');
+    SELECT RAISE(ABORT, 'market_profile_versions versions with the same recorded_at must not overlap for one listing');
 END;

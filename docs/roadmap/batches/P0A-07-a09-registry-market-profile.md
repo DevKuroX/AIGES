@@ -172,7 +172,7 @@ Lead menetapkan **`D1`–`D5` = Opsi A** pada 30 Des 2026. Saran arsitek di bawa
 1. Perluas atau tambahkan loader `load_registry_profile_bundle_from_str` (`#[serde(deny_unknown_fields)]`) yang mendukung `market_class` `"forex"`, `"crypto"`, dan `"equity"`, sambil menjaga `load_market_profile_spec_from_str` tetap menerima `idx-profile-v0.1` dan tetap lolos seluruh test negatif lama (`crates/domain/src/config.rs:2347-2435,2950-2958`).
 2. Tolak pada waktu load:
    - versi format tidak dikenal, field kosong/asing, `observed_at > recorded_at`, `valid_to <= valid_from`;
-   - dua entri untuk `listing_id` yang sama dengan interval `[valid_from, valid_to)` yang tumpang tindih;
+   - dua entri untuk `listing_id` yang sama dengan interval `[valid_from, valid_to)` yang tumpang tindih, bahkan bila `recorded_at` berbeda (satu berkas TOML adalah satu snapshot; koreksi lintas-waktu dicatat sebagai berkas/impor terpisah);
    - `origin_mode == ObservedPointInTime` padahal `valid_from < observed_at` (mencegah profil hasil tangkapan Desember 2026 mengaku `ObservedPointInTime` untuk tahun 2019!).
 3. Tambahkan kontrak & loader `FR-DATA-12` (`load_provider_health_thresholds_from_str` + `config/provider_health.thresholds_v0_1.toml`):
    - Metrik input per `(provider_id, listing_id, evaluated_at)`: `gap_rate_1h`, `gap_rate_6h`, `gap_rate_24h`, `staleness_rate`, `drift_mean_ms`, `drift_p95_ms` (dihitung dari `received_at - source_published_at` bila `source_published_at` tersedia; dinyatakan `NotApplicable` eksplisit bila capability provider tidak memberi `source_published_at`).
@@ -183,7 +183,8 @@ Lead menetapkan **`D1`–`D5` = Opsi A** pada 30 Des 2026. Saran arsitek di bawa
    - Cek keberadaan listing dan masa aktif listing pada `decision_time`.
    - Saring kandidat profil milik `listing_id` yang memenuhi `valid_from <= decision_time` dan `valid_to.is_none_or(|end| decision_time < end)`.
    - Pada `LookupPolicy::StrictPointInTime`: saring `recorded_at <= decision_time`. Bila kandidat habis padahal ada kandidat ber-`recorded_at > decision_time`, kembalikan `Err(OnlyRetrospectiveProfileAvailable { .. })`.
-   - Pada `LookupPolicy::AllowRetrospective`: prioritaskan kandidat PIT terbaru (`recorded_at <= decision_time`, pilih `recorded_at` terbesar); hanya bila tidak ada kandidat PIT, pilih kandidat retrospektif yang mencakup `decision_time` secara deterministik dan tetapkan `is_retrospective = true` (`recorded_at > decision_time`) beserta label pengungkapan standar.
+   - **Pemilihan bitemporal (koreksi P0A-07-A1):** di antara kandidat yang memenuhi `valid_from <= decision_time < valid_to` dan `recorded_at <= decision_time`, pilih `valid_from` terbesar, lalu `recorded_at` terbesar (terakhir `profile_version` sebagai pemecah seri deterministik). Alasannya: versi yang direkam belakangan (`recorded_at` lebih besar) boleh menimpa rentang versi lama tanpa mengubah baris lama, tetapi koreksi atas rentang lama tidak boleh mengalahkan spesifikasi yang lebih baru berlaku; urutan ini juga membuat keputusan yang sama stabil sebelum dan sesudah versi baru direkam. Aturan urutan yang sama berlaku pada mode retrospektif.
+   - Pada `LookupPolicy::AllowRetrospective`: prioritaskan kandidat PIT (`recorded_at <= decision_time`) dengan urutan bitemporal di atas; hanya bila tidak ada kandidat PIT, pilih kandidat retrospektif yang mencakup `decision_time` secara deterministik dengan urutan yang sama dan tetapkan `is_retrospective = true` (`recorded_at > decision_time`) beserta label pengungkapan standar.
    - Bila tidak ada kandidat sama sekali, kembalikan `Err(NoProfileForTimestamp { .. })`.
 
 ### 4.4 Langkah 4 — Ekstraksi spesifikasi Forex & Crypto dari metadata provider (`crates/data/src/providers/{exness,binance}/adapter.rs`, `config/`)
@@ -203,11 +204,12 @@ Lead menetapkan **`D1`–`D5` = Opsi A** pada 30 Des 2026. Saran arsitek di bawa
    - Saham global (`A-08`) **tidak dikarang** dan tidak dimasukkan sebelum `A-08` selesai (`K-16`).
    - Jalur saham IDX legacy (`config/market_profile.idx_equity_v0_1.toml`) tetap terdukung dan diuji lewat konverter ke kontrak registry sehingga uji kontrak tiga kelas pada level skema domain dapat diverifikasi dengan fixture `Equity` tanpa mengklaim validasi saham global `A-08`.
 
-### 4.5 Langkah 5 — Migrasi `0015` dan penyimpanan append-only (`crates/storage/`)
+### 4.5 Langkah 5 — Migrasi `0021` dan penyimpanan append-only (`crates/storage/`)
 1. **Kebutuhan migrasi (terakhir `0014_derived_daily_bars.sql`):**
-   - **Perlu migrasi `0015_versioned_registry_profiles.sql`.** Tabel `market_profiles` lama (`0001_universal_schema.sql:251-266`) mencampur `estimated_spread_bps TEXT NOT NULL`, tidak punya kolom `observed_at`/`recorded_at`/`contract_size`/`lot_min`/`lot_step`/`spec_sha256`, dan masih memakai `INSERT OR REPLACE` di `persist_research_evaluation` (`crates/storage/src/lib.rs:2339`). Mengubah tabel `market_profiles` lama secara destruktif akan merusak jalur regresi BEI sebelum `runner.rs` dipindahkan.
-2. **Desain migrasi `0015` (non-destruktif terhadap `0001..0014`):**
+   - **Perlu migrasi `0021_versioned_registry_profiles.sql`.** Tabel `market_profiles` lama (`0001_universal_schema.sql:251-266`) mencampur `estimated_spread_bps TEXT NOT NULL`, tidak punya kolom `observed_at`/`recorded_at`/`contract_size`/`lot_min`/`lot_step`/`spec_sha256`, dan masih memakai `INSERT OR REPLACE` di `persist_research_evaluation` (`crates/storage/src/lib.rs:2339`). Mengubah tabel `market_profiles` lama secara destruktif akan merusak jalur regresi BEI sebelum `runner.rs` dipindahkan.
+2. **Desain migrasi `0021` (non-destruktif terhadap `0001..0020`):**
    - Buat tabel append-only `listing_registry_versions` dan `market_profile_versions` (beserta `tick_tiers_json` dan `payload_json` kanonis, `spec_sha256`, `observed_at`, `recorded_at`, `valid_from`, `valid_to`, `origin_mode`), merujuk `listings(listing_id)`.
+   - **Aturan bitemporal (koreksi P0A-07-A1):** versi dengan `recorded_at` lebih besar boleh menimpa rentang `[valid_from, valid_to)` versi lama untuk `listing_id` sama tanpa mengubah baris lama. Tetap ditolak trigger: (a) dua versi dengan `recorded_at` sama yang tumpang tindih, dan (b) `recorded_at` baru yang lebih kecil dari versi yang sudah ada untuk `listing_id` itu (menyelipkan sejarah). Tanpa aturan ini profil `valid_to = None` dari berkas asli akan memblokir selamanya versi baru yang direkam belakangan.
    - Ikuti semua aturan `P0A-18` (`docs/reports/P0A-18-audit.md` Bab 5): tidak ada nilai `DEFAULT` pada kolom kunci unik; pasang trigger `BEFORE UPDATE`, `BEFORE DELETE`, dan `BEFORE INSERT` (`no_replace`) yang memeriksa baik `INTEGER PRIMARY KEY` (`rowid`) maupun seluruh kombinasi `UNIQUE` dengan `COALESCE(..., x'00')` untuk kolom opsional.
    - Penulisan memakai `INSERT INTO ... SELECT ... WHERE NOT EXISTS (...)` sehingga impor ulang bundle TOML yang sama bersifat idempoten (0 baris baru), sementara perubahan isi pada kunci versi yang sama ditolak secara eksplisit.
    - Sediakan fungsi baca `load_listing_registry_as_of` dan `load_market_profile_as_of(listing_id, decision_time, policy)` di `crates/storage/src/registry.rs`.
@@ -216,7 +218,7 @@ Lead menetapkan **`D1`–`D5` = Opsi A** pada 30 Des 2026. Saran arsitek di bawa
 - `crates/domain/src/{identity.rs,profile.rs,config.rs,lib.rs}`
 - `crates/data/src/providers/exness/adapter.rs`
 - `crates/data/src/providers/binance/adapter.rs`
-- `crates/storage/migrations/0015_versioned_registry_profiles.sql`
+- `crates/storage/migrations/0021_versioned_registry_profiles.sql`
 - `crates/storage/src/{lib.rs,migrations.rs,registry.rs}`
 - `config/market_profile.exness_fx_v0_1.toml`
 - `config/market_profile.exness_crypto_v0_1.toml`
