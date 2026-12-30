@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-07 |
-| Status | Berjalan |
+| Status | Review |
 | Task | A-09 |
 | Risiko | Critical |
 | Mode | Single |
@@ -14,7 +14,7 @@
 | Branch | feat/p0a-07-a09-registry-market-profile |
 | Laporan | docs/reports/P0A-07.md |
 
-> **Status Berjalan (30 Des 2026).** Keputusan lead: `D1`–`D5` = Opsi A, ditetapkan 30 Des 2026; batas di Bab 3 ikut mengikat. Spesifikasi teknis disusun dari pembacaan dokumen baseline dan kode pada `563cacf` (26 Des 2026); rujukan `file:baris` diverifikasi ulang saat eksekusi. Data spesifikasi provider diambil lead 30 Des 2026 dan dipakai sebagai pengganti rekaman lama (deviasi disetujui lead).
+> **Status Review (30 Des 2026).** Keputusan lead: `D1`–`D5` = Opsi A, ditetapkan 30 Des 2026; batas di Bab 3 ikut mengikat. Implementasi forex dan crypto selesai dan diuji; bagian saham global menunggu A-08 (`K-16`). Data spesifikasi provider diambil lead 30 Des 2026 dan dipakai sebagai pengganti rekaman lama (deviasi disetujui lead). Migrasi `0020` masih placeholder sampai PR #154 masuk; setelah rebase, `0021` tetap versi registry/profile.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
