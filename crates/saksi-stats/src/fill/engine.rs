@@ -240,6 +240,7 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
         if let Some((price, reason)) = hit {
             exit = Some(ExitRecord {
                 t: q.t,
+                seq: Some(q.seq),
                 price,
                 reason,
             });
@@ -285,6 +286,7 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
                 }
                 exit = Some(ExitRecord {
                     t: b.close_t,
+                    seq: None,
                     price,
                     reason: ExitReason::Sl,
                 });
@@ -293,6 +295,7 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
             if let (true, Some(tp)) = (tp_hit, levels.tp) {
                 exit = Some(ExitRecord {
                     t: b.close_t,
+                    seq: None,
                     price: tp,
                     reason: ExitReason::Tp,
                 });

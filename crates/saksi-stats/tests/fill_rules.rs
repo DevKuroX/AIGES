@@ -775,3 +775,23 @@ fn r_at_fill_is_empty_when_planned_risk_at_fill_not_positive() {
         assert_eq!(m.planned_risk_budget.to_string(), "25.90");
     }
 }
+
+#[test]
+fn conversion_ignores_later_seq_at_the_exit_millisecond() {
+    let (f, _) = load("E-21");
+    let before = simulate_fill(&f.input()).expect("valid");
+    let x = before.exit.expect("exit");
+    let exit_seq = f
+        .quotes
+        .iter()
+        .find(|qq| qq.t == x.t)
+        .expect("exit quote")
+        .seq;
+    // Same millisecond, later sequence number, very different rate: not yet known at exit.
+    let mut g = f.clone();
+    g.quotes.push(q(x.t, exit_seq + 1, 50_000, 50_010));
+    assert_eq!(
+        simulate_fill(&g.input()).expect("valid").money,
+        before.money
+    );
+}

@@ -54,12 +54,13 @@ impl Converter<'_> {
         })
     }
 
-    /// Latest usable quote at or before `t`; never a later one (no look-ahead).
-    fn at(&self, amount: Decimal, t: TimeMs) -> Option<Converted> {
+    /// Latest usable quote at or before `(t, seq)`; never a later one, not even a later
+    /// sequence number in the same millisecond. `seq = None` accepts all of `t`.
+    fn at(&self, amount: Decimal, t: TimeMs, seq: Option<u64>) -> Option<Converted> {
         let q = self.own_pair.and_then(|(quotes, _)| {
             quotes
                 .iter()
-                .filter(|q| q.t <= t)
+                .filter(|q| q.t < t || (q.t == t && seq.is_none_or(|s| q.seq <= s)))
                 .max_by_key(|q| (q.t, q.seq))
         });
         self.convert_with(amount, q)
@@ -129,8 +130,8 @@ pub(crate) fn compute_money(
         None => (Decimal::ZERO, None),
     };
 
-    let price_acc = converter.at(price_q, exit.t)?;
-    let swap_acc = converter.at(swap_q, exit.t)?.amount;
+    let price_acc = converter.at(price_q, exit.t, exit.seq)?;
+    let swap_acc = converter.at(swap_q, exit.t, exit.seq)?.amount;
     let total = price_acc
         .amount
         .checked_add(commission)?
@@ -143,7 +144,7 @@ pub(crate) fn compute_money(
         let points =
             (i128::from(entry) - i128::from(levels.sl)) * i128::from(sign) + i128::from(slip);
         let q = Decimal::from(points).checked_mul(pv)?;
-        (-converter.at(-q, sizing_t)?.amount).checked_sub(commission)
+        (-converter.at(-q, sizing_t, None)?.amount).checked_sub(commission)
     };
     let budget = risk_cost(levels.limit)?;
     let at_fill = risk_cost(fill.price)?;

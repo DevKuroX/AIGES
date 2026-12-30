@@ -297,6 +297,8 @@ pub struct FillRecord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExitRecord {
     pub t: TimeMs,
+    /// Sequence number of the exit quote; `None` for a bar-only exit.
+    pub seq: Option<u64>,
     pub price: i64,
     pub reason: ExitReason,
 }
