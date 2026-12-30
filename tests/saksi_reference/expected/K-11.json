@@ -1,0 +1,14 @@
+{
+  "status": "NOT_CREATED_LOCKOUT",
+  "fill_t": null,
+  "fill_price": null,
+  "fill_kind": null,
+  "zone_flag": null,
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "notes": [
+    "LOCKOUT active at signal t0 (FR-EVENT-03, K-51)"
+  ]
+}
