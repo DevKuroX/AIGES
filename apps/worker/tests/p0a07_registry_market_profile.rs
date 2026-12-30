@@ -260,6 +260,57 @@ fn t1_config_numbers_match_provider_fixture_and_hashes_are_config_sha256() {
 }
 
 #[test]
+fn t1_equity_registry_bundle_fixture_is_accepted_without_claiming_a08() {
+    // Synthetic Equity fixture converted from config/market_profile.idx_equity_v0_1.toml
+    // values to the registry contract. This proves the domain/loader accepts the third
+    // class; global equities remain out of scope until A-08 (K-16).
+    const EQUITY_FIXTURE: &str = r#"
+version = "registry-profile-v1"
+status = "p0a07_registry_market_profile_v1"
+source = "test:equity-fixture"
+
+[[profiles]]
+listing_id = "idx:IDX:BBCA:SPOT"
+canonical_instrument_id = "BBCA"
+market_class = "equity"
+venue_id = "IDX"
+provider_id = "idx"
+symbol = "BBCA"
+contract_type = "spot"
+base_currency = "IDR"
+quote_currency = "IDR"
+price_currency = "IDR"
+settlement_currency = "IDR"
+contract_size = "1"
+lot_min = "100"
+lot_step = "100"
+tick_tiers = [
+  { min_price_inclusive = "0", max_price_exclusive = "200", tick_size = "1" },
+  { min_price_inclusive = "200", max_price_exclusive = "500", tick_size = "2" },
+  { min_price_inclusive = "500", max_price_exclusive = "2000", tick_size = "5" },
+  { min_price_inclusive = "2000", max_price_exclusive = "5000", tick_size = "10" },
+  { min_price_inclusive = "5000", tick_size = "25" },
+]
+session_timezone = "Asia/Jakarta"
+calendar_venue_id = "IDX"
+profile_version = "market-profile-idx-equity-fixture-v0.1"
+origin_mode = "retrospective_static_assumption"
+observed_at = "2026-12-30T00:00:00Z"
+recorded_at = "2026-12-30T00:00:00Z"
+valid_from = "2019-01-01T00:00:00Z"
+"#;
+    let bundle = load_registry_profile_bundle_from_str(EQUITY_FIXTURE).unwrap();
+    assert_eq!(bundle.profiles.len(), 1);
+    let profile = &bundle.profiles[0];
+    assert_eq!(profile.market_class, aiges_domain::MarketClass::Equity);
+    assert_eq!(profile.contract_type, ContractType::Spot);
+    assert_eq!(profile.tick_tiers.len(), 5);
+    assert_eq!(profile.lot_min, dec!(100));
+    assert_eq!(profile.session_timezone, "Asia/Jakarta");
+    assert_eq!(profile.spec_sha256, config_sha256(EQUITY_FIXTURE));
+}
+
+#[test]
 fn t2_validity_and_recorded_boundaries_exact_second_and_both_sides() {
     let (_dir, _db, mut conn) = new_db("t2");
     let mut p = first_fx_profile();
