@@ -1,0 +1,17 @@
+{
+  "status": "EXPIRED_UNFILLED",
+  "fill_t": null,
+  "fill_price": null,
+  "fill_kind": null,
+  "zone_flag": null,
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "exit_event_log": [
+    {
+      "event_id": "X46L",
+      "result": "not_applicable_no_position"
+    }
+  ]
+}

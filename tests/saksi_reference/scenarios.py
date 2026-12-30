@@ -285,6 +285,168 @@ def v12() -> list[dict]:
     return out
 
 
+def v13() -> list[dict]:
+    """Suite v1.3: Bab 4.3 lead decisions (P0C-01-A-F2, P0C-01-A-F3), long and short."""
+    out = []
+    # K-40: R_at_fill omitted when planned_risk_at_fill <= 0 (price filled beyond SL).
+    sig40l = copy.deepcopy(SIG_L)
+    sig40l["signal_id"] = "SIG-40L"
+    sig40l["sl"] = 110020
+    out.append(base("K-40L", signal=sig40l, ticks=[
+        [at(600), 0, 110000, 110010],
+        [at(H), 1, 109900, 109910],
+    ]))
+    sig40s = copy.deepcopy(SIG_S)
+    sig40s["signal_id"] = "SIG-40S"
+    sig40s["sl"] = 109980
+    out.append(base_s("K-40S", signal=sig40s, ticks=[
+        [at(600), 0, 109990, 110000],
+        [at(H), 1, 110090, 110100],
+    ]))
+
+    # K-41: missing conversion rate at account_eval_t -> INCOMPLETE (not exception).
+    sig41l = {"signal_id": "SIG-41L", "direction": "long", "t0": T0, "entry_type": "limit",
+              "entry_zone": [89950, 90050], "sl": 89750, "tp": None,
+              "expiry": iso(at(DAY)), "timeout": iso(at(20 * DAY))}
+    out.append(base("K-41L", instrument=SYN_C, signal=sig41l, conversion={"pair": "SYN.C"}, ticks=[
+        [at(600), 0, 90020, 90030],
+        [at(H), 1, 89740, 89750],
+    ]))
+    sig41s = {"signal_id": "SIG-41S", "direction": "short", "t0": T0, "entry_type": "limit",
+              "entry_zone": [89950, 90050], "sl": 90250, "tp": None,
+              "expiry": iso(at(DAY)), "timeout": iso(at(20 * DAY))}
+    out.append(base("K-41S", instrument=SYN_C, signal=sig41s, conversion={"pair": "SYN.C"}, ticks=[
+        [at(600), 0, 89970, 89980],
+        [at(H), 1, 90250, 90260],
+    ]))
+
+    # K-41b: sizing risk converted at account_eval_t (not t0).
+    sig41bl = copy.deepcopy(sig41l)
+    sig41bl["signal_id"] = "SIG-41bL"
+    sig41bl["account_eval_t"] = iso(at(1000))
+    out.append(base("K-41bL", instrument=SYN_C, signal=sig41bl, conversion={"pair": "SYN.C"}, ticks=[
+        [at(0), 0, 90000, 90010],
+        [at(1000), 1, 80000, 80010],
+        [at(1600), 2, 90020, 90030],
+        [at(H), 3, 89740, 89750],
+    ]))
+    sig41bs = copy.deepcopy(sig41s)
+    sig41bs["signal_id"] = "SIG-41bS"
+    sig41bs["account_eval_t"] = iso(at(1000))
+    out.append(base("K-41bS", instrument=SYN_C, signal=sig41bs, conversion={"pair": "SYN.C"}, ticks=[
+        [at(0), 0, 90000, 90010],
+        [at(1000), 1, 80000, 80010],
+        [at(1600), 2, 89970, 89980],
+        [at(H), 3, 90250, 90260],
+    ]))
+
+    # K-42: no negative zero in money output (tiny negative swap & flat PnL).
+    p_nz = {"latency_ms": 500, "slippage_points": 0, "commission_per_lot_side": "0", "lots": "0.10",
+            "swap": {"long_points_per_lot": "-0.0001", "short_points_per_lot": "-0.0001",
+                     "rollover_time_utc": "22:00",
+                     "multipliers": {"Mon": 1, "Tue": 1, "Wed": 3, "Thu": 1, "Fri": 1, "Sat": 0, "Sun": 0},
+                     "source": "observed"}}
+    out.append(base("K-42L", params=copy.deepcopy(p_nz), ticks=[
+        [at(600), 0, 110030, 110040],
+        [at(20 * DAY), 1, 110040, 110050],
+    ]))
+    out.append(base_s("K-42S", params=copy.deepcopy(p_nz), ticks=[
+        [at(600), 0, 109960, 109970],
+        [at(20 * DAY), 1, 109950, 109960],
+    ]))
+
+    # K-42b: zone_flag omitted when resting_crossed fills at the limit price.
+    out.append(base("K-42bL", ticks=[
+        [at(600), 0, 110070, 110080],   # outside zone: not filled
+        [at(2 * H), 1, 109970, 109980], # below lower bound, resting_crossed at 110050
+        [at(3 * H), 2, 109800, 109810],
+    ]))
+    out.append(base_s("K-42bS", ticks=[
+        [at(600), 0, 109920, 109930],   # outside zone: not filled
+        [at(2 * H), 1, 110020, 110030], # above upper bound, resting_crossed at 109950
+        [at(3 * H), 2, 110190, 110200],
+    ]))
+
+    # K-43: stale_mark comes from last closure while open, not overwritten by second reopen quote.
+    c1 = ["2025-01-06T02:00:00.000Z", "2025-01-06T04:00:00.000Z"]
+    c2 = ["2025-01-06T08:00:00.000Z", "2025-01-06T10:00:00.000Z"]
+    out.append(base("K-43L", non_tradable=[c1, c2], ticks=TK_L + [
+        [at(1 * H), 3, 109900, 109910],
+        [at(4 * H), 4, 109920, 109930],
+        [at(5 * H), 5, 109940, 109950],
+        [at(7 * H), 6, 109960, 109970],
+        [at(10 * H), 7, 109980, 109990],
+        [at(11 * H), 8, 110000, 110010],
+    ]))
+    out.append(base_s("K-43S", non_tradable=[c1, c2], ticks=TK_S + [
+        [at(1 * H), 3, 110090, 110100],
+        [at(4 * H), 4, 110070, 110080],
+        [at(5 * H), 5, 110050, 110060],
+        [at(7 * H), 6, 110030, 110040],
+        [at(10 * H), 7, 110010, 110020],
+        [at(11 * H), 8, 109990, 110000],
+    ]))
+
+    # K-43b: stale_mark is empty when position fills right at market reopen.
+    c_reopen = ["2025-01-06T00:01:00.000Z", "2025-01-06T01:00:00.000Z"]
+    out.append(base("K-43bL", non_tradable=[c_reopen], ticks=[
+        [at(H), 0, 110030, 110040],
+        [at(2 * H), 1, 110060, 110070],
+    ]))
+    out.append(base_s("K-43bS", non_tradable=[c_reopen], ticks=[
+        [at(H), 0, 109960, 109970],
+        [at(2 * H), 1, 109930, 109940],
+    ]))
+
+    # K-44: bar with close_t <= last_tick_t skipped; bar starting before fill hitting SL is ambiguous.
+    out.append(base("K-44L", ticks=TK_L + [[at(2 * H), 3, 110020, 110030]], bars_after_fill=[
+        {"open_t": iso(at(0)), "close_t": iso(at(2 * H)), "open": 110000, "high": 110050, "low": 109700, "close": 109900},
+        {"open_t": iso(at(0)), "close_t": iso(at(3 * H)), "open": 110000, "high": 110050, "low": 109750, "close": 109900},
+    ]))
+    out.append(base_s("K-44S", ticks=TK_S + [[at(2 * H), 3, 109970, 109980]], bars_after_fill=[
+        {"open_t": iso(at(0)), "close_t": iso(at(2 * H)), "open": 110000, "high": 110300, "low": 109950, "close": 110100},
+        {"open_t": iso(at(0)), "close_t": iso(at(3 * H)), "open": 110000, "high": 110250, "low": 109950, "close": 110100},
+    ]))
+
+    # K-44b: bar starting before fill hitting TP (without SL) -> INCOMPLETE.
+    out.append(base("K-44bL", signal=sig_tp(), ticks=TK_L, bars_after_fill=[
+        {"open_t": iso(at(0)), "close_t": iso(at(3 * H)), "open": 110000, "high": 110600, "low": 109950, "close": 110400},
+    ]))
+    out.append(base_s("K-44bS", signal=sig_s_tp(), ticks=TK_S, bars_after_fill=[
+        {"open_t": iso(at(0)), "close_t": iso(at(3 * H)), "open": 110000, "high": 110050, "low": 109400, "close": 109600},
+    ]))
+
+    # K-45: exit event or timeout inside a bar without quote -> INCOMPLETE.
+    ev45l = [{"event_id": "X45L", "signal_id": "SIG-L", "seq": 1, "t": iso(at(DAY + H))}]
+    out.append(base("K-45L", exit_events=ev45l, bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 110050, "high": 110150, "low": 109950, "close": 110100},
+    ]))
+    sig45s = copy.deepcopy(SIG_S)
+    sig45s["signal_id"] = "SIG-45S"
+    sig45s["timeout"] = iso(at(DAY + H))
+    out.append(base_s("K-45S", signal=sig45s, bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 109950, "high": 110050, "low": 109850, "close": 109900},
+    ]))
+
+    # K-45b: TP + exit event (or timeout) in same bar without SL -> INCOMPLETE.
+    ev45bl = [{"event_id": "X45bL", "signal_id": "SIG-L-TP", "seq": 1, "t": iso(at(DAY + H))}]
+    out.append(base("K-45bL", signal=sig_tp(), exit_events=ev45bl, bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 110050, "high": 110600, "low": 109950, "close": 110500},
+    ]))
+    sig45bs = sig_s_tp()
+    sig45bs["timeout"] = iso(at(DAY + H))
+    out.append(base_s("K-45bS", signal=sig45bs, bars_after_fill=[
+        {"open_t": iso(at(DAY)), "close_t": iso(at(2 * DAY)), "open": 109950, "high": 110050, "low": 109400, "close": 109500},
+    ]))
+
+    # K-46: exit event with no position -> not_applicable_no_position; unexecuted on OPEN_AT_END -> pending.
+    ev46l = [{"event_id": "X46L", "signal_id": "SIG-L", "seq": 1, "t": iso(at(2 * H))}]
+    out.append(base("K-46L", exit_events=ev46l, ticks=[[at(0), 0, 110020, 110030]]))
+    ev46s = [{"event_id": "X46S", "signal_id": "SIG-S", "seq": 1, "t": iso(at(2 * H))}]
+    out.append(base_s("K-46S", exit_events=ev46s, ticks=TK_S))
+    return out
+
+
 def quality() -> list[dict]:
     qp = dict(copy.deepcopy(PARAMS), max_feed_gap_ms=H, reference_spread_points=10,
               spread_spike_multiple=20, max_clock_skew_ms=2000)

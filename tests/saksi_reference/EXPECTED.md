@@ -73,6 +73,30 @@ Jangan diedit manual. Jalankan ulang `python3 run.py`.
 | K-O13a | FILLED_CLOSED | 110040 | 109798 | SL | — | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
 | K-O13b | FILLED_CLOSED | 110040 | 109798 | SL | ya | -24.90 | -0.9614 | -1.0000 | marketable_at_activation; XO13:not_applicable_closed |
 | K-SP01 | FILLED_CLOSED | 110050 | 109798 | SL | — | -25.90 | -1.0000 | -1.0000 | resting_crossed; spread entry $1.50 |
+| K-40L | FILLED_CLOSED | 110010 | 109898 | SL | — | -11.90 | -3.0513 | — | marketable_at_activation |
+| K-40S | FILLED_CLOSED | 109990 | 110102 | SL | — | -11.90 | -3.0513 | — | marketable_at_activation |
+| K-41L | INCOMPLETE | 90030 | 89738 | SL | — | — | — | — | marketable_at_activation |
+| K-41S | INCOMPLETE | 89970 | 90262 | SL | — | — | — | — | marketable_at_activation |
+| K-41bL | FILLED_CLOSED | 90030 | 89738 | SL | — | -33.24 | -0.8645 | -0.9246 | marketable_at_activation; konversi own_pair bid 0.89740 |
+| K-41bS | FILLED_CLOSED | 89970 | 90262 | SL | — | -33.05 | -0.8597 | -0.9195 | marketable_at_activation; konversi own_pair bid 0.90250 |
+| K-42L | FILLED_CLOSED | 110040 | 110040 | TIMEOUT | — | 0.00 | 0.0000 | 0.0000 | marketable_at_activation; swap 0.00 (21 malam, observed) |
+| K-42S | FILLED_CLOSED | 109960 | 109960 | TIMEOUT | — | 0.00 | 0.0000 | 0.0000 | marketable_at_activation; swap 0.00 (21 malam, observed) |
+| K-42bL | FILLED_CLOSED | 110050 | 109798 | SL | — | -25.90 | -1.0000 | -1.0000 | resting_crossed |
+| K-42bS | FILLED_CLOSED | 109950 | 110202 | SL | — | -25.90 | -1.0000 | -1.0000 | resting_crossed |
+| K-43L | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation; stale_mark 109960 |
+| K-43S | OPEN_AT_END | 109960 | — | — | — | — | — | — | marketable_at_activation; stale_mark 110040 |
+| K-43bL | OPEN_AT_END | 110040 | — | — | — | — | — | — | marketable_at_activation |
+| K-43bS | OPEN_AT_END | 109960 | — | — | — | — | — | — | marketable_at_activation |
+| K-44L | FILLED_CLOSED | 110040 | 109798 | SL | ya | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
+| K-44S | FILLED_CLOSED | 109960 | 110202 | SL | ya | -24.90 | -0.9614 | -1.0000 | marketable_at_activation |
+| K-44bL | INCOMPLETE | 110040 | — | — | — | — | — | — | marketable_at_activation |
+| K-44bS | INCOMPLETE | 109960 | — | — | — | — | — | — | marketable_at_activation |
+| K-45L | INCOMPLETE | 110040 | — | — | — | — | — | — | marketable_at_activation; X45L:pending |
+| K-45S | INCOMPLETE | 109960 | — | — | — | — | — | — | marketable_at_activation |
+| K-45bL | INCOMPLETE | 110040 | — | — | — | — | — | — | marketable_at_activation; X45bL:pending |
+| K-45bS | INCOMPLETE | 109960 | — | — | — | — | — | — | marketable_at_activation |
+| K-46L | EXPIRED_UNFILLED | — | — | — | — | — | — | — | X46L:not_applicable_no_position |
+| K-46S | OPEN_AT_END | 109960 | — | — | — | — | — | — | marketable_at_activation; X46S:pending |
 
 ## Portfolio
 
