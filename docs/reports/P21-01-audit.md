@@ -48,3 +48,7 @@ Kode PR ini ditulis lead, jadi diaudit sesi `cb` (DeepSeek), bukan lead (K-57).
 - Semua `operation_id` di laporan cocok dengan log; alat uji tidak ikut di build rilis dan menolak jalan tanpa `--kirim-order-demo` tanpa mencetak rahasia.
 - Tiga mutasi tertangkap oleh assert. Mutasi keempat (`check_refused` tanpa kode alasan) **NOT RUN**: butuh broker.
 - Temuan: `P21-01-A10` s.d. `-A13`. Semuanya diterima lead dan diperbaiki.
+
+**Verifikasi ulang `cb` pada `1cce72c`: PASS**, tidak ada temuan baru. `P21-01-A7` s.d. `-A13` ditutup.
+
+Dengan uji akun demo lulus, syarat `FR-BOT-22` untuk P21-01 dan P21-02 terpenuhi **untuk akun demo**. Akun live tetap terkunci. `P21-01-A6` tetap terbuka.

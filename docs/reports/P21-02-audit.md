@@ -8,7 +8,7 @@
 | Perubahan auditor | Dokumen saja |
 | Auditor | Claude Opus 5.6, sesi terpisah dari pelaksana (sesi `agy2`, Gemini) |
 | Tanggal | 29 Des 2026 |
-| Keputusan | **PASS untuk merge; batch tetap `Review`** sampai contract test di akun demo dijalankan (`FR-BOT-22`) |
+| Keputusan | **PASS.** Uji akun demo (`FR-BOT-22`) lulus 30 Des 2026: [`P21-02.md`](P21-02.md) Bab "Uji akun demo", diverifikasi sesi `cb` di PR #151 |
 
 Alasan diaudit: ini satu-satunya kode yang mengirim order.
 
@@ -42,7 +42,7 @@ Dibaca baris per baris: urutan catat, kirim sekali, simpulkan; satu transaksi un
 
 ## 3. Batas bukti
 
-- Server uji adalah tiruan. Belum ada request ke Exness, demo sekalipun.
+- Putaran audit memakai server tiruan. Uji akun demo dijalankan sesudahnya (PR #151); akun live belum pernah dipakai.
 - Jawaban status operasi Exness tidak memuat `position_id`. Posisi dikenali dari daftar posisi sebelum kirim, instrumen, arah, dan volume. Bila pengguna membuka posisi kembar di aplikasi Exness pada detik yang sama, hasilnya `UNKNOWN` dan butuh keputusan pengguna.
 - Order market bisa terisi lebih buruk dari harga terburuk yang disetujui; broker tidak menegakkan batas itu.
 - Pengguna yang menutup posisi langsung di aplikasi Exness bersamaan dengan AIGES tidak punya nomor urut di DB AIGES; pengaman `A7` tidak menjangkaunya. Perilaku foto posisi broker tepat sesudah penutupan belum terbukti sampai uji akun demo.
