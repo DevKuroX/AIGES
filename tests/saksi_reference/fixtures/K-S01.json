@@ -1,0 +1,59 @@
+{
+  "id": "K-S01",
+  "instrument": {
+    "symbol": "SYN.A",
+    "digits": 5,
+    "contract_size": "100000",
+    "lot_step": "0.01",
+    "lot_min": "0.01",
+    "base_ccy": "EUR",
+    "quote_ccy": "USD"
+  },
+  "account_ccy": "USD",
+  "params": {
+    "latency_ms": 500,
+    "slippage_points": 2,
+    "commission_per_lot_side": "3.50",
+    "lots": "0.10"
+  },
+  "signal": {
+    "signal_id": "SIG-S",
+    "direction": "short",
+    "t0": "2025-01-06T00:00:00.000Z",
+    "entry_type": "limit",
+    "entry_zone": [
+      109950,
+      110000
+    ],
+    "sl": 110200,
+    "tp": null,
+    "expiry": "2025-01-07T00:00:00.000Z",
+    "timeout": "2025-01-26T00:00:00.000Z"
+  },
+  "ticks": [
+    [
+      1736121600000,
+      0,
+      109980,
+      109990
+    ],
+    [
+      1736121600300,
+      1,
+      109990,
+      110000
+    ],
+    [
+      1736121600600,
+      2,
+      109960,
+      109970
+    ],
+    [
+      1736125200000,
+      3,
+      110190,
+      110200
+    ]
+  ]
+}

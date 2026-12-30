@@ -13,6 +13,9 @@ use rust_decimal_macros::dec;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+pub mod fill;
+pub mod reconstruct;
+
 pub const SIMULATOR_VERSION: &str = "aiges-saksi-p0c-v0.3.0";
 /// v2 covers the whole manifest (config, dataset, and input hashes) and every result field.
 /// Runs without a recorded digest version use `aiges_domain::LEGACY_DIGEST_VERSION`.

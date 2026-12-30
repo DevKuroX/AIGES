@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P15-02 |
-| Status | Review |
+| Status | Selesai |
 | Task | P1-E5 |
 | Risiko | Critical |
 | Mode | Single |
@@ -14,7 +14,7 @@
 | Branch | feat/p15-02-p1e5-reconciliation-startup |
 | Laporan | docs/reports/P15-02.md |
 
-> **Status Review.** Kode, migrasi `0020_account_safety.sql` (versi `20`, 8 tabel append-only), perbaikan audit `P15-02-A1` s.d. `-A5` (`de025b4`), PoC `SIGKILL` + PoC penghalang dua proses (200 urutan acak), kriteria terima 1–9 + 1–7, dan 16/16 mutasi `KILLED` sudah selesai di atas `origin/main` `05a6261`. Menunggu audit ulang sesi lain sebelum merge.
+> **Status Selesai (30 Des 2026).** Kode masuk lewat PR #154 dan lulus audit lead. Uji akun demo di PR #156 ditulis lead dan lulus pemeriksaan `cb`. Batas drawdown akun demo: K-58.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
@@ -38,7 +38,12 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 1. **K-57 (PR `#150`):** P1/P2 dibuka hanya untuk akun demo sampai rilis demo 12 Jan 2027; pelaksana dan auditor wajib sesi berbeda.
 2. **Pemisahan `FR-BOT-06/07/08` (PR `#152`):** pengaman posisi bot dipisah ke batch `P15-04` karena eksekutor bot belum ada; `FR-BOT-10` di `P15-03`. Tidak diklaim selesai di `P15-02`.
-3. **`OD-03` tetap terbuka:** batas drawdown K-11 (`daily`, `weekly`, `peak`) diterima sebagai config wajib (`DrawdownLimits` tanpa `Default`). Tanpa config, entry gagal tertutup (`drawdown_limits_not_configured`).
+3. **`OD-03` tetap terbuka:** batas drawdown K-11 (`daily`, `weekly`, `peak`) diterima sebagai config wajib (`DrawdownLimits` tanpa `Default`). Tanpa config, entry gagal tertutup (`drawdown_limits_not_configured`). **K-58 (30 Des 2026)** menetapkan 3% harian, 6% mingguan, 10% dari puncak, hanya akun demo: `config/drawdown_limits.demo_v0_1.toml`. Terhadap syarat owner:
+   - Equity dibaca dari broker, termasuk floating. Hari dan minggu berganti 00:00 UTC (minggu mulai Senin).
+   - Entry tidak terbuka sendiri; kill switch hanya dibuka manual dengan alasan. Bila hari atau minggunya belum berganti dan batasnya masih terlampaui, ia menyala lagi pada siklus berikutnya.
+   - Acuan puncak hanya dihitung ulang saat pengguna membuka kill switch sesudah batas puncak kena, dan dicatat di `drawdown_peak_resets`.
+   - Posisi terbuka tidak ditutup otomatis; SL di broker tetap berlaku dan penutupan manual tidak pernah dihalangi. Kebijakan emergency exit (`FR-RISK-12`) belum ada.
+   - Keterbatasan: acuan harian adalah pembacaan equity **pertama** hari itu. Bila engine baru menyala siang hari, kerugian sebelumnya di hari itu hanya tertangkap batas mingguan (bila engine sempat menyala minggu itu) dan puncak.
 4. **Fakta akun demo Exness (30 Des 2026):** SL yang dihapus kembali sebagai angka `0`, bukan kosong; kode `P15-02` memperlakukan `SL <= 0` sebagai tidak ada.
 5. **Usulan konstanta menunggu keputusan owner:** selang rekonsiliasi `15` detik dan umur maksimal `CLEAN` `60` detik (`crates/domain/src/execution_safety.rs`).
 6. **Penomoran migrasi:** `0019_api_auth.sql` (PR `#149`) menjadi versi `19`; migrasi batch ini `0020_account_safety.sql` didaftarkan sebagai versi `20` sesudah rebase ke `origin/main` (`870bdda` → `0dca9bb`).

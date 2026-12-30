@@ -1,0 +1,15 @@
+{
+  "status": "CANCELLED",
+  "fill_t": null,
+  "fill_price": null,
+  "fill_kind": null,
+  "zone_flag": null,
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "cancel_t": "2025-01-07T00:00:00.000Z",
+  "notes": [
+    "order cancelled by LOCKOUT at lockout_start + latency (FR-EVENT-03, SAKSI-C02, K-51)"
+  ]
+}

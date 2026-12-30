@@ -113,6 +113,7 @@ dependencies = [
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
+ "serde_json",
  "sha2",
 ]
 
@@ -121,6 +122,7 @@ name = "aiges-storage"
 version = "0.1.0"
 dependencies = [
  "aiges-domain",
+ "aiges-saksi-stats",
  "chrono",
  "flate2",
  "hex",

@@ -2,6 +2,7 @@ pub mod api;
 pub mod calendar;
 pub mod config;
 pub mod decision;
+pub mod economic_calendar;
 pub mod error;
 pub mod ewmac;
 pub mod execution_safety;
@@ -55,6 +56,16 @@ pub use decision::{
     GapProfileConfig, GapProfileEntry, MarketContextSnapshot, MarketRegimeState, ResearchCandidate,
     ResearchDecision, ResearchOutput, RiskAssessment, RiskDecision, RiskMasterRules,
     RolloverProfile, SpreadCostModel, SwapCostModel, Tier1MasterRules, TopMoverSnapshotItem,
+};
+pub use economic_calendar::{
+    assess_economic_blackout, load_economic_calendar, load_economic_calendar_from_str,
+    load_economic_event_policy, load_economic_event_policy_from_str, EconomicBlackoutAssessment,
+    EconomicBlackoutEventRef, EconomicBlackoutStatus, EconomicCalendarCoverage,
+    EconomicCalendarUncovered, EconomicCalendarVersion, EconomicEvent, EconomicEventCategory,
+    EconomicEventImpact, EconomicEventPolicy, EconomicEventStatus, EconomicEventTime,
+    ECONOMIC_CALENDAR_OFFICIAL_V0_1_PATH, ECONOMIC_CALENDAR_OFFICIAL_V0_1_VERSION,
+    ECONOMIC_EVENT_POLICY_STATUS_EXPLORATORY, ECONOMIC_EVENT_POLICY_V0_1_PATH,
+    ECONOMIC_EVENT_POLICY_V0_1_VERSION, OFFICIAL_SOURCE_HOSTS,
 };
 pub use error::{DomainError, DomainResult};
 pub use ewmac::{

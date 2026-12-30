@@ -31,7 +31,7 @@ def _dump(obj) -> str:
 
 def execution_and_quality() -> dict:
     out = {}
-    for sc in scenarios.execution() + scenarios.quality():
+    for sc in scenarios.execution() + scenarios.quality() + scenarios.v12():
         try:
             out[sc["id"]] = ref_core.simulate(sc).as_dict()
         except ref_core.Undecided as e:
@@ -166,11 +166,13 @@ def summary(ex: dict, pf: dict, mk: dict) -> str:
             note.append(v["fill_kind"])
         if v.get("zone_flag"):
             note.append(v["zone_flag"])
+        if v.get("cancel_t"):
+            note.append(f"cancel_t {v['cancel_t']}")
         if v.get("stale_mark"):
             note.append(f"stale_mark {v['stale_mark']}")
         if m.get("swap_nights") is not None:
             note.append(f"swap {m['swap']} ({m['swap_nights']} malam, {m.get('swap_cost_source')})")
-        if m.get("spread_cost_entry") and k == "E-14":
+        if m.get("spread_cost_entry") and k in ("E-14", "E-21", "K-SP01"):
             note.append(f"spread entry ${m['spread_cost_entry']}")
         if m.get("conversion") not in (None, "none"):
             note.append(f"konversi {m['conversion']} {m.get('side')} {m.get('rate')}")

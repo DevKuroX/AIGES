@@ -193,3 +193,26 @@ impl LoginRateLimiter {
         self.failures.store(0, Ordering::SeqCst);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_rate_limiter_backoff_increases_caps_and_resets() {
+        let limiter = LoginRateLimiter::new();
+        for ms in [100u64, 200, 400, 800, 1600, 1600] {
+            assert_eq!(
+                limiter.record_failure(),
+                Duration::from_millis(ms),
+                "backoff at step should be {ms} ms"
+            );
+        }
+        limiter.reset();
+        assert_eq!(
+            limiter.record_failure(),
+            Duration::from_millis(100),
+            "successful login reset must return delay to 100 ms"
+        );
+    }
+}

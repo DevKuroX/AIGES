@@ -21,6 +21,9 @@ serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true
 
+[dev-dependencies]
+aiges-saksi-stats.workspace = true
+
 [[example]]
 name = "db_inspect"
 path = "examples/db_inspect.rs"

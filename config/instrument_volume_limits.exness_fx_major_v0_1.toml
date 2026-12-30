@@ -1,0 +1,12 @@
+# P21-04-FIX A5: maximum manual order volume per instrument from the instrument
+# specification (Exness FX majors, captured provider volume_max). Kept separate from
+# `instrument_specs.exness_fx_major_v0_1.toml` because that file is preregistered
+# with exactly eight fields per instrument.
+[volume_max]
+EURUSD = "200"
+GBPUSD = "200"
+USDJPY = "200"
+AUDUSD = "200"
+USDCAD = "200"
+USDCHF = "200"
+NZDUSD = "200"

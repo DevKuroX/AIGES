@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod exness_credentials;
 pub mod exness_ws;
 pub mod instance_lock;
+pub mod manual_ticket;
 pub mod orders;
 pub mod recorder_runner;
 pub mod runner;
