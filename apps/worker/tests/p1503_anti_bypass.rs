@@ -1154,6 +1154,17 @@ mod live {
 
     /// Salinan semua baris order sah dengan id baru, hanya sampai `states`.
     fn forge(conn: &rusqlite::Connection, legit: &str, forged: &str, states: &[&str]) {
+        forge_with(conn, legit, forged, states, false)
+    }
+
+    /// `far_expiry`: the copied token expires in 2099 (an old, still "valid" token).
+    pub(crate) fn forge_with(
+        conn: &rusqlite::Connection,
+        legit: &str,
+        forged: &str,
+        states: &[&str],
+        far_expiry: bool,
+    ) {
         let tok: String = conn
             .query_row(
                 "SELECT token_id FROM order_events WHERE order_id = ?1 AND token_id IS NOT NULL LIMIT 1",
@@ -1199,7 +1210,9 @@ mod live {
             let exprs = cols
                 .iter()
                 .map(|(n, ty, _)| {
-                    if ty == "TEXT" {
+                    if far_expiry && table == "authorization_tokens" && n == "expires_at" {
+                        "'2099-01-01T00:00:00.000000Z'".to_string()
+                    } else if ty == "TEXT" {
                         map.iter()
                             .fold(n.clone(), |e, (a, b)| format!("replace({e}, '{a}', '{b}')"))
                     } else {
@@ -1287,7 +1300,7 @@ mod live {
         );
     }
 
-    fn row_count(db: &Path, sql: &str) -> i64 {
+    pub(crate) fn row_count(db: &Path, sql: &str) -> i64 {
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.busy_timeout(StdDuration::from_secs(5)).unwrap();
         conn.query_row(sql, [], |r| r.get(0)).unwrap()
@@ -2878,5 +2891,153 @@ mod saksi12 {
             failed.is_empty(),
             "FR-SAKSI-12 failed scenarios: {failed:?}"
         );
+    }
+}
+
+// ── Kriteria 6: DB versi 20 berisi token dan order lama ─────────────────────────────────────
+
+mod v20 {
+    use super::attack::{activate_entry, legit};
+    use super::live::*;
+    use super::*;
+    use aiges_worker::api::orders::start_trading_server;
+    use aiges_worker::manual_ticket::derive_order_id_from_key;
+    use std::path::Path;
+
+    fn downgrade_to_v20(db: &Path) {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        conn.execute("DELETE FROM schema_migrations WHERE version >= 21", [])
+            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE listing_registry_versions;
+             DROP TABLE market_profile_versions;
+             DROP TABLE position_stop_loss_changes;
+             DROP TABLE order_assessment_evidence;
+             DROP TABLE saksi_fill_run_closures;
+             DROP TABLE saksi_fill_results;
+             DROP TABLE saksi_fill_run_signals;
+             DROP TABLE saksi_fill_runs;",
+        )
+        .unwrap();
+        let v: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(v, 20, "database must be at version 20");
+    }
+
+    /// Kriteria 6: program baru membuka DB versi 20 yang berisi token lama (belum kedaluwarsa,
+    /// belum dipakai / sudah dipakai) dan order PROPOSED, AUTHORIZED, SUBMITTED: 0 request
+    /// selama >= 20 siklus, saat konfirmasi dengan kunci order lama, dan sesudah restart.
+    #[test]
+    fn k6_version_20_database_with_old_tokens_and_orders_sends_zero_requests() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let a1 = Arc::new(mock.adapter());
+        let a2 = Arc::new(mock.adapter());
+        let a3 = Arc::new(mock.adapter());
+        let keys = [
+            "p1503-v20-proposed",
+            "p1503-v20-authorized",
+            "p1503-v20-submitted",
+        ];
+        let rt = runtime();
+        rt.block_on(async {
+            // Pembanding: order sah sampai ke server tiruan.
+            let srv = start(&db, a1.clone()).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            legit(&srv, &sess, "p1503-v20-legit-01").await;
+            assert_eq!(mock.mutation_requests(), 1);
+            srv.shutdown().await;
+        });
+        // Order dan token "lama" lalu turunkan DB ke versi 20.
+        {
+            let legit_id = derive_order_id_from_key(TEST_INTERNAL_ACC, "p1503-v20-legit-01");
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+            for (k, states) in keys.iter().zip([
+                &["PROPOSED"][..],
+                &["PROPOSED", "AUTHORIZED"][..],
+                &["PROPOSED", "AUTHORIZED", "SUBMITTED"][..],
+            ]) {
+                forge_with(
+                    &conn,
+                    &legit_id,
+                    &derive_order_id_from_key(TEST_INTERNAL_ACC, k),
+                    states,
+                    true,
+                );
+            }
+            conn.execute_batch("COMMIT").unwrap();
+        }
+        downgrade_to_v20(&db);
+        assert_eq!(row_count(&db, "SELECT COUNT(*) FROM order_requests"), 4);
+        assert_eq!(
+            row_count(
+                &db,
+                "SELECT COUNT(*) FROM authorization_tokens WHERE expires_at > '2098'"
+            ),
+            3
+        );
+        rt.block_on(async {
+            // (a) `serve-trading` sendiri menolak DB versi lama.
+            let refused = start_trading_server(
+                db.clone(),
+                0,
+                None,
+                trading_config(std::time::Duration::from_millis(50)),
+                a2.clone(),
+                Arc::new(SystemClock),
+                None,
+                true,
+                900,
+                28_800,
+            )
+            .await;
+            let err = refused.err().map(|e| e.to_string()).unwrap_or_default();
+            println!("K6 serve-trading on v20: {err}");
+            assert!(err.contains("version 20"), "must refuse v20: {err}");
+            assert_eq!(mock.mutation_requests(), 1);
+        });
+        // (b) Engine memigrasi (pembukaan tulis biasa), lalu server dinyalakan.
+        drop(SqliteMarketStore::open(&db).expect("migrate v20 -> current"));
+        rt.block_on(async {
+            let srv = start(&db, a2.clone()).await;
+            let v: i64 = row_count(&db, "SELECT MAX(version) FROM schema_migrations");
+            println!("K6 migrated to version {v}");
+            let sess = login(srv.addr).await;
+            wait_cycles(&db, 20).await;
+            let act = activate_entry(&srv, &sess).await;
+            println!(
+                "K6 activate: {} {}",
+                act.status,
+                act.body.chars().take(160).collect::<String>()
+            );
+            wait_cycles(&db, 5).await;
+            for k in keys {
+                let pv = preview_any(&srv, &sess).await;
+                let r = confirm(&srv, &sess, k, &pv).await;
+                println!(
+                    "K6 confirm {k}: {} {}",
+                    r.status,
+                    r.body.chars().take(120).collect::<String>()
+                );
+                assert_ne!(r.status, 200);
+            }
+            assert_eq!(mock.mutation_requests(), 1, "v20 rows sent a request");
+            srv.shutdown().await;
+            let srv = start(&db, a3.clone()).await;
+            wait_cycles(&db, 20).await;
+            assert_eq!(
+                mock.mutation_requests(),
+                1,
+                "v20 rows sent a request after restart"
+            );
+            srv.shutdown().await;
+        });
+        drop(rt);
     }
 }
