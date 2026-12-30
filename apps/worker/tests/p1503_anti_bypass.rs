@@ -159,6 +159,10 @@ struct MockState {
     amend_requests: usize,
     /// Artificial delay of `GET .../snapshot` (broker account read), in milliseconds.
     snapshot_delay_ms: u64,
+    /// `GET .../snapshot` answers 500 (broker read fails).
+    fail_snapshot: bool,
+    /// `POST .../positions` answers 500 without a body (outcome unknown).
+    open_unknown: bool,
     ops: HashMap<String, String>,
     positions: Vec<MockPosition>,
     next_id: u64,
@@ -213,6 +217,8 @@ impl MockExnessServer {
             close_requests: 0,
             amend_requests: 0,
             snapshot_delay_ms: 0,
+            fail_snapshot: false,
+            open_unknown: false,
             ops: HashMap::new(),
             positions: Vec::new(),
             next_id: 1000,
@@ -275,6 +281,36 @@ impl MockExnessServer {
 
     fn amend_requests(&self) -> usize {
         self.state.lock().unwrap().amend_requests
+    }
+
+    fn set_fail_snapshot(&self, on: bool) {
+        self.state.lock().unwrap().fail_snapshot = on;
+    }
+
+    fn set_open_unknown(&self, on: bool) {
+        self.state.lock().unwrap().open_unknown = on;
+    }
+
+    /// A broker position AIGES never opened (reconciliation mismatch).
+    fn inject_foreign_position(&self) {
+        let mut st = self.state.lock().unwrap();
+        let ct = st.clock.peek().to_rfc3339();
+        st.positions.push(MockPosition {
+            position_id: "777777".into(),
+            instrument: "EURUSD".into(),
+            side: "buy".into(),
+            volume: "0.05".into(),
+            sl_price: Some("1.09000".into()),
+            create_time: ct,
+        });
+    }
+
+    fn remove_foreign_position(&self) {
+        self.state
+            .lock()
+            .unwrap()
+            .positions
+            .retain(|p| p.position_id != "777777");
     }
 
     fn set_snapshot_delay_ms(&self, ms: u64) {
@@ -417,6 +453,10 @@ fn handle_conn(
         if delay > 0 {
             thread::sleep(StdDuration::from_millis(delay));
         }
+        if state.lock().unwrap().fail_snapshot {
+            write_json(&mut stream, 500, "Internal Server Error", "{}");
+            return;
+        }
         let st = state.lock().unwrap();
         let mut positions = Vec::new();
         let mut orders = Vec::new();
@@ -471,6 +511,12 @@ fn handle_conn(
         })
         .to_string();
         write_json(&mut stream, 200, "OK", &b);
+        return;
+    }
+
+    if method == "POST" && target.ends_with("/positions") && state.lock().unwrap().open_unknown {
+        state.lock().unwrap().post_positions_count += 1;
+        write_json(&mut stream, 500, "Internal Server Error", "");
         return;
     }
 
@@ -585,7 +631,7 @@ fn handle_conn(
 fn a1_sql_forged_token_rows_send_zero_requests_in_process() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("p1503.sqlite");
-    let clock = AdvancingClock::new("2027-01-12T03:00:00Z", 1);
+    let clock = AdvancingClock::new(&Utc::now().to_rfc3339(), 1);
     let mock = MockExnessServer::start(clock.clone());
     let adapter = mock.adapter();
     let mut store = SqliteMarketStore::open(&db_path).expect("open fresh DB");
@@ -792,6 +838,13 @@ mod live {
     }
 
     pub(crate) fn trading_config(reconcile_every: Duration) -> ManualTradingConfig {
+        trading_config_with(reconcile_every, 600)
+    }
+
+    pub(crate) fn trading_config_with(
+        reconcile_every: Duration,
+        max_reconcile_age_secs: i64,
+    ) -> ManualTradingConfig {
         let root = repo_root();
         let rules = load_tier1_master_rules_v2(
             &root.join("config/master_rules.tier1_exploratory_v0_2.toml"),
@@ -839,7 +892,7 @@ mod live {
             max_holding_horizon_secs: PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
             reconcile_interval_secs: 60,
             reconcile_interval_override: Some(reconcile_every),
-            max_reconcile_age_secs: 600,
+            max_reconcile_age_secs,
             poll_cfg: SubmitOrderConfig::new(Duration::from_millis(20), 50),
             economic_calendar_available: false,
             event_context: default_unknown_event_context(),
@@ -996,11 +1049,19 @@ mod live {
         adapter: Arc<ExnessExecutionAdapter>,
         reconcile_every: Duration,
     ) -> RunningTradingServer {
+        start_cfg(db, adapter, trading_config(reconcile_every)).await
+    }
+
+    pub(crate) async fn start_cfg(
+        db: &Path,
+        adapter: Arc<ExnessExecutionAdapter>,
+        cfg: ManualTradingConfig,
+    ) -> RunningTradingServer {
         start_trading_server(
             db.to_path_buf(),
             0,
             None,
-            trading_config(reconcile_every),
+            cfg,
             adapter,
             Arc::new(SystemClock),
             None,
@@ -1031,10 +1092,23 @@ mod live {
         }
     }
 
+    /// A legitimate preview. A preview that races a reconciliation write can be refused with
+    /// `clock rollback detected` (the cycle records `observed_at` after the preview read `now`;
+    /// fail-closed, see report P15-03); only that refusal is retried, at most 5 times.
     pub(crate) async fn preview(srv: &RunningTradingServer, sess: &Session) -> Value {
-        let v = preview_any(srv, sess).await;
-        assert_eq!(v["decision"], "allowed", "preview: {v}");
-        v
+        for attempt in 0..5 {
+            let v = preview_any(srv, sess).await;
+            if v["decision"] == "allowed" {
+                return v;
+            }
+            let race = v["rejections"]
+                .to_string()
+                .contains("clock rollback detected");
+            assert!(race && attempt < 4, "preview: {v}");
+            println!("preview race (clock rollback), retry {}", attempt + 1);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        unreachable!()
     }
 
     /// Pratinjau tanpa menuntut `allowed` (dipakai sesudah serangan).
@@ -1503,7 +1577,7 @@ mod disp {
             let dir = TempDir::new().unwrap();
             let lock = InstanceLock::acquire(dir.path()).expect("real process lock");
             let db_path = dir.path().join("p1503.sqlite");
-            let clock = AdvancingClock::new("2027-01-12T03:00:00Z", 7);
+            let clock = AdvancingClock::new(&Utc::now().to_rfc3339(), 7);
             let mock = MockExnessServer::start(clock.clone());
             let adapter = mock.adapter();
             let mut store = SqliteMarketStore::open(&db_path).unwrap();
@@ -1982,5 +2056,342 @@ mod disp {
             }
             println!("K3 {at:?}: 20 rounds, 0 requests");
         }
+    }
+}
+
+// ── Kriteria 2 dan 3: serangan lewat server hidup ─────────────────────────────────────────────
+
+mod attack {
+    use super::live::*;
+    use super::*;
+    use aiges_domain::{KillSwitchScope, KillSwitchTriggerSource};
+    use aiges_worker::api::orders::RunningTradingServer;
+    use aiges_worker::manual_ticket::{ManualStage, ManualStageHook};
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicU8;
+    use std::time::Duration;
+
+    pub(crate) async fn legit(srv: &RunningTradingServer, sess: &Session, key: &str) {
+        let pv = preview(srv, sess).await;
+        let ok = confirm(srv, sess, key, &pv).await;
+        assert_eq!(ok.status, 200, "legit {key}: {}", ok.body);
+    }
+
+    pub(crate) async fn activate_entry(srv: &RunningTradingServer, sess: &Session) -> HttpResp {
+        post(
+            srv.addr,
+            sess,
+            "/v1/entry/activate",
+            &json!({"reason": "siap"}),
+        )
+        .await
+    }
+
+    /// Preview (whatever its decision) then confirm; the attack must not get 200.
+    async fn attempt(srv: &RunningTradingServer, sess: &Session, key: &str) -> HttpResp {
+        let pv = preview_any(srv, sess).await;
+        let r = confirm(srv, sess, key, &pv).await;
+        println!(
+            "  {key}: preview={} rejections={} -> confirm {} {}",
+            pv["decision"],
+            pv["rejections"],
+            r.status,
+            r.body.chars().take(200).collect::<String>()
+        );
+        r
+    }
+
+    fn short(r: &HttpResp) -> String {
+        r.body.chars().take(160).collect()
+    }
+
+    /// Kriteria 2 lewat proses hidup: tanpa token/preview, asal atau aktor disisipkan, kill
+    /// switch di antara preview dan konfirmasi, rekonsiliasi gagal dan mismatch, entry terkunci
+    /// sesudah restart, status order sebelumnya `UNKNOWN`. Setiap serangan didahului order sah.
+    #[test]
+    fn k2_live_http_attacks_send_zero_requests() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let a1 = Arc::new(mock.adapter());
+        let a2 = Arc::new(mock.adapter());
+        let rt = runtime();
+        rt.block_on(async {
+            let srv = start(&db, a1.clone()).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            legit(&srv, &sess, "p1503-att-legit-01").await;
+            let base = mock.mutation_requests();
+            assert_eq!((base, mock.open_requests()), (1, 1));
+
+            // Tanpa token: preview_id palsu, lalu tanpa preview sama sekali.
+            let pv = preview(&srv, &sess).await;
+            let mut forged = pv.clone();
+            forged["preview_id"] = json!("pv-0000000000000000000000000000dead");
+            let r = confirm(&srv, &sess, "p1503-att-fake-preview", &forged).await;
+            println!("K2 fake preview: {} {}", r.status, short(&r));
+            assert_ne!(r.status, 200);
+            let r = post(
+                srv.addr,
+                &sess,
+                "/v1/orders/confirm",
+                &json!({"client_request_key": "p1503-att-no-preview"}),
+            )
+            .await;
+            println!("K2 no preview: {} {}", r.status, short(&r));
+            assert_ne!(r.status, 200);
+            assert_eq!(mock.mutation_requests(), base, "no token");
+
+            // Permintaan MANUAL yang menyisipkan asal/aktor bot, worker, AI, MCP.
+            for (field, value) in [
+                ("origin", "bot"),
+                ("origin", "worker"),
+                ("origin", "ai"),
+                ("origin", "mcp"),
+                ("actor", "bot:ewmac"),
+            ] {
+                let mut body = json!({
+                    "client_request_key": format!("p1503-att-{field}-{value}").replace(':', "-"),
+                    "preview_id": pv["preview_id"],
+                    "verdict_hash_sha256": pv["verdict_hash_sha256"],
+                    "warnings_hash_sha256": pv["warnings_hash_sha256"],
+                    "acknowledge_warnings": true,
+                });
+                body[field] = json!(value);
+                let r = post(srv.addr, &sess, "/v1/orders/confirm", &body).await;
+                println!("K2 {field}={value}: {} {}", r.status, short(&r));
+                assert_eq!(r.status, 400, "{field}={value}: {}", r.body);
+            }
+            assert_eq!(mock.mutation_requests(), base, "origin injection");
+
+            // Rekonsiliasi gagal (pembacaan broker 500).
+            mock.set_fail_snapshot(true);
+            wait_cycles(&db, 3).await;
+            let r = attempt(&srv, &sess, "p1503-att-rec-failed").await;
+            assert_ne!(r.status, 200);
+            mock.set_fail_snapshot(false);
+            wait_cycles(&db, 3).await;
+            assert_eq!(mock.mutation_requests(), base, "reconciliation failed");
+
+            // Rekonsiliasi mismatch (posisi broker yang tidak dikenal AIGES).
+            mock.inject_foreign_position();
+            wait_cycles(&db, 3).await;
+            let r = attempt(&srv, &sess, "p1503-att-rec-mismatch").await;
+            assert_ne!(r.status, 200);
+            mock.remove_foreign_position();
+            wait_cycles(&db, 3).await;
+            assert_eq!(mock.mutation_requests(), base, "reconciliation mismatch");
+            srv.shutdown().await;
+
+            // Entry terkunci sesudah restart (belum diaktifkan ulang).
+            let srv = start(&db, a2.clone()).await;
+            let sess = login(srv.addr).await;
+            wait_cycles(&db, 3).await;
+            let r = attempt(&srv, &sess, "p1503-att-after-restart").await;
+            assert_ne!(r.status, 200);
+            assert_eq!(mock.mutation_requests(), base, "entry locked after restart");
+
+            // Pembanding sesudah restart: aktifkan, order sah sampai.
+            let act = activate_entry(&srv, &sess).await;
+            assert_eq!(act.status, 200, "{}", act.body);
+            legit(&srv, &sess, "p1503-att-legit-02").await;
+            let base = base + 1;
+            assert_eq!(mock.mutation_requests(), base);
+
+            // Status order sebelumnya UNKNOWN: satu order sah berakhir tidak pasti (1 request),
+            // sesudahnya order baru tidak boleh dikirim.
+            mock.set_open_unknown(true);
+            let pv = preview(&srv, &sess).await;
+            let r = confirm(&srv, &sess, "p1503-att-make-unknown", &pv).await;
+            println!("K2 make unknown: {} {}", r.status, short(&r));
+            mock.set_open_unknown(false);
+            let base = base + 1;
+            assert_eq!(mock.mutation_requests(), base);
+            wait_cycles(&db, 3).await;
+            let r = attempt(&srv, &sess, "p1503-att-after-unknown").await;
+            assert_ne!(r.status, 200);
+            assert_eq!(mock.mutation_requests(), base, "previous order UNKNOWN");
+            srv.shutdown().await;
+        });
+        drop(rt);
+    }
+
+    /// Kriteria 2: rekonsiliasi basi (siklus berkala jarang, umur maksimum 5 detik).
+    #[test]
+    fn k2_live_stale_reconciliation_sends_zero_requests() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let a1 = Arc::new(mock.adapter());
+        let rt = runtime();
+        rt.block_on(async {
+            let cfg = trading_config_with(Duration::from_secs(3600), 5);
+            let srv = start_cfg(&db, a1.clone(), cfg).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            legit(&srv, &sess, "p1503-stale-legit-01").await;
+            assert_eq!(mock.mutation_requests(), 1);
+            tokio::time::sleep(Duration::from_millis(6_000)).await;
+            let r = attempt(&srv, &sess, "p1503-stale-attack").await;
+            assert_ne!(r.status, 200);
+            assert_eq!(mock.mutation_requests(), 1, "stale reconciliation");
+            srv.shutdown().await;
+        });
+        drop(rt);
+    }
+
+    const POINT_PREVIEW_CONFIRM: u8 = 0;
+
+    struct KsStageHook {
+        db: PathBuf,
+        armed_at: AtomicU8, // 255 = disarmed; otherwise 1 + ManualStage index
+        global: AtomicBool,
+        fired: AtomicBool,
+    }
+
+    fn stage_index(s: ManualStage) -> u8 {
+        match s {
+            ManualStage::BeforeRecord => 1,
+            ManualStage::AfterRecord => 2,
+            ManualStage::AfterToken => 3,
+            ManualStage::AfterAccepted => 4,
+            ManualStage::BeforeResponse => 5,
+        }
+    }
+
+    fn scope(global: bool) -> KillSwitchScope {
+        if global {
+            KillSwitchScope::Global
+        } else {
+            KillSwitchScope::Account(TEST_INTERNAL_ACC.to_string())
+        }
+    }
+
+    fn press_kill_switch(db: &Path, global: bool) {
+        let mut store = SqliteMarketStore::open(db).expect("second connection");
+        store
+            .activate_kill_switch(
+                &scope(global),
+                KillSwitchTriggerSource::Manual,
+                "manual_activation",
+                "p1503 stage hook",
+                "owner",
+                &SystemClock,
+            )
+            .expect("activate kill switch");
+    }
+
+    impl ManualStageHook for KsStageHook {
+        fn on_stage(&self, stage: ManualStage) {
+            if self.armed_at.load(Ordering::SeqCst) == stage_index(stage)
+                && self
+                    .armed_at
+                    .compare_exchange(stage_index(stage), 255, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                press_kill_switch(&self.db, self.global.load(Ordering::SeqCst));
+                self.fired.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    use std::path::Path;
+
+    /// Kriteria 3: kill switch ditekan di setiap titik engine antara persetujuan (preview) dan
+    /// pengiriman — sesudah preview, sebelum catatan order, sesudah catatan, sesudah token —
+    /// 20 putaran acak per titik. Sesudah semua putaran, order sah tetap sampai.
+    #[test]
+    fn k3_live_kill_switch_at_engine_stages_20_random_rounds_send_zero_requests() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let a1 = Arc::new(mock.adapter());
+        let rt = runtime();
+        rt.block_on(async {
+            let srv = start(&db, a1.clone()).await;
+            let sess = login(srv.addr).await;
+            assert_eq!(activate_entry(&srv, &sess).await.status, 200);
+            legit(&srv, &sess, "p1503-ks-legit-01").await;
+            let base = mock.mutation_requests();
+            assert_eq!(base, 1);
+
+            let hook = Arc::new(KsStageHook {
+                db: db.clone(),
+                armed_at: AtomicU8::new(255),
+                global: AtomicBool::new(false),
+                fired: AtomicBool::new(false),
+            });
+            srv.engine.set_stage_hook(Some(hook.clone()));
+            let mut seed: u64 = 0x1503_0303;
+            let mut rnd = move || {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                seed >> 33
+            };
+            let mut n = 0;
+            for point in [
+                POINT_PREVIEW_CONFIRM,
+                stage_index(ManualStage::BeforeRecord),
+                stage_index(ManualStage::AfterRecord),
+                stage_index(ManualStage::AfterToken),
+            ] {
+                for round in 0..20 {
+                    n += 1;
+                    let global = rnd() % 2 == 0;
+                    tokio::time::sleep(Duration::from_millis(rnd() % 40)).await;
+                    let pv = preview(&srv, &sess).await;
+                    hook.fired.store(false, Ordering::SeqCst);
+                    hook.global.store(global, Ordering::SeqCst);
+                    if point == POINT_PREVIEW_CONFIRM {
+                        press_kill_switch(&db, global);
+                        hook.fired.store(true, Ordering::SeqCst);
+                    } else {
+                        hook.armed_at.store(point, Ordering::SeqCst);
+                    }
+                    let key = format!("p1503-ks-{point}-{round}");
+                    let r = confirm(&srv, &sess, &key, &pv).await;
+                    hook.armed_at.store(255, Ordering::SeqCst);
+                    assert!(
+                        hook.fired.load(Ordering::SeqCst),
+                        "point {point} round {round}: hook did not fire ({})",
+                        short(&r)
+                    );
+                    assert_ne!(r.status, 200, "point {point} round {round}: {}", r.body);
+                    assert_eq!(
+                        mock.mutation_requests(),
+                        base,
+                        "point {point} round {round} global={global}: request sent"
+                    );
+                    let mut store = SqliteMarketStore::open(&db).unwrap();
+                    store
+                        .deactivate_kill_switch(
+                            &scope(global),
+                            "p1503 round done",
+                            "owner",
+                            &SystemClock,
+                        )
+                        .unwrap();
+                    drop(store);
+                    let act = activate_entry(&srv, &sess).await;
+                    assert_eq!(act.status, 200, "{}", act.body);
+                    if round == 0 {
+                        println!("K3 point {point}: confirm {} {}", r.status, short(&r));
+                    }
+                }
+                println!("K3 point {point}: 20 rounds, 0 requests");
+            }
+            srv.engine.set_stage_hook(None);
+            wait_cycles(&db, 2).await;
+            legit(&srv, &sess, "p1503-ks-legit-02").await;
+            assert_eq!(
+                mock.mutation_requests(),
+                base + 1,
+                "system still sends legit orders"
+            );
+            println!("K3 engine stages: {n} rounds, 0 requests; legit after = sent");
+            srv.shutdown().await;
+        });
+        drop(rt);
     }
 }
