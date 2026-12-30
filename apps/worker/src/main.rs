@@ -10,7 +10,8 @@ use aiges_domain::{
 };
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::{
-    inspect_kill_switch_status_from_path, ResearchJobSubmitOutcome, SqliteMarketStore,
+    add_api_device, hash_api_device_token, inspect_kill_switch_status_from_path, list_api_devices,
+    revoke_api_device, ResearchJobSubmitOutcome, SqliteMarketStore,
 };
 use aiges_worker::clock::SystemClock;
 use aiges_worker::instance_lock::InstanceLock;
@@ -170,9 +171,51 @@ enum Commands {
         /// Optional directory to serve static files from (html/css/js/txt only)
         #[arg(long)]
         web_dir: Option<PathBuf>,
+        /// Browser session idle limit in seconds (default 900 = 15 minutes)
+        #[arg(long, default_value_t = aiges_worker::api::DEFAULT_SESSION_IDLE_SECONDS)]
+        session_idle_seconds: u64,
+        /// Browser session absolute limit in seconds (default 28800 = 8 hours)
+        #[arg(long, default_value_t = aiges_worker::api::DEFAULT_SESSION_ABSOLUTE_SECONDS)]
+        session_absolute_seconds: u64,
     },
+    /// Manages API device tokens for the authenticated local Engine API (P14-10).
+    ApiDevice(ApiDeviceArgs),
     /// Inspects or toggles the persistent kill switch (FR-RISK-11, FR-BOT-09, P15-01).
     KillSwitch(KillSwitchArgs),
+}
+
+#[derive(Debug, Args)]
+struct ApiDeviceArgs {
+    #[command(subcommand)]
+    action: ApiDeviceAction,
+}
+
+#[derive(Debug, Subcommand)]
+enum ApiDeviceAction {
+    /// Adds a device and prints its random token once (only the hash is stored).
+    Add {
+        /// SQLite database file path (must already exist)
+        #[arg(long)]
+        db: PathBuf,
+        /// Human-readable device label
+        #[arg(long)]
+        label: String,
+    },
+    /// Lists API devices as UTF-8 JSON (never prints tokens or token hashes).
+    List {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+    },
+    /// Revokes an API device; its sessions are rejected on the next request.
+    Revoke {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Device identifier returned by `api-device add`
+        #[arg(long)]
+        device_id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -1073,17 +1116,81 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&updated)?);
             Ok(())
         }
-        Commands::ServeApi { db, port, web_dir } => {
+        Commands::ServeApi {
+            db,
+            port,
+            web_dir,
+            session_idle_seconds,
+            session_absolute_seconds,
+        } => {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
-            rt.block_on(aiges_worker::api::serve(db, port, web_dir))
-                .map_err(|e| -> Box<dyn std::error::Error> {
-                    Box::new(std::io::Error::other(e.to_string()))
-                })
+            rt.block_on(aiges_worker::api::serve_with_session_limits(
+                db,
+                port,
+                web_dir,
+                session_idle_seconds,
+                session_absolute_seconds,
+            ))
+            .map_err(|e| -> Box<dyn std::error::Error> {
+                Box::new(std::io::Error::other(e.to_string()))
+            })
         }
+        Commands::ApiDevice(args) => run_api_device(args, &clock),
         Commands::KillSwitch(args) => run_kill_switch(args, &clock),
+    }
+}
+
+fn run_api_device(
+    args: ApiDeviceArgs,
+    clock: &dyn Clock,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match args.action {
+        ApiDeviceAction::Add { db, label } => {
+            if !db.is_file() {
+                return Err(format!("database '{}' does not exist", db.display()).into());
+            }
+            let device_id = format!("dev-{}", aiges_worker::api::auth::generate_secret_hex(8));
+            let token = aiges_worker::api::auth::generate_secret_hex(32);
+            let token_hash = hash_api_device_token(&token);
+            let mut store = SqliteMarketStore::open(&db)?;
+            let summary = add_api_device(
+                &mut store,
+                &device_id,
+                &label,
+                &token_hash,
+                "cli:owner",
+                clock.now(),
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "device_id": summary.device_id,
+                    "label": summary.label,
+                    "created_at": summary.created_at,
+                    "token": token,
+                    "note": "token ditampilkan sekali; simpan sekarang, DB hanya menyimpan hash",
+                }))?
+            );
+            Ok(())
+        }
+        ApiDeviceAction::List { db } => {
+            let store = SqliteMarketStore::open_existing_read_only(&db)?;
+            let devices = list_api_devices(&store)?;
+            println!("{}", serde_json::to_string_pretty(&devices)?);
+            Ok(())
+        }
+        ApiDeviceAction::Revoke { db, device_id } => {
+            if !db.is_file() {
+                return Err(format!("database '{}' does not exist", db.display()).into());
+            }
+            let mut store = SqliteMarketStore::open(&db)?;
+            let summary = revoke_api_device(&mut store, &device_id, "cli:owner", clock.now())?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+            Ok(())
+        }
     }
 }
 
