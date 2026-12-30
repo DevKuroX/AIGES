@@ -64,3 +64,21 @@ Exit code bukan 0 untuk key yang hilang, HTTP selain 200, halaman terpotong, dan
 ## Hasil
 
 Script, hasil ringkas, dan laporan disimpan di folder ini (`results/`). Pengerjaannya ringan: tanpa build Rust, jadi boleh bersamaan dengan batch lain di VPS.
+
+### Status pengerjaan (30 Des 2026)
+
+Dijalankan: `research/k-39-alpaca-history` branch, VPS Ubuntu 24.04, Python 3 stdlib.
+
+| # | Uji | Hasil | Catatan |
+|---|---|---|---|
+| 1 | Akses | **OK** (exit 0) | SIP: HTTP 200, 2761 bar harian AAPL; IEX: 1613 bar; default = SIP; quote SIP 2016: HTTP 200, 2 quote |
+| 2 | Panjang data | **BERJALAN** | AAPL, MSFT, NVDA selesai; TSLA 1Hour masih diunduh; AMZN belum |
+| 3 | Hari bursa | **OK** (exit 0) | 2761 hari, 0 hari hilang setelah kalender Juneteenth dan MLK Day ditambahkan |
+| 4 | Split | **OK** (exit 0) | 6 split diuji, semua cocok ±2%: AAPL×4, TSLA×5, TSLA×3, NVDA×4, NVDA×10, AMZN×20; MSFT tidak berubah |
+| 5 | Tarik ulang | Menunggu ≥1 jam | Run1 1Day tersimpan 04:59 UTC; run2 bisa dijalankan setelah 05:59 UTC |
+| 6 | Quote historis | **OK** (exit 0) | 4 tanggal: 2016, 2020, 2024, 2026; semua tersedia, 0 bad bid>ask, spread median 0–0.95 bps |
+| 7 | Jam sesi | **OK** (exit 0) | Bar 1Hour mencakup pre-market dan after-hours; luar sesi biasa ada (expected, bukan error) |
+| 8 | Agregasi | **OK** (exit 0) | 20 hari 2024, selisih open max 2.34% (karena pre-market ikut); high/low/close selisih <0.5% |
+| 9 | Batas permintaan | Belum dijalankan | Dijalankan terakhir setelah semua uji selesai |
+
+Verdict sementara: **menunggu uji 2 selesai dan uji 5 run2**.
