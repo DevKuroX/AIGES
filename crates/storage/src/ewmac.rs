@@ -9,6 +9,7 @@
 //! `exit_event_journal`, or `saksi_evidence_ledger`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use aiges_domain::{
     canonical_json_string, compute_ewmac_decisions_digest, decimal_from_canonical_text,
@@ -19,19 +20,90 @@ use aiges_domain::{
     ExitEventFailureRecord, ExitEventRejection, ExitEventSequenceState, JobId, JobStatus, JobType,
     ListingId, PositionState, PreregisteredForwardOriginProof, RealForwardAuditInput,
     RealProvenanceAuditInput, ReportContract, RiskDecision, StrategyOriginProof, SwapMode,
-    SyntheticOriginProof, SyntheticProvenanceAuditInput, DECISION_ROLE_FORWARD,
+    SyntheticOriginProof, SyntheticProvenanceAuditInput, VolumeKind, DECISION_ROLE_FORWARD,
     DECISION_ROLE_PRE_ACTIVATION_REPLAY, REASON_MIXED_OR_INVALID_REAL_ORIGIN,
     REASON_NON_SYNTHETIC_INPUT, SWAP_ZERO_EXPLORATORY_LABEL,
 };
-use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use chrono::{DateTime, NaiveDate, Utc};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::exit_events::ExitEventJournalEntry;
 use crate::jobs::{
     complete_job_attempt_in_tx, load_job_for_tx, reject_legacy_option_a_report, FinishOutcome,
 };
-use crate::{opt_ts, parse_opt_ts, parse_ts, SqliteMarketStore};
+use crate::{opt_ts, parse_opt_ts, parse_ts, SqliteMarketStore, StoredDerivedDailyBar};
+
+/// Opens an existing database read-only for `validate-signals` (`P0B-07`). Unlike
+/// `open_existing_read_only`, this accepts a schema older than the latest binary migrations as
+/// long as the strategy/data tables required by the validator exist (minimum migration 16,
+/// `strategy_storage`); databases missing those tables are rejected fail-closed. The file is
+/// never modified (SQLite may leave `-wal`/`-shm` beside it).
+impl SqliteMarketStore {
+    pub fn open_existing_read_only_for_validation(path: &Path) -> DomainResult<SqliteMarketStore> {
+        if !path.is_file() {
+            return Err(DomainError::StorageError(format!(
+                "database '{}' does not exist",
+                path.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(storage_err)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5_000))
+            .map_err(storage_err)?;
+        conn.execute_batch("BEGIN").map_err(storage_err)?;
+        let has_table = |name: &str| -> DomainResult<bool> {
+            let mut stmt = conn
+                .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1")
+                .map_err(storage_err)?;
+            stmt.query_row(params![name], |_| Ok(()))
+                .optional()
+                .map(|v| v.is_some())
+                .map_err(storage_err)
+        };
+        for table in [
+            "schema_migrations",
+            "strategy_decisions",
+            "strategy_runs",
+            "strategy_trials",
+            "jobs",
+            "intraday_bars",
+            "derived_daily_bars",
+            "derived_daily_bar_inputs",
+            "raw_artifacts",
+            "raw_payload_pages",
+        ] {
+            if !has_table(table)? {
+                return Err(DomainError::StorageError(format!(
+                "cannot read database '{}': missing required table '{table}' (schema older than migration 16 or not an AIGES database)",
+                path.display()
+            )));
+            }
+        }
+        let version: Option<i64> = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .map_err(storage_err)?;
+        if version.unwrap_or(0) < 16 {
+            return Err(DomainError::StorageError(format!(
+                "cannot read database '{}': schema version {} is older than required minimum 16",
+                path.display(),
+                version.unwrap_or(0)
+            )));
+        }
+        let data_dir = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        Ok(SqliteMarketStore {
+            conn,
+            data_dir: Some(data_dir),
+            h1_read_queries: std::cell::Cell::new(0),
+            pending_strategy_commits: BTreeMap::new(),
+        })
+    }
+}
 
 fn storage_err(e: impl std::fmt::Display) -> DomainError {
     DomainError::StorageError(e.to_string())
@@ -2525,6 +2597,57 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    /// Lists instruments that have stored decisions for `strategy_id` (`P0B-07` read-only
+    /// validator enumeration).
+    pub fn list_strategy_decision_instruments(
+        &self,
+        strategy_id: &str,
+    ) -> DomainResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT instrument FROM strategy_decisions
+                 WHERE strategy_id = ?1 ORDER BY instrument ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![strategy_id], |r| r.get::<_, String>(0))
+            .map_err(storage_err)?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(storage_err)?);
+        }
+        Ok(out)
+    }
+
+    /// Maps `signal_id -> first_run_id` for stored decisions of `(strategy_id, instrument)`
+    /// (`P0B-07` read-only validator helper to locate the producing run/job flags).
+    pub fn load_strategy_decision_first_run_ids(
+        &self,
+        strategy_id: &str,
+        instrument: &str,
+    ) -> DomainResult<BTreeMap<String, String>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT signal_id, first_run_id FROM strategy_decisions
+                 WHERE strategy_id = ?1 AND UPPER(instrument) = UPPER(?2)
+                 ORDER BY decision_time ASC, signal_id ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![strategy_id, instrument], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(storage_err)?;
+        let mut out = BTreeMap::new();
+        for item in rows {
+            let (signal_id, run_id) = item.map_err(storage_err)?;
+            out.insert(signal_id, run_id);
+        }
+        Ok(out)
+    }
+
     pub fn load_strategy_decisions(
         &self,
         strategy_id: &str,
@@ -2577,6 +2700,220 @@ impl SqliteMarketStore {
             out.push(dec);
         }
         Ok(out)
+    }
+
+    /// Read-only raw reader for `validate-signals`: every version of derived daily bars for
+    /// `(listing_id, day_boundary_utc, weekend_rule, algorithm_version)` with all calendar
+    /// identities, ordered by `derived_bar_id ASC`. Deliberately does NOT apply `as_of`
+    /// selection or `MAX(derived_bar_id)` collapsing; the validator selects versions itself.
+    pub fn load_derived_daily_bar_versions_for_validation(
+        &self,
+        listing_id: &ListingId,
+        day_boundary_utc: &str,
+        weekend_rule: &str,
+        algorithm_version: &str,
+    ) -> DomainResult<Vec<StoredDerivedDailyBar>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT derived_bar_id, corrects, listing_id, trade_date, period_start, period_end,
+                        price_basis, day_boundary_utc, weekend_rule, algorithm_version,
+                        calendar_version, calendar_sha256,
+                        open, high, low, close, volume, volume_kind, null_reasons_json,
+                        data_quality, quality_reason, input_bar_count, expected_slot_count,
+                        missing_hours_json, gap_basis, input_hash_sha256, received_at,
+                        available_at, recorded_at
+                 FROM derived_daily_bars
+                 WHERE listing_id = ?1
+                   AND day_boundary_utc = ?2
+                   AND weekend_rule = ?3
+                   AND algorithm_version = ?4
+                 ORDER BY derived_bar_id ASC",
+            )
+            .map_err(storage_err)?;
+        let raw_rows = stmt
+            .query_map(
+                params![
+                    listing_id.as_str(),
+                    day_boundary_utc,
+                    weekend_rule,
+                    algorithm_version
+                ],
+                |r| {
+                    Ok((
+                        (
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, Option<i64>>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, String>(6)?,
+                            r.get::<_, String>(7)?,
+                            r.get::<_, String>(8)?,
+                            r.get::<_, String>(9)?,
+                            r.get::<_, String>(10)?,
+                            r.get::<_, String>(11)?,
+                        ),
+                        (
+                            r.get::<_, Option<String>>(12)?,
+                            r.get::<_, Option<String>>(13)?,
+                            r.get::<_, Option<String>>(14)?,
+                            r.get::<_, Option<String>>(15)?,
+                            r.get::<_, Option<String>>(16)?,
+                            r.get::<_, Option<String>>(17)?,
+                            r.get::<_, String>(18)?,
+                            r.get::<_, String>(19)?,
+                            r.get::<_, Option<String>>(20)?,
+                        ),
+                        (
+                            r.get::<_, i64>(21)?,
+                            r.get::<_, i64>(22)?,
+                            r.get::<_, String>(23)?,
+                            r.get::<_, Option<String>>(24)?,
+                            r.get::<_, String>(25)?,
+                            r.get::<_, String>(26)?,
+                            r.get::<_, String>(27)?,
+                            r.get::<_, String>(28)?,
+                        ),
+                    ))
+                },
+            )
+            .map_err(storage_err)?;
+        let mut inputs_stmt = self
+            .conn
+            .prepare(
+                "SELECT input_observation_id FROM derived_daily_bar_inputs
+                 WHERE derived_bar_id = ?1
+                 ORDER BY input_observation_id ASC",
+            )
+            .map_err(storage_err)?;
+
+        let mut out = Vec::new();
+        for item in raw_rows {
+            let (
+                (
+                    id,
+                    corrects,
+                    lid,
+                    td_s,
+                    ps_s,
+                    pe_s,
+                    basis_s,
+                    boundary,
+                    rule,
+                    alg,
+                    cal_ver,
+                    cal_sha,
+                ),
+                (o_s, h_s, l_s, c_s, v_s, vk_s, null_json, dq_s, quality_reason),
+                (in_cnt, exp_cnt, miss_json, gap_basis, hash, rec_s, av_s, recd_s),
+            ) = item.map_err(storage_err)?;
+            let trade_date = NaiveDate::parse_from_str(&td_s, "%Y-%m-%d")
+                .map_err(|e| storage_err(format!("invalid trade_date '{td_s}': {e}")))?;
+            let price_basis = BarPriceBasis::parse(&basis_s)
+                .ok_or_else(|| storage_err(format!("unknown price_basis '{basis_s}'")))?;
+            let volume_kind = vk_s
+                .as_deref()
+                .map(|s| {
+                    VolumeKind::parse(s)
+                        .ok_or_else(|| storage_err(format!("unknown volume_kind '{s}'")))
+                })
+                .transpose()?;
+            let data_quality = DataQuality::parse(&dq_s)
+                .ok_or_else(|| storage_err(format!("unknown data_quality '{dq_s}'")))?;
+            let null_reasons: Vec<String> = serde_json::from_str(&null_json)
+                .map_err(|e| storage_err(format!("invalid null_reasons_json: {e}")))?;
+            let missing_raw: Vec<String> = serde_json::from_str(&miss_json)
+                .map_err(|e| storage_err(format!("invalid missing_hours_json: {e}")))?;
+            let mut missing_hours_utc = Vec::with_capacity(missing_raw.len());
+            for s in missing_raw {
+                missing_hours_utc.push(parse_ts(&s)?);
+            }
+            let input_observation_ids: Vec<i64> = inputs_stmt
+                .query_map(params![id], |r| r.get(0))
+                .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                .map_err(storage_err)?;
+            out.push(StoredDerivedDailyBar {
+                derived_bar_id: id,
+                corrects,
+                listing_id: lid,
+                trade_date,
+                period_start: parse_ts(&ps_s)?,
+                period_end: parse_ts(&pe_s)?,
+                price_basis,
+                day_boundary_utc: boundary,
+                weekend_rule: rule,
+                algorithm_version: alg,
+                calendar_version: cal_ver,
+                calendar_sha256: cal_sha,
+                open: o_s
+                    .as_deref()
+                    .map(decimal_from_canonical_text)
+                    .transpose()?,
+                high: h_s
+                    .as_deref()
+                    .map(decimal_from_canonical_text)
+                    .transpose()?,
+                low: l_s
+                    .as_deref()
+                    .map(decimal_from_canonical_text)
+                    .transpose()?,
+                close: c_s
+                    .as_deref()
+                    .map(decimal_from_canonical_text)
+                    .transpose()?,
+                volume: v_s
+                    .as_deref()
+                    .map(decimal_from_canonical_text)
+                    .transpose()?,
+                volume_kind,
+                null_reasons,
+                data_quality,
+                quality_reason,
+                input_bar_count: in_cnt.max(0) as usize,
+                expected_slot_count: exp_cnt.max(0) as usize,
+                missing_hours_utc,
+                gap_basis,
+                input_hash_sha256: hash,
+                input_observation_ids,
+                received_at: parse_ts(&rec_s)?,
+                available_at: parse_ts(&av_s)?,
+                recorded_at: parse_ts(&recd_s)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Counts rows whose `available_at` is NULL (`P0B-07` point C: data with unknown time).
+    /// Returns `(intraday_all, intraday_h1, derived_daily)`.
+    pub fn count_null_available_at_rows(&self) -> DomainResult<(i64, i64, i64)> {
+        let intraday_all: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM intraday_bars WHERE available_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage_err)?;
+        let intraday_h1: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM intraday_bars
+                 WHERE timeframe = 'H1' AND available_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage_err)?;
+        let derived_daily: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM derived_daily_bars WHERE available_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage_err)?;
+        Ok((intraday_all, intraday_h1, derived_daily))
     }
 
     /// Loads account decisions for `(strategy_id, instrument)` optionally filtered by `trial_hash_sha256`.
