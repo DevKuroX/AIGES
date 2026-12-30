@@ -7064,7 +7064,10 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
         }
 
         let store = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(store.current_schema_version().unwrap(), migrations::MIGRATIONS.len() as i64);
+        assert_eq!(
+            store.current_schema_version().unwrap(),
+            migrations::MIGRATIONS.len() as i64
+        );
         let versions: Vec<(i64, String)> = store
             .conn
             .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -7109,7 +7112,10 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
 
         drop(store);
         let reopened = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(reopened.current_schema_version().unwrap(), migrations::MIGRATIONS.len() as i64);
+        assert_eq!(
+            reopened.current_schema_version().unwrap(),
+            migrations::MIGRATIONS.len() as i64
+        );
         assert_eq!(snapshot_all_user_tables(&reopened.conn), after_snap);
     }
 }

@@ -127,7 +127,6 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "versioned_registry_profiles",
         sql: include_str!("../migrations/0021_versioned_registry_profiles.sql"),
     },
-    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]
