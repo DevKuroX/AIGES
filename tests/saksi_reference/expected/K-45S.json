@@ -1,0 +1,14 @@
+{
+  "status": "INCOMPLETE",
+  "fill_t": "2025-01-06T00:00:00.600Z",
+  "fill_price": 109960,
+  "fill_kind": "marketable_at_activation",
+  "zone_flag": null,
+  "exit_t": null,
+  "exit_price": null,
+  "exit_reason": null,
+  "ambiguous": false,
+  "notes": [
+    "exit event or timeout inside a bar without ticks: INCOMPLETE (Bab 4.3)"
+  ]
+}

@@ -285,8 +285,61 @@ class Result:
 
 
 def _q2(x: Decimal) -> Decimal:
-    """Money shown to the cent; computation itself is exact."""
-    return x.quantize(D("0.01"))
+    """Money shown to the cent; computation itself is exact. No negative zero."""
+    q = x.quantize(D("0.01"))
+    return D("0.00") if q == 0 else q
+
+
+def _q4(x: Decimal) -> Decimal:
+    """R-multiple shown to 4 decimals. No negative zero."""
+    q = x.quantize(D("0.0001"))
+    return D("0.0000") if q == 0 else q
+
+
+def _screen_exit_events(sig: dict, raw_events: list) -> tuple[list[dict], list[dict]]:
+    """Screen exit events in arrival order (BS-03, O-4).
+
+    - other signal_id               -> ignored_other_signal
+    - duplicate event_id            -> not_applicable_duplicate
+    - seq not greater than last one -> rejected_out_of_order
+    """
+    seen_ids: set = set()
+    last_seq = None
+    log: list[dict] = []
+    accepted: list[dict] = []
+    for e in raw_events:
+        if e["signal_id"] != sig["signal_id"]:
+            log.append({"event_id": e["event_id"], "result": "ignored_other_signal"})
+            continue
+        if e["event_id"] in seen_ids:
+            log.append({"event_id": e["event_id"], "result": "not_applicable_duplicate"})
+            continue
+        seen_ids.add(e["event_id"])
+        if last_seq is not None and e["seq"] <= last_seq:
+            log.append({"event_id": e["event_id"], "result": "rejected_out_of_order"})
+            continue
+        last_seq = e["seq"]
+        accepted.append(dict(e, t_ms=ts(e["t"])))
+    return log, accepted
+
+
+def _log_no_position_events(res: Result, sig: dict, sc: dict) -> Result:
+    log, accepted = _screen_exit_events(sig, sc.get("exit_events", []))
+    res.events.extend(log)
+    for e in accepted:
+        res.events.append({"event_id": e["event_id"], "result": "not_applicable_no_position"})
+    return res
+
+
+def _log_exit_events(res: Result, accepted: list[dict], position_open: bool) -> None:
+    for e in accepted:
+        if res.exit_reason == "EXIT_EVENT" and e.get("_used"):
+            res.events.append({"event_id": e["event_id"], "result": "executed"})
+        elif e.get("_used") is None:
+            if not position_open:
+                res.events.append({"event_id": e["event_id"], "result": "not_applicable_closed"})
+            else:
+                res.events.append({"event_id": e["event_id"], "result": "pending"})
 
 
 def simulate(sc: dict) -> Result:
@@ -327,10 +380,12 @@ def simulate(sc: dict) -> Result:
             tp = inst.price_to_points(sig["tp"]) if isinstance(sig["tp"], str) else int(sig["tp"])
         zone = [inst.price_to_points(z) if isinstance(z, str) else int(z) for z in sig.get("entry_zone", [])]
     except NotExecutable as e:
-        return Result(status="NOT_EXECUTABLE", notes=[str(e)])
+        return _log_no_position_events(Result(status="NOT_EXECUTABLE", notes=[str(e)]), sig, sc)
 
     if non_tradable(closed_intervals, t0):
-        return Result(status="BLOCKED", notes=["signal issued while instrument not tradable (SAKSI-C06)"])
+        return _log_no_position_events(
+            Result(status="BLOCKED", notes=["signal issued while instrument not tradable (SAKSI-C06)"]),
+            sig, sc)
 
     activation = eval_t + lat                   # O-5, K-51: inclusive, quote.t >= account_eval_t + latency
     expiry = ts(sig["expiry"])
@@ -339,13 +394,21 @@ def simulate(sc: dict) -> Result:
 
     # K-51 / P0C-01 §4.3: order NOT-CREATED checks in exact sequential order.
     if lockout_active(lockouts, t0):
-        return Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active at signal t0 (FR-EVENT-03, K-51)"])
+        return _log_no_position_events(
+            Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active at signal t0 (FR-EVENT-03, K-51)"]),
+            sig, sc)
     if lockout_active(lockouts, eval_t):
-        return Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active at account_eval_t (FR-EVENT-03, K-51)"])
+        return _log_no_position_events(
+            Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active at account_eval_t (FR-EVENT-03, K-51)"]),
+            sig, sc)
     if activation > expiry:
-        return Result(status="NOT_CREATED_EXPIRED", notes=["account_eval_t + latency exceeds expiry (SAKSI-C01, K-51)"])
+        return _log_no_position_events(
+            Result(status="NOT_CREATED_EXPIRED", notes=["account_eval_t + latency exceeds expiry (SAKSI-C01, K-51)"]),
+            sig, sc)
     if any(a <= activation and b > eval_t for a, b in lockouts):
-        return Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active or started before/at order activation (FR-EVENT-03, K-51)"])
+        return _log_no_position_events(
+            Result(status="NOT_CREATED_LOCKOUT", notes=["LOCKOUT active or started before/at order activation (FR-EVENT-03, K-51)"]),
+            sig, sc)
 
     # First LOCKOUT starting strictly after activation schedules cancellation at lockout_start + latency.
     next_lockout = next(((a, b) for a, b in lockouts if a > activation), None)
@@ -382,12 +445,13 @@ def simulate(sc: dict) -> Result:
         crossed = (q.ask <= worst - 1) if long else (q.bid >= worst + 1)
         if crossed:
             exec_px = q.ask if long else q.bid
-            # O-9 (owner, 18 Dec 2026): a broker limit fills beyond the favourable
-            # bound too; the trade is flagged, not refused.
-            if (long and exec_px < lo) or ((not long) and exec_px > hi):
-                res.zone_flag = "below_zone" if long else "above_zone"
             if first_eligible:
                 price, kind = exec_px, "marketable_at_activation"
+                # O-9 (owner, 18 Dec 2026): a broker limit fills beyond the favourable
+                # bound too; the trade is flagged, not refused. Only when filled at
+                # exec_px; resting_crossed fills at the limit price (Bab 4.3).
+                if (long and exec_px < lo) or ((not long) and exec_px > hi):
+                    res.zone_flag = "below_zone" if long else "above_zone"
             else:
                 price, kind = worst, "resting_crossed"
             res.fill_t, res.fill_price, res.fill_kind = q.t, price, kind
@@ -404,36 +468,18 @@ def simulate(sc: dict) -> Result:
             else:
                 res.status = "CANCEL_UNCONFIRMED"
                 res.notes.append("LOCKOUT cancellation unconfirmed before expiry (FR-EVENT-03, SAKSI-C02, C09, K-51)")
-            return res
+            return _log_no_position_events(res, sig, sc)
         if sc.get("bars") and not tradable_quotes:
             res.status = "UNFILLED_NO_QUOTE_EVIDENCE"
             res.notes.append("bar touched the zone but no executable quote proves a fill (SAKSI-C02)")
         else:
             res.status = "EXPIRED_UNFILLED"
-        return res
+        return _log_no_position_events(res, sig, sc)
 
     # ------------------------------------------------------------------- exit
     max_gap = p.get("max_feed_gap_ms")
-    # Exit events (BS-03, O-4): processed in arrival (file) order.
-    # - duplicate event_id            -> not_applicable_duplicate
-    # - seq not greater than last one -> rejected_out_of_order
-    # - other signal_id               -> ignored_other_signal
-    seen_ids: set = set()
-    last_seq = None
-    accepted = []
-    for e in sc.get("exit_events", []):
-        if e["signal_id"] != sig["signal_id"]:
-            res.events.append({"event_id": e["event_id"], "result": "ignored_other_signal"})
-            continue
-        if e["event_id"] in seen_ids:
-            res.events.append({"event_id": e["event_id"], "result": "not_applicable_duplicate"})
-            continue
-        seen_ids.add(e["event_id"])
-        if last_seq is not None and e["seq"] <= last_seq:
-            res.events.append({"event_id": e["event_id"], "result": "rejected_out_of_order"})
-            continue
-        last_seq = e["seq"]
-        accepted.append(dict(e, t_ms=ts(e["t"])))
+    ev_log, accepted = _screen_exit_events(sig, sc.get("exit_events", []))
+    res.events.extend(ev_log)
 
     fill_quote = tradable_quotes[fill_idx]
     prev = fill_quote
@@ -452,6 +498,7 @@ def simulate(sc: dict) -> Result:
                 res.notes.append(f"feed gap {iso(prev.t)} -> {iso(q.t)} spans a protective level; order of events unknown")
                 qrep.feed_gaps.append([iso(prev.t), iso(q.t)])
                 res.quality = qrep.as_dict()
+                _log_exit_events(res, accepted, position_open)
                 return res
         if _gap_is_closure(closed_intervals, prev.t, q.t):
             stale = prev.bid if long else prev.ask
@@ -465,11 +512,16 @@ def simulate(sc: dict) -> Result:
             break
         prev = q
 
-    # Bars after the last tick (bar-only interval, SAKSI-C03; O-13 / K-58 item 1).
+    # Bars after the last tick (bar-only interval, SAKSI-C03; O-13 / K-58 item 1; Bab 4.3).
     if position_open and sc.get("bars_after_fill"):
+        last_tick_t = quotes[-1].t
         for b in sc["bars_after_fill"]:
-            o, h, l = b["open"], b["high"], b["low"]
+            open_ms = ts(b["open_t"])
             close_ms = ts(b["close_t"])
+            if close_ms <= last_tick_t:
+                continue
+            started_before_fill = open_ms < res.fill_t
+            o, h, l = b["open"], b["high"], b["low"]
             if long:
                 hit_sl = l <= sl
                 hit_tp = tp is not None and h >= tp + 1
@@ -477,14 +529,17 @@ def simulate(sc: dict) -> Result:
                 hit_sl = h >= sl
                 hit_tp = tp is not None and l <= tp - 1
             hit_exit_event = any(e.get("_used") is None and e["t_ms"] + lat <= close_ms for e in accepted)
+            hit_timeout = horizon <= close_ms
             if hit_sl:
                 gap_open = (o <= sl) if long else (o >= sl)
                 base = o if gap_open else sl
                 res.exit_price = base - slip if long else base + slip
                 res.exit_reason = "SL"
                 res.exit_t = close_ms
-                res.ambiguous = hit_tp or hit_exit_event
-                if hit_tp and hit_exit_event:
+                res.ambiguous = hit_tp or hit_exit_event or started_before_fill
+                if started_before_fill:
+                    res.notes.append("SL inside a bar that started before fill: SL counted and marked ambiguous (Bab 4.3)")
+                elif hit_tp and hit_exit_event:
                     res.notes.append("SL, TP, and exit event inside one bar without ticks: SL first (SAKSI-C03)")
                 elif hit_tp:
                     res.notes.append("SL and TP inside one bar without ticks: SL first (SAKSI-C03)")
@@ -493,31 +548,37 @@ def simulate(sc: dict) -> Result:
                 position_open = False
                 break
             if hit_tp:
+                if started_before_fill or hit_exit_event or hit_timeout:
+                    res.status = "INCOMPLETE"
+                    if started_before_fill:
+                        res.notes.append("TP inside a bar that started before fill without SL: INCOMPLETE (Bab 4.3)")
+                    else:
+                        res.notes.append("TP with exit event or timeout inside one bar without ticks or SL: INCOMPLETE (Bab 4.3)")
+                    _log_exit_events(res, accepted, position_open)
+                    return res
                 res.exit_price, res.exit_reason, res.exit_t = tp, "TP", close_ms
                 position_open = False
                 break
+            if hit_exit_event or hit_timeout:
+                res.status = "INCOMPLETE"
+                res.notes.append("exit event or timeout inside a bar without ticks: INCOMPLETE (Bab 4.3)")
+                _log_exit_events(res, accepted, position_open)
+                return res
 
     # Event bookkeeping: events not consumed by the exit.
-    for e in accepted:
-        if res.exit_reason == "EXIT_EVENT" and e.get("_used"):
-            res.events.append({"event_id": e["event_id"], "result": "executed"})
-        elif e.get("_used") is None:
-            if not position_open:
-                res.events.append({"event_id": e["event_id"], "result": "not_applicable_closed"})
-            else:
-                res.events.append({"event_id": e["event_id"], "result": "pending"})
+    _log_exit_events(res, accepted, position_open)
 
     if position_open:
         res.status = "OPEN_AT_END"
         return res
 
     res.status = "FILLED_CLOSED"
-    _money(res, sc, inst, lots, vpp, long, sl, slip, worst, quotes, fill_quote, exit_seq)
+    _money(res, sc, inst, lots, vpp, long, sl, slip, worst, quotes, fill_quote, eval_t, exit_seq)
     return res
 
 
 def _gap_is_closure(intervals, a: int, b: int) -> bool:
-    return any(a < x <= b or a <= y <= b for x, y in intervals)
+    return any(a < x and y <= b for x, y in intervals)
 
 
 def _check_exit(q: Quote, long: bool, sl: int, tp, slip: int, events: list, lat: int, horizon: int):
@@ -542,7 +603,7 @@ def _check_exit(q: Quote, long: bool, sl: int, tp, slip: int, events: list, lat:
 
 
 def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal, long: bool,
-           sl: int, slip: int, worst, quotes: list[Quote], fill_quote: Quote,
+           sl: int, slip: int, worst, quotes: list[Quote], fill_quote: Quote, eval_t: int,
            exit_seq: Optional[int] = None) -> None:
     p = sc["params"]
     acct = sc["account_ccy"]
@@ -568,7 +629,11 @@ def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal,
         nights = swap_nights(res.fill_t, res.exit_t, sp)
         pts = D(sp["long_points_per_lot"] if long else sp["short_points_per_lot"])
         swap_q = nights * pts * lots * vpp if not sp.get("swap_free") else D(0)
-        swap_acct, _ = convert_to_account(swap_q, inst, acct, conv, conv_quotes, res.exit_t, at_seq=exit_seq)
+        swap_acct, swap_conv = convert_to_account(swap_q, inst, acct, conv, conv_quotes, res.exit_t, at_seq=exit_seq)
+        if swap_acct is None:
+            res.status = "INCOMPLETE"
+            res.notes.append("swap valuation incomplete: " + swap_conv["reason"])
+            return
         swap_info = {"swap_nights": nights, "swap_cost_source": sp.get("source", "observed")}
 
     # Decomposition (informational; already inside the fill prices).
@@ -576,42 +641,67 @@ def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal,
     fq = fill_quote
     spread_entry_half = D((fq.ask * 2 - fq.mid2) if long else (fq.mid2 - fq.bid * 2)) / 2
     spread_q = spread_entry_half * lots * vpp
-    spread_acct_neg, _ = convert_to_account(-spread_q, inst, acct, conv, conv_quotes, fq.t, at_seq=fq.seq)
+    spread_acct_neg, spread_conv = convert_to_account(-spread_q, inst, acct, conv, conv_quotes, fq.t, at_seq=fq.seq)
+    if spread_acct_neg is None:
+        res.status = "INCOMPLETE"
+        res.notes.append("spread valuation incomplete: " + spread_conv["reason"])
+        return
     spread_cost_acct = -spread_acct_neg
     slip_entry = slip if res.fill_kind == "market" else 0
     slip_exit = slip if res.exit_reason in ("SL", "EXIT_EVENT", "TIMEOUT") else 0
 
     total = price_acct + commission + swap_acct
 
-    # planned_risk (O-2): price loss entry->SL + expected exit slippage + round-trip commission.
-    def planned(entry_pts: int) -> Decimal:
+    # planned_risk (O-2, Bab 4.3): price loss entry->SL + expected exit slippage + round-trip commission,
+    # converted at account_eval_t. Missing rate -> INCOMPLETE.
+    def planned(entry_pts: int) -> tuple[Optional[Decimal], Optional[dict]]:
         loss_pts = (entry_pts - sl) * sign + slip
         loss_q = D(loss_pts) * lots * vpp
-        loss_acct, _ = convert_to_account(-loss_q, inst, acct, conv, conv_quotes, ts(sc["signal"]["t0"]))
-        return -loss_acct + 2 * comm_side * lots
+        loss_acct, loss_conv = convert_to_account(-loss_q, inst, acct, conv, conv_quotes, eval_t)
+        if loss_acct is None:
+            return None, loss_conv
+        return -loss_acct + 2 * comm_side * lots, None
 
-    pr_fill = planned(res.fill_price)
-    pr_budget = planned(worst) if worst is not None else pr_fill
+    pr_fill, err = planned(res.fill_price)
+    if pr_fill is None:
+        res.status = "INCOMPLETE"
+        res.notes.append("sizing risk incomplete at account_eval_t: " + err["reason"])
+        return
+    if worst is not None:
+        pr_budget, err = planned(worst)
+        if pr_budget is None:
+            res.status = "INCOMPLETE"
+            res.notes.append("sizing risk incomplete at account_eval_t: " + err["reason"])
+            return
+    else:
+        pr_budget = pr_fill
 
-    res.money = {
+    money = {
         "price_pnl": _q2(price_acct),
         "commission": _q2(commission),
         "swap": _q2(swap_acct),
         "total_pnl": _q2(total),
         "planned_risk_budget": _q2(pr_budget),
         "planned_risk_at_fill": _q2(pr_fill),
-        # O-12 (owner): R is total PnL over the planned risk used for sizing
-        # (worst zone price). R_at_fill is kept as a diagnostic only.
-        "R": (total / pr_budget).quantize(D("0.0001")),
-        "R_budget": (total / pr_budget).quantize(D("0.0001")),
-        "R_at_fill": (total / pr_fill).quantize(D("0.0001")),
+    }
+    # O-12 (owner): R is total PnL over the planned risk used for sizing
+    # (worst zone price). R_at_fill is kept as a diagnostic only and omitted
+    # when planned_risk_at_fill <= 0 (P0C-01-A-F2, Bab 4.3).
+    if pr_budget > 0:
+        r_budget = _q4(total / pr_budget)
+        money["R"] = r_budget
+        money["R_budget"] = r_budget
+    if pr_fill > 0:
+        money["R_at_fill"] = _q4(total / pr_fill)
+    money.update({
         "actual_simulated_risk": _q2(-total) if total < 0 else D("0.00"),
         "spread_cost_entry": _q2(spread_cost_acct),
         "slippage_points_entry": slip_entry,
         "slippage_points_exit": slip_exit,
         **{k: v for k, v in conv_info.items()},
         **swap_info,
-    }
+    })
+    res.money = money
 
 
 def floor_lots(x: Decimal, step: Decimal) -> Decimal:

@@ -1,0 +1,14 @@
+{
+  "status": "INCOMPLETE",
+  "fill_t": "2025-01-06T00:00:00.600Z",
+  "fill_price": 89970,
+  "fill_kind": "marketable_at_activation",
+  "zone_flag": null,
+  "exit_t": "2025-01-06T01:00:00.000Z",
+  "exit_price": 90262,
+  "exit_reason": "SL",
+  "ambiguous": false,
+  "notes": [
+    "sizing risk incomplete at account_eval_t: no conversion quote at or before valuation time"
+  ]
+}

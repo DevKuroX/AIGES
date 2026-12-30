@@ -31,7 +31,7 @@ def _dump(obj) -> str:
 
 def execution_and_quality() -> dict:
     out = {}
-    for sc in scenarios.execution() + scenarios.quality() + scenarios.v12():
+    for sc in scenarios.execution() + scenarios.quality() + scenarios.v12() + scenarios.v13():
         try:
             out[sc["id"]] = ref_core.simulate(sc).as_dict()
         except ref_core.Undecided as e:
