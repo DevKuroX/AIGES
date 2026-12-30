@@ -49,11 +49,11 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: High: uji muta
 
 ## 4. Pekerjaan
 
-1. `crates/domain/src/economic_calendar.rs`: tipe event (id, judul, negara, mata uang, kategori, dampak, waktu UTC atau jendela, status `scheduled`/`rescheduled`/`cancelled`, URL sumber, waktu terbit sumber bila ada, waktu diambil), berkas kalender (versi, `recorded_at`, masa cakup per sumber, daftar yang **tidak** tercakup), dan kebijakan (durasi blackout, dampak yang mengunci) dari berkas terpisah.
-2. Loader TOML ketat: field asing, waktu tanpa zona, event ganda, event di luar masa cakup sumbernya, atau sumber bukan host resmi yang terdaftar = ditolak. Hash isi disimpan.
+1. `crates/domain/src/economic_calendar.rs`: tipe event (id, judul, negara, mata uang, kategori, dampak, waktu UTC atau jendela, status `scheduled`/`rescheduled`/`cancelled`, URL sumber, waktu terbit sumber bila ada, waktu diambil), berkas kalender (versi, `recorded_at`, masa cakup per sumber dan **kategori**, daftar yang **tidak** tercakup), dan kebijakan (durasi blackout, dampak yang mengunci, **sumber wajib per mata uang dinyatakan per kategori** `policy_rate`/`cpi`/`employment_situation`) dari berkas terpisah. Host resmi per kategori: bank sentral untuk `policy_rate`; `bls.gov`, `census.gov`, `whitehouse.gov` untuk `cpi` dan `employment_situation`.
+2. Loader TOML ketat: field asing, waktu tanpa zona, event ganda, event di luar masa cakup sumbernya (host dan kategori harus cocok), kategori cakupan yang tidak terdaftar untuk host-nya, atau sumber bukan host resmi yang terdaftar = ditolak. Loader juga menolak kalender yang memuat event untuk mata uang selain USD tanpa entri `[[uncovered]]` untuk mata uang itu (atau `*`). Kalender dengan sumber wajib yang belum tercakup tetap boleh dimuat. Hash isi disimpan.
 3. Fungsi murni `assess_economic_blackout(versi[], kebijakan, mata uang instrumen, waktu keputusan)`:
    - Hanya versi dengan `recorded_at <= waktu keputusan` yang dipakai, lalu yang terbaru. Tidak ada versi = `Unavailable`, bukan "tidak ada event".
-   - Waktu di luar masa cakup sumber untuk mata uang itu = `Expired` atau `NotCovered`.
+   - Mata uang hanya tercakup bila **setiap** kategori wajibnya mencakup seluruh jendela `[waktu - after, waktu + before]` (cakupan satu kategori boleh tersusun dari beberapa rentang bersambung). Satu kategori tidak ada = `NotCovered`; ada tetapi berakhir sebelum ujung jendela = `Expired`; alasannya menyebut kategori sumber dan mata uang. Mata uang tanpa daftar wajib = `NotCovered`.
    - Hasil: `Clear`, `Warning`, `Lockout`, `Unavailable`, `Expired`. `Lockout` selalu membawa event penyebab dan waktu berakhirnya.
    - Batas jendela inklusif di kedua ujung.
    - Celah cakupan (misalnya CPI selain AS) selalu ikut di hasil, juga saat `Clear`.
