@@ -8,10 +8,10 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | **Bagian A:** crates/risk-event/src/event_gate_v1.rs (baru), crates/risk-event/src/lib.rs (deklarasi modul dan ekspor saja), crates/risk-event/Cargo.toml (dependency `toml`; dev-dependency `aiges-research` hanya untuk PoC), crates/risk-event/tests/p0b09a_*.rs, config/event_gate.fx_crypto_exploratory_v0_1.toml (baru), Cargo.lock, docs/reports/P0B-09.md, docs/roadmap/batches/P0B-09-b05-event-gate-profile.md, docs/roadmap/STATUS.md. **Bagian B (belum):** apps/worker/src/runner.rs, apps/worker/tests/, crates/domain/src/decision.rs dan crate SAKSI (dimensi `FR-EVENT-05` di sinyal), docs/roadmap/ROADMAP.md |
+| Touches | crates/risk-event/, crates/domain/src/economic_calendar.rs, crates/domain/src/lib.rs, apps/worker/src/event_context.rs, apps/worker/src/lib.rs, apps/worker/src/manual_ticket.rs, apps/worker/src/api/orders.rs, apps/worker/tests/, config/, Cargo.lock, docs/reports/P0B-09.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | — |
-| Branch | feat/p0b-09-a-gerbang-event (bagian A) |
+| Paralel dengan | P21-06 |
+| Branch | feat/p0b-09-b1-konteks-event (bagian B1; A sudah merge di #170) |
 | Laporan | docs/reports/P0B-09.md |
 
 > **30 Des 2026: bagian A dikerjakan atas perintah lead (K-57), status `Berjalan`.** Bagian B (penyambungan) belum. Catatan Draft lama: diperiksa terhadap kode `32790b5` pada 26 Des 2026 dan **belum bisa `Siap`**. Yang menahan ada di Bab 1. Auditor melengkapi Bab 4 dan 5 serta memvalidasi `Touches` sesudah penahannya selesai. **Jangan dikerjakan selama masih Draft.**
@@ -51,7 +51,7 @@ K-16, K-25 (kalender per instrumen), K-26 (bar harian 00:00 UTC), K-32 (Critical
 ### 4.1 Pembagian A/B
 
 - **Bagian A (modul saja, PR `feat(P0B-09): gerbang event waktu keputusan, bagian A`):** fungsi murni `evaluate_event_gate_v1` di `crates/risk-event/src/event_gate_v1.rs`, config `config/event_gate.fx_crypto_exploratory_v0_1.toml`, dan `apply_event_gate_to_origin` (`FR-BOT-29`). Tidak ada pemanggil; `evaluate_event_gate`, `EventAssessment`, `runner.rs`, `crates/research/`, `economic_calendar.rs`, dan `calendar.rs` tidak diubah.
-- **Bagian B (belum):** menyambung modul ke `runner.rs` (fakta 1–4 di 4.3), menaruh dimensi `FR-EVENT-05` di sinyal dan potongan SAKSI, `WARM_UP` (`A9`), dan pembatalan order bot (`A10`). B butuh batch `Siap` sendiri.
+- **Bagian B1 (boleh mulai):** Bab 4.4. **Bagian B2 (belum boleh mulai):** menyambung modul ke job riset di `runner.rs` (fakta 1–4 di 4.3), dimensi `FR-EVENT-05` di sinyal dan potongan SAKSI, `WARM_UP` (`A9`, menunggu durasi dari P0A-08), dan pembatalan order bot (`A10`, menunggu jalur order bot P23-01). B2 butuh spesifikasi sendiri dan menjadi PR terpisah. Keputusan lead 30 Des 2026 (K-57): dipisah supaya bagian yang siap tidak ikut menunggu.
 
 ### 4.2 Tabel keputusan (lead, K-57, `exploratory`)
 
@@ -78,6 +78,19 @@ Fakta kode yang harus dijawab saat itu:
 3. **Satu jalur bersama.** Pencarian venue, Market Clock, dan gate ditulis dua kali di `runner.rs` (sekitar baris 851 dan 1221). Keduanya harus memakai aturan venue yang sama.
 4. **`Touches` belum lengkap.** `FR-EVENT-05` menambah data sesi, jarak ke event, kelas event, dan kondisi pasar pada sinyal, serta potongan laporan SAKSI. Itu menyentuh `crates/domain/src/decision.rs` dan crate SAKSI, yang belum tercantum. Pengaruhnya ke digest lama harus diperiksa.
 5. **Shock volume dan spread** (`FR-EVENT-02`) belum ada di kode; yang ada hanya harga.
+
+### 4.4 Bagian B1: satu konteks event, dan peringatan event di order manual
+
+1. **Satu pembungkus** di `apps/worker/src/event_context.rs`: menerima `listing_id`, waktu keputusan, kalender venue, versi kalender ekonomi, kebijakan, config gerbang, dan bar harian. Market Clock (`evaluate_market_clock_at`), kalender ekonomi, dan `evaluate_event_gate_v1` dihitung di dalamnya untuk waktu dan pasangan yang sama. Pemanggil tidak bisa memasukkan hasil dari waktu atau pasangan lain. Venue dicari dengan `exness_venue_calendar_id_for_listing`.
+2. **`P0B-09-A1`:** bila salah satu mata uang sedang di jendela event `high` yang diketahui, hasilnya `Lockout` walau mata uang lain tidak tercakup. Celah cakupan tetap dilaporkan. Yang tidak tercakup tanpa event yang diketahui tetap `NotCovered`.
+3. **Order manual (`FR-BOT-29`):** `serve-trading` memuat kalender venue, kalender ekonomi 2027, dan kebijakannya, lalu mengisi peringatan `EventLockout` dan `nearest_event` yang sudah ada di kontrak. `LOCKOUT` hanya memperingatkan. Kalender yang tidak bisa dimuat tetap `CannotCompute`, bukan "aman". `--holidays-config` yang selama ini dibaca lalu dibuang harus dipakai.
+4. **Bar harian di `serve-trading` tidak ada**, jadi shock dilaporkan tidak bisa dihitung. Jangan mengambil data baru untuk ini.
+
+**Tidak berubah:** `runner.rs`, `crates/research/`, strategi EWMAC, `evaluate_event_gate` lama, bentuk JSON kontrak `manual-order-v1`, dan angka 30 menit atau 3 × ATR.
+
+**Kriteria terima B1:** (a) 10 menit sebelum FOMC, tiket EURUSD dan NZDUSD memuat peringatan event dengan nama dan jamnya, EURGBP tidak; order tetap bisa dikonfirmasi. (b) Batas 30 menit inklusif, diuji 1 detik di kedua sisi. (c) Kalender hilang, rusak, habis masa cakup, atau direkam sesudah waktu keputusan menghasilkan `CannotCompute`. (d) Peringatan yang muncul di antara rincian dan konfirmasi menghasilkan `409`. (e) Digest EWMAC dan suite `p0b06`, `p0a_vertical_slice` tidak berubah tanpa mengedit test. (f) Program asli `serve-trading` dijalankan, bukan hanya fungsi.
+
+**Mutasi wajib B1:** waktu Market Clock dibedakan dari waktu kalender; `NotCovered` didahulukan lagi; kalender gagal dimuat dianggap tidak ada event; `LOCKOUT` menolak order manual; mata uang quote diabaikan.
 
 ## 5. Test dan uji mutasi
 

@@ -10,7 +10,7 @@
 | Kelas agen | A |
 | Touches | crates/saksi-stats/, crates/risk-event/, crates/domain/src/config.rs, crates/research/src/forecast.rs, apps/worker/src/runner.rs, docs/reports/P0C-02.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
-| Paralel dengan | — |
+| Paralel dengan | P21-06 |
 | Branch | feat/p0c-02-c02-portfolio-sim |
 | Laporan | docs/reports/P0C-02.md |
 
@@ -25,7 +25,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 - **Masalah / tujuan:** C-02 portfolio simulation minimum. Isi task dan acceptance ada di ROADMAP (C-02) dan PRD (§2); tidak disalin ke sini.
 - **Dependensi (harus `Selesai` di STATUS):** C-01, P0B-14 (`P0B-03-A6`: profil gap tidak boleh bocor ke masa depan)
 - **Catatan audit PR #70:** `evaluate_portfolio_risk` belum punya pemanggil. Batch ini pemanggil pertamanya: simulator menggulir anchor harian sekali di 00:00 UTC dengan `roll_daily_anchor` dan menyimpannya; anchor basi menghasilkan `HALT` (`daily_anchor_stale`).
-- **Keputusan owner yang dibutuhkan:** OD-03 (batas angka config, `AUD-P0-RESEARCH-18`); definisi forward exposure (`AUD-P0-RISK-15`). OD-23 sudah diputuskan (K-11)
+- **Keputusan owner yang dibutuhkan:** hanya `P0B-04-A14` dan `-A17` (K-53 butir 5; STATUS butir 13 dan 14). Forward exposure sudah diputuskan (K-58 butir 4), OD-23 juga (K-11)
 - **Kriteria terima:** acceptance setiap requirement di §2 terbukti, ditambah syarat Selesai di [`milestones/P0-C_SAKSI_SIMULATOR.md`](../milestones/P0-C_SAKSI_SIMULATOR.md).
 
 ## 2. Wajib dibaca
@@ -43,15 +43,28 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
   - `P0B-04-A14`: apakah order yang terisi pada waktu `t` sudah dihitung saat sinyal pair lain dinilai pada `t` yang sama. Hasilnya bisa `REJECT` atau `ALLOW`. Usulan auditor: dihitung. Keputusannya mencakup aturan SL di P0C-01.
   - `P0B-04-A17`: order yang menunggu belum dihitung `SAKSI-C12` (b) dan `FR-RISK-16`, sehingga total risiko bisa melewati batas hard sesudah semuanya terisi. Keputusannya mencakup exposure, margin, risiko gabungan, dan stress risk.
 
-_Sisanya diisi saat batch naik ke Siap._
+- **K-58 butir 2 dan 10:** hasil ambigu atau unfilled di atas 10% membuat laporan tidak boleh disimpulkan; batas rugi 3%/6%/10% hanya berlaku untuk simulasi akun demo.
+- **Keputusan lead (K-57, `exploratory`), 30 Des 2026:**
+  1. `AUD-P0-RESEARCH-18`: loader menolak nilai yang tidak mungkin, yaitu persen di luar `(0, 100]`, soft stop di atas hard stop, dan pengali atau jumlah yang tidak positif. Ini cek kewarasan, bukan batas risiko baru; angka risikonya tetap milik owner (`OD-03`).
+  2. Simulasi memakai mesin fill `P0C-01` dan ledger `P0C-03` apa adanya. Tidak ada model fill kedua.
+  3. Hasilnya **modul dan CLI eksplisit** dengan data sintetis. Histori harga asli tetap tertutup (`P0B-05`).
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+1. **Urutan peristiwa** di satu timestamp mengikuti `SAKSI-C12` (d): order lama (pembatalan, expiry, fill), penutupan, penilaian akun menurut `signal_id`, lalu order baru. Urutan masukan tidak boleh mengubah hasil.
+2. **Penilaian tertunda (`K-51`):** akun yang masih memegang posisi strategi yang sama dinilai sesudah penutupan terkonfirmasi; lewat expiry berarti kesempatan hangus.
+3. **Risiko:** panggil `evaluate_portfolio_risk` dari jalur simulasi (`AUD-P0-RISK-16`), dengan batas harian, tiga horizon drawdown, cluster, dan stres. Anchor harian digulir sekali di 00:00 UTC lewat `roll_daily_anchor`; anchor basi = `HALT`.
+4. **Pembukuan:** floating pindah ke realized tepat sekali saat penutupan terkonfirmasi. Equity akhir sama dengan equity awal ditambah seluruh realized dikurangi biaya, sampai angka terakhir `Decimal`.
+5. **Order yang baru terisi dan yang menunggu** (`A14`, `A17`): kerjakan sesudah owner menjawab, lalu tulis jawabannya di Bab 3.
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+**PoC lebih dulu:** tujuh pair berbalik bersamaan pada akun kosong, kasus yang memunculkan `A17`. Hitungannya dibandingkan dengan skrip Python terpisah.
+
+- Kasus `ewmac-16-64-v1.md` Bab 10 nomor 1–12, 17, dan 18.
+- 1.000 skenario acak dibanding hitungan Python terpisah, 0 beda; urutan masukan diacak, hasil sama.
+- Batas harian tepat 00:00 UTC, soft stop, hard stop, dan tiap horizon drawdown: satu angka di bawah, tepat, dan di atas batas.
+- Mutasi wajib: floating dihitung dua kali; posisi dilepas saat event exit terbit, bukan saat tertutup; anchor basi diterima; urutan butir 2 dan 3 `SAKSI-C12` ditukar; profil gap hilang dianggap nol.
 
 ## 6. Validation gates
 
