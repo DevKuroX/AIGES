@@ -1,0 +1,63 @@
+{
+  "id": "K-41bL",
+  "instrument": {
+    "symbol": "SYN.C",
+    "digits": 5,
+    "contract_size": "100000",
+    "lot_step": "0.01",
+    "lot_min": "0.01",
+    "base_ccy": "USD",
+    "quote_ccy": "CHF"
+  },
+  "account_ccy": "USD",
+  "params": {
+    "latency_ms": 500,
+    "slippage_points": 2,
+    "commission_per_lot_side": "3.50",
+    "lots": "0.10"
+  },
+  "signal": {
+    "signal_id": "SIG-41bL",
+    "direction": "long",
+    "t0": "2025-01-06T00:00:00.000Z",
+    "entry_type": "limit",
+    "entry_zone": [
+      89950,
+      90050
+    ],
+    "sl": 89750,
+    "tp": null,
+    "expiry": "2025-01-07T00:00:00.000Z",
+    "timeout": "2025-01-26T00:00:00.000Z",
+    "account_eval_t": "2025-01-06T00:00:01.000Z"
+  },
+  "ticks": [
+    [
+      1736121600000,
+      0,
+      90000,
+      90010
+    ],
+    [
+      1736121601000,
+      1,
+      80000,
+      80010
+    ],
+    [
+      1736121601600,
+      2,
+      90020,
+      90030
+    ],
+    [
+      1736125200000,
+      3,
+      89740,
+      89750
+    ]
+  ],
+  "conversion": {
+    "pair": "SYN.C"
+  }
+}

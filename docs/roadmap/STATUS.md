@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu akun live. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, P14-10, P15-04, dan P21-06 = **87 = 45 `Selesai` + 2 `Review` + 3 `Siap` + 0 `Berjalan` + 37 `Draft`**. Per fase: P0 50, P1 24, P2 13. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, P14-10, P15-04, dan P21-06 = **87 = 46 `Selesai` + 2 `Review` + 2 `Siap` + 0 `Berjalan` + 37 `Draft`**. Per fase: P0 50, P1 24, P2 13. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -175,7 +175,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 |---|---|---|---|---|---|
 | [P0C-01](batches/P0C-01-c01-fill-model.md) | C-01 fill bid/ask, latency, jenis order, event exit, timeout | C-01 | Critical | Selesai | PR #160, #161 ([`P0C-01.md`](../reports/P0C-01.md), audit [A](../reports/P0C-01-A-audit.md) dan [B](../reports/P0C-01-audit.md)). **Modul saja** |
 | [P0C-02](batches/P0C-02-c02-portfolio-sim.md) | C-02 portfolio simulation minimum | C-02 | Critical | Draft | C-01, P0B-14 (selesai); forward exposure diputuskan (K-58); keputusan: OD-03 (batas config) |
-| [P0C-03](batches/P0C-03-c03-ledger-integrity.md) | C-03 integritas ledger dua arah dan rekonstruksi independen | C-03 | Critical | Siap | C-01 |
+| [P0C-03](batches/P0C-03-c03-ledger-integrity.md) | C-03 integritas ledger dua arah dan rekonstruksi independen | C-03 | Critical | Selesai | PR #164, #165 ([`P0C-03.md`](../reports/P0C-03.md), [audit](../reports/P0C-03-audit.md)). **Modul saja** |
 | [P0C-04](batches/P0C-04-c04-oracle-mutation.md) | C-04 suite oracle, mutation test, sensitivity sweep; cocok 100% dengan suite sintetis (menutup C-07) | C-04 | Critical | Draft | C-01, C-02, C-07 |
 | [P0C-06](batches/P0C-06-c06-ops-evidence.md) | C-06 evidence operasional tiga kelas dan C-05 laporan Technical PASS | C-05, C-06 | High | Draft | C-03, C-04, C-08, A-07, A-08, A-09, B-02, B-03, B-05, B-08 |
 | [P0C-07](batches/P0C-07-c08-tick-quality-costs.md) | C-08 kualitas tick dan biaya, C-09 laporan counterfactual | C-08, C-09 | High | Draft | C-01, C-03, P0A-08 |
