@@ -1,0 +1,32 @@
+# Economic event blackout policy v0.2 (P0A-06-A5; K-57 exploratory, K-58 butir 6).
+#
+# Same as v0.1 (which stays unchanged), plus one explicit list: currencies that have no
+# economic calendar by policy. BTC has no central bank and no official release schedule, so
+# BTCUSD is assessed on its USD leg only. Only BTC is listed. Any other currency without a
+# required_coverage entry (for example XAU or SGD) stays NotCovered, never Clear.
+#
+# Blackout window: 30 minutes before and after every scheduled release (inclusive).
+# Only high-impact events lock; medium-impact events warn; low-impact events are ignored.
+#
+# Required coverage per currency is expressed by category. A required category may be
+# satisfied only by a host registered for that category AND bound to that currency
+# (P0A-06-A4):
+#   policy_rate                -> the central bank of that currency
+#   cpi, employment_situation  -> US statistical/OMB hosts (bls.gov, census.gov, whitehouse.gov), USD only
+
+version = "economic_event_policy_v0_2"
+status = "exploratory_k57_k58"
+blackout_before_minutes = 30
+blackout_after_minutes = 30
+locking_impacts = ["high"]
+currencies_without_calendar = ["BTC"]
+
+[required_coverage]
+USD = ["policy_rate", "cpi", "employment_situation"]
+EUR = ["policy_rate"]
+GBP = ["policy_rate"]
+JPY = ["policy_rate"]
+CHF = ["policy_rate"]
+CAD = ["policy_rate"]
+AUD = ["policy_rate"]
+NZD = ["policy_rate"]
