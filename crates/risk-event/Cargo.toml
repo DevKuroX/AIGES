@@ -11,6 +11,9 @@ chrono.workspace = true
 serde.workspace = true
 sha2.workspace = true
 hex.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# P0B-09 PoC only: the ATR must equal EWMAC atr20 bar by bar.
+aiges-research.workspace = true
