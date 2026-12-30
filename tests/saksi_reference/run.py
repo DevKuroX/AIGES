@@ -182,9 +182,11 @@ def summary(ex: dict, pf: dict, mk: dict) -> str:
             note.append("; ".join(f"{e['event_id']}:{e['result']}" for e in v["exit_event_log"]))
         if v.get("question"):
             note.append(v["question"])
+        r_disp = m["R"] if m.get("R") is not None else "—"
+        r_fill_disp = m["R_at_fill"] if m.get("R_at_fill") is not None else "—"
         rows.append(f"| {k} | {v['status']} | {v.get('fill_price') or '—'} | {v.get('exit_price') or '—'} | "
                     f"{v.get('exit_reason') or '—'} | {'ya' if v.get('ambiguous') else '—'} | "
-                    f"{m.get('total_pnl', '—')} | {m.get('R', '—')} | {m.get('R_at_fill', '—')} | {'; '.join(note)} |")
+                    f"{m.get('total_pnl', '—')} | {r_disp} | {r_fill_disp} | {'; '.join(note)} |")
     txt = "# Expected result (dihasilkan `run.py`)\n\nJangan diedit manual. Jalankan ulang `python3 run.py`.\n\n"
     txt += "## Execution dan kualitas tick\n\n" + "\n".join(rows) + "\n\n"
     txt += "## Portfolio\n\n```json\n" + _dump(pf) + "```\n\n## Market\n\n```json\n" + _dump(mk) + "```\n"

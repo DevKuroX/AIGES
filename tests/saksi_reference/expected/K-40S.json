@@ -17,6 +17,7 @@
     "planned_risk_at_fill": "-0.10",
     "R": "-3.0513",
     "R_budget": "-3.0513",
+    "R_at_fill": null,
     "actual_simulated_risk": "11.90",
     "spread_cost_entry": "0.50",
     "slippage_points_entry": 0,

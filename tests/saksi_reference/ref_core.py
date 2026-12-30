@@ -676,32 +676,28 @@ def _money(res: Result, sc: dict, inst: Instrument, lots: Decimal, vpp: Decimal,
     else:
         pr_budget = pr_fill
 
-    money = {
+    r_budget = _q4(total / pr_budget) if pr_budget > 0 else None
+    r_at_fill = _q4(total / pr_fill) if pr_fill > 0 else None
+    # O-12 (owner): R is total PnL over the planned risk used for sizing
+    # (worst zone price). R_at_fill is kept as a diagnostic only and written
+    # as None/null when planned_risk_at_fill <= 0 (P0C-01-A-F2, Bab 4.3).
+    res.money = {
         "price_pnl": _q2(price_acct),
         "commission": _q2(commission),
         "swap": _q2(swap_acct),
         "total_pnl": _q2(total),
         "planned_risk_budget": _q2(pr_budget),
         "planned_risk_at_fill": _q2(pr_fill),
-    }
-    # O-12 (owner): R is total PnL over the planned risk used for sizing
-    # (worst zone price). R_at_fill is kept as a diagnostic only and omitted
-    # when planned_risk_at_fill <= 0 (P0C-01-A-F2, Bab 4.3).
-    if pr_budget > 0:
-        r_budget = _q4(total / pr_budget)
-        money["R"] = r_budget
-        money["R_budget"] = r_budget
-    if pr_fill > 0:
-        money["R_at_fill"] = _q4(total / pr_fill)
-    money.update({
+        "R": r_budget,
+        "R_budget": r_budget,
+        "R_at_fill": r_at_fill,
         "actual_simulated_risk": _q2(-total) if total < 0 else D("0.00"),
         "spread_cost_entry": _q2(spread_cost_acct),
         "slippage_points_entry": slip_entry,
         "slippage_points_exit": slip_exit,
         **{k: v for k, v in conv_info.items()},
         **swap_info,
-    })
-    res.money = money
+    }
 
 
 def floor_lots(x: Decimal, step: Decimal) -> Decimal:
