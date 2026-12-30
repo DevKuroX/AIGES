@@ -62,8 +62,9 @@ use crate::account_safety::{
 use crate::api::auth::{constant_time_eq, generate_secret_hex};
 use crate::exness_ws::{connect_and_subscribe_ticks, parse_exness_ws_tick, WsTickParseOutcome};
 use crate::orders::{
-    close_manual_position, resolve_unknown_by_user, submit_manual_order, OrderSubmissionOutcome,
-    PositionCloseOutcome, ResolveUnknownByUserRequest, SubmitOrderConfig, UserResolutionOutcome,
+    close_manual_position, resolve_unknown_by_user, submit_manual_order, tighten_manual_stop_loss,
+    OrderSubmissionOutcome, PositionCloseOutcome, ResolveUnknownByUserRequest, SubmitOrderConfig,
+    UserResolutionOutcome,
 };
 
 // ── Temporary labeled constants (pending owner decision) ───────────────────
@@ -750,6 +751,8 @@ struct InFlightEntry {
 
 // ── Core engine ────────────────────────────────────────────────────────────
 
+type SnapshotCache = Arc<Mutex<Option<(DateTime<Utc>, TradingSnapshot)>>>;
+
 pub struct ManualTradingEngine {
     pub db_path: PathBuf,
     pub config: ManualTradingConfig,
@@ -760,7 +763,7 @@ pub struct ManualTradingEngine {
     pub engine_run_id: String,
     broker_serial_lock: Arc<tokio::sync::Mutex<()>>,
     inflight: Arc<tokio::sync::Mutex<HashMap<String, InFlightEntry>>>,
-    latest_snapshot: Arc<Mutex<Option<(DateTime<Utc>, TradingSnapshot)>>>,
+    latest_snapshot: SnapshotCache,
     health: Arc<Mutex<OperationalHealth>>,
 }
 
@@ -1511,7 +1514,7 @@ impl ManualTradingEngine {
 
     // ── Close position (FR-BOT-29 c: never blocked by kill switch/risk/entry lock) ─
 
-    pub async fn close_position(
+    pub async fn request_close_position(
         &self,
         device_id: &str,
         position_id: &str,
@@ -1783,7 +1786,7 @@ impl ManualTradingEngine {
 
     // ── Tighten stop loss (FR-BOT-29 c: never widen/remove, never blocked by KS/risk) ─
 
-    pub async fn tighten_stop_loss(
+    pub async fn request_tighten_stop_loss(
         &self,
         device_id: &str,
         position_id: &str,
@@ -2014,7 +2017,8 @@ impl ManualTradingEngine {
                 );
             }
 
-            let out = adapter.tighten_stop_loss(
+            let out = tighten_manual_stop_loss(
+                adapter.as_ref(),
                 &sl_order_id,
                 new_stop_loss,
                 pos.direction,
@@ -2228,7 +2232,7 @@ impl ManualTradingEngine {
                 );
             }
         };
-        if let Err(_) = validate_safe_id("id", id) {
+        if validate_safe_id("id", id).is_err() {
             return EngineResponse::err(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",

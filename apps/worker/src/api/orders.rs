@@ -320,7 +320,7 @@ async fn handle_close_position(
         }
     };
     let resp = engine
-        .close_position(
+        .request_close_position(
             &auth.device_id,
             &position_id,
             &req.client_request_key,
@@ -349,7 +349,7 @@ async fn handle_tighten_stop(
         }
     };
     let resp = engine
-        .tighten_stop_loss(
+        .request_tighten_stop_loss(
             &auth.device_id,
             &position_id,
             &req.client_request_key,
@@ -680,6 +680,8 @@ impl RunningTradingServer {
     }
 }
 
+type WsFeedConfig = (String, ExnessCredentials, Vec<String>, BTreeMap<String, u8>);
+
 /// Starts a complete single-process trading server (Engine API + `account-safety` loop +
 /// optional `/ws/ticks` feed) bound strictly to `127.0.0.1:<port>`.
 #[allow(clippy::too_many_arguments)]
@@ -690,7 +692,7 @@ pub async fn start_trading_server(
     config: ManualTradingConfig,
     adapter: Arc<dyn ExecutionAdapter + Send + Sync>,
     clock: Arc<dyn Clock + Send + Sync>,
-    ws_feed: Option<(String, ExnessCredentials, Vec<String>, BTreeMap<String, u8>)>,
+    ws_feed: Option<WsFeedConfig>,
     acquire_lock: bool,
     session_idle_seconds: u64,
     session_absolute_seconds: u64,
@@ -946,7 +948,7 @@ pub fn run_serve_trading_cli(
         None => None,
     };
 
-    let creds = load_exness_demo_credentials().map_err(|e| format!("{e}"))?;
+    let creds = load_exness_demo_credentials()?;
     let access_point = ExnessBlockingClient::new(creds.clone())
         .map_err(|e| format!("failed to init Exness read client: {e}"))?
         .discover_access_point()

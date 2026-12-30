@@ -217,6 +217,7 @@ impl MockBroker {
         self.state.lock().unwrap().force_open_outcome = outcome;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn seed_open_position(
         &self,
         pos_id: &str,
@@ -657,12 +658,14 @@ fn push_live_quote(server: &RunningTradingServer, clock: &TestClock, bid: Decima
     });
 }
 
+type TestWsFeed = (String, ExnessCredentials, Vec<String>, BTreeMap<String, u8>);
+
 async fn start_env(
     db_path: PathBuf,
     clock: TestClock,
     broker: MockBroker,
     config: ManualTradingConfig,
-    ws_feed: Option<(String, ExnessCredentials, Vec<String>, BTreeMap<String, u8>)>,
+    ws_feed: Option<TestWsFeed>,
 ) -> RunningTradingServer {
     start_trading_server(
         db_path,
@@ -1806,13 +1809,19 @@ async fn k6_live_ws_ticks_and_quote_rejection_rules() {
         .await
         .json();
     assert_eq!(stale["decision"], "rejected");
-    assert!(stale["quote"].is_null(), "stale quote must not be returned: {stale}");
+    assert!(
+        stale["quote"].is_null(),
+        "stale quote must not be returned: {stale}"
+    );
     assert!(
         stale["rejections"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["message"].as_str().unwrap_or("").contains("kuotasi EURUSD basi")),
+            .any(|r| r["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("kuotasi EURUSD basi")),
         "expected validate_live_quote stale message in rejections: {stale}"
     );
 

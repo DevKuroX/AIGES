@@ -3,12 +3,12 @@
 | Field | Nilai |
 |---|---|
 | ID | P21-04 |
-| Status | Draft |
+| Status | Review |
 | Task | P2-E1 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | apps/worker/src/api/, apps/worker/src/manual_ticket.rs, apps/worker/tests/p2104_manual_order_api.rs, crates/storage/src/execution_safety.rs (pembaca), docs/reports/P21-04.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md |
+| Touches | apps/worker/src/api/, apps/worker/src/manual_ticket.rs, apps/worker/src/lib.rs, apps/worker/src/main.rs, apps/worker/tests/p2104_manual_order_api.rs, crates/storage/src/api_auth.rs (pembaca), crates/storage/src/execution_safety.rs (pembaca), crates/storage/src/lib.rs (re-export), docs/api/manual-order-v1.md, docs/reports/P21-04.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p21-04-p2e1-manual-order |
@@ -64,12 +64,12 @@ Semua perintah memakai penjaga P14-10 (Origin, sesi, CSRF, batas badan, catatan 
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | NOT RUN |
-| B — Design | Batas crate, ADR terkait, kontrak data | NOT RUN |
-| C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
-| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | NOT RUN |
-| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | PASS (offline mock; akun demo live oleh lead) |
+| B — Design | Batas crate, ADR terkait, kontrak data (`docs/api/manual-order-v1.md`, tanpa migrasi) | PASS |
+| C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu (1.000 urutan acak harga bergerak) | PASS (0 pelanggaran) |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, 10/10 mutasi tertangkap | PASS |
+| E — System | Regresi seluruh suite workspace (P14-07, P14-10, P15-01, P15-02, P21-02, P21-05) | PASS |
+| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS |
 
 ## 7. Selesai bila
 
