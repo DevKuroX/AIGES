@@ -8367,10 +8367,12 @@ mod p0c03 {
             .append_saksi_fill_results("c1", &[result_row("E-05", &rec)], sec(1))
             .unwrap();
         // Closing with a missing result is refused and names the signal.
-        let err = store
-            .close_saksi_fill_run("c1", sec(2))
-            .unwrap_err()
-            .to_string();
+        let closing = store.close_saksi_fill_run("c1", sec(2));
+        assert!(
+            closing.is_err(),
+            "closing with a missing result must be refused: {closing:?}"
+        );
+        let err = closing.unwrap_err().to_string();
         assert!(
             err.contains("c1/E-21/primary_signal_quality/acc-p0c03"),
             "{err}"
@@ -8733,13 +8735,13 @@ mod p0c03 {
                 .conn
                 .execute(&format!("UPDATE {tbl} SET {col} = {col} || 'x'"), []);
             assert!(
-                upd.unwrap_err().to_string().contains("append-only"),
-                "{tbl} UPDATE"
+                matches!(&upd, Err(e) if e.to_string().contains("append-only")),
+                "{tbl} UPDATE: {upd:?}"
             );
             let del = store.conn.execute(&format!("DELETE FROM {tbl}"), []);
             assert!(
-                del.unwrap_err().to_string().contains("append-only"),
-                "{tbl} DELETE"
+                matches!(&del, Err(e) if e.to_string().contains("append-only")),
+                "{tbl} DELETE: {del:?}"
             );
             let rep = store.conn.execute(
                 &format!("INSERT OR REPLACE INTO {tbl} SELECT * FROM {tbl}"),
