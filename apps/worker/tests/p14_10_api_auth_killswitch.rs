@@ -1741,7 +1741,11 @@ fn k_migration_v18_to_v19_data_intact() {
              DROP TABLE IF EXISTS listing_registry_versions;
              DROP TABLE IF EXISTS market_profile_versions;
              DROP TABLE IF EXISTS order_assessment_evidence;
-             DROP TABLE IF EXISTS position_stop_loss_changes;",
+             DROP TABLE IF EXISTS position_stop_loss_changes;
+             DROP TABLE IF EXISTS saksi_fill_run_closures;
+             DROP TABLE IF EXISTS saksi_fill_results;
+             DROP TABLE IF EXISTS saksi_fill_run_signals;
+             DROP TABLE IF EXISTS saksi_fill_runs;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1832,7 +1836,11 @@ fn k_migration_v17_to_v19_data_intact() {
              DROP TABLE IF EXISTS listing_registry_versions;
              DROP TABLE IF EXISTS market_profile_versions;
              DROP TABLE IF EXISTS order_assessment_evidence;
-             DROP TABLE IF EXISTS position_stop_loss_changes;",
+             DROP TABLE IF EXISTS position_stop_loss_changes;
+             DROP TABLE IF EXISTS saksi_fill_run_closures;
+             DROP TABLE IF EXISTS saksi_fill_results;
+             DROP TABLE IF EXISTS saksi_fill_run_signals;
+             DROP TABLE IF EXISTS saksi_fill_runs;",
         )
         .unwrap();
         let ver: i64 = conn
