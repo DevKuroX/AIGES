@@ -257,6 +257,9 @@ fn has_valid_stop_loss(
     position_id: &str,
     expected_sl: Decimal,
 ) -> (bool, Option<String>) {
+    if expected_sl <= Decimal::ZERO {
+        return (false, None);
+    }
     for ord in &snapshot.orders {
         if ord.order_type == OrderType::Sltp
             && ord.position_id.as_deref() == Some(position_id)
