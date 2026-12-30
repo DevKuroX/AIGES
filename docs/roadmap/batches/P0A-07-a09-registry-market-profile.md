@@ -8,7 +8,7 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/domain/src/identity.rs, crates/domain/src/profile.rs, crates/domain/src/config.rs, crates/domain/src/lib.rs, crates/data/src/providers/exness/adapter.rs, crates/data/src/providers/binance/adapter.rs, crates/storage/migrations/0015_versioned_registry_profiles.sql, crates/storage/src/lib.rs, crates/storage/src/migrations.rs, crates/storage/src/registry.rs, config/market_profile.exness_fx_v0_1.toml, config/market_profile.exness_crypto_v0_1.toml, config/market_profile.binance_spot_v0_1.toml, config/provider_health.thresholds_v0_1.toml, apps/worker/tests/p0a07_registry_market_profile.rs, docs/reports/P0A-07.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/domain/src/profile.rs, crates/domain/src/config.rs, crates/domain/src/lib.rs, crates/data/src/providers/exness/adapter.rs, crates/data/src/providers/binance/adapter.rs, crates/storage/migrations/0021_versioned_registry_profiles.sql, crates/storage/src/lib.rs, crates/storage/src/migrations.rs, crates/storage/src/registry.rs, config/market_profile.exness_fx_v0_1.toml, config/market_profile.exness_crypto_v0_1.toml, config/market_profile.binance_spot_v0_1.toml, config/provider_health.thresholds_v0_1.toml, apps/worker/tests/p0a07_registry_market_profile.rs, docs/reports/P0A-07.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | ya (`0021_versioned_registry_profiles.sql`, sesudah `0020` milik PR #154; sementara 0020 didaftarkan kosong sampai #154 masuk) |
 | Paralel dengan | — |
 | Branch | feat/p0a-07-a09-registry-market-profile |
@@ -292,8 +292,8 @@ Setiap mutasi diuji satu per satu pada worktree terpisah dan **wajib gagal saat 
 | B — Design | Batas crate (`domain` murni tanpa I/O jaringan/SQLite), ADR-031 (`Decimal`), ADR-032 (TOML ber-hash), pemisahan spesifikasi vs derived metrics (ARCHITECTURE Bab 7.4), bebas bentrok `P0A-22` & `P0C-01` | PASS — tanpa dependensi baru; tidak menyentuh `runner.rs`, `crates/saksi-stats`, `crates/risk-event`; `MarketProfile` lama dipertahankan |
 | C — PoC | PoC-1 (verifikasi grid desimal & histori bar vs kondisi provider lokal tanpa jaringan) dan PoC-2 (trigger append-only `0021` & query plan `as_of`) terbukti sebelum implementasi penuh | PASS — PoC-1 `PROBLEMS: []`; PoC-2 trigger, query plan, upgrade v20→v21; tambahan retrospektif 1 Jul 2026 ditolak mode ketat dan berlabel mode retrospektif |
 | D — Implementation | `cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, test gagal sebelum implementasi & hijau sesudahnya, mutasi `M1`–`M16` 16/16 `KILLED` | PASS — fmt bersih; clippy exit 0; suite penuh 1063 passed/0 failed/1 ignored (commit `9ad9f5c`) + test Equity terarah 10/10; M1–M16 16/16 `KILLED` (`mutasi-p0a07.log`) |
-| E — System | Regresi seluruh suite workspace (termasuk sampel BEI dengan `AIGES_BEI_SAMPLES_DIR`, suite Python SAKSI, dan rebuild digest) lulus tanpa penurunan jumlah test | PASS lokal Rust (1063 passed/0 failed/1 ignored); digest demo EWMAC tetap; `validate-signals` 0 `MISMATCH`; suite Python SAKSI dijalankan CI |
-| F — Evidence | Laporan `docs/reports/P0A-07.md` lengkap 10 bagian; `aiges-audit roadmap-status` dan `aiges-audit secret-scan --ref HEAD` lulus | PASS — roadmap-status `ROADMAP_STATUS_OK`; secret-scan dijalankan sebelum push |
+| E — System | Regresi seluruh suite workspace (termasuk sampel BEI dengan `AIGES_BEI_SAMPLES_DIR`, suite Python SAKSI, dan rebuild digest) lulus tanpa penurunan jumlah test | PASS — lokal Rust 1063 passed/0 failed/1 ignored; digest demo EWMAC tetap; `validate-signals` 0 `MISMATCH`; CI PR #157 4/4 sukses pada kepala 4818f74 |
+| F — Evidence | Laporan `docs/reports/P0A-07.md` lengkap 10 bagian; `aiges-audit roadmap-status` dan `aiges-audit secret-scan --ref HEAD` lulus | PASS — roadmap-status `ROADMAP_STATUS_OK`; secret-scan findings=0 exit 0 |
 
 ## 7. Selesai bila
 
