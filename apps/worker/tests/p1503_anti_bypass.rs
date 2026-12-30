@@ -1746,6 +1746,26 @@ mod disp {
         OpenPositionRequest::new(instrument, side, volume, sl, price, constraints())
     }
 
+    /// Kode alasan yang diharapkan per kasus (pemeriksaan yang seharusnya menahan).
+    fn expected_reason(name: &str) -> &'static str {
+        match name {
+            "token_account" => "entry_not_active",
+            "token_symbol" => "symbol_mismatch",
+            "token_direction" => "price_worse_than_bound",
+            "token_direction_price_ok" => "direction_mismatch",
+            "token_account_active" => "account_mismatch",
+            "token_volume" => "volume_exceeds_bound",
+            "token_price" => "price_worse_than_bound",
+            "token_sl" => "stop_loss_mismatch",
+            "send_symbol" => "authorization_mismatch",
+            "send_direction" => "stop_loss_price must be above",
+            "send_volume" => "volume_exceeds_bound",
+            "send_price" => "price_worse_than_bound",
+            "send_sl" => "stop_loss_mismatch",
+            _ => unreachable!("{name}"),
+        }
+    }
+
     /// Kriteria 2: token kedaluwarsa.
     #[test]
     fn k2_expired_token_sends_zero_requests() {
@@ -1757,6 +1777,7 @@ mod disp {
         let out = d.submit(&id, tok, make_open_req());
         println!("K2 expired: {out:?}");
         assert!(not_sent(&out), "{out:?}");
+        assert!(format!("{out:?}").contains("token_expired"), "{out:?}");
         d.assert_zero_new("expired token");
     }
 
@@ -1773,6 +1794,10 @@ mod disp {
         let out = d.submit(&legit, tok, make_open_req());
         println!("K2 resubmit filled order: {out:?}");
         assert!(not_sent(&out), "{out:?}");
+        assert!(
+            format!("{reissue:?}").contains("UNIQUE") || format!("{reissue:?}").contains("token"),
+            "{reissue:?}"
+        );
         d.assert_zero_new("used token / resubmitted order");
     }
 
@@ -1923,6 +1948,7 @@ mod disp {
         ];
         let mut d = Disp::new();
         let mut leaks = Vec::new();
+        let mut wrong_reason = Vec::new();
         for (name, tweak, otweak, open) in cases {
             d.refresh();
             let id = d.next_id(name);
@@ -1939,8 +1965,16 @@ mod disp {
             if sent != 0 || matches!(out, Ok(OrderSubmissionOutcome::Filled { .. })) {
                 leaks.push(name);
             }
+            let reason = expected_reason(name);
+            if !format!("{out:?}").contains(reason) {
+                wrong_reason.push(format!("{name}: expected {reason}, got {out:?}"));
+            }
         }
         assert!(leaks.is_empty(), "mismatch leaks: {leaks:?}");
+        assert!(
+            wrong_reason.is_empty(),
+            "held by another check: {wrong_reason:#?}"
+        );
         d.assert_zero_new("mismatched token");
     }
 
@@ -1961,6 +1995,10 @@ mod disp {
             println!(
                 "K2 token origin {origin:?}: {:?}",
                 r.as_ref().map(|t| t.token_id().to_string())
+            );
+            assert!(
+                format!("{:?}", r.as_ref().err()).contains("forbidden_origin"),
+                "{origin:?} token must be refused at issue"
             );
             if let Ok(tok) = r {
                 d.order(&id, |o| o.origin = origin);
