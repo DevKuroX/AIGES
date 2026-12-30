@@ -163,8 +163,9 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
     let Some((fill_pos, fill_rec)) = fill else {
         out.status = match cancel_t {
             Some(c) if c <= s.expiry => {
-                out.cancel_t = Some(c);
                 if input.cancel_confirmed {
+                    // Bab 4.3 (lead, B-A4): `cancel_t` is reported for CANCELLED only.
+                    out.cancel_t = Some(c);
                     FillStatus::Cancelled
                 } else {
                     FillStatus::CancelUnconfirmed
@@ -196,14 +197,16 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
         if in_any(input.non_tradable, q.t) {
             continue;
         }
-        if out.stale_mark.is_none()
-            && input
-                .non_tradable
-                .iter()
-                .any(|iv| iv.start > prev_t && iv.start <= q.t)
+        if input
+            .non_tradable
+            .iter()
+            .any(|iv| iv.start > prev_t && iv.start <= q.t)
         {
+            // Bab 4.3 (B-A4): the mark before the last closure is kept.
+            if out.stale_mark.is_none() {
+                out.notes.push(FillNote::FrozenNonTradable);
+            }
             out.stale_mark = Some(prev_mark);
-            out.notes.push(FillNote::FrozenNonTradable);
         }
         let (sl_hit, tp_hit) = protective_hits(&levels, q, tick);
         if let Some(max_gap) = p.quality.max_feed_gap_ms {
@@ -224,7 +227,7 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
             FillDirection::Long => q.bid.saturating_sub(slip),
             FillDirection::Short => q.ask.saturating_add(slip),
         };
-        let due = due_event(&accepted, fill_rec.t, latency, q.t);
+        let due = due_event(&accepted, latency, q.t);
         let hit = if sl_hit {
             Some((market, ExitReason::Sl))
         } else if let (true, Some(tp)) = (tp_hit, levels.tp) {
@@ -250,12 +253,14 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
         prev_mark = exit_side(levels.dir, q);
     }
 
-    // Bar-only exits after the tick record ends (SAKSI-C03, K-58 butir 1).
+    // Bar-only exits after the tick record ends (SAKSI-C03, K-58 butir 1). A bar counts
+    // when it closes after the last tick (Bab 4.3, B-A1), even if it opened earlier.
     if exit.is_none() && !incomplete {
+        let last_tick_t = usable.iter().map(|x| x.t).max().unwrap_or(fill_rec.t);
         let mut bars: Vec<_> = input
             .bars_after_fill
             .iter()
-            .filter(|b| b.open_t >= prev_t)
+            .filter(|b| b.close_t > last_tick_t)
             .collect();
         bars.sort_by_key(|b| b.open_t);
         for b in bars {
@@ -271,7 +276,10 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
                     levels.tp.is_some_and(|tp| b.low <= tp.saturating_sub(tick)),
                 ),
             };
-            let ev_due = due_event(&accepted, fill_rec.t, latency, b.close_t).is_some();
+            let ev_due = due_event(&accepted, latency, b.close_t).is_some();
+            let timeout_due = b.close_t >= s.timeout;
+            // The touch may precede the position: never let that path favour the result.
+            let before_fill = b.open_t < fill_rec.t;
             if sl_hit {
                 let price = match levels.dir {
                     FillDirection::Long => levels.sl.min(b.open).saturating_sub(slip),
@@ -283,6 +291,9 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
                 } else if ev_due {
                     out.ambiguous = true;
                     out.notes.push(FillNote::BarSlAndExitEventAmbiguous);
+                } else if before_fill {
+                    out.ambiguous = true;
+                    out.notes.push(FillNote::BarStartsBeforeFillAmbiguous);
                 }
                 exit = Some(ExitRecord {
                     t: b.close_t,
@@ -290,6 +301,11 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
                     price,
                     reason: ExitReason::Sl,
                 });
+                break;
+            }
+            if tp_hit && (before_fill || ev_due || timeout_due) {
+                out.notes.push(FillNote::BarTpUnresolved);
+                incomplete = true;
                 break;
             }
             if let (true, Some(tp)) = (tp_hit, levels.tp) {
@@ -301,7 +317,7 @@ pub fn simulate_fill(input: &FillInput<'_>) -> Result<FillOutcome, FillError> {
                 });
                 break;
             }
-            if ev_due || b.close_t >= s.timeout {
+            if ev_due || timeout_due {
                 out.notes.push(FillNote::BarOnlyMarketExitNoQuote);
                 incomplete = true;
                 break;
@@ -352,11 +368,13 @@ fn protective_hits(levels: &Levels, q: &Quote, tick: i64) -> (bool, bool) {
     }
 }
 
-/// First accepted event of the open position whose execution time `t + latency` has come.
-fn due_event(accepted: &[&ExitEvent], fill_t: TimeMs, latency: i64, t: TimeMs) -> Option<usize> {
+/// First accepted event whose execution time `t + latency` has come. An event issued before
+/// the fill still applies to the position (`SAKSI-C11`, Bab 4.3, B-A2); the caller only
+/// offers quotes after the filling one.
+fn due_event(accepted: &[&ExitEvent], latency: i64, t: TimeMs) -> Option<usize> {
     accepted
         .iter()
-        .position(|e| e.t >= fill_t && e.t.saturating_add(latency) <= t)
+        .position(|e| e.t.saturating_add(latency) <= t)
 }
 
 fn finish_event_log(
@@ -369,12 +387,12 @@ fn finish_event_log(
     for (i, e) in accepted.iter().enumerate() {
         let result = if consumed == Some(i) {
             ExitEventResult::Executed
-        } else if fill_t.is_none_or(|f| e.t < f) {
+        } else if fill_t.is_none() {
             ExitEventResult::NotApplicableNoPosition
         } else if exit.is_some() {
             ExitEventResult::NotApplicableClosed
         } else {
-            ExitEventResult::PendingNoQuote
+            ExitEventResult::Pending
         };
         out.exit_event_log.push(ExitEventLogEntry {
             event_id: e.event_id.clone(),

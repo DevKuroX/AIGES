@@ -16,7 +16,7 @@ use rust_decimal::Decimal;
 use std::fmt;
 
 /// Version of this fill model; carried by every [`FillOutcome`].
-pub const FILL_SIMULATOR_VERSION: &str = "aiges-saksi-fill-v0.1.0";
+pub const FILL_SIMULATOR_VERSION: &str = "aiges-saksi-fill-v0.2.0";
 
 /// UTC milliseconds since the Unix epoch.
 pub type TimeMs = i64;
@@ -311,7 +311,7 @@ pub enum ExitEventResult {
     IgnoredOtherSignal,
     NotApplicableClosed,
     NotApplicableNoPosition,
-    PendingNoQuote,
+    Pending,
 }
 
 impl ExitEventResult {
@@ -323,7 +323,7 @@ impl ExitEventResult {
             Self::IgnoredOtherSignal => "ignored_other_signal",
             Self::NotApplicableClosed => "not_applicable_closed",
             Self::NotApplicableNoPosition => "not_applicable_no_position",
-            Self::PendingNoQuote => "pending_no_quote",
+            Self::Pending => "pending",
         }
     }
 }
@@ -343,6 +343,8 @@ pub enum FillNote {
     FrozenNonTradable,
     BarSlAndTpAmbiguous,
     BarSlAndExitEventAmbiguous,
+    BarStartsBeforeFillAmbiguous,
+    BarTpUnresolved,
     BarOnlyMarketExitNoQuote,
     FeedGapSpansLevel { from: TimeMs, to: TimeMs },
     ConversionUnavailable,
@@ -376,6 +378,12 @@ impl fmt::Display for FillNote {
             Self::BarSlAndExitEventAmbiguous => {
                 f.write_str("SL and exit event inside one bar without ticks: SL first (SAKSI-C03)")
             }
+            Self::BarStartsBeforeFillAmbiguous => f.write_str(
+                "SL inside a bar that opened before the fill: SL first, ambiguous (SAKSI-C03)",
+            ),
+            Self::BarTpUnresolved => f.write_str(
+                "TP inside a bar that opened before the fill or with a due market exit: unresolved",
+            ),
             Self::BarOnlyMarketExitNoQuote => {
                 f.write_str("market exit due inside a bar without ticks; no executable quote")
             }

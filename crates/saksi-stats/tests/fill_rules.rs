@@ -795,3 +795,228 @@ fn conversion_ignores_later_seq_at_the_exit_millisecond() {
         before.money
     );
 }
+
+// ------------------------------------------- P0C-01-B-FIX: lead decisions 1-5 (Bab 4.3)
+
+const H: i64 = 3_600_000;
+const FILL_T: i64 = T0 + 600; // E-01 fill quote
+
+fn bar_at(open_t: i64, close_t: i64, high: i64, low: i64) -> Bar {
+    Bar {
+        open_t,
+        close_t,
+        open: 110_000,
+        high,
+        low,
+        close: 110_000,
+    }
+}
+
+#[test]
+fn d1_bar_counts_when_it_closes_after_the_last_tick() {
+    // Last tick at 10:30; bar 10:00..close breaks the SL.
+    let last = T0 + 10 * H + H / 2;
+    for (close, want) in [
+        (last - 1, FillStatus::OpenAtEnd),
+        (last, FillStatus::OpenAtEnd),
+        (last + 1, FillStatus::FilledClosed),
+    ] {
+        let mut f = base();
+        f.quotes.push(q(last, 3, 109_990, 110_000));
+        f.bars_after_fill = vec![bar_at(T0 + 10 * H, close, 110_060, 109_700)];
+        let o = both(&f);
+        assert_eq!(o.status, want, "close last{:+}", close - last);
+        if want == FillStatus::FilledClosed {
+            let x = o.exit.expect("exit");
+            assert_eq!((x.reason, x.t, x.price), (ExitReason::Sl, close, 109_798));
+            assert!(!o.ambiguous, "bar opened after the fill");
+        }
+    }
+}
+
+#[test]
+fn d1_sl_in_bar_opening_before_fill_counts_and_is_ambiguous() {
+    for (open, ambiguous) in [(FILL_T - 1, true), (FILL_T, false), (FILL_T + 1, false)] {
+        let mut f = base();
+        f.bars_after_fill = vec![bar_at(open, FILL_T + H, 110_060, 109_700)];
+        let o = both(&f);
+        assert_eq!(
+            o.exit.map(|x| x.reason),
+            Some(ExitReason::Sl),
+            "open fill{:+}",
+            open - FILL_T
+        );
+        assert_eq!(o.ambiguous, ambiguous, "open fill{:+}", open - FILL_T);
+    }
+}
+
+#[test]
+fn d1_tp_in_bar_opening_before_fill_is_incomplete() {
+    for (open, want) in [
+        (FILL_T - 1, FillStatus::Incomplete),
+        (FILL_T, FillStatus::FilledClosed),
+        (FILL_T + 1, FillStatus::FilledClosed),
+    ] {
+        let mut f = base();
+        f.signal.tp = Some(PriceInput::Points(110_500));
+        f.bars_after_fill = vec![bar_at(open, FILL_T + H, 110_600, 109_900)];
+        let o = both(&f);
+        assert_eq!(o.status, want, "open fill{:+}", open - FILL_T);
+        assert!(!o.ambiguous);
+    }
+}
+
+#[test]
+fn d2_tp_with_due_exit_event_in_same_bar_is_incomplete() {
+    let close = FILL_T + H;
+    for (exec, want) in [
+        (close - 1, FillStatus::Incomplete),
+        (close, FillStatus::Incomplete),
+        (close + 1, FillStatus::FilledClosed),
+    ] {
+        let mut f = base();
+        f.signal.tp = Some(PriceInput::Points(110_500));
+        f.bars_after_fill = vec![bar_at(FILL_T + 1, close, 110_600, 109_900)];
+        f.has_exit_events = true;
+        f.exit_events = vec![ExitEvent {
+            event_id: "XD2".into(),
+            signal_id: f.signal.signal_id.clone(),
+            seq: 1,
+            t: exec - LAT,
+        }];
+        let o = both(&f);
+        assert_eq!(o.status, want, "event exec close{:+}", exec - close);
+        if want == FillStatus::FilledClosed {
+            assert_eq!(o.exit.map(|x| x.reason), Some(ExitReason::Tp));
+        }
+    }
+}
+
+#[test]
+fn d2_tp_with_due_timeout_in_same_bar_is_incomplete_and_sl_still_wins() {
+    let close = FILL_T + H;
+    for (timeout, want) in [
+        (close - 1, FillStatus::Incomplete),
+        (close, FillStatus::Incomplete),
+        (close + 1, FillStatus::FilledClosed),
+    ] {
+        let mut f = base();
+        f.signal.tp = Some(PriceInput::Points(110_500));
+        f.signal.timeout = timeout;
+        f.bars_after_fill = vec![bar_at(FILL_T + 1, close, 110_600, 109_900)];
+        assert_eq!(both(&f).status, want, "timeout close{:+}", timeout - close);
+    }
+    // SL in the same bar keeps priority (K-58 butir 1).
+    let mut f = base();
+    f.signal.tp = Some(PriceInput::Points(110_500));
+    f.signal.timeout = close;
+    f.bars_after_fill = vec![bar_at(FILL_T + 1, close, 110_600, 109_700)];
+    let o = both(&f);
+    assert_eq!(o.exit.map(|x| x.reason), Some(ExitReason::Sl));
+    assert!(o.ambiguous);
+}
+
+#[test]
+fn d3_event_issued_before_fill_closes_the_position_on_first_quote_after_fill() {
+    // Order rests, then fills at 5h; next quote at 6h.
+    let fill_t = T0 + 5 * H;
+    let next = T0 + 6 * H;
+    for (exec, exit_t) in [(next - 1, Some(next)), (next, Some(next)), (next + 1, None)] {
+        let mut f = resting_with_cross(Some(fill_t));
+        f.quotes.push(q(next, 2, 110_000, 110_010));
+        f.has_exit_events = true;
+        f.exit_events = vec![ExitEvent {
+            event_id: "XD3".into(),
+            signal_id: f.signal.signal_id.clone(),
+            seq: 1,
+            t: fill_t - 200,
+        }];
+        // Event time fixed 200 ms before the fill; latency moves its execution time.
+        f.params.latency_ms = exec - (fill_t - 200);
+        let o = both(&f);
+        assert_eq!(o.fill.map(|x| x.t), Some(fill_t));
+        assert_eq!(o.exit.map(|x| x.t), exit_t, "exec next{:+}", exec - next);
+        let want = if exit_t.is_some() {
+            ExitEventResult::Executed
+        } else {
+            ExitEventResult::Pending
+        };
+        assert_eq!(o.exit_event_log[0].result, want);
+    }
+    // No position at all: not applicable.
+    let mut f = resting_with_cross(None);
+    f.has_exit_events = true;
+    f.exit_events = vec![ExitEvent {
+        event_id: "XD3".into(),
+        signal_id: f.signal.signal_id.clone(),
+        seq: 1,
+        t: T0 + H,
+    }];
+    let o = both(&f);
+    assert_eq!(
+        o.exit_event_log[0].result,
+        ExitEventResult::NotApplicableNoPosition
+    );
+}
+
+fn swap_case(fill_t: i64, exit_t: i64) -> u32 {
+    let (mut f, _) = load("E-16");
+    f.quotes = vec![
+        q(fill_t, 0, 110_030, 110_040),
+        q(exit_t, 1, 110_100, 110_110),
+    ];
+    f.exit_events[0].t = exit_t - LAT;
+    let o = both(&f);
+    assert_eq!(o.exit.map(|x| x.t), Some(exit_t));
+    o.money.expect("money").swap_detail.expect("swap").nights
+}
+
+#[test]
+fn d4_rollover_counts_when_open_before_and_closed_at_or_after() {
+    let mon = T0 + 21 * H; // Mon 21:00 rollover, multiplier 1
+    let wed = T0 + 2 * DAY + 21 * H; // Wed 21:00 rollover, multiplier 3
+    let exit = T0 + 3 * DAY + 10 * H;
+    // Opening side: buka < r.
+    assert_eq!(swap_case(mon - 1, exit), 5);
+    assert_eq!(swap_case(mon, exit), 4);
+    assert_eq!(swap_case(mon + 1, exit), 4);
+    // Closing side: r <= tutup.
+    let open = T0 + 10 * H + 600;
+    assert_eq!(swap_case(open, wed - 1), 2);
+    assert_eq!(swap_case(open, wed), 5);
+    assert_eq!(swap_case(open, wed + 1), 5);
+}
+
+#[test]
+fn d5_cancel_t_only_for_cancelled() {
+    let start = T0 + H;
+    for confirmed in [true, false] {
+        let mut f = resting_with_cross(None);
+        f.lockouts = vec![lockout(start, start + 60_000)];
+        f.cancel_confirmed = confirmed;
+        let o = both(&f);
+        assert_eq!(o.cancel_t.is_some(), confirmed, "confirmed {confirmed}");
+    }
+}
+
+#[test]
+fn d5_stale_mark_is_last_price_before_the_last_closure() {
+    let mut f = base();
+    let c1 = T0 + 2 * H;
+    let c2 = T0 + 6 * H;
+    f.quotes.push(q(c1 - H, 3, 110_010, 110_020));
+    f.quotes.push(q(c1 + 2 * H, 4, 110_015, 110_025));
+    f.quotes.push(q(c2 - 1, 5, 110_005, 110_015));
+    f.quotes.push(q(c2 + 2 * H, 6, 110_011, 110_021));
+    f.non_tradable = vec![lockout(c1, c1 + H), lockout(c2, c2 + H)];
+    let o = both(&f);
+    assert_eq!(o.stale_mark, Some(110_005));
+    // Filled exactly when a closure ends: never frozen, no stale mark.
+    let mut g = base();
+    g.non_tradable = vec![lockout(FILL_T - H, FILL_T)];
+    g.quotes = vec![
+        q(FILL_T, 0, 110_030, 110_040),
+        q(FILL_T + H, 1, 110_031, 110_041),
+    ];
+    assert_eq!(both(&g).stale_mark, None);
+}

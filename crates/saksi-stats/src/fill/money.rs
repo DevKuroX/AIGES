@@ -190,7 +190,7 @@ pub(crate) fn compute_money(
     })
 }
 
-/// Sum of rollover multipliers for rollovers `r` with `from <= r < to`.
+/// Sum of rollover multipliers for rollovers `r` with `from < r <= to` (Bab 4.3, B-A3).
 fn weighted_nights(from: TimeMs, to: TimeMs, minute: u32, mult: &[u32; 7]) -> u32 {
     if to <= from {
         return 0;
@@ -223,7 +223,7 @@ fn weighted_nights(from: TimeMs, to: TimeMs, minute: u32, mult: &[u32; 7]) -> u3
 
 fn night(day: i64, from: TimeMs, to: TimeMs, offset: i64, mult: &[u32; 7]) -> u64 {
     let r = day.saturating_mul(DAY_MS).saturating_add(offset);
-    if from <= r && r < to {
+    if from < r && r <= to {
         // 1970-01-01 was a Thursday; index 0 is Monday.
         let wd = (day + 3).rem_euclid(7) as usize;
         u64::from(mult[wd])

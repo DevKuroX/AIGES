@@ -82,6 +82,15 @@ Order tidak dibuat, diperiksa berurutan: `LOCKOUT` aktif pada `t0` → `NOT_CREA
 
 `R_at_fill` (diagnostik) kosong bila `planned_risk_at_fill <= 0`, misalnya saat harga melompati SL sebelum order terisi. Kecocokan A dan B membandingkan semua field kecuali teks bebas `notes`.
 
+**Keputusan lead (audit PR #161, wewenang K-57; `P0C-01-B-A1`..`A4`):**
+
+1. Bar sesudah fill dipakai bila `close_t > waktu tick terakhir`. Bila bar itu mulai sebelum order terisi, sentuhannya bisa terjadi sebelum posisi ada: SL tetap dihitung dengan `ambiguous = true`; TP tidak dihitung dan hasilnya `INCOMPLETE`. Asumsi jalur tidak boleh menguntungkan hasil (`SAKSI-C03`).
+2. TP dan event exit atau timeout yang sudah berlaku di bar yang sama, tanpa SL: `INCOMPLETE`. SL tetap menang (K-58 butir 1).
+3. Event exit milik sinyal yang sama berlaku untuk posisi yang terisi sesudah event terbit, pada quote pertama sesudah pengisian dengan `t >= event + latency`. Tanpa posisi sama sekali: `not_applicable_no_position`.
+4. Rollover dihitung bila `buka < r <= tutup`.
+5. `cancel_t` hanya untuk `CANCELLED`; event yang belum tereksekusi berlabel `pending`; `stale_mark` = harga terakhir sebelum penutupan terakhir.
+6. Tetap: tanpa nol negatif; risiko sizing dikonversi pada `account_eval_t`; tanpa kurs = `INCOMPLETE`; `zone_flag` kosong untuk pengisian di harga limit; event atau timeout di bar tanpa quote = `INCOMPLETE`. Evaluator A menyusul di P0C-04.
+
 **Di luar scope:** portfolio (`P0C-02`), penulisan ledger dan migrasi (`P0C-03`), sweep sensitivitas (`P0C-04`), pemanggilan dari job. Sampai `P0C-02` dan `P0C-03` selesai, hasil batch ini ditulis **"Modul saja"** di STATUS.
 
 **Tidak boleh disentuh:** `crates/risk-event/`, `crates/research/`, `apps/worker/src/ewmac_job.rs` (beku selama forward, K-57).
