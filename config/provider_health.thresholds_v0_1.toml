@@ -1,0 +1,33 @@
+# AIGES provider health thresholds (`FR-DATA-12` P0-A design, P0A-07 D5 Opsi A).
+#
+# These thresholds are exploratory design data, not a runtime daemon. They map
+# synthetic/series metrics to HEALTHY | DEGRADED | CRITICAL; a metric at or above
+# `critical` is CRITICAL, at or above `degraded` is DEGRADED, otherwise HEALTHY.
+# The worst metric wins (monotonic). Drift metrics are NotApplicable when the
+# provider capability does not supply `source_published_at`.
+version = "provider-health-thresholds-v0.1"
+status = "exploratory_p0_design"
+
+[gap_rate_1h]
+degraded = "0.02"
+critical = "0.05"
+
+[gap_rate_6h]
+degraded = "0.03"
+critical = "0.08"
+
+[gap_rate_24h]
+degraded = "0.05"
+critical = "0.10"
+
+[staleness_rate]
+degraded = "0.02"
+critical = "0.05"
+
+[drift_mean_ms]
+degraded = "500"
+critical = "2000"
+
+[drift_p95_ms]
+degraded = "1000"
+critical = "5000"

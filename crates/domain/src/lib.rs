@@ -31,8 +31,13 @@ pub use config::{
     load_event_gate_config, load_event_gate_config_from_str, load_gap_profile_config,
     load_gap_profile_config_from_str, load_gap_profile_v2, load_gap_profile_v2_from_str,
     load_market_profile_spec, load_market_profile_spec_from_str, load_master_rules,
-    load_master_rules_from_str, load_tier1_master_rules, load_tier1_master_rules_from_str,
-    load_venue_holidays_config, load_venue_holidays_config_from_str, GapProfileConfigV2,
+    load_master_rules_from_str, load_provider_health_thresholds,
+    load_provider_health_thresholds_from_str, load_registry_profile_bundle,
+    load_registry_profile_bundle_from_str, load_tier1_master_rules,
+    load_tier1_master_rules_from_str, load_venue_holidays_config,
+    load_venue_holidays_config_from_str, GapProfileConfigV2, PROVIDER_HEALTH_THRESHOLDS_STATUS,
+    PROVIDER_HEALTH_THRESHOLDS_VERSION, REGISTRY_PROFILE_BUNDLE_STATUS,
+    REGISTRY_PROFILE_BUNDLE_VERSION,
     GapProfileInstrumentV2, GapQuantiles, CONFIG_STATUS_EXPLORATORY_OD03,
     COST_MODEL_IDX_EXPLORATORY_VERSION, COST_MODEL_SYNTHETIC_FOREX_VERSION,
     EVENT_GATE_EXPLORATORY_P0_SOURCE, EVENT_GATE_EXPLORATORY_P0_STATUS,
@@ -166,9 +171,14 @@ pub use preregistration::{
     SWAP_ZERO_EXPLORATORY_LABEL,
 };
 pub use profile::{
-    DataWindow, DerivedMarketMetrics, DerivedMetric, MarketProfile, MarketProfileDerivation,
-    MarketProfileSpec, TickSizeTier, ATR_PCT_FORMULA_VERSION, AVG_DAILY_VALUE_IDR_FORMULA_VERSION,
+    evaluate_provider_health, resolve_profile_at, DataWindow, DerivedMarketMetrics, DerivedMetric,
+    ListingMarketProfile, LookupPolicy, MarketProfile, MarketProfileDerivation, MarketProfileSpec,
+    ProfileLookupError, ProfileOriginMode, ProfileValidity, ProviderHealthMetrics,
+    ProviderHealthStatus, ProviderHealthThresholdPair, ProviderHealthThresholdsSpec,
+    ProviderMetricValue, RegistryProfileBundle, ResolvedMarketProfile, TickSizeTier,
+    ATR_PCT_FORMULA_VERSION, AVG_DAILY_VALUE_IDR_FORMULA_VERSION,
     ESTIMATED_SPREAD_BPS_ASSUMED_FORMULA_VERSION, ESTIMATED_SPREAD_BPS_FORMULA_VERSION,
+    RETROSPECTIVE_PROFILE_DISCLOSURE,
 };
 pub use provenance::{
     utc_from_text, utc_to_text, DataOriginClass, IntegrityReport, PointInTime, ProvenanceRecord,
