@@ -27,7 +27,7 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 2. Wajib dibaca
 
-- PRD: FR-BOT-06..FR-BOT-10, FR-BOT-13, FR-RISK-14, FR-RISK-18
+- PRD: FR-BOT-09, FR-BOT-13, FR-RISK-14, FR-RISK-18 (runtime). `FR-BOT-06` s.d. `-08` di P15-04, `FR-BOT-10` di P15-03
 - ARCHITECTURE: ARCHITECTURE Bab 5, 12
 - ROADMAP: P1-E5; milestone [`milestones/P1_EXPANSION.md`](../milestones/P1_EXPANSION.md)
 - [`STATUS.md`](../STATUS.md) baris task terkait, dan log temuan yang relevan

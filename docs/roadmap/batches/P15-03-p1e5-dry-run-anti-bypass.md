@@ -8,13 +8,13 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | apps/worker/, crates/risk-event/, docs/reports/P15-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | apps/worker/, crates/risk-event/, docs/reports/bug_finding.md, docs/reports/P15-03.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p15-03-p1e5-dry-run-anti-bypass |
 | Laporan | docs/reports/P15-03.md |
 
-> **Status Draft.** Batch ini memetakan pekerjaan ke depan agar seluruh jalur 0→live terlihat. Isinya baru kerangka. Auditor melengkapi Bab 3–5 (keputusan owner, pekerjaan rinci, mutasi) dan memvalidasi `Touches` serta `Paralel dengan` saat dependensinya hampir selesai, lalu status naik ke `Siap`. **Jangan dikerjakan selama masih Draft.**
+> **Status Draft**, isi Bab 3–5 sudah dilengkapi lead (30 Des 2026). Naik ke `Siap` saat P15-02 `Selesai`. Jangan dikerjakan selama masih Draft.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
@@ -34,15 +34,19 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+K-57: wajib `Selesai` sebelum rilis demo 12 Jan 2027. K-21 dan K-23: untuk order manual, batas risiko hanya memperingatkan, sedangkan kill switch dan kondisi `FR-BOT-29` (b) menolak; untuk bot semuanya menolak.
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+1. **Daftar jalur.** Setiap cara yang mungkin menghasilkan request order: Engine API, CLI, dispatcher, adapter, alat uji, tulis langsung ke DB, proses kedua, dan DB dari versi lama. Daftar dibuat dari kode dan dijaga test, supaya jalur baru membuat test gagal.
+2. **Serangan lewat proses nyata** lawan server tiruan yang menghitung request. Lulus hanya bila hitungannya 0. Minimal: tanpa token; token kedaluwarsa, sudah dipakai, milik akun lain, simbol, arah, volume, harga, atau SL berbeda; token dibuat dengan SQL langsung; kill switch ditekan di setiap titik antara persetujuan dan pengiriman; entry terkunci sesudah restart; rekonsiliasi mismatch, gagal, atau basi; status order sebelumnya `UNKNOWN`; permintaan `MANUAL` dari bot, worker, AI, atau MCP.
+3. **Pemeriksaan sebelum entry (`FR-RISK-08`):** spread tidak wajar, harga basi, latency, dan kesehatan provider menahan order. Angka ambangnya dari config; bila belum diputuskan owner, order ditahan dan alasannya disebut.
+4. **Skenario pipeline (`FR-SAKSI-12`):** penolakan Risk, kedaluwarsa, replay, pemulihan sesudah crash, dan HOLD, dengan hasil tercatat per skenario dan exit bukan nol bila satu gagal.
+5. Dijalankan ulang sesudah endpoint order (P21-04) masuk; jalur baru wajib ikut daftar di butir 1.
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+Mutasi wajib tertangkap: setiap pemeriksaan di butir 2 dan 3 dicabut satu per satu. Uji yang lulus karena server tiruan mati atau proses tidak jalan harus dianggap gagal: setiap serangan didahului satu order sah yang terbukti sampai ke server.
 
 ## 6. Validation gates
 

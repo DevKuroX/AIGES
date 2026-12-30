@@ -3,18 +3,18 @@
 | Field | Nilai |
 |---|---|
 | ID | P0B-07 |
-| Status | Draft |
+| Status | Siap |
 | Task | B-08 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | crates/research/src/validator.rs, crates/research/src/lib.rs, docs/reports/P0B-07.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
+| Touches | crates/research/src/validator.rs, crates/research/src/lib.rs, crates/storage/src/ewmac.rs (pembaca saja), apps/worker/src/main.rs, apps/worker/tests/p0b07_signal_validator.rs, docs/reports/bug_finding.md, docs/reports/P0B-07.md, docs/roadmap/STATUS.md, docs/roadmap/ROADMAP.md |
 | Migrasi | tidak |
 | Paralel dengan | — |
 | Branch | feat/p0b-07-b08-signal-validator |
 | Laporan | docs/reports/P0B-07.md |
 
-> **Status Draft.** Batch ini memetakan pekerjaan ke depan agar seluruh jalur 0→live terlihat. Isinya baru kerangka. Auditor melengkapi Bab 3–5 (keputusan owner, pekerjaan rinci, mutasi) dan memvalidasi `Touches` serta `Paralel dengan` saat dependensinya hampir selesai, lalu status naik ke `Siap`. **Jangan dikerjakan selama masih Draft.**
+> **Status Siap** (lead, 30 Des 2026, K-57). Dependensi B-02 `Selesai`.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 
@@ -34,15 +34,25 @@ Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepa
 
 ## 3. Keputusan owner yang berlaku
 
-_Diisi saat batch naik ke Siap._
+K-49 (histori harga tetap tertutup), K-48 dan K-51 (spesifikasi EWMAC, "satu kesempatan per pergantian" `P-06`), K-56 (data sintetis atau forward yang terdaftar), K-57 (parameter EWMAC tidak berubah selama forward).
+
+Angka umur maksimum dan cooldown **tidak dikarang**. Untuk EWMAC keduanya sudah ada di spesifikasi: masa berlaku = `expiry_utc` kandidat, cooldown = satu kesempatan per `reversal_id`. Strategi tanpa aturan tertulis ditolak `validator_rule_missing`.
 
 ## 4. Pekerjaan
 
-_Diisi saat batch naik ke Siap._
+1. Modul murni `crates/research/src/validator.rs`: masukan berupa keputusan riset, waktu setiap data yang dipakai, waktu pemeriksaan, dan riwayat sinyal yang sudah diterima. Tidak membaca jam sistem atau DB.
+2. Hasil per sinyal: `ACCEPTED`, `REJECTED_LOOKAHEAD`, `REJECTED_STALE`, `REJECTED_DUPLICATE`, `REJECTED_COOLDOWN`, beserta alasan yang bisa dicatat. Urutan pemeriksaan tetap dan look-ahead selalu lebih dulu.
+3. **Look-ahead:** semua bar, kuotasi, event, dan keputusan gerbang yang dipakai sudah tersedia (`known_at`, bukan waktu bar) pada waktu keputusan, dan bar pemicunya sudah tutup. Waktu tidak diketahui = ditolak. Termasuk keputusan gerbang yang umurnya melewati waktu keputusan (`AUD-P0-RESEARCH-06`, bagian umur).
+4. Pemeriksa baca-saja atas keputusan yang sudah tersimpan (`strategy_decisions` dan run terkait) lewat subcommand `validate-signals`: exit bukan nol bila ada pelanggaran, laporan per sinyal.
+5. **Tidak** disambungkan ke jalur `run-ewmac` di batch ini. Digest EWMAC sintetis dan keputusan forward harus tetap identik.
 
 ## 5. Test dan uji mutasi
 
-_Diisi saat batch naik ke Siap._
+- PoC lebih dulu: satu bar dengan `known_at` 1 detik sesudah waktu keputusan ditemukan pada DB sintetis buatan `run-ewmac`; DB yang bersih memberi 0 pelanggaran.
+- Property test: menggeser `known_at` data mana pun ke sesudah waktu keputusan selalu ditolak; menambah data masa depan yang tidak dipakai tidak mengubah hasil.
+- Batas: `known_at` tepat sama dengan waktu keputusan, kedaluwarsa tepat pada `expiry_utc`, sinyal kembar beda urutan masuk, `reversal_id` sama pada instrumen berbeda.
+- Salinan DB demo forward (baca-saja, disiapkan lead) diperiksa; hasilnya dilaporkan apa adanya.
+- Mutasi: pakai waktu bar sebagai ganti `known_at`; `<` menjadi `<=` pada tiap batas; lewati kuotasi; lewati gerbang; dedup tanpa instrumen; cooldown diabaikan; waktu kosong dianggap lolos; exit nol saat ada pelanggaran.
 
 ## 6. Validation gates
 
