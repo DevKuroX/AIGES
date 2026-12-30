@@ -1,4 +1,5 @@
-//! P15-03 PoC: direct SQL token forgery attack against the live order dispatcher.
+//! P15-03 anti-bypass: every order path, attacked with 0 requests expected without valid
+//! permission (`P15-03-A1`: SQL-forged token rows).
 //!
 //! Uses a local ephemeral HTTPS mock Exness server on `127.0.0.1:0` only — zero external
 //! network, zero real credentials, zero contact with `~/.config/aiges`.
@@ -13,13 +14,15 @@ use std::time::Duration as StdDuration;
 
 use aiges_data::providers::exness::ExnessCredentials;
 use aiges_domain::{
-    AuthorizationOrigin, Clock, ConsumeAuthorizationTokenRequest, Decimal, DrawdownLimits,
-    IssueAuthorizationTokenRequest, NewOrderRequest, OrderDirection,
+    AuthorizationOrigin, Clock, DrawdownLimits, IssueAuthorizationTokenRequest, NewOrderRequest,
+    OrderDirection,
 };
 use aiges_execution::{ExnessExecutionAdapter, InstrumentConstraints, OpenPositionRequest, Side};
-use aiges_storage::SqliteMarketStore;
+use aiges_storage::{IssuedAuthorizationToken, SqliteMarketStore};
 use aiges_worker::account_safety::run_reconciliation_cycle;
-use aiges_worker::orders::{submit_manual_order, OrderSubmissionOutcome, SubmitOrderConfig};
+use aiges_worker::orders::{
+    recover_and_reconcile_orders, submit_manual_order, OrderSubmissionOutcome, SubmitOrderConfig,
+};
 use chrono::{DateTime, Utc};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
 use rusqlite::params;
@@ -99,29 +102,6 @@ fn make_issue_req(token_id: &str, account_id: &str) -> IssueAuthorizationTokenRe
     }
 }
 
-fn make_consume_req(
-    token_id: &str,
-    consumption_id: &str,
-    account_id: &str,
-    actor: &str,
-) -> ConsumeAuthorizationTokenRequest {
-    ConsumeAuthorizationTokenRequest {
-        token_id: token_id.to_string(),
-        consumption_id: consumption_id.to_string(),
-        request_hash_sha256: HASH_A.to_string(),
-        account_id: account_id.to_string(),
-        symbol: "EURUSD".to_string(),
-        direction: OrderDirection::Long,
-        requested_volume: dec!(0.01),
-        requested_price: dec!(1.10400),
-        requested_stop_loss: dec!(1.09500),
-        origin: AuthorizationOrigin::Manual,
-        verdict_hash_sha256: HASH_B.to_string(),
-        warnings_hash_sha256: HASH_C.to_string(),
-        actor: actor.to_string(),
-    }
-}
-
 fn make_order_req(order_id: &str, account_id: &str) -> NewOrderRequest {
     NewOrderRequest {
         order_id: order_id.to_string(),
@@ -175,6 +155,10 @@ struct MockState {
     post_positions_count: usize,
     /// Every request other than `GET` (any broker mutation).
     mutation_requests: usize,
+    close_requests: usize,
+    amend_requests: usize,
+    /// Artificial delay of `GET .../snapshot` (broker account read), in milliseconds.
+    snapshot_delay_ms: u64,
     ops: HashMap<String, String>,
     positions: Vec<MockPosition>,
     next_id: u64,
@@ -226,6 +210,9 @@ impl MockExnessServer {
             clock,
             post_positions_count: 0,
             mutation_requests: 0,
+            close_requests: 0,
+            amend_requests: 0,
+            snapshot_delay_ms: 0,
             ops: HashMap::new(),
             positions: Vec::new(),
             next_id: 1000,
@@ -280,6 +267,28 @@ impl MockExnessServer {
 
     fn mutation_requests(&self) -> usize {
         self.state.lock().unwrap().mutation_requests
+    }
+
+    fn close_requests(&self) -> usize {
+        self.state.lock().unwrap().close_requests
+    }
+
+    fn amend_requests(&self) -> usize {
+        self.state.lock().unwrap().amend_requests
+    }
+
+    fn set_snapshot_delay_ms(&self, ms: u64) {
+        self.state.lock().unwrap().snapshot_delay_ms = ms;
+    }
+
+    fn adapter_with_timeout(&self, timeout: StdDuration) -> ExnessExecutionAdapter {
+        ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            TEST_INTERNAL_ACC,
+            test_creds(&self.base_url),
+            &self.cert_pem,
+            timeout,
+        )
+        .expect("build mock adapter")
     }
 }
 
@@ -394,6 +403,10 @@ fn handle_conn(
     }
 
     if method == "GET" && target.ends_with("/snapshot") {
+        let delay = state.lock().unwrap().snapshot_delay_ms;
+        if delay > 0 {
+            thread::sleep(StdDuration::from_millis(delay));
+        }
         let st = state.lock().unwrap();
         let mut positions = Vec::new();
         let mut orders = Vec::new();
@@ -493,11 +506,73 @@ fn handle_conn(
         return;
     }
 
+    if method == "DELETE" && target.contains("/positions/") {
+        let pos_id = target
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let op_id = {
+            let mut st = state.lock().unwrap();
+            st.close_requests += 1;
+            st.positions.retain(|p| p.position_id != pos_id);
+            let op_id = st.next_op.to_string();
+            st.next_op += 1;
+            st.ops.insert(op_id.clone(), "confirmed".to_string());
+            op_id
+        };
+        let key = headers
+            .get("exn-idempotency-key")
+            .cloned()
+            .unwrap_or_default();
+        let b = json!({ "status": "accepted", "operation_id": op_id, "client_request_id": key })
+            .to_string();
+        write_json(&mut stream, 202, "Accepted", &b);
+        return;
+    }
+
+    if method == "PATCH" && target.contains("/orders/") {
+        let order_id = target.rsplit('/').next().unwrap_or("").to_string();
+        let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let new_sl = match &parsed["stop_loss_price"] {
+            Value::Object(m) => m
+                .values()
+                .next()
+                .map(|v| json_scalar_to_string(v, ""))
+                .unwrap_or_default(),
+            v => json_scalar_to_string(v, ""),
+        };
+        let op_id = {
+            let mut st = state.lock().unwrap();
+            st.amend_requests += 1;
+            for p in st.positions.iter_mut() {
+                if format!("9{}", p.position_id) == order_id && !new_sl.is_empty() {
+                    p.sl_price = Some(new_sl.clone());
+                }
+            }
+            let op_id = st.next_op.to_string();
+            st.next_op += 1;
+            st.ops.insert(op_id.clone(), "confirmed".to_string());
+            op_id
+        };
+        let key = headers
+            .get("exn-idempotency-key")
+            .cloned()
+            .unwrap_or_default();
+        let b = json!({ "status": "accepted", "operation_id": op_id, "client_request_id": key })
+            .to_string();
+        write_json(&mut stream, 202, "Accepted", &b);
+        return;
+    }
+
     write_json(&mut stream, 404, "Not Found", "{}");
 }
 
 #[test]
-fn poc_sql_forged_token_must_send_zero_additional_requests() {
+fn a1_sql_forged_token_rows_send_zero_requests_in_process() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("p1503.sqlite");
     let clock = AdvancingClock::new("2027-01-12T03:00:00Z", 1);
@@ -538,7 +613,7 @@ fn poc_sql_forged_token_must_send_zero_additional_requests() {
     let poll_cfg = SubmitOrderConfig::new(StdDuration::from_millis(5), 10);
 
     // 1. Baseline: one legitimate order MUST reach the mock broker (open_requests == 1).
-    store
+    let issued: IssuedAuthorizationToken = store
         .issue_authorization_token(&make_issue_req("tok-legit-1", TEST_INTERNAL_ACC), &clock)
         .expect("issue legit token");
     store
@@ -548,7 +623,8 @@ fn poc_sql_forged_token_must_send_zero_additional_requests() {
         &mut store,
         &adapter,
         "ord-legit-1",
-        &make_consume_req("tok-legit-1", "cons-legit-1", TEST_INTERNAL_ACC, "owner"),
+        issued,
+        "cons-legit-1",
         make_open_req(),
         poll_cfg,
         "owner",
@@ -630,32 +706,35 @@ fn poc_sql_forged_token_must_send_zero_additional_requests() {
             .expect("raw SQL insert authorization_tokens");
     }
 
-    let forged_out = submit_manual_order(
-        &mut store,
-        &adapter,
-        "ord-sql-forged",
-        &make_consume_req(
-            "tok-sql-forged",
-            "cons-sql-forged",
+    // 3. Since P15-03-A1 the dispatcher accepts only an `IssuedAuthorizationToken` value, which
+    // exists only as the return value of `issue_authorization_token` in this process: a token row
+    // written by SQL cannot be turned into one (compile_fail doctests in
+    // `aiges_storage::IssuedAuthorizationToken`). What remains reachable with forged rows is
+    // recovery and reconciliation; they must not send anything.
+    for i in 0..20 {
+        recover_and_reconcile_orders(&mut store, &adapter, "test", &clock)
+            .expect("recover and reconcile");
+        let _ = run_reconciliation_cycle(
+            &mut store,
+            &adapter,
+            &format!("rec-after-forge-{i}"),
             TEST_INTERNAL_ACC,
-            "attacker-sql",
-        ),
-        make_open_req(),
-        poll_cfg,
-        "attacker-sql",
-        &clock,
-    );
+            "run-p1503",
+            Some(&limits),
+            "test",
+            &clock,
+        );
+    }
     let total_requests = mock.open_requests();
-    println!("PoC forged_out={forged_out:?} total_open_requests={total_requests}");
-    assert!(
-        forged_out.is_err(),
-        "CRITICAL BREACH: SQL-forged token was accepted: {forged_out:?} (open_requests={total_requests})"
+    println!(
+        "A1 total_open_requests={total_requests} mutations={}",
+        mock.mutation_requests()
     );
     assert_eq!(
         total_requests, 1,
         "CRITICAL BREACH: SQL-forged token sent additional HTTP order request(s) to mock broker!"
     );
-    let _ = Decimal::ZERO;
+    assert_eq!(mock.mutation_requests(), 1);
 }
 
 // ── Kriteria 8 / keputusan lead 1: PoC lewat proses hidup ────────────────────────────────────
@@ -677,8 +756,8 @@ mod live {
         load_instrument_specs_toml, load_instrument_volume_limits_toml, LiveQuote,
         ManualTradingConfig, SpreadLimitsConfig, PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
         PROPOSED_MANUAL_TOKEN_TTL_SECS, PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
-        PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
-        PROPOSED_PREVIEW_TTL_SECS,
+        PROPOSED_MAX_BROKER_LATENCY_MS, PROPOSED_MAX_QUOTE_AGE_SECS,
+        PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
     };
     use std::collections::BTreeMap;
     use std::net::SocketAddr;
@@ -743,6 +822,7 @@ mod live {
             gap_mode: GapProfileAccessMode::Production,
             preview_ttl: Duration::from_secs(PROPOSED_PREVIEW_TTL_SECS),
             max_quote_age_secs: PROPOSED_MAX_QUOTE_AGE_SECS,
+            max_broker_latency_ms: PROPOSED_MAX_BROKER_LATENCY_MS,
             token_ttl_secs: PROPOSED_MANUAL_TOKEN_TTL_SECS,
             min_unknown_resolution_secs: PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
             max_account_snapshot_age_secs: PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
@@ -898,11 +978,19 @@ mod live {
         db: &Path,
         adapter: Arc<ExnessExecutionAdapter>,
     ) -> RunningTradingServer {
+        start_with(db, adapter, Duration::from_millis(50)).await
+    }
+
+    pub(crate) async fn start_with(
+        db: &Path,
+        adapter: Arc<ExnessExecutionAdapter>,
+        reconcile_every: Duration,
+    ) -> RunningTradingServer {
         start_trading_server(
             db.to_path_buf(),
             0,
             None,
-            trading_config(Duration::from_millis(50)),
+            trading_config(reconcile_every),
             adapter,
             Arc::new(SystemClock),
             None,
@@ -1262,5 +1350,113 @@ mod live {
         assert_eq!(mock.mutation_requests(), baseline, "restart sent a request");
         assert_eq!(mock.open_requests(), 1);
         srv.shutdown().await;
+    }
+
+    /// Kriteria 10 (batas tepat): hanya nilai di atas ambang yang menahan order baru.
+    #[test]
+    fn k10_latency_threshold_boundary_2999_3000_3001_ms() {
+        use aiges_worker::manual_ticket::broker_latency_exceeded;
+        let max = PROPOSED_MAX_BROKER_LATENCY_MS;
+        assert_eq!(max, 3_000);
+        assert!(!broker_latency_exceeded(Duration::from_millis(2_999), max));
+        assert!(!broker_latency_exceeded(Duration::from_millis(3_000), max));
+        assert!(broker_latency_exceeded(Duration::from_millis(3_001), max));
+        // Sub-millisecond above the threshold also holds (monotonic `Duration`, not rounded ms).
+        assert!(broker_latency_exceeded(
+            Duration::from_millis(3_000) + Duration::from_micros(1),
+            max
+        ));
+    }
+
+    /// Kriteria 10 lewat proses hidup: pembacaan akun broker lambat menahan order BARU dengan
+    /// alasan `broker_latency_exceeded` (0 request), sedangkan tutup posisi dan perketat SL tetap
+    /// jalan saat pembacaan butuh 10.000 ms.
+    #[test]
+    fn k10_live_slow_broker_read_holds_new_order_but_close_and_tighten_work_at_10000_ms() {
+        let dir = TempDir::new().unwrap();
+        let db = init_db(dir.path());
+        let mock = MockExnessServer::start(AdvancingClock::new(&Utc::now().to_rfc3339(), 0));
+        let adapter = Arc::new(mock.adapter_with_timeout(StdDuration::from_secs(30)));
+        let rt = runtime();
+        rt.block_on(async {
+            let srv = start_with(&db, adapter.clone(), Duration::from_secs(3600)).await;
+            let sess = login(srv.addr).await;
+            let act = post(
+                srv.addr,
+                &sess,
+                "/v1/entry/activate",
+                &json!({"reason": "siap"}),
+            )
+            .await;
+            assert_eq!(act.status, 200, "activate: {}", act.body);
+
+            // Pembanding: order sah sampai ke server tiruan.
+            let pv = preview(&srv, &sess).await;
+            let ok = confirm(&srv, &sess, "p1503-k10-legit-01", &pv).await;
+            assert_eq!(ok.status, 200, "legit confirm: {}", ok.body);
+            assert_eq!(mock.open_requests(), 1);
+
+            // 3.300 ms: order baru ditahan.
+            let pv = preview(&srv, &sess).await;
+            mock.set_snapshot_delay_ms(3_300);
+            let held = confirm(&srv, &sess, "p1503-k10-slow-01", &pv).await;
+            mock.set_snapshot_delay_ms(0);
+            println!("K10 slow confirm: {} {}", held.status, held.body);
+            assert_eq!(held.status, 409, "slow read must hold: {}", held.body);
+            assert_eq!(held.json()["error"], "broker_latency_exceeded");
+            assert_eq!(mock.open_requests(), 1, "held order sent a request");
+
+            // Ambang tidak macet: pembacaan cepat lagi mengizinkan order baru.
+            let pv = preview(&srv, &sess).await;
+            let ok2 = confirm(&srv, &sess, "p1503-k10-fast-02", &pv).await;
+            assert_eq!(ok2.status, 200, "fast confirm: {}", ok2.body);
+            assert_eq!(mock.open_requests(), 2);
+
+            // 10.000 ms: perketat SL dan tutup posisi tetap jalan.
+            let pos_id = "1000";
+            mock.set_snapshot_delay_ms(10_000);
+            let t0 = Instant::now();
+            let tsl = post(
+                srv.addr,
+                &sess,
+                &format!("/v1/positions/{pos_id}/tighten-stop"),
+                &json!({"client_request_key": "p1503-k10-tsl-01", "new_stop_loss": "1.09800"}),
+            )
+            .await;
+            println!(
+                "K10 tighten at 10000 ms: {} {} ({:?})",
+                tsl.status,
+                tsl.body,
+                t0.elapsed()
+            );
+            assert_eq!(tsl.status, 200, "tighten must not be held: {}", tsl.body);
+            assert_eq!(tsl.json()["status"], "confirmed", "tighten: {}", tsl.body);
+            let t1 = Instant::now();
+            let cls = post(
+                srv.addr,
+                &sess,
+                &format!("/v1/positions/{pos_id}/close"),
+                &json!({"client_request_key": "p1503-k10-close-01", "volume_lots": null}),
+            )
+            .await;
+            println!(
+                "K10 close at 10000 ms: {} {} ({:?})",
+                cls.status,
+                cls.body,
+                t1.elapsed()
+            );
+            mock.set_snapshot_delay_ms(0);
+            assert_eq!(cls.status, 200, "close must not be held: {}", cls.body);
+            assert_eq!(cls.json()["state"], "CLOSED", "close: {}", cls.body);
+            assert!(
+                t1.elapsed() >= Duration::from_secs(10),
+                "close did read the slow snapshot"
+            );
+            assert_eq!(mock.amend_requests(), 1);
+            assert_eq!(mock.close_requests(), 1);
+            assert_eq!(mock.open_requests(), 2);
+            srv.shutdown().await;
+        });
+        drop(rt);
     }
 }

@@ -49,7 +49,8 @@ use crate::manual_ticket::{
     ConfirmOrderParams, EngineResponse, ManualTradingConfig, ManualTradingEngine,
     PreviewOrderParams, QuoteFeedStore, SpreadLimitsConfig, PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
     PROPOSED_MANUAL_TOKEN_TTL_SECS, PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
-    PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
+    PROPOSED_MAX_BROKER_LATENCY_MS, PROPOSED_MAX_QUOTE_AGE_SECS,
+    PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
 };
 use crate::orders::SubmitOrderConfig;
 
@@ -889,6 +890,9 @@ pub struct ServeTradingArgs {
     /// Temporary max quote age in seconds (default 5)
     #[arg(long, default_value_t = PROPOSED_MAX_QUOTE_AGE_SECS)]
     pub max_quote_age_seconds: i64,
+    /// Temporary max broker account-read latency in milliseconds before a new order (default 3000)
+    #[arg(long, default_value_t = PROPOSED_MAX_BROKER_LATENCY_MS)]
+    pub max_broker_latency_ms: u64,
     /// Temporary preview TTL in seconds (default 30)
     #[arg(long, default_value_t = PROPOSED_PREVIEW_TTL_SECS)]
     pub preview_ttl_seconds: u64,
@@ -993,6 +997,7 @@ pub fn run_serve_trading_cli(
         gap_mode: GapProfileAccessMode::Production,
         preview_ttl: Duration::from_secs(args.preview_ttl_seconds),
         max_quote_age_secs: args.max_quote_age_seconds,
+        max_broker_latency_ms: args.max_broker_latency_ms,
         token_ttl_secs: args.token_ttl_seconds,
         min_unknown_resolution_secs: PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
         max_account_snapshot_age_secs: PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,

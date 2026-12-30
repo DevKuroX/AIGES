@@ -26,10 +26,10 @@ use aiges_data::recorder::LiveTick;
 use aiges_domain::config::{GapProfileAccessMode, GapProfileConfigV2, Tier1MasterRulesV2};
 use aiges_domain::{
     decimal_to_canonical_text, validate_non_empty_text, validate_safe_id, AuthorizationOrigin,
-    Clock, ConsumeAuthorizationTokenRequest, CostModel, Decimal, Direction, DrawdownLimits,
-    EventDecision, FxRateQuote, IssueAuthorizationTokenRequest, KillSwitchScope, MarketClass,
-    NewOrderRequest, OrderDirection, OrderEventKind, OrderLifecycleState, PositionCloseRequest,
-    PositionCloseState, ProtectionStatus, ReconciliationFindingKind, ReconciliationStatus,
+    Clock, CostModel, Decimal, Direction, DrawdownLimits, EventDecision, FxRateQuote,
+    IssueAuthorizationTokenRequest, KillSwitchScope, MarketClass, NewOrderRequest, OrderDirection,
+    OrderEventKind, OrderLifecycleState, PositionCloseRequest, PositionCloseState,
+    ProtectionStatus, ReconciliationFindingKind, ReconciliationStatus,
     ResolveUnknownCloseByUserRequest, ResolveUnknownOrderByUserRequest, UserUnknownCloseChoice,
     UserUnknownOrderChoice, VenueCalendar, PROPOSED_RECONCILE_INTERVAL_SECS,
     PROPOSED_RECONCILE_MAX_AGE_SECS, REASON_FORBIDDEN_ORIGIN,
@@ -81,6 +81,9 @@ pub const PROPOSED_MANUAL_TOKEN_TTL_SECS: i64 = 60;
 pub const PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS: i64 = 30;
 /// Proposed maximum account snapshot age for `assess_manual_order`.
 pub const PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS: i64 = 15;
+/// Proposed temporary max broker account-read latency in milliseconds before a new order
+/// (`FR-RISK-08`, demo threshold; measured with a monotonic clock).
+pub const PROPOSED_MAX_BROKER_LATENCY_MS: u64 = 3_000;
 /// Proposed default holding horizon passed to risk assessment (24h).
 pub const PROPOSED_MANUAL_HOLDING_HORIZON_SECS: i64 = 86_400;
 
@@ -185,6 +188,7 @@ pub struct ManualTradingConfig {
     pub gap_mode: GapProfileAccessMode,
     pub preview_ttl: Duration,
     pub max_quote_age_secs: i64,
+    pub max_broker_latency_ms: u64,
     pub token_ttl_secs: i64,
     pub min_unknown_resolution_secs: i64,
     pub max_account_snapshot_age_secs: i64,
@@ -242,6 +246,7 @@ impl ManualTradingConfig {
         serde_json::json!({
             "preview_ttl_seconds": self.preview_ttl.as_secs(),
             "max_quote_age_seconds": self.max_quote_age_secs,
+            "max_broker_latency_ms": self.max_broker_latency_ms,
             "manual_token_ttl_seconds": self.token_ttl_secs,
             "min_unknown_resolution_seconds": self.min_unknown_resolution_secs,
             "reconcile_interval_seconds": self.reconcile_interval_secs,
@@ -1459,7 +1464,20 @@ impl ManualTradingEngine {
             // A7/A8: capture snapshot observation time before broker call, snapshot quotes once,
             // then read now_utc.
             let snap_obs = clock.now();
+            let latency_start = Instant::now();
             let snap_res = adapter.snapshot().map(|s| (snap_obs, s));
+            let broker_latency = latency_start.elapsed();
+            if broker_latency_exceeded(broker_latency, config.max_broker_latency_ms) {
+                return Err(EngineResponse::err(
+                    StatusCode::CONFLICT,
+                    "broker_latency_exceeded",
+                    format!(
+                        "pembacaan akun broker {} ms melewati ambang {} ms; order baru ditahan",
+                        broker_latency.as_millis(),
+                        config.max_broker_latency_ms
+                    ),
+                ));
+            }
             if let Ok((obs, ref s)) = snap_res {
                 if let Ok(mut slot) = latest_snapshot.lock() {
                     *slot = Some((obs, s.clone()));
@@ -1597,41 +1615,29 @@ impl ManualTradingEngine {
                 actor: actor.clone(),
                 ttl_seconds: config.token_ttl_secs,
             };
-            if let Err(e) = store.issue_authorization_token(&issue_req, clock.as_ref()) {
-                let detail = format!("token otorisasi ditolak: {e}");
-                let _ = store.record_order_event(
-                    &order_id,
-                    OrderLifecycleState::Rejected,
-                    OrderEventKind::Transition,
-                    None,
-                    "token_issue_rejected",
-                    &detail,
-                    &actor,
-                    clock.as_ref(),
-                );
-                return Err(EngineResponse::err(
-                    StatusCode::CONFLICT,
-                    "account_blocked_for_entry",
-                    detail,
-                ));
-            }
-            fire_hook(&stage_hook, ManualStage::AfterToken);
-
-            let consume_req = ConsumeAuthorizationTokenRequest {
-                token_id,
-                consumption_id: format!("cons-{}", generate_secret_hex(16)),
-                request_hash_sha256: confirm_fingerprint,
-                account_id: config.account_id.clone(),
-                symbol: norm_symbol.clone(),
-                direction: preview.params.direction,
-                requested_volume: preview.params.volume_lots,
-                requested_price: live_entry_price,
-                requested_stop_loss: preview.params.stop_loss,
-                origin: AuthorizationOrigin::Manual,
-                verdict_hash_sha256: preview.effective_verdict_hash_sha256.clone(),
-                warnings_hash_sha256: preview.effective_warnings_hash_sha256.clone(),
-                actor: actor.clone(),
+            let issued_token = match store.issue_authorization_token(&issue_req, clock.as_ref()) {
+                Ok(t) => t,
+                Err(e) => {
+                    let detail = format!("token otorisasi ditolak: {e}");
+                    let _ = store.record_order_event(
+                        &order_id,
+                        OrderLifecycleState::Rejected,
+                        OrderEventKind::Transition,
+                        None,
+                        "token_issue_rejected",
+                        &detail,
+                        &actor,
+                        clock.as_ref(),
+                    );
+                    return Err(EngineResponse::err(
+                        StatusCode::CONFLICT,
+                        "account_blocked_for_entry",
+                        detail,
+                    ));
+                }
             };
+            fire_hook(&stage_hook, ManualStage::AfterToken);
+            let consumption_id = format!("cons-{}", generate_secret_hex(16));
             let side = match preview.params.direction {
                 OrderDirection::Long => Side::Buy,
                 OrderDirection::Short => Side::Sell,
@@ -1652,7 +1658,8 @@ impl ManualTradingEngine {
                 &mut store,
                 adapter.as_ref(),
                 &order_id,
-                &consume_req,
+                issued_token,
+                &consumption_id,
                 open_req,
                 config.poll_cfg,
                 &actor,
@@ -3421,6 +3428,12 @@ fn display_2dp(value: Decimal) -> String {
 
 fn display_opt_2dp(value: Option<Decimal>) -> String {
     value.map(display_2dp).unwrap_or_else(|| "-".to_string())
+}
+
+/// Strict `>` threshold check for the monotonic broker account-read latency (`FR-RISK-08`).
+/// Exactly the threshold is allowed; only values strictly above it hold new orders.
+pub fn broker_latency_exceeded(elapsed: Duration, max_broker_latency_ms: u64) -> bool {
+    elapsed > Duration::from_millis(max_broker_latency_ms)
 }
 
 pub fn is_valid_client_request_key(raw: &str) -> bool {

@@ -53,8 +53,8 @@ use aiges_worker::manual_ticket::{
     default_unknown_event_context, load_cost_models_for_instruments, load_instrument_specs_toml,
     load_instrument_volume_limits_toml, LiveQuote, ManualTradingConfig, SpreadLimitsConfig,
     PROPOSED_MANUAL_HOLDING_HORIZON_SECS, PROPOSED_MANUAL_TOKEN_TTL_SECS,
-    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_QUOTE_AGE_SECS,
-    PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
+    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_BROKER_LATENCY_MS,
+    PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
 };
 use aiges_worker::orders::SubmitOrderConfig;
 use base64::Engine as _;
@@ -612,6 +612,7 @@ fn base_trading_config(include_cost: bool, include_gap: bool) -> ManualTradingCo
         gap_mode: GapProfileAccessMode::Production,
         preview_ttl: Duration::from_secs(PROPOSED_PREVIEW_TTL_SECS),
         max_quote_age_secs: PROPOSED_MAX_QUOTE_AGE_SECS,
+        max_broker_latency_ms: PROPOSED_MAX_BROKER_LATENCY_MS,
         token_ttl_secs: PROPOSED_MANUAL_TOKEN_TTL_SECS,
         min_unknown_resolution_secs: PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS,
         max_account_snapshot_age_secs: PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
@@ -724,7 +725,7 @@ impl Rng {
 async fn poc_p2104_1000_random_sequences_moving_price_zero_unseen_orders() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let srv = start_env(
         db_path.clone(),
@@ -920,7 +921,7 @@ async fn poc_p2104_1000_random_sequences_moving_price_zero_unseen_orders() {
 async fn k2_all_fr_bot_29_b_conditions_block_open_while_close_and_tighten_succeed() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     broker.seed_open_position(
         "77001",
@@ -1270,7 +1271,7 @@ async fn k2_all_fr_bot_29_b_conditions_block_open_while_close_and_tighten_succee
 async fn k3_risk_breach_requires_exact_warning_ack_and_non_manual_origins_rejected() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let srv = start_env(
         db_path.clone(),
@@ -1384,7 +1385,7 @@ async fn k3_risk_breach_requires_exact_warning_ack_and_non_manual_origins_reject
 async fn k4_cross_session_expired_reused_and_tampered_previews_rejected_and_audited() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let mut cfg = base_trading_config(true, true);
     cfg.preview_ttl = Duration::from_secs(30);
@@ -1547,7 +1548,7 @@ async fn k4_cross_session_expired_reused_and_tampered_previews_rejected_and_audi
 async fn k5_concurrent_50x_idempotency_and_restart_replay_plus_conflict() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let srv = start_env(
         db_path.clone(),
@@ -1734,7 +1735,7 @@ async fn k6_live_ws_ticks_and_quote_rejection_rules() {
         let tick = json!({
             "tick": {
                 "instrument": "EURUSD",
-                "time": "2026-12-30T08:00:00Z",
+                "time": "2037-12-30T08:00:00Z",
                 "bid": "1.10010",
                 "ask": "1.10025"
             }
@@ -1749,7 +1750,7 @@ async fn k6_live_ws_ticks_and_quote_rejection_rules() {
 
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let ws_url = format!("ws://127.0.0.1:{}", ws_addr.port());
     let mut digits = BTreeMap::new();
@@ -1876,7 +1877,7 @@ async fn k6_live_ws_ticks_and_quote_rejection_rules() {
 async fn k7_startup_and_restart_lock_entry_until_explicit_activation() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let srv = start_env(
         db_path.clone(),
@@ -1936,7 +1937,7 @@ async fn k7_startup_and_restart_lock_entry_until_explicit_activation() {
 async fn k8_unknown_order_displays_unknown_and_manual_resolve_enforces_30s() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     broker.set_force_open(Some(ForceOpenOutcome::Unknown("network drop".to_string())));
     let srv = start_env(
@@ -2029,7 +2030,7 @@ async fn k8_unknown_order_displays_unknown_and_manual_resolve_enforces_30s() {
 async fn k9_kill_switch_under_1s_while_broker_slow_and_blocks_subsequent_confirm() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     broker.set_open_delay(Duration::from_secs(3));
     let srv = start_env(
@@ -2132,7 +2133,7 @@ async fn k9_kill_switch_under_1s_while_broker_slow_and_blocks_subsequent_confirm
 async fn k10_all_trading_routes_enforce_p14_10_guards_and_serve_api_refuses_trading() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let srv = start_env(
         db_path.clone(),
@@ -2308,7 +2309,7 @@ async fn k10_all_trading_routes_enforce_p14_10_guards_and_serve_api_refuses_trad
 async fn missing_economic_calendar_cost_model_and_gap_profile_warn_cannot_compute() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let srv = start_env(
         db_path,
@@ -2361,7 +2362,7 @@ async fn missing_economic_calendar_cost_model_and_gap_profile_warn_cannot_comput
 async fn serve_trading_runs_periodic_account_safety_reconciliation() {
     let dir = TempDir::new().unwrap();
     let (db_path, _tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let mut cfg = base_trading_config(true, true);
     cfg.reconcile_interval_override = Some(Duration::from_millis(120));
@@ -2403,7 +2404,7 @@ async fn serve_trading_runs_periodic_account_safety_reconciliation() {
 async fn k1_confirm_rejects_moved_price_and_changed_equity_after_preview() {
     let dir = TempDir::new().unwrap();
     let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
-    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let clock = TestClock::new("2037-12-30T08:00:00Z");
     let broker = MockBroker::new(clock.clone(), dec!(10_000));
     let srv = start_env(
         db_path,

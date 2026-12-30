@@ -8,6 +8,7 @@ Sumber: `docs/roadmap/batches/P21-04-p2e1-manual-order.md`, `FR-BOT-29`, `FR-BOT
 - **Bind:** selalu `http://127.0.0.1:<port>` (loopback saja, tanpa TLS).
 - **Proses:**
   - `aiges-worker serve-trading` menjalankan Engine API penuh + siklus `account-safety` + aliran kuotasi `/ws/ticks` + dispatcher order. Hanya satu proses per file DB (`InstanceLock`).
+  - Ambang sementara latency broker: `--max-broker-latency-ms` (bawaan `PROPOSED_MAX_BROKER_LATENCY_MS = 3000`, dasar: respons terlambat akun demo terukur `1200` ms), tampil di `temporary_limits.max_broker_latency_ms`.
   - `aiges-worker serve-api` tetap baca-saja plus kill switch (`GET /v1/status`, `GET /v1/signals`, `GET /v1/kill-switch`, `POST/DELETE /v1/session`, `POST /v1/kill-switch/activate|deactivate`) dan **tidak** melayani endpoint order/entry/resolve/acknowledge (mengembalikan `405 Method Not Allowed` untuk `POST` atau `404 Not Found` untuk `GET`).
 - **Header keamanan** pada semua respons (termasuk `4xx` / `5xx`):
   - `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`
@@ -332,6 +333,7 @@ Mengembalikan status pengaman akun, kunci startup, status entry, umur rekonsilia
   "temporary_limits": {
     "preview_ttl_seconds": 30,
     "max_quote_age_seconds": 5,
+    "max_broker_latency_ms": 3000,
     "manual_token_ttl_seconds": 60,
     "min_unknown_resolution_seconds": 30,
     "reconcile_interval_seconds": 15,
@@ -475,6 +477,7 @@ Pembungkus `store.acknowledge_broker_position` (`P15-02`) dengan asal selalu `MA
 | `409` | `preview_expired` | `preview_id` melewati batas `30` detik |
 | `409` | `preview_changed_repreview_required` | Harga terburuk, verdict, atau peringatan (termasuk angka tampilan berubah 0,01) berubah saat dinilai ulang — lihat preview baru (`0` request ke broker) |
 | `409` | `idempotency_key_conflict` | `client_request_key` sama dipakai dengan isi berbeda |
+| `409` | `broker_latency_exceeded` | Pembacaan akun broker tepat sebelum order baru (jam monoton) lebih dari `max_broker_latency_ms` (bawaan `3000`, `--max-broker-latency-ms`); order ditahan, `0` request ke broker. Tutup posisi dan perketat SL tidak ditahan (`FR-RISK-08`, `P15-03`) |
 | `409` | `account_blocked_for_entry` | Entry terkunci, kill switch aktif, atau rekonsiliasi belum `CLEAN` |
 | `413` | `body_too_large` | Badan permintaan `> 16 KiB` |
 | `415` | `content_type_not_json` | `Content-Type` bukan `application/json` |

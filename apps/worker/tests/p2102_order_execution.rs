@@ -806,11 +806,18 @@ fn poc_p2102_child() {
         "hang_at" => {
             let hook_name = std::env::var("AIGES_P2102_HOOK").unwrap();
             let hook = HangAtHook(parse_hook(&hook_name));
+            let issued_token = store
+                .issue_authorization_token(
+                    &make_issue_req(&token_id, TEST_INTERNAL_ACC, 120),
+                    &clock,
+                )
+                .unwrap();
             let _ = submit_manual_order_with_hook(
                 &mut store,
                 &adapter,
                 &order_id,
-                &make_consume_req(&token_id, &format!("cons-{token_id}"), TEST_INTERNAL_ACC),
+                issued_token,
+                &format!("cons-{token_id}"),
                 make_open_req(),
                 default_cfg(),
                 "owner",
@@ -838,13 +845,20 @@ fn poc_p2102_child() {
             );
         }
         "free_run" => {
+            let issued_token = store
+                .issue_authorization_token(
+                    &make_issue_req(&token_id, TEST_INTERNAL_ACC, 120),
+                    &clock,
+                )
+                .unwrap();
             println!("READY_TO_RUN");
             let _ = std::io::Write::flush(&mut std::io::stdout());
             let out = submit_manual_order(
                 &mut store,
                 &adapter,
                 &order_id,
-                &make_consume_req(&token_id, &format!("cons-{token_id}"), TEST_INTERNAL_ACC),
+                issued_token,
+                &format!("cons-{token_id}"),
                 make_open_req(),
                 default_cfg(),
                 "owner",
@@ -873,6 +887,12 @@ fn poc_p2102_child() {
         }
         "concurrent_submit" => {
             let go_file = PathBuf::from(std::env::var("AIGES_P2102_GO_FILE").unwrap());
+            let issued_token = store
+                .issue_authorization_token(
+                    &make_issue_req(&token_id, TEST_INTERNAL_ACC, 120),
+                    &clock,
+                )
+                .unwrap();
             println!("CHILD_READY:{order_id}");
             let _ = std::io::Write::flush(&mut std::io::stdout());
             let deadline = Instant::now() + StdDuration::from_secs(10);
@@ -883,7 +903,8 @@ fn poc_p2102_child() {
                 &mut store,
                 &adapter,
                 &order_id,
-                &make_consume_req(&token_id, &format!("cons-{token_id}"), TEST_INTERNAL_ACC),
+                issued_token,
+                &format!("cons-{token_id}"),
                 make_open_req(),
                 default_cfg(),
                 "owner",
@@ -1094,8 +1115,6 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
             let mut s = SqliteMarketStore::open(&db).unwrap();
             s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
                 .unwrap();
-            s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
-                .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
                 .unwrap();
         }
@@ -1144,8 +1163,6 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
         {
             let mut s = SqliteMarketStore::open(&db).unwrap();
             s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
-                .unwrap();
-            s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
                 .unwrap();
@@ -1266,8 +1283,6 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
         if !is_close {
             let mut s = SqliteMarketStore::open(&db).unwrap();
             s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
-                .unwrap();
-            s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
                 .unwrap();
@@ -1404,7 +1419,8 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
         let mut s = SqliteMarketStore::open(&dir.path().join("c2-ks-active.sqlite")).unwrap();
         s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
             .unwrap();
-        s.issue_authorization_token(&make_issue_req("tok-ks1", TEST_INTERNAL_ACC, 60), &clock)
+        let token_ks1 = s
+            .issue_authorization_token(&make_issue_req("tok-ks1", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("ord-ks1", TEST_INTERNAL_ACC), &clock)
             .unwrap();
@@ -1423,7 +1439,8 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
             &mut s,
             &adapter,
             "ord-ks1",
-            &make_consume_req("tok-ks1", "cons-ks1", TEST_INTERNAL_ACC),
+            token_ks1,
+            "cons-ks1",
             make_open_req(),
             default_cfg(),
             "owner",
@@ -1448,7 +1465,8 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
         let mut s = SqliteMarketStore::open(&dir.path().join("c2-ks-bounce.sqlite")).unwrap();
         s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
             .unwrap();
-        s.issue_authorization_token(&make_issue_req("tok-ks2", TEST_INTERNAL_ACC, 60), &clock)
+        let token_ks2 = s
+            .issue_authorization_token(&make_issue_req("tok-ks2", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("ord-ks2", TEST_INTERNAL_ACC), &clock)
             .unwrap();
@@ -1475,7 +1493,8 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
             &mut s,
             &adapter,
             "ord-ks2",
-            &make_consume_req("tok-ks2", "cons-ks2", TEST_INTERNAL_ACC),
+            token_ks2,
+            "cons-ks2",
             make_open_req(),
             default_cfg(),
             "owner",
@@ -1668,11 +1687,6 @@ fn c3_a6_two_concurrent_orders_allow_exactly_one_submit() {
         s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
             .unwrap();
         for i in ["1", "2"] {
-            s.issue_authorization_token(
-                &make_issue_req(&format!("tok-c{i}"), TEST_INTERNAL_ACC, 120),
-                &clock,
-            )
-            .unwrap();
             s.create_order_request(
                 &make_order_req(&format!("ord-c{i}"), TEST_INTERNAL_ACC),
                 &clock,
@@ -1979,7 +1993,7 @@ fn c5_uncertain_outcomes_stay_unknown_block_account_and_never_retry() {
         store
             .seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
             .unwrap();
-        store
+        let issued_token = store
             .issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         store
@@ -1990,7 +2004,8 @@ fn c5_uncertain_outcomes_stay_unknown_block_account_and_never_retry() {
             &mut store,
             &adapter,
             &oid,
-            &make_consume_req(&tid, &format!("cons-{name}"), TEST_INTERNAL_ACC),
+            issued_token,
+            &format!("cons-{name}"),
             make_open_req(),
             SubmitOrderConfig::new(StdDuration::from_millis(2), 3),
             "owner",
@@ -2179,7 +2194,7 @@ fn c7_filled_without_sl_marks_unprotected_logs_alarm_and_trips_kill_switch() {
     store
         .seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
         .unwrap();
-    store
+    let issued_token = store
         .issue_authorization_token(&make_issue_req("tok-unp", TEST_INTERNAL_ACC, 60), &clock)
         .unwrap();
     store
@@ -2190,7 +2205,8 @@ fn c7_filled_without_sl_marks_unprotected_logs_alarm_and_trips_kill_switch() {
         &mut store,
         &adapter,
         "ord-unp",
-        &make_consume_req("tok-unp", "cons-unp", TEST_INTERNAL_ACC),
+        issued_token,
+        "cons-unp",
         make_open_req(),
         default_cfg(),
         "owner",
@@ -2387,7 +2403,7 @@ fn c9_real_account_flip_before_send_rejects_with_zero_mutations() {
     store
         .seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
         .unwrap();
-    store
+    let issued_token = store
         .issue_authorization_token(&make_issue_req("tok-real", TEST_INTERNAL_ACC, 60), &clock)
         .unwrap();
     store
@@ -2398,7 +2414,8 @@ fn c9_real_account_flip_before_send_rejects_with_zero_mutations() {
         &mut store,
         &adapter,
         "ord-real",
-        &make_consume_req("tok-real", "cons-real", TEST_INTERNAL_ACC),
+        issued_token,
+        "cons-real",
         make_open_req(),
         default_cfg(),
         "owner",
@@ -2995,7 +3012,8 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
         let mut s = SqliteMarketStore::open(&dir.path().join("fix-b3b.sqlite")).unwrap();
         s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
             .unwrap();
-        s.issue_authorization_token(&make_issue_req("t-snap", TEST_INTERNAL_ACC, 60), &clock)
+        let token_snap = s
+            .issue_authorization_token(&make_issue_req("t-snap", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o-snap", TEST_INTERNAL_ACC), &clock)
             .unwrap();
@@ -3003,7 +3021,8 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
             &mut s,
             &bad_adapter,
             "o-snap",
-            &make_consume_req("t-snap", "c-snap", TEST_INTERNAL_ACC),
+            token_snap,
+            "c-snap",
             make_open_req(),
             default_cfg(),
             "owner",
@@ -4504,12 +4523,9 @@ fn fix3_c6_open_order_safe_when_other_aiges_order_fills_between_snapshot_and_gat
         .seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock)
         .unwrap();
     store
-        .issue_authorization_token(&make_issue_req("t-a", TEST_INTERNAL_ACC, 60), &clock)
-        .unwrap();
-    store
         .create_order_request(&make_order_req("o-a", TEST_INTERNAL_ACC), &clock)
         .unwrap();
-    store
+    let token_b = store
         .issue_authorization_token(&make_issue_req("t-b", TEST_INTERNAL_ACC, 60), &clock)
         .unwrap();
     store
@@ -4574,11 +4590,18 @@ fn fix3_c6_open_order_safe_when_other_aiges_order_fills_between_snapshot_and_gat
                 )
                 .unwrap();
                 let mut s_a = SqliteMarketStore::open(&self.db).unwrap();
+                let token_a = s_a
+                    .issue_authorization_token(
+                        &make_issue_req("t-a", TEST_INTERNAL_ACC, 60),
+                        &FixedClock::new(base_time()),
+                    )
+                    .unwrap();
                 let out_a = submit_manual_order(
                     &mut s_a,
                     &adapter_a,
                     "o-a",
-                    &make_consume_req("t-a", "c-a", TEST_INTERNAL_ACC),
+                    token_a,
+                    "c-a",
                     make_open_req(),
                     default_cfg(),
                     "owner",
@@ -4627,7 +4650,8 @@ fn fix3_c6_open_order_safe_when_other_aiges_order_fills_between_snapshot_and_gat
         &mut store,
         &b_adapter,
         "o-b",
-        &make_consume_req("t-b", "c-b", TEST_INTERNAL_ACC),
+        token_b,
+        "c-b",
         make_open_req(),
         default_cfg(),
         "owner",
