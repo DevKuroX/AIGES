@@ -1,24 +1,48 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use aiges_data::derived_bars::{
+    derive_daily_bars_from_h1_versions, DayBoundaryUtc, DerivedDailyBarVersion, H1BarVersionInput,
+    WeekendRule, DERIVED_DAILY_ALGORITHM_VERSION,
+};
+use aiges_data::providers::exness::{exness_listing_id, ExnessGapSchedule, HistoricalGapCalendar};
 use aiges_domain::{
-    decimal_to_canonical_text, validate_non_empty_text, Clock, Decimal, InvocationMode, JobId,
-    JobScope, JobType, KillSwitchScope, KillSwitchTriggerSource, MarketClass, NewJob,
-    TeamLifecycle, TeamPermission, TeamRecord, TeamRole, REASON_DRAWDOWN_LIMIT,
-    REASON_MANUAL_ACTIVATION,
+    config_sha256, decimal_to_canonical_text, load_cost_model, load_ewmac_run_config,
+    load_forecast_combination_config, load_gap_profile_config, load_gap_profile_v2,
+    load_instrument_spec_config, load_venue_holidays_config,
+    parse_preregistration_document_from_str, preregistration_sha256_lf, validate_non_empty_text,
+    BarPriceBasis, Clock, CostModel, DataOriginClass, Decimal, EventDecision, EwmacDataPurpose,
+    ExitEventSequenceState, ForecastCombinationConfig, GapProfileConfig, InstrumentSpecEntry,
+    InvocationMode, JobId, JobPayload, JobScope, JobType, KillSwitchScope, KillSwitchTriggerSource,
+    MarketClass, NewJob, PositionState, PreregisteredForwardOriginProof, RealForwardAuditInput,
+    TeamLifecycle, TeamPermission, TeamRecord, TeamRole, VenueHolidayConfig, DECISION_ROLE_FORWARD,
+    DECISION_ROLE_PRE_ACTIVATION_REPLAY, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
+    REASON_DRAWDOWN_LIMIT, REASON_MANUAL_ACTIVATION,
+};
+use aiges_research::ewmac::evaluate_ewmac_decision_with_proof;
+use aiges_research::{
+    build_eligible_mid_daily_bars, evaluate_ewmac_decision, is_trading_day, previous_trading_day,
+    select_best_version_as_of, select_quote_from_h1, validate_ewmac_calendar_instrument,
+    BestVersionAsOf, DerivedDailyBarInput, EwmacDecisionInput, H1BarInput, VersionedRowTiming,
+    EWMAC_ENTRY_ATR_MULT, EWMAC_EXPIRY_HOURS, EWMAC_FORECAST_SCALAR, EWMAC_MAX_QUOTE_AGE_SECONDS,
+    EWMAC_SL_ATR_MULT, EWMAC_TIMEOUT_TRADING_DAYS, EWMAC_WARMUP_BARS,
 };
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::{
     add_api_device, hash_api_device_token, inspect_kill_switch_status_from_path, list_api_devices,
-    revoke_api_device, ResearchJobSubmitOutcome, SqliteMarketStore,
+    revoke_api_device, IntradayH1RunCache, ResearchJobSubmitOutcome, SqliteMarketStore,
+    StoredDerivedDailyBar, StoredIntradayBarVersion, StoredStrategyRun,
 };
 use aiges_worker::clock::SystemClock;
 use aiges_worker::instance_lock::InstanceLock;
+use aiges_worker::runner::ewmac_job::EWMAC_ENGINE_VERSION;
 use aiges_worker::runner::{
-    self, BackfillProviderBarsParams, IngestBeiParams, RunResearchBaselineParams,
-    RunSaksiShadowParams, VerifyReproducibilityParams,
+    self, BackfillProviderBarsParams, IngestBeiParams, RunEwmacStrategyParams,
+    RunResearchBaselineParams, RunSaksiShadowParams, VerifyReproducibilityParams,
 };
+use chrono::{DateTime, NaiveDate, Utc};
 use clap::{Args, Parser, Subcommand};
 use rust_decimal_macros::dec;
 
@@ -144,6 +168,8 @@ enum Commands {
     /// Runs EWMAC 16/64 daily v1 on derived daily mid-H1 bars (Option B append-only strategy
     /// tables, K-56, P0B-05 forward-only preregistration gate).
     RunEwmac(Box<RunEwmacArgs>),
+    /// Read-only recomputation checker for stored EWMAC decisions (`P0B-07`, B-08).
+    ValidateSignals(ValidateSignalsArgs),
     /// Stops and removes the engine Windows Service (Windows only; requires Administrator).
     ServiceUninstall,
     /// Registers a research team/worker in the engine database (FR-BOT-01, B-07).
@@ -268,6 +294,13 @@ enum KillSwitchAction {
         #[arg(long)]
         actor: Option<String>,
     },
+}
+
+#[derive(Debug, Args)]
+struct ValidateSignalsArgs {
+    /// Existing SQLite database to inspect read-only (never modified)
+    #[arg(long)]
+    db: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -753,6 +786,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 &clock,
             )
         }
+        Commands::ValidateSignals(args) => run_validate_signals(&args.db),
         Commands::RunResearchBaseline(args) => {
             let RunResearchBaselineArgs {
                 db,
@@ -1930,6 +1964,1310 @@ fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(not(windows))]
 fn run_service_uninstall() -> Result<(), Box<dyn std::error::Error>> {
     Err("service-uninstall is only available on Windows".into())
+}
+
+// ---------------------------------------------------------------------------
+// P0B-07 B-08: read-only `validate-signals` recomputation checker
+// ---------------------------------------------------------------------------
+
+const EWMAC_DERIVED_BOUNDARY: &str = "00:00";
+const EWMAC_DERIVED_WEEKEND_RULE: &str = "merge_sunday_into_monday";
+
+type H1SlotKey = (DateTime<Utc>, BarPriceBasis);
+type DerivedSlotKey = (String, NaiveDate, BarPriceBasis);
+type SlotVersions = Vec<VersionedRowTiming>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecomputeStatus {
+    Reproduced,
+    Mismatch,
+    Unverifiable,
+}
+
+impl RecomputeStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Reproduced => "REPRODUCED",
+            Self::Mismatch => "MISMATCH",
+            Self::Unverifiable => "UNVERIFIABLE",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SignalResult {
+    signal_id: String,
+    instrument: String,
+    decision_time: DateTime<Utc>,
+    status: RecomputeStatus,
+    mismatches: Vec<String>,
+    unverifiable: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct ValidationSummary {
+    total: usize,
+    reproduced: usize,
+    mismatch: usize,
+    unverifiable: usize,
+    role_pre_activation_replay: usize,
+    role_forward: usize,
+    role_unclassified: usize,
+    quotes_total: usize,
+    quotes_received_after_reference_time: usize,
+    quotes_pre_activation_replay: usize,
+    quotes_forward: usize,
+}
+
+fn workspace_root_for_configs() -> PathBuf {
+    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if manifest_root.join("config").is_dir() {
+        manifest_root
+    } else {
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    }
+}
+
+struct ConfigFileIndex {
+    by_canonical_sha: BTreeMap<String, PathBuf>,
+    by_prereg_sha: BTreeMap<String, PathBuf>,
+}
+
+impl ConfigFileIndex {
+    fn build(root: &Path) -> Self {
+        let mut files = Vec::new();
+        for dir in [
+            root.join("config"),
+            root.join("docs").join("research").join("preregistration"),
+        ] {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("toml") {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        let mut by_canonical_sha = BTreeMap::new();
+        let mut by_prereg_sha = BTreeMap::new();
+        for path in files {
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            by_canonical_sha
+                .entry(config_sha256(&text))
+                .or_insert_with(|| path.clone());
+            by_prereg_sha
+                .entry(preregistration_sha256_lf(&text))
+                .or_insert(path);
+        }
+        Self {
+            by_canonical_sha,
+            by_prereg_sha,
+        }
+    }
+}
+
+fn split_version_sha(raw: &str, key: &str) -> Result<(String, String), String> {
+    let Some((version, sha)) = raw.rsplit_once(':') else {
+        return Err(format!("invalid_config_map_entry:{key}:{raw}"));
+    };
+    if version.is_empty() || sha.is_empty() {
+        return Err(format!("invalid_config_map_entry:{key}:{raw}"));
+    }
+    Ok((version.to_string(), sha.to_string()))
+}
+
+struct LoadedEwmacConfig {
+    run_cfg: aiges_domain::EwmacRunConfig,
+    cal_cfg: VenueHolidayConfig,
+    fc_cfg: ForecastCombinationConfig,
+    cm_cfg: CostModel,
+    rules_v2: aiges_domain::config::Tier1MasterRulesV2,
+    gp_cfg: GapProfileConfig,
+    gp_v2_status: String,
+    gp_v2_data_cutoff: Option<DateTime<Utc>>,
+    spec_entry: InstrumentSpecEntry,
+    purpose: EwmacDataPurpose,
+    config_map: BTreeMap<String, String>,
+    prereg_toml: Option<String>,
+    norm_symbol: String,
+    gap_schedule: ExnessGapSchedule,
+}
+
+fn ewmac_parameters_map_local() -> BTreeMap<String, String> {
+    let mut m = BTreeMap::new();
+    m.insert("ema_fast".to_string(), "16".to_string());
+    m.insert("ema_slow".to_string(), "64".to_string());
+    m.insert("vol_ewma_span".to_string(), "32".to_string());
+    m.insert("atr_period".to_string(), "20".to_string());
+    m.insert(
+        "forecast_scalar".to_string(),
+        EWMAC_FORECAST_SCALAR.to_string(),
+    );
+    m.insert(
+        "entry_atr_mult".to_string(),
+        EWMAC_ENTRY_ATR_MULT.to_string(),
+    );
+    m.insert("sl_atr_mult".to_string(), EWMAC_SL_ATR_MULT.to_string());
+    m.insert("warmup_bars".to_string(), EWMAC_WARMUP_BARS.to_string());
+    m.insert(
+        "timeout_trading_days".to_string(),
+        EWMAC_TIMEOUT_TRADING_DAYS.to_string(),
+    );
+    m.insert("expiry_hours".to_string(), EWMAC_EXPIRY_HOURS.to_string());
+    m.insert(
+        "max_quote_age_seconds".to_string(),
+        EWMAC_MAX_QUOTE_AGE_SECONDS.to_string(),
+    );
+    m.insert("cost_atr_max_ratio".to_string(), "0.2".to_string());
+    m.insert("swap_expected_nights".to_string(), "70".to_string());
+    m
+}
+
+fn load_config_bundle(
+    recorded: &BTreeMap<String, String>,
+    index: &ConfigFileIndex,
+    instrument: &str,
+) -> Result<LoadedEwmacConfig, String> {
+    let get = |key: &str| -> Result<(String, String), String> {
+        let raw = recorded
+            .get(key)
+            .ok_or_else(|| format!("config_map_missing:{key}"))?;
+        split_version_sha(raw, key)
+    };
+    let path_for = |key: &str, sha: &str| -> Result<PathBuf, String> {
+        index
+            .by_canonical_sha
+            .get(sha)
+            .cloned()
+            .ok_or_else(|| format!("config_not_found:{key}:{sha}"))
+    };
+
+    let (rv, rs) = get("run_config")?;
+    let run_path = path_for("run_config", &rs)?;
+    let run_cfg = load_ewmac_run_config(&run_path).map_err(|e| format!("load_run_config:{e}"))?;
+    if run_cfg.version != rv || run_cfg.sha256 != rs {
+        return Err("config_hash_mismatch:run_config".to_string());
+    }
+    let purpose = run_cfg.data_purpose;
+
+    let (cv, cs) = get("calendar")?;
+    let cal_path = path_for("calendar", &cs)?;
+    let cal_cfg =
+        load_venue_holidays_config(&cal_path).map_err(|e| format!("load_calendar:{e}"))?;
+    if cal_cfg.version != cv || cal_cfg.sha256 != cs {
+        return Err("config_hash_mismatch:calendar".to_string());
+    }
+
+    let (fv, fs) = get("forecast")?;
+    let fc_path = path_for("forecast", &fs)?;
+    let fc_cfg =
+        load_forecast_combination_config(&fc_path).map_err(|e| format!("load_forecast:{e}"))?;
+    if fc_cfg.version != fv || fc_cfg.sha256 != fs {
+        return Err("config_hash_mismatch:forecast".to_string());
+    }
+
+    let (cmv, cms) = get("cost_model")?;
+    let cm_path = path_for("cost_model", &cms)?;
+    let cm_cfg = load_cost_model(&cm_path).map_err(|e| format!("load_cost_model:{e}"))?;
+    if cm_cfg.version != cmv || cm_cfg.sha256 != cms {
+        return Err("config_hash_mismatch:cost_model".to_string());
+    }
+
+    let (mr_v, mr_s) = get("master_rules")?;
+    let mr_path = path_for("master_rules", &mr_s)?;
+    let rules_v2 = aiges_domain::config::load_tier1_master_rules_v2(&mr_path)
+        .map_err(|e| format!("load_master_rules:{e}"))?;
+    if rules_v2.version != mr_v || rules_v2.sha256 != mr_s {
+        return Err("config_hash_mismatch:master_rules".to_string());
+    }
+
+    let (gp_v, gp_s) = get("gap_profile")?;
+    let gp_path = path_for("gap_profile", &gp_s)?;
+    let (gp_cfg, gp_v2_status, gp_v2_data_cutoff) = if purpose == EwmacDataPurpose::Forward {
+        let v2 = load_gap_profile_v2(&gp_path).map_err(|e| format!("load_gap_profile_v2:{e}"))?;
+        let status = v2.status.clone();
+        let cutoff = v2.data_cutoff;
+        let flat = v2
+            .to_conservative_tier1_gap_profile()
+            .map_err(|e| format!("gap_profile_v2_flat:{e}"))?;
+        (flat, status, Some(cutoff))
+    } else {
+        let flat =
+            load_gap_profile_config(&gp_path).map_err(|e| format!("load_gap_profile:{e}"))?;
+        let status = flat.status.clone();
+        (flat, status, None)
+    };
+    if gp_cfg.version != gp_v || gp_cfg.sha256 != gp_s {
+        return Err("config_hash_mismatch:gap_profile".to_string());
+    }
+
+    let (iv, is) = get("instrument_specs")?;
+    let inst_path = path_for("instrument_specs", &is)?;
+    let inst_cfg = load_instrument_spec_config(&inst_path)
+        .map_err(|e| format!("load_instrument_specs:{e}"))?;
+    if inst_cfg.version != iv || inst_cfg.sha256 != is {
+        return Err("config_hash_mismatch:instrument_specs".to_string());
+    }
+
+    let (prereg_toml, prereg_id, prereg_sha) = if purpose == EwmacDataPurpose::Forward {
+        let (pv, ps) = get("preregistration")?;
+        let pp = index
+            .by_prereg_sha
+            .get(&ps)
+            .cloned()
+            .ok_or_else(|| format!("config_not_found:preregistration:{ps}"))?;
+        let toml = fs::read_to_string(&pp)
+            .map_err(|e| format!("read_preregistration:{}:{e}", pp.display()))?;
+        let actual = preregistration_sha256_lf(&toml);
+        if actual != ps {
+            return Err("config_hash_mismatch:preregistration".to_string());
+        }
+        let doc = parse_preregistration_document_from_str(&toml)
+            .map_err(|e| format!("parse_preregistration:{e}"))?;
+        if doc.preregistration_id != pv {
+            return Err("config_hash_mismatch:preregistration_id".to_string());
+        }
+        (Some(toml), Some(doc.preregistration_id), Some(actual))
+    } else {
+        (None, None, None)
+    };
+
+    let (norm_symbol, _listing_id) =
+        exness_listing_id(instrument).map_err(|e| format!("instrument:{e}"))?;
+    validate_ewmac_calendar_instrument(&cal_cfg, &norm_symbol)
+        .map_err(|e| format!("calendar_instrument:{e}"))?;
+    let spec_entry = inst_cfg
+        .find(&norm_symbol)
+        .ok_or_else(|| format!("instrument_spec_missing:{norm_symbol}"))?
+        .clone();
+
+    let mut config_map = BTreeMap::new();
+    config_map.insert(
+        "run_config".to_string(),
+        format!("{}:{}", run_cfg.version, run_cfg.sha256),
+    );
+    config_map.insert(
+        "calendar".to_string(),
+        format!("{}:{}", cal_cfg.version, cal_cfg.sha256),
+    );
+    config_map.insert(
+        "forecast".to_string(),
+        format!("{}:{}", fc_cfg.version, fc_cfg.sha256),
+    );
+    config_map.insert(
+        "cost_model".to_string(),
+        format!("{}:{}", cm_cfg.version, cm_cfg.sha256),
+    );
+    config_map.insert(
+        "master_rules".to_string(),
+        format!("{}:{}", rules_v2.version, rules_v2.sha256),
+    );
+    config_map.insert(
+        "gap_profile".to_string(),
+        format!("{}:{}", gp_cfg.version, gp_cfg.sha256),
+    );
+    config_map.insert(
+        "instrument_specs".to_string(),
+        format!("{}:{}", inst_cfg.version, inst_cfg.sha256),
+    );
+    if purpose == EwmacDataPurpose::Forward {
+        config_map.insert("data_purpose".to_string(), "forward".to_string());
+        config_map.insert(
+            "preregistration".to_string(),
+            format!(
+                "{}:{}",
+                prereg_id.expect("forward preregistration id"),
+                prereg_sha.expect("forward preregistration sha")
+            ),
+        );
+    }
+
+    let gap_calendar = HistoricalGapCalendar::from_venue_calendar_config(&norm_symbol, &cal_cfg);
+    let gap_schedule = ExnessGapSchedule::Historical(gap_calendar);
+
+    Ok(LoadedEwmacConfig {
+        run_cfg,
+        cal_cfg,
+        fc_cfg,
+        cm_cfg,
+        rules_v2,
+        gp_cfg,
+        gp_v2_status,
+        gp_v2_data_cutoff,
+        spec_entry,
+        purpose,
+        config_map,
+        prereg_toml,
+        norm_symbol,
+        gap_schedule,
+    })
+}
+
+#[derive(Debug, Clone)]
+struct RunFlags {
+    warm_up_active: bool,
+    warm_up_status: String,
+    event_status: EventDecision,
+}
+
+fn load_run_flags(store: &SqliteMarketStore, run: &StoredStrategyRun) -> Result<RunFlags, String> {
+    let job = store
+        .get_job(&run.job_id)
+        .map_err(|e| format!("job_lookup_failed:{}:{e}", run.job_id.as_str()))?
+        .ok_or_else(|| format!("job_missing:{}", run.job_id.as_str()))?;
+    let payload: JobPayload =
+        serde_json::from_str(&job.payload_json).map_err(|e| format!("job_payload:{e}"))?;
+    let params: RunEwmacStrategyParams =
+        serde_json::from_value(payload.parameters).map_err(|e| format!("run_ewmac_params:{e}"))?;
+    let warm_up_active = params.warm_up.unwrap_or(false);
+    let warm_up_status = if warm_up_active {
+        "warm_up_active_input".to_string()
+    } else {
+        "not_configured".to_string()
+    };
+    let event_status = if params.event_lockout.unwrap_or(false) {
+        EventDecision::Lockout
+    } else {
+        EventDecision::Warning
+    };
+    Ok(RunFlags {
+        warm_up_active,
+        warm_up_status,
+        event_status,
+    })
+}
+
+fn default_run_flags() -> RunFlags {
+    RunFlags {
+        warm_up_active: false,
+        warm_up_status: "not_configured".to_string(),
+        event_status: EventDecision::Warning,
+    }
+}
+
+fn build_forward_proof(
+    store: &SqliteMarketStore,
+    cfg: &LoadedEwmacConfig,
+    h1_cache: &IntradayH1RunCache,
+    h1_ids: &[i64],
+    run_end_utc: DateTime<Utc>,
+) -> Result<PreregisteredForwardOriginProof, String> {
+    let toml = cfg
+        .prereg_toml
+        .as_deref()
+        .ok_or_else(|| "missing_preregistration_toml".to_string())?;
+    let cutoff = cfg
+        .gp_v2_data_cutoff
+        .ok_or_else(|| "missing_gap_profile_cutoff".to_string())?;
+    let norm = cfg.norm_symbol.clone();
+    let swap_mode = cfg.run_cfg.swap_mode;
+    let build_input = |provenance| RealForwardAuditInput {
+        purpose: EwmacDataPurpose::Forward,
+        strategy_id: EWMAC_STRATEGY_ID.to_string(),
+        strategy_version: EWMAC_STRATEGY_VERSION.to_string(),
+        parameters: ewmac_parameters_map_local(),
+        instrument: norm.clone(),
+        swap_mode,
+        day_boundary_utc: EWMAC_DERIVED_BOUNDARY.to_string(),
+        weekend_rule: EWMAC_DERIVED_WEEKEND_RULE.to_string(),
+        derived_daily_algorithm: DERIVED_DAILY_ALGORITHM_VERSION.to_string(),
+        calendar_version: cfg.cal_cfg.version.clone(),
+        calendar_sha256: cfg.cal_cfg.sha256.clone(),
+        calendar_valid_from: cfg.cal_cfg.valid_from,
+        calendar_valid_to: cfg.cal_cfg.valid_to,
+        run_end_utc,
+        forecast_version: cfg.fc_cfg.version.clone(),
+        forecast_sha256: cfg.fc_cfg.sha256.clone(),
+        cost_model_version: cfg.cm_cfg.version.clone(),
+        cost_model_sha256: cfg.cm_cfg.sha256.clone(),
+        master_rules_version: cfg.rules_v2.version.clone(),
+        master_rules_sha256: cfg.rules_v2.sha256.clone(),
+        gap_profile_version: cfg.gp_cfg.version.clone(),
+        gap_profile_status: cfg.gp_v2_status.clone(),
+        gap_profile_sha256: cfg.gp_cfg.sha256.clone(),
+        gap_profile_data_cutoff: cutoff,
+        instrument_spec: cfg.spec_entry.clone(),
+        provenance,
+    };
+    store
+        .verify_preregistered_real_forward_with_h1_cache(toml, h1_cache, h1_ids, build_input)
+        .map_err(|e| format!("forward_proof_failed:{e}"))
+}
+
+fn json_compact(v: &serde_json::Value) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "<unserializable>".to_string())
+}
+
+fn collect_json_mismatches(
+    path: &str,
+    stored: &serde_json::Value,
+    computed: &serde_json::Value,
+    out: &mut Vec<String>,
+) {
+    match (stored, computed) {
+        (serde_json::Value::Object(s_map), serde_json::Value::Object(c_map)) => {
+            let mut keys: BTreeSet<&String> = BTreeSet::new();
+            keys.extend(s_map.keys());
+            keys.extend(c_map.keys());
+            for key in keys {
+                let child_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                match (s_map.get(key), c_map.get(key)) {
+                    (Some(sv), Some(cv)) => collect_json_mismatches(&child_path, sv, cv, out),
+                    (Some(sv), None) => out.push(format!(
+                        "{child_path} stored={} computed=<missing>",
+                        json_compact(sv)
+                    )),
+                    (None, Some(cv)) => out.push(format!(
+                        "{child_path} stored=<missing> computed={}",
+                        json_compact(cv)
+                    )),
+                    (None, None) => {}
+                }
+            }
+        }
+        _ => {
+            if stored != computed {
+                out.push(format!(
+                    "{path} stored={} computed={}",
+                    json_compact(stored),
+                    json_compact(computed)
+                ));
+            }
+        }
+    }
+}
+
+fn compare_derived_bar(
+    stored: &StoredDerivedDailyBar,
+    recomputed: &DerivedDailyBarVersion,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let label = format!(
+        "derived_daily:{}:{}",
+        stored.trade_date,
+        stored.price_basis.as_str()
+    );
+    let mut push = |field: &str, s: String, c: String| {
+        if s != c {
+            out.push(format!("{label}:{field} stored={s} computed={c}"));
+        }
+    };
+    push(
+        "period_start",
+        format!("{}", stored.period_start),
+        format!("{}", recomputed.period_start),
+    );
+    push(
+        "period_end",
+        format!("{}", stored.period_end),
+        format!("{}", recomputed.period_end),
+    );
+    push(
+        "open",
+        format!("{:?}", stored.open),
+        format!("{:?}", recomputed.open),
+    );
+    push(
+        "high",
+        format!("{:?}", stored.high),
+        format!("{:?}", recomputed.high),
+    );
+    push(
+        "low",
+        format!("{:?}", stored.low),
+        format!("{:?}", recomputed.low),
+    );
+    push(
+        "close",
+        format!("{:?}", stored.close),
+        format!("{:?}", recomputed.close),
+    );
+    push(
+        "volume",
+        format!("{:?}", stored.volume),
+        format!("{:?}", recomputed.volume),
+    );
+    push(
+        "volume_kind",
+        format!("{:?}", stored.volume_kind),
+        format!("{:?}", recomputed.volume_kind),
+    );
+    push(
+        "null_reasons",
+        format!("{:?}", stored.null_reasons),
+        format!("{:?}", recomputed.null_reasons),
+    );
+    push(
+        "data_quality",
+        stored.data_quality.as_str().to_string(),
+        recomputed.data_quality.as_str().to_string(),
+    );
+    push(
+        "quality_reason",
+        format!("{:?}", stored.quality_reason),
+        format!("{:?}", recomputed.quality_reason),
+    );
+    push(
+        "input_bar_count",
+        stored.input_bar_count.to_string(),
+        recomputed.input_bar_count.to_string(),
+    );
+    push(
+        "expected_slot_count",
+        stored.expected_slot_count.to_string(),
+        recomputed.expected_slot_count.to_string(),
+    );
+    push(
+        "missing_hours_utc",
+        format!("{:?}", stored.missing_hours_utc),
+        format!("{:?}", recomputed.missing_hours_utc),
+    );
+    push(
+        "gap_basis",
+        format!("{:?}", stored.gap_basis),
+        format!("{:?}", recomputed.gap_basis),
+    );
+    push(
+        "input_hash_sha256",
+        stored.input_hash_sha256.clone(),
+        recomputed.input_hash_sha256.clone(),
+    );
+    push(
+        "input_observation_ids",
+        format!("{:?}", stored.input_observation_ids),
+        format!("{:?}", recomputed.input_observation_ids),
+    );
+    push(
+        "received_at",
+        format!("{}", stored.received_at),
+        format!("{}", recomputed.received_at),
+    );
+    push(
+        "available_at",
+        format!("{}", stored.available_at),
+        format!("{}", recomputed.available_at),
+    );
+    out
+}
+
+fn ewmac_h1_trade_date(period_start: &DateTime<Utc>) -> Option<NaiveDate> {
+    use chrono::{Datelike, Weekday};
+    let raw_date = period_start.date_naive();
+    match raw_date.weekday() {
+        Weekday::Sat => None,
+        Weekday::Sun => Some(raw_date + chrono::Duration::days(1)),
+        _ => Some(raw_date),
+    }
+}
+
+struct InstrumentValidation {
+    results: Vec<SignalResult>,
+    roles: Vec<Option<String>>,
+    quotes: Vec<(Option<String>, bool, bool)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_instrument_decisions(
+    store: &SqliteMarketStore,
+    instrument: &str,
+    config_index: &ConfigFileIndex,
+) -> Result<InstrumentValidation, String> {
+    let (norm_symbol, listing_id) =
+        exness_listing_id(instrument).map_err(|e| format!("instrument:{e}"))?;
+    let decisions = store
+        .load_strategy_decisions(EWMAC_STRATEGY_ID, &norm_symbol)
+        .map_err(|e| format!("load_decisions:{e}"))?;
+    if decisions.is_empty() {
+        return Ok(InstrumentValidation {
+            results: Vec::new(),
+            roles: Vec::new(),
+            quotes: Vec::new(),
+        });
+    }
+    let roles_map = store
+        .load_strategy_decision_activation_roles(EWMAC_STRATEGY_ID, &norm_symbol)
+        .map_err(|e| format!("load_roles:{e}"))?;
+    let first_run_map = store
+        .load_strategy_decision_first_run_ids(EWMAC_STRATEGY_ID, &norm_symbol)
+        .map_err(|e| format!("load_first_runs:{e}"))?;
+    let runs = store
+        .load_strategy_runs(EWMAC_STRATEGY_ID, &norm_symbol)
+        .map_err(|e| format!("load_runs:{e}"))?;
+    let mut run_flags: BTreeMap<String, Result<RunFlags, String>> = BTreeMap::new();
+    for run in &runs {
+        run_flags.insert(run.run_id.clone(), load_run_flags(store, run));
+    }
+    let max_run_end = runs
+        .iter()
+        .map(|r| r.range_end_utc)
+        .max()
+        .unwrap_or_else(|| decisions.last().unwrap().decision_time);
+
+    let h1_raw = store
+        .load_intraday_bar_versions(&listing_id, "H1")
+        .map_err(|e| format!("load_h1_versions:{e}"))?;
+    let derived_raw = store
+        .load_derived_daily_bar_versions_for_validation(
+            &listing_id,
+            EWMAC_DERIVED_BOUNDARY,
+            EWMAC_DERIVED_WEEKEND_RULE,
+            DERIVED_DAILY_ALGORITHM_VERSION,
+        )
+        .map_err(|e| format!("load_derived_versions:{e}"))?;
+
+    let mut h1_by_id: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut h1_slot_map: BTreeMap<H1SlotKey, SlotVersions> = BTreeMap::new();
+    for (i, row) in h1_raw.iter().enumerate() {
+        h1_by_id.insert(row.observation_id, i);
+        h1_slot_map
+            .entry((row.period_start, row.price_basis))
+            .or_default()
+            .push(VersionedRowTiming {
+                row_id: row.observation_id,
+                period_end: row.period_end,
+                available_at: row.available_at,
+                received_at: row.received_at,
+                correction_of: row.corrects,
+            });
+    }
+    let h1_slots: Vec<(H1SlotKey, SlotVersions)> = h1_slot_map.into_iter().collect();
+    let mut h1_input_by_id: BTreeMap<i64, H1BarInput> = BTreeMap::new();
+    for row in &h1_raw {
+        if let Some(close) = row.close {
+            h1_input_by_id.insert(
+                row.observation_id,
+                H1BarInput {
+                    observation_id: row.observation_id,
+                    period_start: row.period_start,
+                    period_end: row.period_end,
+                    price_basis: row.price_basis,
+                    open: row.open,
+                    high: row.high,
+                    low: row.low,
+                    close,
+                    data_quality: row.data_quality,
+                    received_at: row.received_at,
+                },
+            );
+        }
+    }
+
+    let mut derived_by_id: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut derived_slot_map: BTreeMap<DerivedSlotKey, SlotVersions> = BTreeMap::new();
+    for (i, row) in derived_raw.iter().enumerate() {
+        derived_by_id.insert(row.derived_bar_id, i);
+        derived_slot_map
+            .entry((row.calendar_sha256.clone(), row.trade_date, row.price_basis))
+            .or_default()
+            .push(VersionedRowTiming {
+                row_id: row.derived_bar_id,
+                period_end: row.period_end,
+                available_at: Some(row.available_at),
+                received_at: row.received_at,
+                correction_of: row.corrects,
+            });
+    }
+    let derived_slots: Vec<(String, NaiveDate, BarPriceBasis, Vec<VersionedRowTiming>)> =
+        derived_slot_map
+            .into_iter()
+            .map(|((cal_sha, td, basis), timings)| (cal_sha, td, basis, timings))
+            .collect();
+
+    let mut bundles: BTreeMap<String, Result<LoadedEwmacConfig, String>> = BTreeMap::new();
+    let mut bundle_keys: Vec<String> = Vec::new();
+    for dec in &decisions {
+        let key = serde_json::to_string(&dec.config_versions_sha256)
+            .map_err(|e| format!("config_map_serialize:{e}"))?;
+        if !bundles.contains_key(&key) {
+            let loaded = load_config_bundle(&dec.config_versions_sha256, config_index, instrument);
+            bundles.insert(key.clone(), loaded);
+        }
+        bundle_keys.push(key);
+    }
+
+    let h1_cache = store
+        .load_intraday_h1_run_cache(&listing_id)
+        .map_err(|e| format!("load_h1_cache:{e}"))?;
+    let mut precheck_ids: BTreeSet<i64> = h1_cache.all_observation_ids().into_iter().collect();
+    for row in &derived_raw {
+        for &id in &row.input_observation_ids {
+            precheck_ids.insert(id);
+        }
+    }
+    let precheck_ids: Vec<i64> = precheck_ids.into_iter().collect();
+
+    let mut proofs: BTreeMap<String, Result<PreregisteredForwardOriginProof, String>> =
+        BTreeMap::new();
+    for (key, bundle_res) in &bundles {
+        if let Ok(bundle) = bundle_res {
+            if bundle.purpose == EwmacDataPurpose::Forward {
+                let proof =
+                    build_forward_proof(store, bundle, &h1_cache, &precheck_ids, max_run_end);
+                proofs.insert(key.clone(), proof);
+            }
+        }
+    }
+
+    let boundary =
+        DayBoundaryUtc::parse(EWMAC_DERIVED_BOUNDARY).map_err(|e| format!("day_boundary:{e}"))?;
+    let weekend_rule = WeekendRule::MergeSundayIntoMonday;
+
+    let mut last_direction: Option<aiges_domain::Direction> = None;
+    let mut last_signal: Option<aiges_domain::EwmacSignalCandidate> = None;
+    let mut exit_seq_state = ExitEventSequenceState {
+        last_applied_seq: None,
+        position: PositionState::Open,
+    };
+    let mut prev_date: Option<NaiveDate> = None;
+    let mut prev_selected_h1: BTreeMap<(DateTime<Utc>, BarPriceBasis), i64> = BTreeMap::new();
+    let mut recomputed_derived_cache: BTreeMap<(NaiveDate, BarPriceBasis), DerivedDailyBarVersion> =
+        BTreeMap::new();
+    let mut results: Vec<SignalResult> = Vec::new();
+    let mut idx = 0usize;
+
+    while idx < decisions.len() {
+        let dec = &decisions[idx];
+        let decision_date = dec.decision_time.date_naive();
+        let mut mismatches: Vec<String> = Vec::new();
+        let mut unverifiable: Vec<String> = Vec::new();
+        let map_key = &bundle_keys[idx];
+        let bundle = match bundles.get(map_key) {
+            Some(Ok(b)) => b,
+            Some(Err(e)) => {
+                for rest in &decisions[idx..] {
+                    results.push(SignalResult {
+                        signal_id: rest.signal_id.clone(),
+                        instrument: rest.instrument.clone(),
+                        decision_time: rest.decision_time,
+                        status: RecomputeStatus::Unverifiable,
+                        mismatches: Vec::new(),
+                        unverifiable: vec![format!("config_error:{e}")],
+                    });
+                }
+                break;
+            }
+            None => unreachable!("bundle loaded for every decision"),
+        };
+
+        if !is_trading_day(&bundle.cal_cfg, &norm_symbol, decision_date) {
+            mismatches.push(format!(
+                "decision_sequence stored=decision_present computed=non_trading_day:{decision_date}"
+            ));
+        }
+        if let Some(pd) = prev_date {
+            let mut d = pd + chrono::Duration::days(1);
+            while d < decision_date {
+                if is_trading_day(&bundle.cal_cfg, &norm_symbol, d) {
+                    mismatches.push(format!(
+                        "decision_sequence stored=missing_decision_for_trading_day:{d} computed=present"
+                    ));
+                }
+                d += chrono::Duration::days(1);
+            }
+        }
+
+        let mut selected_h1: Vec<&StoredIntradayBarVersion> = Vec::new();
+        let mut dirty_dates: BTreeSet<NaiveDate> = BTreeSet::new();
+        for (slot_key, slot) in &h1_slots {
+            let selected_id = match select_best_version_as_of(slot, dec.decision_time) {
+                BestVersionAsOf::None => None,
+                BestVersionAsOf::Selected(id) => {
+                    if let Some(&i) = h1_by_id.get(&id) {
+                        selected_h1.push(&h1_raw[i]);
+                        Some(id)
+                    } else {
+                        unverifiable.push(format!("h1_id_missing:{id}"));
+                        None
+                    }
+                }
+                BestVersionAsOf::UnknownAvailability(id) => {
+                    unverifiable.push(format!("unknown_availability_time:h1:{id}"));
+                    None
+                }
+            };
+            let previous_id = prev_selected_h1.get(slot_key).copied();
+            if previous_id != selected_id {
+                if let Some(old_id) = previous_id {
+                    if let Some(&i) = h1_by_id.get(&old_id) {
+                        if let Some(d) = ewmac_h1_trade_date(&h1_raw[i].period_start) {
+                            dirty_dates.insert(d);
+                        }
+                    }
+                }
+                if let Some(new_id) = selected_id {
+                    if let Some(&i) = h1_by_id.get(&new_id) {
+                        if let Some(d) = ewmac_h1_trade_date(&h1_raw[i].period_start) {
+                            dirty_dates.insert(d);
+                        }
+                    }
+                }
+                match selected_id {
+                    Some(id) => {
+                        prev_selected_h1.insert(*slot_key, id);
+                    }
+                    None => {
+                        prev_selected_h1.remove(slot_key);
+                    }
+                }
+            }
+        }
+
+        let mut selected_derived: BTreeMap<(NaiveDate, BarPriceBasis), &StoredDerivedDailyBar> =
+            BTreeMap::new();
+        for (cal_sha, td, basis, timings) in &derived_slots {
+            if cal_sha != &bundle.cal_cfg.sha256 {
+                continue;
+            }
+            match select_best_version_as_of(timings, dec.decision_time) {
+                BestVersionAsOf::None => {}
+                BestVersionAsOf::Selected(id) => {
+                    if let Some(&i) = derived_by_id.get(&id) {
+                        selected_derived.insert((*td, *basis), &derived_raw[i]);
+                    } else {
+                        unverifiable.push(format!("derived_id_missing:{id}"));
+                    }
+                }
+                BestVersionAsOf::UnknownAvailability(id) => {
+                    unverifiable.push(format!("unknown_availability_time:derived:{id}"));
+                }
+            }
+        }
+
+        for row in &selected_h1 {
+            if row.close.is_none() {
+                unverifiable.push(format!("h1_close_missing:{}", row.observation_id));
+            }
+        }
+
+        if !dirty_dates.is_empty() {
+            let mut inputs_by_date: BTreeMap<NaiveDate, Vec<H1BarVersionInput>> = BTreeMap::new();
+            for row in &selected_h1 {
+                if let Some(d) = ewmac_h1_trade_date(&row.period_start) {
+                    if dirty_dates.contains(&d) {
+                        inputs_by_date
+                            .entry(d)
+                            .or_default()
+                            .push(H1BarVersionInput {
+                                observation_id: row.observation_id,
+                                // The selected snapshot is fed as the active input set for
+                                // aggregation; the derivation helper only aggregates
+                                // `corrects IS NULL` rows as initial inputs.
+                                corrects: None,
+                                period_start: row.period_start,
+                                period_end: row.period_end,
+                                price_basis: row.price_basis,
+                                open: row.open,
+                                high: row.high,
+                                low: row.low,
+                                close: row.close,
+                                volume: row.volume,
+                                volume_kind: row.volume_kind,
+                                data_quality: row.data_quality,
+                                received_at: row.received_at,
+                                available_at: row.available_at,
+                            });
+                    }
+                }
+            }
+            for d in &dirty_dates {
+                recomputed_derived_cache.retain(|(td, _), _| td != d);
+                let day_now = (*d + chrono::Duration::days(1))
+                    .and_hms_opt(0, 0, 0)
+                    .unwrap()
+                    .and_utc();
+                if day_now > dec.decision_time {
+                    // The daily bar for `d` has not closed yet at decision_time.
+                    continue;
+                }
+                let Some(inputs) = inputs_by_date.get(d) else {
+                    continue;
+                };
+                match derive_daily_bars_from_h1_versions(
+                    &listing_id,
+                    MarketClass::Forex,
+                    boundary,
+                    weekend_rule,
+                    DERIVED_DAILY_ALGORITHM_VERSION,
+                    Some(&bundle.gap_schedule),
+                    day_now,
+                    inputs,
+                ) {
+                    Ok(report) => {
+                        for chain in report.series {
+                            if let Some(last) = chain.versions.last() {
+                                recomputed_derived_cache
+                                    .insert((last.trade_date, last.price_basis), last.clone());
+                            }
+                        }
+                    }
+                    Err(e) => unverifiable.push(format!("derive_failed:{e}")),
+                }
+            }
+        }
+        let recomputed_derived = &recomputed_derived_cache;
+
+        for (key, stored) in &selected_derived {
+            match recomputed_derived.get(key) {
+                Some(recomp) => mismatches.extend(compare_derived_bar(stored, recomp)),
+                None => mismatches.push(format!(
+                    "derived_daily:{}:{}:presence stored=present computed=missing",
+                    key.0,
+                    key.1.as_str()
+                )),
+            }
+        }
+        for key in recomputed_derived.keys() {
+            if !selected_derived.contains_key(key) {
+                mismatches.push(format!(
+                    "derived_daily:{}:{}:presence stored=missing computed=present",
+                    key.0,
+                    key.1.as_str()
+                ));
+            }
+        }
+
+        let quote_inputs: Vec<H1BarInput> = selected_h1
+            .iter()
+            .filter_map(|row| h1_input_by_id.get(&row.observation_id).cloned())
+            .filter(|b| {
+                b.period_end <= dec.decision_time
+                    && (dec.decision_time - b.period_end).num_seconds()
+                        <= EWMAC_MAX_QUOTE_AGE_SECONDS
+            })
+            .collect();
+        let signal_quote = select_quote_from_h1(&quote_inputs, dec.decision_time);
+
+        let daily_inputs: Vec<DerivedDailyBarInput> = recomputed_derived
+            .values()
+            .filter(|b| is_trading_day(&bundle.cal_cfg, &norm_symbol, b.trade_date))
+            .map(|b| DerivedDailyBarInput {
+                trade_date: b.trade_date,
+                price_basis: b.price_basis,
+                data_quality: b.data_quality,
+                input_observation_ids: b.input_observation_ids.clone(),
+            })
+            .collect();
+        let eligible_all = build_eligible_mid_daily_bars(&daily_inputs, &h1_input_by_id);
+        let prev_day = previous_trading_day(&bundle.cal_cfg, &norm_symbol, decision_date);
+        let eligible_up_to_prev: Vec<_> = eligible_all
+            .into_iter()
+            .filter(|b| b.trade_date <= prev_day)
+            .collect();
+        let prev_day_eligible = eligible_up_to_prev.iter().any(|b| b.trade_date == prev_day);
+
+        let flags = match first_run_map.get(&dec.signal_id) {
+            Some(run_id) => match run_flags.get(run_id) {
+                Some(Ok(f)) => f.clone(),
+                Some(Err(e)) => {
+                    unverifiable.push(format!("run_flags:{e}"));
+                    default_run_flags()
+                }
+                None => {
+                    unverifiable.push(format!("run_flags_missing:{run_id}"));
+                    default_run_flags()
+                }
+            },
+            None => {
+                unverifiable.push("run_link_missing".to_string());
+                default_run_flags()
+            }
+        };
+
+        let evaluation = match bundle.purpose {
+            EwmacDataPurpose::Synthetic => {
+                let input = EwmacDecisionInput {
+                    instrument: &norm_symbol,
+                    decision_time: dec.decision_time,
+                    calendar: &bundle.cal_cfg,
+                    forecast_config: &bundle.fc_cfg,
+                    config_versions_sha256: bundle.config_map.clone(),
+                    engine_version: EWMAC_ENGINE_VERSION,
+                    tick_size: bundle.spec_entry.tick_size,
+                    warm_up_active: flags.warm_up_active,
+                    warm_up_status: &flags.warm_up_status,
+                    event_status: flags.event_status,
+                    eligible_bars_up_to_prev: &eligible_up_to_prev,
+                    previous_trading_day_eligible: prev_day_eligible,
+                    signal_quote: signal_quote.clone(),
+                    prior_direction: last_direction,
+                    prior_signal: last_signal.as_ref(),
+                    prior_exit_seq_state: exit_seq_state,
+                    data_origin: DataOriginClass::SyntheticFixture,
+                };
+                evaluate_ewmac_decision(&input)
+                    .map(|step| {
+                        (
+                            step.record,
+                            step.next_direction,
+                            step.next_last_signal,
+                            step.next_exit_seq_state,
+                            None,
+                        )
+                    })
+                    .map_err(|e| format!("evaluate_failed:{e}"))
+            }
+            EwmacDataPurpose::Forward => match proofs.get(map_key) {
+                Some(Ok(proof)) => {
+                    let input = EwmacDecisionInput {
+                        instrument: &norm_symbol,
+                        decision_time: dec.decision_time,
+                        calendar: &bundle.cal_cfg,
+                        forecast_config: &bundle.fc_cfg,
+                        config_versions_sha256: bundle.config_map.clone(),
+                        engine_version: EWMAC_ENGINE_VERSION,
+                        tick_size: bundle.spec_entry.tick_size,
+                        warm_up_active: flags.warm_up_active,
+                        warm_up_status: &flags.warm_up_status,
+                        event_status: flags.event_status,
+                        eligible_bars_up_to_prev: &eligible_up_to_prev,
+                        previous_trading_day_eligible: prev_day_eligible,
+                        signal_quote: signal_quote.clone(),
+                        prior_direction: last_direction,
+                        prior_signal: last_signal.as_ref(),
+                        prior_exit_seq_state: exit_seq_state,
+                        data_origin: proof.effective_data_origin(),
+                    };
+                    evaluate_ewmac_decision_with_proof(&input, proof)
+                        .map(|mut step| {
+                            if let Some(cand) = step.record.candidate.as_ref() {
+                                let unverified = aiges_domain::calendar::unverified_dates_between(
+                                    &bundle.cal_cfg,
+                                    &norm_symbol,
+                                    dec.decision_time.date_naive(),
+                                    cand.timeout_utc.date_naive(),
+                                );
+                                if !unverified.is_empty() {
+                                    let joined = unverified
+                                        .iter()
+                                        .map(|d| d.to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(",");
+                                    step.record.opposing_evidence.push(
+                                        aiges_domain::EvidenceItem {
+                                            layer: "venue_calendar_unverified".to_string(),
+                                            summary: format!(
+                                                "timeout window includes {} unverified calendar date(s) in {}",
+                                                unverified.len(),
+                                                bundle.cal_cfg.version
+                                            ),
+                                            observed_value: joined,
+                                        },
+                                    );
+                                }
+                            }
+                            let forward_start = proof.forward_start();
+                            (
+                                step.record,
+                                step.next_direction,
+                                step.next_last_signal,
+                                step.next_exit_seq_state,
+                                Some(forward_start),
+                            )
+                        })
+                        .map_err(|e| format!("evaluate_failed:{e}"))
+                }
+                Some(Err(e)) => Err(e.clone()),
+                None => Err("proof_missing".to_string()),
+            },
+            EwmacDataPurpose::HistoricalEvaluation => {
+                Err("historical_evaluation_not_supported".to_string())
+            }
+        };
+
+        let (record, next_direction, next_signal, next_exit, forward_start) = match evaluation {
+            Ok(v) => v,
+            Err(e) => {
+                unverifiable.push(e);
+                for rest in &decisions[idx..] {
+                    results.push(SignalResult {
+                        signal_id: rest.signal_id.clone(),
+                        instrument: rest.instrument.clone(),
+                        decision_time: rest.decision_time,
+                        status: RecomputeStatus::Unverifiable,
+                        mismatches: Vec::new(),
+                        unverifiable: unverifiable.clone(),
+                    });
+                }
+                break;
+            }
+        };
+
+        if let Some(fs) = forward_start {
+            let expected = if dec.decision_time < fs {
+                DECISION_ROLE_PRE_ACTIVATION_REPLAY
+            } else {
+                DECISION_ROLE_FORWARD
+            };
+            match roles_map.get(&dec.signal_id) {
+                Some(actual) if actual == expected => {}
+                Some(actual) => mismatches.push(format!(
+                    "payload.activation_role stored={actual} computed={expected}"
+                )),
+                None => mismatches.push(format!(
+                    "payload.activation_role stored=<missing> computed={expected}"
+                )),
+            }
+        }
+
+        let stored_val =
+            serde_json::to_value(dec).map_err(|e| format!("serialize_stored_decision:{e}"))?;
+        let computed_val = serde_json::to_value(&record)
+            .map_err(|e| format!("serialize_computed_decision:{e}"))?;
+        collect_json_mismatches("", &stored_val, &computed_val, &mut mismatches);
+
+        let status = if !mismatches.is_empty() {
+            RecomputeStatus::Mismatch
+        } else if !unverifiable.is_empty() {
+            RecomputeStatus::Unverifiable
+        } else {
+            RecomputeStatus::Reproduced
+        };
+        results.push(SignalResult {
+            signal_id: dec.signal_id.clone(),
+            instrument: dec.instrument.clone(),
+            decision_time: dec.decision_time,
+            status,
+            mismatches,
+            unverifiable,
+        });
+
+        last_direction = next_direction;
+        last_signal = next_signal;
+        exit_seq_state = next_exit;
+        prev_date = Some(decision_date);
+        idx += 1;
+    }
+
+    let roles = decisions
+        .iter()
+        .map(|d| roles_map.get(&d.signal_id).cloned())
+        .collect();
+    let quotes = decisions
+        .iter()
+        .map(|d| {
+            let role = roles_map.get(&d.signal_id).cloned();
+            let has_quote = d.signal_quote.is_some();
+            let received_after = d
+                .signal_quote
+                .as_ref()
+                .is_some_and(|q| q.received_after_reference_time);
+            (role, received_after, has_quote)
+        })
+        .collect();
+    Ok(InstrumentValidation {
+        results,
+        roles,
+        quotes,
+    })
+}
+
+fn run_validate_signals(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let store = SqliteMarketStore::open_existing_read_only_for_validation(db)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
+    let null_counts = store
+        .count_null_available_at_rows()
+        .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
+    let root = workspace_root_for_configs();
+    let config_index = ConfigFileIndex::build(&root);
+    let instruments = store
+        .list_strategy_decision_instruments(EWMAC_STRATEGY_ID)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
+
+    let mut summary = ValidationSummary::default();
+    let mut all_results: Vec<SignalResult> = Vec::new();
+    let mut all_roles: Vec<Option<String>> = Vec::new();
+    let mut all_quotes: Vec<(Option<String>, bool, bool)> = Vec::new();
+
+    for instrument in &instruments {
+        let outcome = validate_instrument_decisions(&store, instrument, &config_index)
+            .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
+        all_results.extend(outcome.results);
+        all_roles.extend(outcome.roles);
+        all_quotes.extend(outcome.quotes);
+    }
+
+    for result in &all_results {
+        println!(
+            "SIGNAL {} instrument={} decision_time={} status={}",
+            result.signal_id,
+            result.instrument,
+            result.decision_time,
+            result.status.as_str()
+        );
+        for m in &result.mismatches {
+            println!("  MISMATCH {m}");
+        }
+        for u in &result.unverifiable {
+            println!("  UNVERIFIABLE {u}");
+        }
+        summary.total += 1;
+        match result.status {
+            RecomputeStatus::Reproduced => summary.reproduced += 1,
+            RecomputeStatus::Mismatch => summary.mismatch += 1,
+            RecomputeStatus::Unverifiable => summary.unverifiable += 1,
+        }
+    }
+
+    for role in &all_roles {
+        match role.as_deref() {
+            Some(DECISION_ROLE_PRE_ACTIVATION_REPLAY) => summary.role_pre_activation_replay += 1,
+            Some(DECISION_ROLE_FORWARD) => summary.role_forward += 1,
+            _ => summary.role_unclassified += 1,
+        }
+    }
+    for (role, received_after, has_quote) in &all_quotes {
+        if !*has_quote {
+            continue;
+        }
+        summary.quotes_total += 1;
+        if *received_after {
+            summary.quotes_received_after_reference_time += 1;
+        }
+        match role.as_deref() {
+            Some(DECISION_ROLE_PRE_ACTIVATION_REPLAY) => summary.quotes_pre_activation_replay += 1,
+            Some(DECISION_ROLE_FORWARD) => summary.quotes_forward += 1,
+            _ => {}
+        }
+    }
+
+    println!(
+        "SUMMARY total={} reproduced={} mismatch={} unverifiable={}",
+        summary.total, summary.reproduced, summary.mismatch, summary.unverifiable
+    );
+    println!(
+        "NULL_AVAILABLE_AT intraday_all={} intraday_h1={} derived_daily={}",
+        null_counts.0, null_counts.1, null_counts.2
+    );
+    println!(
+        "ROLE pre_activation_replay={} forward={} unclassified={}",
+        summary.role_pre_activation_replay, summary.role_forward, summary.role_unclassified
+    );
+    println!(
+        "QUOTES total={} received_after_reference_time={} pre_activation_replay={} forward={}",
+        summary.quotes_total,
+        summary.quotes_received_after_reference_time,
+        summary.quotes_pre_activation_replay,
+        summary.quotes_forward
+    );
+    println!("GATE event_gate_time=NOT PROVEN");
+
+    if summary.mismatch > 0 || summary.unverifiable > 0 {
+        return Err(format!(
+            "signal validation failed: mismatch={} unverifiable={} (total={})",
+            summary.mismatch, summary.unverifiable, summary.total
+        )
+        .into());
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
