@@ -51,9 +51,10 @@ use aiges_worker::api::orders::{
 };
 use aiges_worker::manual_ticket::{
     default_unknown_event_context, load_cost_models_for_instruments, load_instrument_specs_toml,
-    LiveQuote, ManualTradingConfig, SpreadLimitsConfig, PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
-    PROPOSED_MANUAL_TOKEN_TTL_SECS, PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
-    PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
+    load_instrument_volume_limits_toml, LiveQuote, ManualTradingConfig, SpreadLimitsConfig,
+    PROPOSED_MANUAL_HOLDING_HORIZON_SECS, PROPOSED_MANUAL_TOKEN_TTL_SECS,
+    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_QUOTE_AGE_SECS,
+    PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
 };
 use aiges_worker::orders::SubmitOrderConfig;
 use base64::Engine as _;
@@ -568,6 +569,10 @@ fn base_trading_config(include_cost: bool, include_gap: bool) -> ManualTradingCo
     let instrument_specs =
         load_instrument_specs_toml(&root.join("config/instrument_specs.exness_fx_major_v0_1.toml"))
             .expect("load specs");
+    let volume_max_by_instrument = load_instrument_volume_limits_toml(
+        &root.join("config/instrument_specs.exness_fx_major_v0_1.toml"),
+    )
+    .expect("load volume limits");
     let cost_models = if include_cost {
         let cm = load_cost_model(&root.join("config/cost_model.fx_exploratory_v0_1.toml"))
             .expect("load cost model");
@@ -595,6 +600,7 @@ fn base_trading_config(include_cost: bool, include_gap: bool) -> ManualTradingCo
         account_currency: "USD".to_string(),
         rules,
         instrument_specs,
+        volume_max_by_instrument,
         cost_models,
         gap_profiles,
         calendars: Vec::new(),

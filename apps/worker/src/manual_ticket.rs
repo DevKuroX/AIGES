@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,8 +28,8 @@ use aiges_domain::{
     decimal_to_canonical_text, validate_non_empty_text, validate_safe_id, AuthorizationOrigin,
     Clock, ConsumeAuthorizationTokenRequest, CostModel, Decimal, Direction, DrawdownLimits,
     EventDecision, FxRateQuote, IssueAuthorizationTokenRequest, KillSwitchScope, MarketClass,
-    NewOrderRequest, OrderDirection, OrderLifecycleState, PositionCloseRequest, PositionCloseState,
-    ProtectionStatus, ReconciliationFindingKind, ReconciliationStatus,
+    NewOrderRequest, OrderDirection, OrderEventKind, OrderLifecycleState, PositionCloseRequest,
+    PositionCloseState, ProtectionStatus, ReconciliationFindingKind, ReconciliationStatus,
     ResolveUnknownCloseByUserRequest, ResolveUnknownOrderByUserRequest, UserUnknownCloseChoice,
     UserUnknownOrderChoice, VenueCalendar, PROPOSED_RECONCILE_INTERVAL_SECS,
     PROPOSED_RECONCILE_MAX_AGE_SECS, REASON_FORBIDDEN_ORIGIN,
@@ -46,8 +47,8 @@ use aiges_risk_event::manual_order::{
 use aiges_risk_event::portfolio::{CostModels, DailyStopState, OpenPositionRisk};
 use aiges_risk_event::tier1::InstrumentRiskSpec;
 use aiges_storage::{
-    append_api_command_event, find_api_command_events_by_reason_prefix, open_api_write_store,
-    sha256_hex_bytes, PositionAckKind, PositionAckRequest, SqliteMarketStore,
+    append_api_command_event, open_api_write_store, sha256_hex_bytes, PositionAckKind,
+    PositionAckRequest, SqliteMarketStore, StopLossChangeState,
 };
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
@@ -61,10 +62,11 @@ use crate::account_safety::{
 };
 use crate::api::auth::{constant_time_eq, generate_secret_hex};
 use crate::exness_ws::{connect_and_subscribe_ticks, parse_exness_ws_tick, WsTickParseOutcome};
+#[cfg(any(test, feature = "test-support"))]
+use crate::orders::{close_manual_position_with_hook, CrashHookPoint, SubmissionCrashHook};
 use crate::orders::{
-    close_manual_position, resolve_unknown_by_user, submit_manual_order, tighten_manual_stop_loss,
-    OrderSubmissionOutcome, PositionCloseOutcome, ResolveUnknownByUserRequest, SubmitOrderConfig,
-    UserResolutionOutcome,
+    resolve_unknown_by_user, submit_manual_order, tighten_manual_stop_loss, OrderSubmissionOutcome,
+    PositionCloseOutcome, ResolveUnknownByUserRequest, SubmitOrderConfig, UserResolutionOutcome,
 };
 
 // ── Temporary labeled constants (pending owner decision) ───────────────────
@@ -83,7 +85,6 @@ pub const PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS: i64 = 15;
 pub const PROPOSED_MANUAL_HOLDING_HORIZON_SECS: i64 = 86_400;
 
 const TRADING_DB_BUSY_MS: u64 = 500;
-const TIGHTEN_COMMAND_LABEL: &str = "POST /v1/positions/{id}/tighten-stop";
 
 // ── Config types (no hidden defaults) ──────────────────────────────────────
 
@@ -172,6 +173,9 @@ pub struct ManualTradingConfig {
     pub account_currency: String,
     pub rules: Tier1MasterRulesV2,
     pub instrument_specs: BTreeMap<String, InstrumentRiskSpec>,
+    /// Maximum order volume in lots per instrument, read from the instrument specification.
+    /// A missing entry means no maximum is declared and manual orders are rejected.
+    pub volume_max_by_instrument: BTreeMap<String, Decimal>,
     pub cost_models: CostModels,
     pub gap_profiles: Vec<GapProfileConfigV2>,
     pub calendars: Vec<VenueCalendar>,
@@ -208,11 +212,19 @@ impl ManualTradingConfig {
         u8::try_from(scale).ok()
     }
 
+    pub fn volume_max_for(&self, instrument: &str) -> Option<Decimal> {
+        let norm = instrument.trim().to_ascii_uppercase();
+        self.volume_max_by_instrument
+            .iter()
+            .find(|(k, _)| k.trim().to_ascii_uppercase() == norm)
+            .map(|(_, v)| *v)
+    }
+
     pub fn constraints_for(&self, instrument: &str) -> Option<InstrumentConstraints> {
         let spec = self.spec_for(instrument)?;
         let digits = spec.tick_size.normalize().scale();
-        // Explicit generous upper bound from instrument spec; broker also enforces its own max.
-        let volume_max = Decimal::from(200);
+        // Maximum volume comes from the instrument specification; missing = no order.
+        let volume_max = self.volume_max_for(instrument)?;
         Some(InstrumentConstraints::new(
             spec.lot_min,
             volume_max,
@@ -645,9 +657,22 @@ impl PreviewStore {
         Self::default()
     }
 
-    pub fn insert(&self, preview: StoredPreview) {
+    pub fn insert(&self, preview: StoredPreview, now_instant: Instant, now_utc: DateTime<Utc>) {
         let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // P21-04-FIX A5: discard expired previews whenever a new one is inserted.
+        map.retain(|_, entry| {
+            !(now_instant.saturating_duration_since(entry.created_instant) >= entry.ttl
+                || now_utc >= entry.expires_at_utc)
+        });
         map.insert(preview.preview_id.clone(), preview);
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Validates ownership, single-use, and expiry atomically, marking `consumed = true`
@@ -716,6 +741,8 @@ pub struct EngineResponse {
     pub body: serde_json::Value,
     pub audit_result: &'static str,
     pub audit_reason: String,
+    /// True when the detached leader task already wrote the `api_command_events` row.
+    pub command_audited: bool,
 }
 
 impl EngineResponse {
@@ -725,6 +752,7 @@ impl EngineResponse {
             body,
             audit_result: "accepted",
             audit_reason: reason.into(),
+            command_audited: false,
         }
     }
 
@@ -738,6 +766,7 @@ impl EngineResponse {
             }),
             audit_result: "rejected",
             audit_reason: code.to_string(),
+            command_audited: false,
         }
     }
 }
@@ -745,8 +774,86 @@ impl EngineResponse {
 // ── Singleflight map for concurrent identical client request keys ──────────
 
 struct InFlightEntry {
+    entry_id: u64,
     payload_hash: String,
     rx: watch::Receiver<Option<(StatusCode, serde_json::Value)>>,
+}
+
+/// Removes the `inflight` entry on completion, cancellation, or panic (`P21-04-FIX` A1).
+struct SingleFlightGuard {
+    inflight: Arc<Mutex<HashMap<String, InFlightEntry>>>,
+    key: String,
+    entry_id: u64,
+    tx: Option<watch::Sender<Option<(StatusCode, serde_json::Value)>>>,
+}
+
+impl SingleFlightGuard {
+    fn finish(&mut self, status: StatusCode, body: serde_json::Value) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some((status, body)));
+        }
+        self.remove_entry();
+    }
+
+    fn remove_entry(&self) {
+        let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if map
+            .get(&self.key)
+            .is_some_and(|entry| entry.entry_id == self.entry_id)
+        {
+            map.remove(&self.key);
+        }
+    }
+}
+
+impl Drop for SingleFlightGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::json!({
+                    "error": "internal_error",
+                    "message": "permintaan paralel terhenti sebelum selesai",
+                }),
+            )));
+        }
+        self.remove_entry();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManualStage {
+    BeforeRecord,
+    AfterRecord,
+    AfterToken,
+    AfterAccepted,
+    BeforeResponse,
+}
+
+pub trait ManualStageHook: Send + Sync {
+    fn on_stage(&self, stage: ManualStage);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+struct StageBridge {
+    hook: Option<Arc<dyn ManualStageHook>>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl SubmissionCrashHook for StageBridge {
+    fn on_point(&self, point: CrashHookPoint, _store: &mut SqliteMarketStore) {
+        let Some(hook) = &self.hook else {
+            return;
+        };
+        match point {
+            CrashHookPoint::AfterCloseSubmittedBeforeSend => {
+                hook.on_stage(ManualStage::AfterRecord);
+                hook.on_stage(ManualStage::AfterToken);
+            }
+            CrashHookPoint::AfterOperationAccepted => hook.on_stage(ManualStage::AfterAccepted),
+            _ => {}
+        }
+    }
 }
 
 // ── Core engine ────────────────────────────────────────────────────────────
@@ -762,9 +869,11 @@ pub struct ManualTradingEngine {
     pub previews: PreviewStore,
     pub engine_run_id: String,
     broker_serial_lock: Arc<tokio::sync::Mutex<()>>,
-    inflight: Arc<tokio::sync::Mutex<HashMap<String, InFlightEntry>>>,
+    inflight: Arc<Mutex<HashMap<String, InFlightEntry>>>,
+    next_inflight_id: Arc<AtomicU64>,
     latest_snapshot: SnapshotCache,
     health: Arc<Mutex<OperationalHealth>>,
+    stage_hook: Arc<Mutex<Option<Arc<dyn ManualStageHook>>>>,
 }
 
 impl ManualTradingEngine {
@@ -786,9 +895,28 @@ impl ManualTradingEngine {
             previews: PreviewStore::new(),
             engine_run_id,
             broker_serial_lock: Arc::new(tokio::sync::Mutex::new(())),
-            inflight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            inflight: Arc::new(Mutex::new(HashMap::new())),
+            next_inflight_id: Arc::new(AtomicU64::new(1)),
             latest_snapshot: Arc::new(Mutex::new(None)),
             health: Arc::new(Mutex::new(OperationalHealth::new(max_hb))),
+            stage_hook: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_stage_hook(&self, hook: Option<Arc<dyn ManualStageHook>>) {
+        *self.stage_hook.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+
+    fn stage_hook_handle(&self) -> Option<Arc<dyn ManualStageHook>> {
+        self.stage_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn fire_stage(&self, stage: ManualStage) {
+        if let Some(hook) = self.stage_hook_handle() {
+            hook.on_stage(stage);
         }
     }
 
@@ -942,7 +1070,7 @@ impl ManualTradingEngine {
                 effective_verdict_hash_sha256: eff.effective_verdict_hash_sha256.clone(),
                 effective_warnings_hash_sha256: eff.effective_warnings_hash_sha256.clone(),
             };
-            self.previews.insert(stored);
+            self.previews.insert(stored, now_instant, now_utc);
             Some((id, expires_at_utc))
         } else {
             None
@@ -974,14 +1102,17 @@ impl ManualTradingEngine {
             "quote": quote_json,
             "decision": eff.decision.as_str(),
             "rejections": eff.rejections,
-            "warnings": eff.warnings,
-            "planned_risk": eff.assessment.planned_risk.map(dec_text),
-            "stressed_risk": eff.assessment.stressed_risk.map(dec_text),
-            "margin_required": eff.assessment.margin_required.map(dec_text),
-            "margin_utilization_after_pct": eff.assessment.margin_utilization_after_pct.map(dec_text),
-            "net_rr": eff.assessment.net_rr.map(dec_text),
-            "sl_loss_money": eff.assessment.sl_loss_money.map(dec_text),
-            "sl_loss_pct_equity": eff.assessment.sl_loss_pct_equity.map(dec_text),
+            "warnings": warnings_display_json(&eff.warnings),
+            "planned_risk": eff.assessment.planned_risk.map(display_2dp),
+            "stressed_risk": eff.assessment.stressed_risk.map(display_2dp),
+            "margin_required": eff.assessment.margin_required.map(display_2dp),
+            "margin_utilization_after_pct": eff
+                .assessment
+                .margin_utilization_after_pct
+                .map(display_2dp),
+            "net_rr": eff.assessment.net_rr.map(display_2dp),
+            "sl_loss_money": eff.assessment.sl_loss_money.map(display_2dp),
+            "sl_loss_pct_equity": eff.assessment.sl_loss_pct_equity.map(display_2dp),
             "nearest_event": eff.assessment.nearest_event,
             "rules_version": eff.assessment.rules_version,
             "rules_status": eff.assessment.rules_status,
@@ -1023,7 +1154,7 @@ impl ManualTradingEngine {
     // ── Confirm (with origin guard, re-assessment, token, durable idempotency) ─
 
     pub async fn confirm_order(
-        &self,
+        self: &Arc<Self>,
         session_id: &str,
         device_id: &str,
         origin: AuthorizationOrigin,
@@ -1055,11 +1186,11 @@ impl ManualTradingEngine {
             self.config.account_id, req.client_request_key
         );
 
-        let tx = match self
+        let guard = match self
             .acquire_singleflight(&sf_key, &confirm_fingerprint)
             .await
         {
-            SingleFlight::Leader(tx) => tx,
+            SingleFlight::Leader(guard) => guard,
             SingleFlight::Conflict => {
                 return EngineResponse::err(
                     StatusCode::CONFLICT,
@@ -1085,17 +1216,39 @@ impl ManualTradingEngine {
                         "rejected"
                     },
                     audit_reason: reason,
+                    command_audited: false,
                 };
             }
         };
 
-        let resp = self
-            .confirm_order_leader(session_id, device_id, req, order_id, confirm_fingerprint)
-            .await;
-
-        self.finish_singleflight(&sf_key, tx, resp.status, resp.body.clone())
-            .await;
-        resp
+        // P21-04-FIX A1: the leader runs in a detached task so client disconnect/cancellation
+        // never drops the broker lock or leaves the singleflight entry behind.
+        let this = Arc::clone(self);
+        let device_id_owned = device_id.to_string();
+        let session_id_owned = session_id.to_string();
+        let handle = tokio::spawn(async move {
+            let mut guard = guard;
+            let mut resp = this
+                .confirm_order_leader(
+                    &session_id_owned,
+                    &device_id_owned,
+                    req,
+                    order_id,
+                    confirm_fingerprint,
+                )
+                .await;
+            this.audit_leader_response(&device_id_owned, "POST /v1/orders/confirm", &mut resp);
+            guard.finish(resp.status, resp.body.clone());
+            resp
+        });
+        match handle.await {
+            Ok(resp) => resp,
+            Err(_) => EngineResponse::err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "task pemrosesan order terhenti",
+            ),
+        }
     }
 
     async fn confirm_order_leader(
@@ -1234,6 +1387,7 @@ impl ManualTradingEngine {
         let latest_snapshot = Arc::clone(&self.latest_snapshot);
         let actor = format!("user:{device_id}");
         let client_request_key = req.client_request_key.clone();
+        let stage_hook = self.stage_hook_handle();
 
         let outcome = tokio::task::spawn_blocking(move || {
             let mut store = open_api_write_store(&db_path, TRADING_DB_BUSY_MS)
@@ -1271,7 +1425,7 @@ impl ManualTradingEngine {
                     "message": "verdict, peringatan, atau kondisi akun berubah sejak preview; lihat preview baru",
                     "decision": reassessed.decision.as_str(),
                     "rejections": reassessed.rejections,
-                    "warnings": reassessed.warnings,
+                    "warnings": warnings_display_json(&reassessed.warnings),
                     "verdict_hash_sha256": reassessed.effective_verdict_hash_sha256,
                     "warnings_hash_sha256": reassessed.effective_warnings_hash_sha256,
                 });
@@ -1284,6 +1438,7 @@ impl ManualTradingEngine {
                     body,
                     audit_result: "rejected",
                     audit_reason: "preview_changed_repreview_required".to_string(),
+                    command_audited: false,
                 });
             }
 
@@ -1324,6 +1479,7 @@ impl ManualTradingEngine {
             })?;
 
             // Create durable order_requests row + single-use MANUAL token + submit once!
+            fire_hook(&stage_hook, ManualStage::BeforeRecord);
             let new_order = NewOrderRequest {
                 order_id: order_id.clone(),
                 request_hash_sha256: confirm_fingerprint.clone(),
@@ -1345,6 +1501,23 @@ impl ManualTradingEngine {
                     format!("order gagal dicatat: {e}"),
                 )
             })?;
+            store
+                .record_order_assessment_evidence(
+                    &order_id,
+                    &preview.assessment.verdict_hash_sha256,
+                    &preview.assessment.warnings_hash_sha256,
+                    &preview.effective_verdict_hash_sha256,
+                    &preview.effective_warnings_hash_sha256,
+                    clock.as_ref(),
+                )
+                .map_err(|e| {
+                    EngineResponse::err(
+                        StatusCode::CONFLICT,
+                        "account_blocked_for_entry",
+                        format!("bukti penilaian order gagal dicatat: {e}"),
+                    )
+                })?;
+            fire_hook(&stage_hook, ManualStage::AfterRecord);
 
             let token_id = format!("tok-{}", generate_secret_hex(16));
             let issue_req = IssueAuthorizationTokenRequest {
@@ -1363,12 +1536,24 @@ impl ManualTradingEngine {
                 ttl_seconds: config.token_ttl_secs,
             };
             if let Err(e) = store.issue_authorization_token(&issue_req, clock.as_ref()) {
+                let detail = format!("token otorisasi ditolak: {e}");
+                let _ = store.record_order_event(
+                    &order_id,
+                    OrderLifecycleState::Rejected,
+                    OrderEventKind::Transition,
+                    None,
+                    "token_issue_rejected",
+                    &detail,
+                    &actor,
+                    clock.as_ref(),
+                );
                 return Err(EngineResponse::err(
                     StatusCode::CONFLICT,
                     "account_blocked_for_entry",
-                    format!("token otorisasi ditolak: {e}"),
+                    detail,
                 ));
             }
+            fire_hook(&stage_hook, ManualStage::AfterToken);
 
             let consume_req = ConsumeAuthorizationTokenRequest {
                 token_id,
@@ -1417,6 +1602,7 @@ impl ManualTradingEngine {
                     *slot = Some((clock.now(), snap));
                 }
             }
+            fire_hook(&stage_hook, ManualStage::AfterAccepted);
 
             match submit_res {
                 Ok(OrderSubmissionOutcome::Filled {
@@ -1456,6 +1642,7 @@ impl ManualTradingEngine {
                     }),
                     audit_result: "rejected",
                     audit_reason: reason_code,
+                    command_audited: false,
                 }),
                 Ok(OrderSubmissionOutcome::Rejected {
                     order_id,
@@ -1493,29 +1680,51 @@ impl ManualTradingEngine {
                     }),
                     reason_code,
                 )),
-                Err(e) => Err(EngineResponse::err(
-                    StatusCode::CONFLICT,
-                    "account_blocked_for_entry",
-                    format!("pengiriman order ditolak: {e}"),
-                )),
+                Err(e) => {
+                    let detail = format!("pengiriman order ditolak: {e}");
+                    if let Ok(Some(st)) = store.current_order_state(&order_id) {
+                        if matches!(
+                            st,
+                            OrderLifecycleState::Proposed | OrderLifecycleState::Authorized
+                        ) {
+                            let _ = store.record_order_event(
+                                &order_id,
+                                OrderLifecycleState::Rejected,
+                                OrderEventKind::Transition,
+                                None,
+                                "submission_rejected",
+                                &detail,
+                                &actor,
+                                clock.as_ref(),
+                            );
+                        }
+                    }
+                    Err(EngineResponse::err(
+                        StatusCode::CONFLICT,
+                        "account_blocked_for_entry",
+                        detail,
+                    ))
+                }
             }
         })
         .await;
 
-        match outcome {
+        let resp = match outcome {
             Ok(Ok(r)) | Ok(Err(r)) => r,
             Err(_) => EngineResponse::err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
                 "task pengiriman order terhenti",
             ),
-        }
+        };
+        self.fire_stage(ManualStage::BeforeResponse);
+        resp
     }
 
     // ── Close position (FR-BOT-29 c: never blocked by kill switch/risk/entry lock) ─
 
     pub async fn request_close_position(
-        &self,
+        self: &Arc<Self>,
         device_id: &str,
         position_id: &str,
         client_request_key: &str,
@@ -1551,8 +1760,8 @@ impl ManualTradingEngine {
         );
         let sf_key = format!("close|{}|{}", self.config.account_id, client_request_key);
 
-        let tx = match self.acquire_singleflight(&sf_key, &payload_hash).await {
-            SingleFlight::Leader(tx) => tx,
+        let guard = match self.acquire_singleflight(&sf_key, &payload_hash).await {
+            SingleFlight::Leader(guard) => guard,
             SingleFlight::Conflict => {
                 return EngineResponse::err(
                     StatusCode::CONFLICT,
@@ -1570,22 +1779,42 @@ impl ManualTradingEngine {
                         "rejected"
                     },
                     audit_reason: "close_replayed_concurrent".to_string(),
+                    command_audited: false,
                 };
             }
         };
 
-        let resp = self
-            .close_position_leader(
-                device_id,
-                position_id.to_string(),
-                client_request_key.to_string(),
-                volume_lots,
-                close_id,
-            )
-            .await;
-        self.finish_singleflight(&sf_key, tx, resp.status, resp.body.clone())
-            .await;
-        resp
+        let this = Arc::clone(self);
+        let device_id_owned = device_id.to_string();
+        let position_id_owned = position_id.to_string();
+        let client_request_key_owned = client_request_key.to_string();
+        let handle = tokio::spawn(async move {
+            let mut guard = guard;
+            let mut resp = this
+                .close_position_leader(
+                    &device_id_owned,
+                    position_id_owned.clone(),
+                    client_request_key_owned,
+                    volume_lots,
+                    close_id,
+                )
+                .await;
+            this.audit_leader_response(
+                &device_id_owned,
+                "POST /v1/positions/{id}/close",
+                &mut resp,
+            );
+            guard.finish(resp.status, resp.body.clone());
+            resp
+        });
+        match handle.await {
+            Ok(resp) => resp,
+            Err(_) => EngineResponse::err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "task close terhenti",
+            ),
+        }
     }
 
     async fn close_position_leader(
@@ -1668,6 +1897,7 @@ impl ManualTradingEngine {
         let account_id = self.config.account_id.clone();
         let poll_cfg = self.config.poll_cfg;
         let actor = format!("user:{device_id}");
+        let stage_hook = self.stage_hook_handle();
 
         let res = tokio::task::spawn_blocking(move || {
             let mut store = open_api_write_store(&db_path, TRADING_DB_BUSY_MS).map_err(|e| {
@@ -1677,6 +1907,7 @@ impl ManualTradingEngine {
                     format!("database tidak tersedia: {e}"),
                 )
             })?;
+            fire_hook(&stage_hook, ManualStage::BeforeRecord);
             let req = PositionCloseRequest {
                 close_id: close_id.clone(),
                 account_id,
@@ -1684,13 +1915,34 @@ impl ManualTradingEngine {
                 requested_volume: volume_lots,
                 actor,
             };
-            let out =
-                close_manual_position(&mut store, adapter.as_ref(), &req, poll_cfg, clock.as_ref());
+            #[cfg(any(test, feature = "test-support"))]
+            let out = {
+                let bridge = StageBridge {
+                    hook: stage_hook.clone(),
+                };
+                close_manual_position_with_hook(
+                    &mut store,
+                    adapter.as_ref(),
+                    &req,
+                    poll_cfg,
+                    clock.as_ref(),
+                    &bridge,
+                )
+            };
+            #[cfg(not(any(test, feature = "test-support")))]
+            let out = crate::orders::close_manual_position(
+                &mut store,
+                adapter.as_ref(),
+                &req,
+                poll_cfg,
+                clock.as_ref(),
+            );
             if let Ok(snap) = adapter.snapshot() {
                 if let Ok(mut slot) = latest_snapshot.lock() {
                     *slot = Some((clock.now(), snap));
                 }
             }
+            fire_hook(&stage_hook, ManualStage::AfterAccepted);
             match out {
                 Ok(PositionCloseOutcome::Closed {
                     close_id,
@@ -1728,6 +1980,7 @@ impl ManualTradingEngine {
                     }),
                     audit_result: "rejected",
                     audit_reason: reason_code,
+                    command_audited: false,
                 }),
                 Ok(PositionCloseOutcome::Rejected {
                     close_id,
@@ -1774,20 +2027,22 @@ impl ManualTradingEngine {
         })
         .await;
 
-        match res {
+        let resp = match res {
             Ok(Ok(r)) | Ok(Err(r)) => r,
             Err(_) => EngineResponse::err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
                 "task close terhenti",
             ),
-        }
+        };
+        self.fire_stage(ManualStage::BeforeResponse);
+        resp
     }
 
     // ── Tighten stop loss (FR-BOT-29 c: never widen/remove, never blocked by KS/risk) ─
 
     pub async fn request_tighten_stop_loss(
-        &self,
+        self: &Arc<Self>,
         device_id: &str,
         position_id: &str,
         client_request_key: &str,
@@ -1819,8 +2074,8 @@ impl ManualTradingEngine {
         );
         let sf_key = format!("tighten|{}|{client_request_key}", self.config.account_id);
 
-        let tx = match self.acquire_singleflight(&sf_key, &payload_hash).await {
-            SingleFlight::Leader(tx) => tx,
+        let guard = match self.acquire_singleflight(&sf_key, &payload_hash).await {
+            SingleFlight::Leader(guard) => guard,
             SingleFlight::Conflict => {
                 return EngineResponse::err(
                     StatusCode::CONFLICT,
@@ -1838,24 +2093,43 @@ impl ManualTradingEngine {
                         "rejected"
                     },
                     audit_reason: "tighten_replayed_concurrent".to_string(),
+                    command_audited: false,
                 };
             }
         };
 
-        let resp = self
-            .tighten_stop_loss_leader(
-                device_id,
-                position_id.to_string(),
-                client_request_key.to_string(),
-                new_stop_loss,
-                canon_sl,
-                key_tag,
-                idem_key,
-            )
-            .await;
-        self.finish_singleflight(&sf_key, tx, resp.status, resp.body.clone())
-            .await;
-        resp
+        let this = Arc::clone(self);
+        let device_id_owned = device_id.to_string();
+        let position_id_owned = position_id.to_string();
+        let client_request_key_owned = client_request_key.to_string();
+        let handle = tokio::spawn(async move {
+            let mut guard = guard;
+            let mut resp = this
+                .tighten_stop_loss_leader(
+                    &device_id_owned,
+                    position_id_owned,
+                    client_request_key_owned,
+                    new_stop_loss,
+                    canon_sl,
+                    idem_key,
+                )
+                .await;
+            this.audit_leader_response(
+                &device_id_owned,
+                "POST /v1/positions/{id}/tighten-stop",
+                &mut resp,
+            );
+            guard.finish(resp.status, resp.body.clone());
+            resp
+        });
+        match handle.await {
+            Ok(resp) => resp,
+            Err(_) => EngineResponse::err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "task tighten-stop terhenti",
+            ),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1866,67 +2140,53 @@ impl ManualTradingEngine {
         client_request_key: String,
         new_stop_loss: Decimal,
         canon_sl: String,
-        key_tag: String,
         idem_key: String,
     ) -> EngineResponse {
-        let submit_prefix = format!("tighten_submit|k={key_tag}|");
-        let done_prefix = format!("tighten_done|k={key_tag}|");
-        let expected_submit = format!("{submit_prefix}pos={position_id}|sl={canon_sl}");
-
-        // Durable idempotency check via api_command_events (no schema migration required!).
+        // Durable idempotency check via append-only position_stop_loss_changes (P21-04-FIX A2).
         {
             let db_path = self.db_path.clone();
-            let sp = submit_prefix.clone();
-            let dp = done_prefix.clone();
-            let exp = expected_submit.clone();
+            let account_id = self.config.account_id.clone();
             let pid = position_id.clone();
             let ck = client_request_key.clone();
             let csl = canon_sl.clone();
             let replay = tokio::task::spawn_blocking(move || {
                 let store = open_api_write_store(&db_path, TRADING_DB_BUSY_MS)
                     .map_err(|_| "database_unavailable")?;
-                let submits =
-                    find_api_command_events_by_reason_prefix(&store, TIGHTEN_COMMAND_LABEL, &sp)
-                        .map_err(|_| "database_unavailable")?;
-                if let Some(first) = submits.first() {
-                    if first.reason != exp {
-                        return Ok(Some(EngineResponse::err(
-                            StatusCode::CONFLICT,
-                            "idempotency_key_conflict",
-                            "client_request_key tighten-stop sudah dipakai dengan isi berbeda",
-                        )));
-                    }
-                    let dones = find_api_command_events_by_reason_prefix(
-                        &store,
-                        TIGHTEN_COMMAND_LABEL,
-                        &dp,
-                    )
+                let rows = store
+                    .list_position_stop_loss_changes_for_key(&account_id, &ck)
                     .map_err(|_| "database_unavailable")?;
-                    let (status_str, op_id, reason_code) = if let Some(done) = dones.last() {
-                        parse_tighten_done_reason(&done.reason)
-                    } else {
-                        (
-                            "unknown".to_string(),
-                            None,
-                            "tighten_outcome_unknown".to_string(),
-                        )
-                    };
-                    return Ok(Some(EngineResponse::ok(
-                        serde_json::json!({
-                            "api_version": "v1",
-                            "position_id": pid,
-                            "client_request_key": ck,
-                            "replayed": true,
-                            "status": status_str,
-                            "operation_id": op_id,
-                            "new_stop_loss": csl,
-                            "reason_code": reason_code,
-                            "reason_detail": "replayed durable tighten-stop outcome",
-                        }),
-                        "tighten_replayed_durable",
+                let Some(first) = rows.first() else {
+                    return Ok::<_, &'static str>(None);
+                };
+                if first.broker_position_id != pid || dec_text(first.requested_stop_loss) != csl {
+                    return Ok(Some(EngineResponse::err(
+                        StatusCode::CONFLICT,
+                        "idempotency_key_conflict",
+                        "client_request_key tighten-stop sudah dipakai dengan isi berbeda",
                     )));
                 }
-                Ok::<_, &'static str>(None)
+                let latest = rows.last().expect("non-empty rows");
+                let (status_str, reason_code) = match latest.state {
+                    StopLossChangeState::Confirmed => ("confirmed", latest.reason_code.clone()),
+                    StopLossChangeState::Rejected => ("rejected", latest.reason_code.clone()),
+                    StopLossChangeState::Requested | StopLossChangeState::Uncertain => {
+                        ("unknown", "tighten_outcome_unknown".to_string())
+                    }
+                };
+                return Ok(Some(EngineResponse::ok(
+                    serde_json::json!({
+                        "api_version": "v1",
+                        "position_id": pid,
+                        "client_request_key": ck,
+                        "replayed": true,
+                        "status": status_str,
+                        "operation_id": latest.operation_id,
+                        "new_stop_loss": csl,
+                        "reason_code": reason_code,
+                        "reason_detail": "replayed durable tighten-stop outcome",
+                    }),
+                    "tighten_replayed_durable",
+                )));
             })
             .await;
             match replay {
@@ -1948,9 +2208,22 @@ impl ManualTradingEngine {
         let clock = Arc::clone(&self.clock);
         let latest_snapshot = Arc::clone(&self.latest_snapshot);
         let poll_cfg = self.config.poll_cfg;
-        let dev = device_id.to_string();
+        let account_id = self.config.account_id.clone();
+        let actor = format!("user:{device_id}");
+        let stage_hook = self.stage_hook_handle();
 
         let res = tokio::task::spawn_blocking(move || {
+            let mut store = match open_api_write_store(&db_path, TRADING_DB_BUSY_MS) {
+                Ok(s) => s,
+                Err(e) => {
+                    return EngineResponse::err(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "database_unavailable",
+                        format!("database tidak tersedia: {e}"),
+                    );
+                }
+            };
+            fire_hook(&stage_hook, ManualStage::BeforeRecord);
             let snap = match adapter.snapshot() {
                 Ok(s) => s,
                 Err(e) => {
@@ -2001,14 +2274,23 @@ impl ManualTradingEngine {
                 );
             }
 
-            // Persist submit marker BEFORE invoking broker mutation (no resend after crash!).
-            if let Err(e) = append_api_command_event(
-                &db_path,
-                clock.now(),
-                &dev,
-                TIGHTEN_COMMAND_LABEL,
-                "accepted",
-                &expected_submit,
+            // Persist REQUESTED before invoking the broker mutation.
+            if let Err(e) = store.append_position_stop_loss_change(
+                &account_id,
+                &position_id,
+                &client_request_key,
+                &sl_order_id,
+                new_stop_loss,
+                current_sl,
+                StopLossChangeState::Requested,
+                None,
+                "tighten_requested",
+                &format!(
+                    "request tighten from {} to {canon_sl}",
+                    dec_text(current_sl)
+                ),
+                &actor,
+                clock.as_ref(),
             ) {
                 return EngineResponse::err(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -2016,6 +2298,8 @@ impl ManualTradingEngine {
                     format!("gagal mencatat niat tighten-stop: {e}"),
                 );
             }
+            fire_hook(&stage_hook, ManualStage::AfterRecord);
+            fire_hook(&stage_hook, ManualStage::AfterToken);
 
             let out = tighten_manual_stop_loss(
                 adapter.as_ref(),
@@ -2025,7 +2309,7 @@ impl ManualTradingEngine {
                 current_sl,
                 &idem_key,
             );
-            let (status_str, op_id, reason_code, reason_detail) = match out {
+            let (status_str, op_id, reason_code, reason_detail, change_state) = match out {
                 Ok(MutationOutcome::Accepted { operation_id, .. }) => {
                     let final_state = poll_op_once(adapter.as_ref(), &operation_id, poll_cfg);
                     match final_state {
@@ -2037,18 +2321,21 @@ impl ManualTradingEngine {
                                 "SL diperketat dari {} menjadi {canon_sl}",
                                 dec_text(current_sl)
                             ),
+                            StopLossChangeState::Confirmed,
                         ),
                         Ok(OperationState::Rejected | OperationState::Failed) => (
                             "rejected",
                             Some(operation_id),
                             "broker_rejected",
                             "broker menolak perketat SL".to_string(),
+                            StopLossChangeState::Rejected,
                         ),
                         Ok(OperationState::Pending) | Err(_) => (
                             "unknown",
                             Some(operation_id),
                             "tighten_outcome_unknown",
                             "status perketat SL belum pasti; periksa snapshot".to_string(),
+                            StopLossChangeState::Uncertain,
                         ),
                     }
                 }
@@ -2057,42 +2344,50 @@ impl ManualTradingEngine {
                     None,
                     "broker_rejected",
                     format!("broker menolak ({code}): {message}"),
+                    StopLossChangeState::Rejected,
                 ),
                 Ok(MutationOutcome::Unknown { reason }) => (
                     "unknown",
                     None,
                     "tighten_outcome_unknown",
                     format!("status perketat SL tidak pasti: {reason}"),
+                    StopLossChangeState::Uncertain,
                 ),
                 Err(e) => (
                     "rejected",
                     None,
                     "broker_rejected",
                     format!("adapter menolak perketat SL: {e}"),
+                    StopLossChangeState::Rejected,
                 ),
             };
 
-            let done_reason = format!(
-                "{done_prefix}status={status_str}|op={}|code={reason_code}",
-                op_id.as_deref().unwrap_or("-")
-            );
-            let _ = append_api_command_event(
-                &db_path,
-                clock.now(),
-                &dev,
-                TIGHTEN_COMMAND_LABEL,
-                if status_str == "rejected" {
-                    "rejected"
-                } else {
-                    "accepted"
-                },
-                &done_reason,
-            );
+            if let Err(e) = store.append_position_stop_loss_change(
+                &account_id,
+                &position_id,
+                &client_request_key,
+                &sl_order_id,
+                new_stop_loss,
+                current_sl,
+                change_state,
+                op_id.as_deref(),
+                reason_code,
+                &reason_detail,
+                &actor,
+                clock.as_ref(),
+            ) {
+                return EngineResponse::err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "database_unavailable",
+                    format!("gagal mencatat hasil tighten-stop: {e}"),
+                );
+            }
             if let Ok(snap2) = adapter.snapshot() {
                 if let Ok(mut slot) = latest_snapshot.lock() {
                     *slot = Some((clock.now(), snap2));
                 }
             }
+            fire_hook(&stage_hook, ManualStage::AfterAccepted);
 
             EngineResponse::ok(
                 serde_json::json!({
@@ -2111,14 +2406,16 @@ impl ManualTradingEngine {
         })
         .await;
 
-        match res {
+        let resp = match res {
             Ok(r) => r,
             Err(_) => EngineResponse::err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
                 "task tighten-stop terhenti",
             ),
-        }
+        };
+        self.fire_stage(ManualStage::BeforeResponse);
+        resp
     }
 
     // ── Entry activate/deactivate, resolve UNKNOWN, acknowledge position ───
@@ -2520,31 +2817,32 @@ impl ManualTradingEngine {
     // ── Singleflight helpers ───────────────────────────────────────────────
 
     async fn acquire_singleflight(&self, key: &str, payload_hash: &str) -> SingleFlight {
-        let mut rx_opt = None;
-        let mut tx_opt = None;
-        {
-            let mut map = self.inflight.lock().await;
+        let mut rx = {
+            let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(existing) = map.get(key) {
                 if existing.payload_hash != payload_hash {
                     return SingleFlight::Conflict;
                 }
-                rx_opt = Some(existing.rx.clone());
+                existing.rx.clone()
             } else {
                 let (tx, rx) = watch::channel(None);
+                let entry_id = self.next_inflight_id.fetch_add(1, Ordering::SeqCst);
                 map.insert(
                     key.to_string(),
                     InFlightEntry {
+                        entry_id,
                         payload_hash: payload_hash.to_string(),
                         rx,
                     },
                 );
-                tx_opt = Some(tx);
+                return SingleFlight::Leader(SingleFlightGuard {
+                    inflight: Arc::clone(&self.inflight),
+                    key: key.to_string(),
+                    entry_id,
+                    tx: Some(tx),
+                });
             }
-        }
-        if let Some(tx) = tx_opt {
-            return SingleFlight::Leader(tx);
-        }
-        let mut rx = rx_opt.expect("checked Some");
+        };
         loop {
             if let Some((status, body)) = rx.borrow().clone() {
                 return SingleFlight::Follower(status, body);
@@ -2561,21 +2859,21 @@ impl ManualTradingEngine {
         }
     }
 
-    async fn finish_singleflight(
-        &self,
-        key: &str,
-        tx: watch::Sender<Option<(StatusCode, serde_json::Value)>>,
-        status: StatusCode,
-        body: serde_json::Value,
-    ) {
-        let _ = tx.send(Some((status, body)));
-        let mut map = self.inflight.lock().await;
-        map.remove(key);
+    fn audit_leader_response(&self, device_id: &str, label: &str, resp: &mut EngineResponse) {
+        let _ = append_api_command_event(
+            &self.db_path,
+            Utc::now(),
+            device_id,
+            label,
+            resp.audit_result,
+            &resp.audit_reason,
+        );
+        resp.command_audited = true;
     }
 }
 
 enum SingleFlight {
-    Leader(watch::Sender<Option<(StatusCode, serde_json::Value)>>),
+    Leader(SingleFlightGuard),
     Follower(StatusCode, serde_json::Value),
     Conflict,
 }
@@ -2795,6 +3093,7 @@ pub fn assess_ticket_honestly(
             margin_requirement_rate: Decimal::ZERO,
         }
     });
+    let max_volume = config.volume_max_for(&norm_symbol);
 
     let manual_quote = quote_res.as_ref().ok().map(|q| ManualQuote {
         canonical_instrument: norm_symbol.clone(),
@@ -2885,6 +3184,29 @@ pub fn assess_ticket_honestly(
         Ok(_) => {}
     }
 
+    // P21-04-FIX A5: maximum volume must come from the instrument specification.
+    match max_volume {
+        Some(max) if params.volume_lots > max => {
+            rejections.push(ManualOrderRejection {
+                code: RejectionCode::InvalidParameter,
+                message: format!(
+                    "volume_lots {} melebihi volume maksimum spesifikasi {}",
+                    dec_text(params.volume_lots),
+                    dec_text(max)
+                ),
+            });
+        }
+        None => {
+            rejections.push(ManualOrderRejection {
+                code: RejectionCode::InvalidParameter,
+                message: format!(
+                    "volume maksimum untuk '{norm_symbol}' tidak tersedia di spesifikasi"
+                ),
+            });
+        }
+        Some(_) => {}
+    }
+
     let decision = if rejections.is_empty() && assessment.is_allowed() {
         ManualOrderDecision::Allowed
     } else {
@@ -2912,6 +3234,21 @@ pub fn assess_ticket_honestly(
     }
 }
 
+fn warnings_display_json(warnings: &[ManualOrderWarning]) -> Vec<serde_json::Value> {
+    warnings
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "limit": w.limit.as_str(),
+                "kind": w.kind.as_str(),
+                "current_value": w.current_value.map(display_2dp),
+                "limit_value": w.limit_value.map(display_2dp),
+                "message": w.message,
+            })
+        })
+        .collect()
+}
+
 fn compute_effective_hashes(
     account_id: &str,
     norm_symbol: &str,
@@ -2921,30 +3258,32 @@ fn compute_effective_hashes(
     warnings: &[ManualOrderWarning],
     rejections: &[ManualOrderRejection],
 ) -> (String, String) {
+    // P21-04-FIX A3: hash exactly what the user sees: order parameters, decision,
+    // warning (limit, kind, displayed values), nearest event, rules/cost versions,
+    // and money/percent numbers rounded to 2 decimals as displayed by the API.
+    // Message text is deliberately excluded.
     let mut w_text = format!(
-        "aiges.manual_ticket.warnings.v1\nbase={}\ncount={}\n",
-        assessment.warnings_hash_sha256,
+        "aiges.manual_ticket.warnings.v2\ncount={}\n",
         warnings.len()
     );
     for w in warnings {
         w_text.push_str(&format!(
-            "{}|{}|{}|{}|{}\n",
+            "{}|{}|{}|{}\n",
             w.limit.as_str(),
             w.kind.as_str(),
-            w.current_value
-                .map(dec_text)
-                .unwrap_or_else(|| "-".to_string()),
-            w.limit_value
-                .map(dec_text)
-                .unwrap_or_else(|| "-".to_string()),
-            w.message.replace('\n', " ")
+            display_opt_2dp(w.current_value),
+            display_opt_2dp(w.limit_value),
         ));
     }
     let eff_warnings_hash = sha256_hex(w_text.as_bytes());
 
+    let nearest_event = assessment
+        .nearest_event
+        .as_ref()
+        .map(|e| format!("{}@{}", e.label, e.at_utc.to_rfc3339()))
+        .unwrap_or_else(|| "-".to_string());
     let mut v_text = format!(
-        "aiges.manual_ticket.verdict.v1\nbase={}\nwarnings={eff_warnings_hash}\naccount={account_id}\nsymbol={norm_symbol}\ndir={}\nvol={}\nworst={}\nsl={}\ntp={}\ndecision={}\nrej_count={}\n",
-        assessment.verdict_hash_sha256,
+        "aiges.manual_ticket.verdict.v2\naccount={account_id}\nsymbol={norm_symbol}\ndir={}\nvol={}\nworst={}\nsl={}\ntp={}\ndecision={}\nplanned_risk={}\nstressed_risk={}\nmargin_required={}\nmargin_utilization_after_pct={}\nnet_rr={}\nsl_loss_money={}\nsl_loss_pct_equity={}\nnearest_event={nearest_event}\nrules_version={}\nrules_status={}\ncost_model_version={}\ncost_model_status={}\nrej_count={}\n",
         params.direction.as_str(),
         dec_text(params.volume_lots),
         dec_text(params.entry_worst),
@@ -2954,14 +3293,24 @@ fn compute_effective_hashes(
             .map(dec_text)
             .unwrap_or_else(|| "-".to_string()),
         decision.as_str(),
+        display_opt_2dp(assessment.planned_risk),
+        display_opt_2dp(assessment.stressed_risk),
+        display_opt_2dp(assessment.margin_required),
+        display_opt_2dp(assessment.margin_utilization_after_pct),
+        display_opt_2dp(assessment.net_rr),
+        display_opt_2dp(assessment.sl_loss_money),
+        display_opt_2dp(assessment.sl_loss_pct_equity),
+        assessment.rules_version,
+        assessment.rules_status,
+        assessment
+            .cost_model_version
+            .as_deref()
+            .unwrap_or("-"),
+        assessment.cost_model_status,
         rejections.len()
     );
     for r in rejections {
-        v_text.push_str(&format!(
-            "{}|{}\n",
-            r.code.as_str(),
-            r.message.replace('\n', " ")
-        ));
+        v_text.push_str(&format!("{}\n", r.code.as_str()));
     }
     let eff_verdict_hash = sha256_hex(v_text.as_bytes());
     (eff_verdict_hash, eff_warnings_hash)
@@ -2971,6 +3320,20 @@ fn compute_effective_hashes(
 
 fn dec_text(value: Decimal) -> String {
     decimal_to_canonical_text(&value)
+}
+
+fn fire_hook(hook: &Option<Arc<dyn ManualStageHook>>, stage: ManualStage) {
+    if let Some(h) = hook {
+        h.on_stage(stage);
+    }
+}
+
+fn display_2dp(value: Decimal) -> String {
+    format!("{:.2}", value)
+}
+
+fn display_opt_2dp(value: Option<Decimal>) -> String {
+    value.map(display_2dp).unwrap_or_else(|| "-".to_string())
 }
 
 pub fn is_valid_client_request_key(raw: &str) -> bool {
@@ -3089,24 +3452,6 @@ fn poll_op_once(
     Ok(OperationState::Pending)
 }
 
-fn parse_tighten_done_reason(reason: &str) -> (String, Option<String>, String) {
-    let mut status = "unknown".to_string();
-    let mut op: Option<String> = None;
-    let mut code = "tighten_outcome_unknown".to_string();
-    for part in reason.split('|') {
-        if let Some(v) = part.strip_prefix("status=") {
-            status = v.to_string();
-        } else if let Some(v) = part.strip_prefix("op=") {
-            if v != "-" && !v.is_empty() {
-                op = Some(v.to_string());
-            }
-        } else if let Some(v) = part.strip_prefix("code=") {
-            code = v.to_string();
-        }
-    }
-    (status, op, code)
-}
-
 fn order_to_risk_direction(dir: OrderDirection) -> Direction {
     match dir {
         OrderDirection::Long => Direction::Long,
@@ -3189,6 +3534,92 @@ pub fn load_instrument_specs_toml(
         return Err("instrument specs config contains zero instruments".to_string());
     }
     Ok(map)
+}
+
+/// Loads per-instrument maximum order volume (lots) from the instrument specification file.
+///
+/// Reads an optional inline `max_volume` field inside each `[[instruments]]` block and, when
+/// the spec path is named `instrument_specs.<rest>.toml`, a sibling
+/// `instrument_volume_limits.<rest>.toml` file containing `SYMBOL = "lots"` entries.
+/// A missing entry stays absent: manual order assessment rejects with a readable reason.
+pub fn load_instrument_volume_limits_toml(
+    path: &Path,
+) -> Result<BTreeMap<String, Decimal>, String> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read instrument specs '{}': {e}", path.display()))?;
+    let mut limits: BTreeMap<String, Decimal> = BTreeMap::new();
+    let mut current_sym: Option<String> = None;
+    for (idx, raw_line) in raw.lines().enumerate() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "[[instruments]]" {
+            current_sym = None;
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim().trim_matches('"');
+        if key == "canonical_instrument" {
+            current_sym = Some(val.to_ascii_uppercase());
+        } else if key == "max_volume" {
+            let sym = current_sym.clone().ok_or_else(|| {
+                format!(
+                    "line {}: max_volume appears before canonical_instrument",
+                    idx + 1
+                )
+            })?;
+            let parsed = val
+                .parse::<Decimal>()
+                .map_err(|e| format!("line {}: invalid decimal for 'max_volume': {e}", idx + 1))?;
+            if parsed <= Decimal::ZERO {
+                return Err(format!("max_volume for '{sym}' must be strictly positive"));
+            }
+            limits.insert(sym, parsed);
+        }
+    }
+
+    if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+        if let Some(rest) = file_name.strip_prefix("instrument_specs.") {
+            let sibling = path.with_file_name(format!("instrument_volume_limits.{rest}"));
+            if sibling.exists() {
+                let raw = std::fs::read_to_string(&sibling).map_err(|e| {
+                    format!("failed to read volume limits '{}': {e}", sibling.display())
+                })?;
+                for (idx, raw_line) in raw.lines().enumerate() {
+                    let line = raw_line.split('#').next().unwrap_or("").trim();
+                    if line.is_empty() || (line.starts_with('[') && line.ends_with(']')) {
+                        continue;
+                    }
+                    let Some((k, v)) = line.split_once('=') else {
+                        return Err(format!(
+                            "volume limits line {}: expected key = value",
+                            idx + 1
+                        ));
+                    };
+                    let sym = k.trim().trim_matches('"').trim().to_ascii_uppercase();
+                    let val = v.trim().trim_matches('"').parse::<Decimal>().map_err(|e| {
+                        format!(
+                            "volume limits line {}: invalid decimal for '{sym}': {e}",
+                            idx + 1
+                        )
+                    })?;
+                    if val <= Decimal::ZERO {
+                        return Err(format!(
+                            "volume limits line {}: max volume for '{sym}' must be > 0",
+                            idx + 1
+                        ));
+                    }
+                    limits.insert(sym, val);
+                }
+            }
+        }
+    }
+
+    Ok(limits)
 }
 
 /// Loads a single cost model TOML into a `CostModels` map keyed by instrument list.

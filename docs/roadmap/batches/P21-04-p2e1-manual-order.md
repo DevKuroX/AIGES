@@ -8,8 +8,8 @@
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
-| Touches | apps/worker/src/api/, apps/worker/src/manual_ticket.rs, apps/worker/src/lib.rs, apps/worker/src/main.rs, apps/worker/tests/p2104_manual_order_api.rs, crates/storage/src/api_auth.rs (pembaca), crates/storage/src/execution_safety.rs (pembaca), crates/storage/src/lib.rs (re-export), docs/api/manual-order-v1.md, docs/reports/P21-04.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md |
-| Migrasi | tidak |
+| Touches | apps/worker/src/api/, apps/worker/src/manual_ticket.rs, apps/worker/src/lib.rs, apps/worker/src/main.rs, apps/worker/src/account_safety.rs, apps/worker/tests/p2104_manual_order_api.rs, apps/worker/tests/p2104_fix_manual_order.rs, crates/storage/src/api_auth.rs, crates/storage/src/execution_safety.rs, crates/storage/src/lib.rs, crates/storage/migrations/0022_position_stop_loss_changes.sql, config/instrument_volume_limits.exness_fx_major_v0_1.toml, docs/api/manual-order-v1.md, docs/reports/P21-04.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md |
+| Migrasi | `0022_position_stop_loss_changes.sql` (P21-04-FIX; `0021` milik P0A-07 sudah di main) |
 | Paralel dengan | — |
 | Branch | feat/p21-04-p2e1-manual-order |
 | Laporan | docs/reports/P21-04.md |
@@ -59,6 +59,18 @@ Semua perintah memakai penjaga P14-10 (Origin, sesi, CSRF, batas badan, catatan 
 - Server mati di antara confirm dan jawaban: panggilan ulang dengan kunci sama tidak mengirim dua kali.
 - Mutasi wajib: lewati penilaian ulang; terima `preview_id` sesi lain; pelaku dari badan; kuotasi basi diterima; peringatan tidak diikat ke token; kunci permintaan diabaikan; penutupan ikut diblokir; data hilang dianggap aman.
 - Sesudah audit, lead menjalankan alur penuh di akun demo dengan volume minimum.
+
+## 5a. Perbaikan audit putaran 1 (`P21-04-FIX`)
+
+Temuan audit PR #158: `P21-04-A1` s.d. `P21-04-A5` (registry di [`bug_finding.md`](../../reports/bug_finding.md), detail di [`P21-04.md`](../../reports/P21-04.md)). Perbaikan:
+
+1. **A1.** Pemimpin confirm/close/tighten-stop berjalan di task terpisah, memegang `broker_serial_lock` sampai selesai, menulis `api_command_events` sendiri, dan melepas entri `inflight` lewat guard `Drop` (juga saat panic).
+2. **A2.** Migrasi `0022` menambah tabel append-only `position_stop_loss_changes` dan `order_assessment_evidence`; rekonsiliasi memakai SL terakhir yang dikonfirmasi dan menyelesaikan hasil tidak pasti dari snapshot broker.
+3. **A3.** Hash membandingkan angka tampilan 2 desimal, parameter, keputusan, peringatan `(limit, kind, current, limit)`, event terdekat, dan versi aturan/biaya; pesan tidak ikut hash; hash penilaian asli disimpan terpisah.
+4. **A4.** Kegagalan sesudah order tercatat dan sebelum kirim menulis `REJECTED` dengan alasannya.
+5. **A5.** Preview kedaluwarsa dibuang saat menyisipkan preview baru; volume maksimal dibaca dari spesifikasi lewat `volume_max_by_instrument` di `ManualTradingConfig`, tanpa menyentuh `crates/risk-event` atau `ewmac_job.rs` (K-57).
+
+Test tetap baru: `apps/worker/tests/p2104_fix_manual_order.rs`; uji upgrade v20/v21 -> v22 ada di `crates/storage/src/integrity_tests.rs`.
 
 ## 6. Validation gates
 

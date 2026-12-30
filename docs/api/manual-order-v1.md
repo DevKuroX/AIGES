@@ -29,6 +29,7 @@ Sumber: `docs/roadmap/batches/P21-04-p2e1-manual-order.md`, `FR-BOT-29`, `FR-BOT
   - Panjang `5..=128` karakter dari `[A-Za-z0-9._-~]`.
   - Kunci sama + isi identik -> mengembalikan hasil yang sama tanpa mengirim ulang ke broker (tahan klik ganda bersamaan dan tahan restart proses).
   - Kunci sama + isi berbeda -> `409 idempotency_key_conflict` (0 request ke broker).
+  - **Sesudah jaringan gagal atau sambungan putus, klien WAJIB mengulang permintaan dengan kunci yang sama** sampai menerima hasil sebenarnya; klien **DILARANG** membuat kunci baru (atau preview baru untuk order yang sama) sebelum hasil permintaan sebelumnya diketahui. Pekerjaan pemimpin berjalan sampai selesai di server meski klien putus, dan percobaan ulang dengan kunci sama menunggu atau menerima hasil sebenarnya tanpa mengirim ulang ke broker.
 - **Nilai sementara (menunggu keputusan owner):**
   - Masa berlaku `preview_id`: `30` detik (di memori proses; hilang bila proses restart).
   - Umur kuotasi maksimum: `5` detik.
@@ -77,6 +78,7 @@ Menilai rencana buka posisi pasar dengan data akun, kuotasi aliran tick, spesifi
 - `direction`: `"long"` atau `"short"`.
 - `take_profit`: opsional (`null` atau dihilangkan).
 - Semua angka harga/volume berupa string desimal kanonis.
+- `volume_lots` wajib `<=` volume maksimum instrumen dari berkas spesifikasi (peta `volume_max_by_instrument` di `ManualTradingConfig`, dibaca dari spesifikasi atau berkas pendamping `instrument_volume_limits.<nama>.toml`). Bila melebihi atau spesifikasi tidak menyatakan volume maksimum, `decision: "rejected"` dengan alasan yang dapat dibaca.
 
 **Respons `200 OK`:**
 ```json
@@ -110,13 +112,13 @@ Menilai rencana buka posisi pasar dengan data akun, kuotasi aliran tick, spesifi
       "message": "kalender ekonomi tidak tersedia: tidak bisa dihitung (tidak dianggap aman)"
     }
   ],
-  "planned_risk": "5.5",
+  "planned_risk": "5.50",
   "stressed_risk": null,
-  "margin_required": "11.055",
-  "margin_utilization_after_pct": "0.0011055",
-  "net_rr": "1.7",
-  "sl_loss_money": "5.5",
-  "sl_loss_pct_equity": "0.00055",
+  "margin_required": "11.06",
+  "margin_utilization_after_pct": "0.00",
+  "net_rr": "1.70",
+  "sl_loss_money": "5.50",
+  "sl_loss_pct_equity": "0.00",
   "nearest_event": null,
   "rules_version": "master-rules-tier1-exploratory-v0.2",
   "rules_status": "exploratory_assumption_od03_open",
@@ -128,13 +130,15 @@ Menilai rencana buka posisi pasar dengan data akun, kuotasi aliran tick, spesifi
 }
 ```
 - Bila `decision` bernilai `"rejected"`, `preview_id` tetap bernilai `null` (atau preview ditandai `rejected` dan tidak dapat dikonfirmasi). UI wajib menampilkan seluruh `rejections` dan `warnings`.
+- **Angka tampilan:** field uang dan persen (`planned_risk`, `stressed_risk`, `margin_required`, `margin_utilization_after_pct`, `net_rr`, `sl_loss_money`, `sl_loss_pct_equity`, serta `current_value`/`limit_value` peringatan) sudah dikirim **dibulatkan 2 desimal persis seperti yang ditampilkan**. Layar wajib menampilkannya apa adanya dan tidak menghitung ulang.
+- **Hash:** `verdict_hash_sha256` mencakup parameter order, keputusan, event terdekat, versi/status aturan dan model biaya, kode penolakan, serta angka tampilan di atas; `warnings_hash_sha256` mencakup jumlah peringatan dan `(limit, kind, current_value, limit_value)` tampilan. Teks pesan (`message`, `reason_detail`) tidak ikut hash. Hash penilaian asli (sebelum pembulatan tampilan) disimpan di tabel `order_assessment_evidence`.
 - Bila `warnings` tidak kosong, `requires_warning_ack` bernilai `true`.
 - Data yang tidak tersedia (kalender ekonomi, profil gap, model biaya) selalu muncul sebagai peringatan `kind: "cannot_compute"` dengan pesan `"tidak bisa dihitung"`, tidak pernah diam-diam dianggap aman.
 - Bila kuotasi tidak ada, basi (`> 5` dtk), `bid >= ask`, batas spread belum dikonfigurasi, atau spread melewati batas, `quote` bernilai `null` (atau memuat snapshot gagal), `decision: "rejected"`, dan `rejections` menyebut alasannya.
 
 ### 3.2 `POST /v1/orders/confirm`
 
-Mengonsumsi `preview_id` sekali pakai milik sesi pemanggil, **menilai ulang** dengan data terbaru (snapshot broker, kuotasi tick, kill switch, status entry, rekonsiliasi). Bila verdict, daftar peringatan, atau harga terburuk berubah, permintaan ditolak `409` dengan `0` request ke broker.
+Mengonsumsi `preview_id` sekali pakai milik sesi pemanggil, **menilai ulang** dengan data terbaru (snapshot broker, kuotasi tick, kill switch, status entry, rekonsiliasi). Bila verdict, daftar peringatan (termasuk peringatan baru, hilang, atau berubah pada angka tampilannya), atau harga terburuk berubah, permintaan ditolak `409 preview_changed_repreview_required` dengan `0` request ke broker. Perbandingan memakai definisi hash tampilan di 3.1; perubahan 0,01 pada angka tampilan tetap `409`.
 
 **Badan permintaan:**
 ```json
@@ -162,8 +166,8 @@ Mengonsumsi `preview_id` sekali pakai milik sesi pemanggil, **menilai ulang** de
   "reason_detail": "filled position_id=90001 protected with SL"
 }
 ```
-- Untuk hasil ambigu/timeout: HTTP `200` dengan `"state": "UNKNOWN"`, `"protection_status": "UNKNOWN"`. **Jangan pernah** dianggap gagal atau dikirim ulang otomatis.
-- Untuk penolakan sebelum kirim atau oleh broker: HTTP `200` (bila broker menolak) dengan `"state": "REJECTED"` dan `reason_code`/`reason_detail`.
+- Untuk hasil ambigu/timeout: HTTP `200` dengan `"state": "UNKNOWN"`, `"protection_status": "UNKNOWN"`. **Jangan pernah** dianggap gagal atau dikirim ulang otomatis; ulangi dengan kunci sama untuk menerima hasil sebenarnya.
+- Untuk penolakan sebelum kirim atau oleh broker: HTTP `200` (bila broker menolak) dengan `"state": "REJECTED"` dan `reason_code`/`reason_detail`. Kegagalan sesudah order tercatat dan sebelum kirim (mis. token otorisasi ditolak) menulis kejadian `REJECTED` dengan alasannya (`reason_code` mis. `token_issue_rejected`); percobaan ulang dengan kunci sama mengembalikan `200` `"state": "REJECTED"`, `"replayed": true`, beserta `reason_code`.
 
 ### 3.3 `POST /v1/positions/{id}/close`
 
@@ -218,7 +222,7 @@ Memperketat stop loss posisi terbuka `{id}` (`buy`: `new_stop_loss > current_sto
   "reason_detail": "SL diperketat dari 1.10 menjadi 1.1025"
 }
 ```
-Nilai `status`: `"confirmed"`, `"rejected"`, atau `"unknown"`.
+Nilai `status`: `"confirmed"`, `"rejected"`, atau `"unknown"`. Perubahan SL dicatat append-only di `position_stop_loss_changes` (`REQUESTED`, lalu `CONFIRMED`/`REJECTED`/`UNCERTAIN`). Hasil `unknown` diselesaikan rekonsiliasi dari snapshot broker: SL broker sama dengan yang diminta -> dikonfirmasi; sama dengan SL lama -> tidak terjadi; selain itu tetap `MISMATCH`. Rekonsiliasi memakai SL terakhir yang **dikonfirmasi**; SL yang dilonggarkan atau dihapus dari luar tetap `MISMATCH` atau alarm kill switch.
 
 ### 3.5 `GET /v1/orders`
 
@@ -469,7 +473,7 @@ Pembungkus `store.acknowledge_broker_position` (`P15-02`) dengan asal selalu `MA
 | `405` | `405 Method Not Allowed` | Metode/rute tidak dikenal (termasuk endpoint trading di `serve-api`) |
 | `409` | `preview_already_used` | `preview_id` sudah pernah dipakai |
 | `409` | `preview_expired` | `preview_id` melewati batas `30` detik |
-| `409` | `preview_changed_repreview_required` | Harga terburuk, verdict, atau peringatan berubah saat dinilai ulang — lihat preview baru (`0` request ke broker) |
+| `409` | `preview_changed_repreview_required` | Harga terburuk, verdict, atau peringatan (termasuk angka tampilan berubah 0,01) berubah saat dinilai ulang — lihat preview baru (`0` request ke broker) |
 | `409` | `idempotency_key_conflict` | `client_request_key` sama dipakai dengan isi berbeda |
 | `409` | `account_blocked_for_entry` | Entry terkunci, kill switch aktif, atau rekonsiliasi belum `CLEAN` |
 | `413` | `body_too_large` | Badan permintaan `> 16 KiB` |

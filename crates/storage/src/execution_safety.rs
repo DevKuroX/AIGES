@@ -48,6 +48,10 @@ use rusqlite::{
 
 use crate::SqliteMarketStore;
 
+fn parse_ts(v: &str) -> DomainResult<DateTime<Utc>> {
+    utc_from_text(v).map_err(|e| DomainError::StorageError(e.to_string()))
+}
+
 /// Outcome of the atomic pre-send gate (`AUTHORIZED -> SUBMITTED`, `P15-01-A5`, `P15-01-A6`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmissionGateOutcome {
@@ -5610,7 +5614,7 @@ impl SqliteMarketStore {
             let div_opt = self
                 .conn
                 .query_row(
-                    "SELECT direction, volume, stop_loss, close_event_seq_watermark
+                    "SELECT direction, volume, stop_loss, close_event_seq_watermark, recorded_at
                      FROM position_reconciliation_events
                      WHERE account_id = ?1
                        AND broker_position_id = ?2
@@ -5624,13 +5628,15 @@ impl SqliteMarketStore {
                             r.get::<_, Option<String>>(1)?,
                             r.get::<_, Option<String>>(2)?,
                             r.get::<_, i64>(3)?,
+                            r.get::<_, String>(4)?,
                         ))
                     },
                 )
                 .optional()
                 .map_err(map_storage_err)?;
             let mut min_close_seq: i64 = 0;
-            if let Some((d_opt, v_opt, sl_opt, watermark)) = div_opt {
+            let mut ack_recorded_at: Option<DateTime<Utc>> = None;
+            if let Some((d_opt, v_opt, sl_opt, watermark, ack_at_raw)) = div_opt {
                 if let Some(d_str) = d_opt {
                     if let Some(d) = OrderDirection::parse(&d_str) {
                         expected_direction = d;
@@ -5643,6 +5649,21 @@ impl SqliteMarketStore {
                     expected_stop_loss = decimal_from_canonical_text(&sl_str)?;
                 }
                 min_close_seq = watermark;
+                ack_recorded_at = Some(parse_ts(&ack_at_raw)?);
+            }
+
+            // P21-04-FIX A2: the latest CONFIRMED stop-loss change recorded by AIGES
+            // overrides the order's initial SL (and a divergence ack older than it).
+            if let Some(confirmed) =
+                self.latest_confirmed_stop_loss_change(account_id, &broker_position_id)?
+            {
+                let newer_than_ack = match ack_recorded_at {
+                    Some(ack_at) => confirmed.recorded_at > ack_at,
+                    None => true,
+                };
+                if newer_than_ack {
+                    expected_stop_loss = confirmed.requested_stop_loss;
+                }
             }
 
             // Subtract confirmed closes strictly after min_close_seq.
@@ -6450,6 +6471,405 @@ impl SqliteMarketStore {
             .map(|s| decimal_from_canonical_text(s).map_err(map_storage_err))
             .transpose()
     }
+
+    /// Appends one immutable stop-loss change event (`P21-04-FIX` A2).
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_position_stop_loss_change(
+        &mut self,
+        account_id: &str,
+        broker_position_id: &str,
+        client_request_key: &str,
+        sl_order_id: &str,
+        requested_stop_loss: Decimal,
+        previous_stop_loss: Decimal,
+        state: StopLossChangeState,
+        operation_id: Option<&str>,
+        reason_code: &str,
+        reason_detail: &str,
+        actor: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<i64> {
+        let account_id = validate_safe_id("account_id", account_id)?;
+        let broker_position_id = validate_safe_id("broker_position_id", broker_position_id)?;
+        let client_request_key = validate_non_empty_text("client_request_key", client_request_key)?;
+        let sl_order_id = validate_safe_id("sl_order_id", sl_order_id)?;
+        let reason_code = validate_non_empty_text("reason_code", reason_code)?;
+        let actor = validate_non_empty_text("actor", actor)?;
+        if requested_stop_loss <= Decimal::ZERO || previous_stop_loss <= Decimal::ZERO {
+            return Err(DomainError::ValidationError(
+                "stop-loss prices must be strictly positive".to_string(),
+            ));
+        }
+        let now_text = utc_to_text(&clock.now());
+        self.conn
+            .execute(
+                "INSERT INTO position_stop_loss_changes
+                 (account_id, broker_position_id, client_request_key, sl_order_id,
+                  requested_stop_loss, previous_stop_loss, state, operation_id,
+                  reason_code, reason_detail, actor, recorded_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    account_id,
+                    broker_position_id,
+                    client_request_key,
+                    sl_order_id,
+                    decimal_to_canonical_text(&requested_stop_loss),
+                    decimal_to_canonical_text(&previous_stop_loss),
+                    state.as_str(),
+                    operation_id,
+                    reason_code,
+                    reason_detail,
+                    actor,
+                    now_text,
+                ],
+            )
+            .map_err(map_storage_err)?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Returns every stop-loss change event for one `(account_id, client_request_key)`
+    /// ordered by `change_seq ASC`.
+    pub fn list_position_stop_loss_changes_for_key(
+        &self,
+        account_id: &str,
+        client_request_key: &str,
+    ) -> DomainResult<Vec<PositionStopLossChangeRecord>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT change_seq, account_id, broker_position_id, client_request_key,
+                        sl_order_id, requested_stop_loss, previous_stop_loss, state,
+                        operation_id, reason_code, reason_detail, actor, recorded_at
+                 FROM position_stop_loss_changes
+                 WHERE account_id = ?1 AND client_request_key = ?2
+                 ORDER BY change_seq ASC",
+            )
+            .map_err(map_storage_err)?;
+        let rows = stmt
+            .query_map(params![account_id, client_request_key], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, String>(12)?,
+                ))
+            })
+            .map_err(map_storage_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                change_seq,
+                account_id,
+                broker_position_id,
+                client_request_key,
+                sl_order_id,
+                req_sl,
+                prev_sl,
+                state,
+                operation_id,
+                reason_code,
+                reason_detail,
+                actor,
+                recorded_at,
+            ) = row.map_err(map_storage_err)?;
+            out.push(PositionStopLossChangeRecord {
+                change_seq,
+                account_id,
+                broker_position_id,
+                client_request_key,
+                sl_order_id,
+                requested_stop_loss: decimal_from_canonical_text(&req_sl)
+                    .map_err(map_storage_err)?,
+                previous_stop_loss: decimal_from_canonical_text(&prev_sl)
+                    .map_err(map_storage_err)?,
+                state: StopLossChangeState::parse(&state).ok_or_else(|| {
+                    DomainError::StorageError(format!(
+                        "corrupt position_stop_loss_changes.state '{state}'"
+                    ))
+                })?,
+                operation_id,
+                reason_code,
+                reason_detail,
+                actor,
+                recorded_at: parse_ts(&recorded_at)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Latest `CONFIRMED` stop-loss change for a broker position, if any.
+    pub fn latest_confirmed_stop_loss_change(
+        &self,
+        account_id: &str,
+        broker_position_id: &str,
+    ) -> DomainResult<Option<PositionStopLossChangeRecord>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT change_seq, account_id, broker_position_id, client_request_key,
+                        sl_order_id, requested_stop_loss, previous_stop_loss, state,
+                        operation_id, reason_code, reason_detail, actor, recorded_at
+                 FROM position_stop_loss_changes
+                 WHERE account_id = ?1 AND broker_position_id = ?2 AND state = 'CONFIRMED'
+                 ORDER BY change_seq DESC
+                 LIMIT 1",
+                params![account_id, broker_position_id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, String>(7)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, String>(9)?,
+                        row.get::<_, String>(10)?,
+                        row.get::<_, String>(11)?,
+                        row.get::<_, String>(12)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(map_storage_err)?;
+        let Some((
+            change_seq,
+            account_id,
+            broker_position_id,
+            client_request_key,
+            sl_order_id,
+            req_sl,
+            prev_sl,
+            state,
+            operation_id,
+            reason_code,
+            reason_detail,
+            actor,
+            recorded_at,
+        )) = row
+        else {
+            return Ok(None);
+        };
+        Ok(Some(PositionStopLossChangeRecord {
+            change_seq,
+            account_id,
+            broker_position_id,
+            client_request_key,
+            sl_order_id,
+            requested_stop_loss: decimal_from_canonical_text(&req_sl).map_err(map_storage_err)?,
+            previous_stop_loss: decimal_from_canonical_text(&prev_sl).map_err(map_storage_err)?,
+            state: StopLossChangeState::parse(&state).ok_or_else(|| {
+                DomainError::StorageError(format!(
+                    "corrupt position_stop_loss_changes.state '{state}'"
+                ))
+            })?,
+            operation_id,
+            reason_code,
+            reason_detail,
+            actor,
+            recorded_at: parse_ts(&recorded_at)?,
+        }))
+    }
+
+    /// Latest stop-loss change row per broker position whose latest state is still
+    /// `REQUESTED` or `UNCERTAIN` (needs broker-snapshot resolution).
+    pub fn list_unresolved_stop_loss_changes(
+        &self,
+        account_id: &str,
+    ) -> DomainResult<Vec<PositionStopLossChangeRecord>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT c.change_seq, c.account_id, c.broker_position_id, c.client_request_key,
+                        c.sl_order_id, c.requested_stop_loss, c.previous_stop_loss, c.state,
+                        c.operation_id, c.reason_code, c.reason_detail, c.actor, c.recorded_at
+                 FROM position_stop_loss_changes c
+                 WHERE c.account_id = ?1
+                   AND c.change_seq = (
+                       SELECT MAX(c2.change_seq) FROM position_stop_loss_changes c2
+                       WHERE c2.account_id = c.account_id
+                         AND c2.broker_position_id = c.broker_position_id
+                   )
+                   AND c.state IN ('REQUESTED', 'UNCERTAIN')
+                 ORDER BY c.change_seq ASC",
+            )
+            .map_err(map_storage_err)?;
+        let rows = stmt
+            .query_map(params![account_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, String>(12)?,
+                ))
+            })
+            .map_err(map_storage_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                change_seq,
+                account_id,
+                broker_position_id,
+                client_request_key,
+                sl_order_id,
+                req_sl,
+                prev_sl,
+                state,
+                operation_id,
+                reason_code,
+                reason_detail,
+                actor,
+                recorded_at,
+            ) = row.map_err(map_storage_err)?;
+            out.push(PositionStopLossChangeRecord {
+                change_seq,
+                account_id,
+                broker_position_id,
+                client_request_key,
+                sl_order_id,
+                requested_stop_loss: decimal_from_canonical_text(&req_sl)
+                    .map_err(map_storage_err)?,
+                previous_stop_loss: decimal_from_canonical_text(&prev_sl)
+                    .map_err(map_storage_err)?,
+                state: StopLossChangeState::parse(&state).ok_or_else(|| {
+                    DomainError::StorageError(format!(
+                        "corrupt position_stop_loss_changes.state '{state}'"
+                    ))
+                })?,
+                operation_id,
+                reason_code,
+                reason_detail,
+                actor,
+                recorded_at: parse_ts(&recorded_at)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Appends the original raw assessment hashes alongside the display-based hashes
+    /// stored on the order (`P21-04-FIX` A3).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_order_assessment_evidence(
+        &mut self,
+        order_id: &str,
+        assessment_verdict_hash_sha256: &str,
+        assessment_warnings_hash_sha256: &str,
+        display_verdict_hash_sha256: &str,
+        display_warnings_hash_sha256: &str,
+        clock: &dyn Clock,
+    ) -> DomainResult<()> {
+        let order_id = validate_safe_id("order_id", order_id)?;
+        self.conn
+            .execute(
+                "INSERT INTO order_assessment_evidence
+                 (order_id, assessment_verdict_hash_sha256, assessment_warnings_hash_sha256,
+                  display_verdict_hash_sha256, display_warnings_hash_sha256, recorded_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    order_id,
+                    assessment_verdict_hash_sha256,
+                    assessment_warnings_hash_sha256,
+                    display_verdict_hash_sha256,
+                    display_warnings_hash_sha256,
+                    utc_to_text(&clock.now()),
+                ],
+            )
+            .map_err(map_storage_err)?;
+        Ok(())
+    }
+
+    /// Reads back the assessment evidence row for an order (test/diagnostic helper).
+    pub fn get_order_assessment_evidence(
+        &self,
+        order_id: &str,
+    ) -> DomainResult<Option<(String, String, String, String)>> {
+        self.conn
+            .query_row(
+                "SELECT assessment_verdict_hash_sha256, assessment_warnings_hash_sha256,
+                        display_verdict_hash_sha256, display_warnings_hash_sha256
+                 FROM order_assessment_evidence
+                 WHERE order_id = ?1",
+                params![order_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(map_storage_err)
+    }
+}
+
+/// State of one stop-loss change event (`P21-04-FIX` A2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopLossChangeState {
+    Requested,
+    Confirmed,
+    Rejected,
+    Uncertain,
+}
+
+impl StopLossChangeState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "REQUESTED",
+            Self::Confirmed => "CONFIRMED",
+            Self::Rejected => "REJECTED",
+            Self::Uncertain => "UNCERTAIN",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "REQUESTED" => Some(Self::Requested),
+            "CONFIRMED" => Some(Self::Confirmed),
+            "REJECTED" => Some(Self::Rejected),
+            "UNCERTAIN" => Some(Self::Uncertain),
+            _ => None,
+        }
+    }
+}
+
+/// Immutable stop-loss change event row (`P21-04-FIX` A2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PositionStopLossChangeRecord {
+    pub change_seq: i64,
+    pub account_id: String,
+    pub broker_position_id: String,
+    pub client_request_key: String,
+    pub sl_order_id: String,
+    pub requested_stop_loss: Decimal,
+    pub previous_stop_loss: Decimal,
+    pub state: StopLossChangeState,
+    pub operation_id: Option<String>,
+    pub reason_code: String,
+    pub reason_detail: String,
+    pub actor: String,
+    pub recorded_at: DateTime<Utc>,
 }
 
 /// Summary projection of one manual order for `GET /v1/orders` (`P21-04`).

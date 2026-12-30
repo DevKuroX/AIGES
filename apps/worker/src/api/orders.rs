@@ -45,11 +45,11 @@ use crate::exness_credentials::load_exness_demo_credentials;
 use crate::instance_lock::{canonicalize_db_path, InstanceLock};
 use crate::manual_ticket::{
     default_unknown_event_context, format_position_json, load_cost_models_for_instruments,
-    load_instrument_specs_toml, spawn_quote_feed_task, ConfirmOrderParams, EngineResponse,
-    ManualTradingConfig, ManualTradingEngine, PreviewOrderParams, QuoteFeedStore,
-    SpreadLimitsConfig, PROPOSED_MANUAL_HOLDING_HORIZON_SECS, PROPOSED_MANUAL_TOKEN_TTL_SECS,
-    PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS, PROPOSED_MAX_QUOTE_AGE_SECS,
-    PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
+    load_instrument_specs_toml, load_instrument_volume_limits_toml, spawn_quote_feed_task,
+    ConfirmOrderParams, EngineResponse, ManualTradingConfig, ManualTradingEngine,
+    PreviewOrderParams, QuoteFeedStore, SpreadLimitsConfig, PROPOSED_MANUAL_HOLDING_HORIZON_SECS,
+    PROPOSED_MANUAL_TOKEN_TTL_SECS, PROPOSED_MAX_ACCOUNT_SNAPSHOT_AGE_SECS,
+    PROPOSED_MAX_QUOTE_AGE_SECS, PROPOSED_MIN_UNKNOWN_RESOLUTION_SECS, PROPOSED_PREVIEW_TTL_SECS,
 };
 use crate::orders::SubmitOrderConfig;
 
@@ -174,13 +174,15 @@ fn emit_engine_response(
     command_label: &str,
     resp: EngineResponse,
 ) -> Response {
-    audit(
-        state,
-        device_id,
-        command_label,
-        resp.audit_result,
-        &resp.audit_reason,
-    );
+    if !resp.command_audited {
+        audit(
+            state,
+            device_id,
+            command_label,
+            resp.audit_result,
+            &resp.audit_reason,
+        );
+    }
     json_response(resp.status, resp.body)
 }
 
@@ -910,6 +912,7 @@ pub fn run_serve_trading_cli(
 
     let rules = load_tier1_master_rules_v2(&args.rules_config)?;
     let instrument_specs = load_instrument_specs_toml(&args.instrument_specs)?;
+    let volume_max_by_instrument = load_instrument_volume_limits_toml(&args.instrument_specs)?;
     let raw_spread = std::fs::read_to_string(&args.spread_limits)?;
     let spread_limits = if args
         .spread_limits
@@ -972,6 +975,7 @@ pub fn run_serve_trading_cli(
         account_currency: args.account_currency,
         rules,
         instrument_specs,
+        volume_max_by_instrument,
         cost_models,
         gap_profiles,
         calendars: Vec::new(),
