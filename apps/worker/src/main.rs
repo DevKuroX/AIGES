@@ -1622,6 +1622,9 @@ fn run_kill_switch(
             let report =
                 store.deactivate_kill_switch(&parsed_scope, &reason_detail, &actor, clock)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+            if let Some(ref notice) = report.drawdown_notice {
+                eprintln!("NOTICE: {notice}");
+            }
             Ok(())
         }
     }

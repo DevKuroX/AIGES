@@ -30,7 +30,7 @@ use aiges_execution::{
 use aiges_storage::{NewReconciliationFinding, SqliteMarketStore};
 use serde::{Deserialize, Serialize};
 
-use crate::orders::recover_and_reconcile_orders;
+use crate::orders::reconcile_account_orders_periodically;
 
 /// Deterministic crash/interruption hook points for the `P15-02` two-process SIGKILL PoC
 /// (`test-support` only).
@@ -279,10 +279,41 @@ fn run_reconciliation_cycle_inner(
         }
     };
 
-    // 3. Reconcile UNKNOWN orders/closes via existing recovery path (never resends).
-    let rec_entries = recover_and_reconcile_orders(store, adapter, &actor, clock)?;
+    // 3. Reconcile UNKNOWN orders/closes and abandoned dispatches ONLY for this account
+    // (`P15-02-A1`/`A2`, Kriteria 3). Live in-flight orders/closes are left untouched and reported
+    // so new entries stay blocked without disturbing the active dispatcher.
+    let periodic = reconcile_account_orders_periodically(
+        store,
+        adapter,
+        &account_id,
+        &engine_run_id,
+        &actor,
+        clock,
+    )?;
     let mut findings: Vec<NewReconciliationFinding> = Vec::new();
-    for entry in rec_entries {
+    for oid in periodic.in_flight_order_ids {
+        findings.push(NewReconciliationFinding {
+            finding_kind: ReconciliationFindingKind::OrderInFlight,
+            broker_position_id: None,
+            order_id: Some(oid.clone()),
+            severity: FindingSeverity::Mismatch,
+            detail: format!(
+                "order_id={oid} is actively in flight; left untouched, entries blocked"
+            ),
+        });
+    }
+    for cid in periodic.in_flight_close_ids {
+        findings.push(NewReconciliationFinding {
+            finding_kind: ReconciliationFindingKind::CloseInFlight,
+            broker_position_id: None,
+            order_id: Some(cid.clone()),
+            severity: FindingSeverity::Mismatch,
+            detail: format!(
+                "close_id={cid} is actively in flight; left untouched, entries blocked"
+            ),
+        });
+    }
+    for entry in periodic.entries {
         if entry.final_state == aiges_domain::OrderLifecycleState::Unknown
             || entry.close_state == Some(PositionCloseState::Unknown)
         {
@@ -401,24 +432,29 @@ fn run_reconciliation_cycle_inner(
         let broker_dir = side_to_direction(broker_pos.direction);
         let actual_sl = effective_broker_stop_loss(&snapshot, &broker_pos.position_id);
         let Some(sl_price) = actual_sl else {
-            // Missing or <= 0 SL triggers atomic PROTECTION_ALARM + account kill switch!
+            // Missing or <= 0 SL triggers atomic PROTECTION_ALARM + account kill switch once per
+            // active kill switch cycle (`P15-02-A5`). Re-triggers after user deactivation if SL
+            // remains missing.
             let detail = format!(
                 "AIGES position_id={} (order_id={}) has missing or non-positive SL at broker (expected {}); activating account kill switch",
                 broker_pos.position_id, tracked.order_id, tracked.expected_stop_loss
             );
-            store.record_unprotected_alarm_keeping_unknown_atomically(
-                &tracked.order_id,
-                &account_id,
-                None,
-                Some(&broker_pos.position_id),
-                None,
-                REASON_UNPROTECTED_POSITION_MISSING_SL,
-                &detail,
-                false,
-                &actor,
-                clock,
-            )?;
-            protection_alarms_raised += 1;
+            if store
+                .record_unprotected_alarm_if_needed_atomically(
+                    &tracked.order_id,
+                    &account_id,
+                    None,
+                    &broker_pos.position_id,
+                    None,
+                    REASON_UNPROTECTED_POSITION_MISSING_SL,
+                    &detail,
+                    &actor,
+                    clock,
+                )?
+                .is_some()
+            {
+                protection_alarms_raised += 1;
+            }
             findings.push(NewReconciliationFinding {
                 finding_kind: ReconciliationFindingKind::UnprotectedAigesPosition,
                 broker_position_id: Some(broker_pos.position_id.clone()),
@@ -469,9 +505,55 @@ fn run_reconciliation_cycle_inner(
         }
     }
 
-    // Check broker positions unknown to AIGES.
+    // Check broker positions not in active local_positions.
     for (pos_id, broker_pos) in &open_broker_positions {
         if local_ids.contains(pos_id) {
+            continue;
+        }
+        // P15-02-A4: an AIGES position still open at the broker MUST always keep its SL guard
+        // even if local net volume reached <= 0, and must never be treated as an external position.
+        if let Some((aiges_order_id, expected_sl)) =
+            store.find_filled_aiges_order_for_position(&account_id, pos_id)?
+        {
+            if effective_broker_stop_loss(&snapshot, pos_id).is_none() {
+                let detail = format!(
+                    "AIGES position_id={pos_id} (order_id={aiges_order_id}) still open at broker with missing or non-positive SL (expected {expected_sl}); activating account kill switch"
+                );
+                if store
+                    .record_unprotected_alarm_if_needed_atomically(
+                        &aiges_order_id,
+                        &account_id,
+                        None,
+                        pos_id,
+                        None,
+                        REASON_UNPROTECTED_POSITION_MISSING_SL,
+                        &detail,
+                        &actor,
+                        clock,
+                    )?
+                    .is_some()
+                {
+                    protection_alarms_raised += 1;
+                }
+                findings.push(NewReconciliationFinding {
+                    finding_kind: ReconciliationFindingKind::UnprotectedAigesPosition,
+                    broker_position_id: Some((*pos_id).to_string()),
+                    order_id: Some(aiges_order_id),
+                    severity: FindingSeverity::Critical,
+                    detail,
+                });
+            } else {
+                findings.push(NewReconciliationFinding {
+                    finding_kind: ReconciliationFindingKind::VolumeOrSlMismatch,
+                    broker_position_id: Some((*pos_id).to_string()),
+                    order_id: Some(aiges_order_id),
+                    severity: FindingSeverity::Mismatch,
+                    detail: format!(
+                        "AIGES position_id={pos_id} diverges from local record: volume local=0 broker={}",
+                        broker_pos.volume
+                    ),
+                });
+            }
             continue;
         }
         let broker_dir = side_to_direction(broker_pos.direction);

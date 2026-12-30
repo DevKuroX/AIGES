@@ -1616,7 +1616,18 @@ fn append_only_tables_refuse_update_delete_and_replace() {
              (account_id, reconcile_id, equity, balance, used_margin, observed_at,
               trading_day, trading_week, recorded_at)
              VALUES ('acc-ao', 'rec-ao-1', '10000', '10000', '0', '2026-12-29T00:00:19.000000Z',
-                     '2026-12-29', '2026-12-28', '2026-12-29T00:00:19.000000Z');"
+                     '2026-12-29', '2026-12-28', '2026-12-29T00:00:19.000000Z');
+             INSERT INTO dispatch_leases
+             (dispatch_kind, dispatch_id, account_id, owner_pid, engine_run_id, has_os_lock,
+              max_duration_secs, started_at, expires_at)
+             VALUES ('ORDER', 'ord-ao-1', 'acc-ao', 100, 'run-ao-1', 0, 300,
+                     '2026-12-29T00:00:20.000000Z', '2026-12-29T00:05:20.000000Z');
+             INSERT INTO drawdown_peak_resets
+             (account_id, kill_switch_event_seq, baseline_obs_seq, baseline_equity,
+              reason_detail, actor, recorded_at)
+             VALUES ('acc-ao', (SELECT MAX(event_seq) FROM kill_switch_events),
+                     (SELECT MAX(obs_seq) FROM equity_observations), '10000', 'seed', 'test',
+                     '2026-12-29T00:00:21.000000Z');"
         ))
         .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
@@ -1650,6 +1661,8 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "daily_bars",
             "derived_daily_bar_inputs",
             "derived_daily_bars",
+            "dispatch_leases",
+            "drawdown_peak_resets",
             "engine_runs",
             "entry_activation_events",
             "equity_observations",
@@ -4691,7 +4704,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 50);
+        assert_eq!(tables.len(), 52);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -4774,6 +4787,8 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                     "api_command_events",
                     "api_device_events",
                     "authorization_token_events",
+                    "dispatch_leases",
+                    "drawdown_peak_resets",
                     "entry_activation_events",
                     "equity_observations",
                     "exit_event_journal",
@@ -7268,6 +7283,8 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
         "reconciliation_findings",
         "position_reconciliation_events",
         "equity_observations",
+        "dispatch_leases",
+        "drawdown_peak_resets",
     ];
     let store = SqliteMarketStore::open(&db).unwrap();
     assert_eq!(store.current_schema_version().unwrap(), 20);
@@ -7320,6 +7337,36 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
          VALUES ('acc-up', 'rec-1', '10000', '10000', '0', ?1, '2027-01-12', '2027-01-11', ?1)",
         rusqlite::params![t0],
     ).unwrap();
+    store.conn.execute(
+        "INSERT INTO dispatch_leases (dispatch_kind, dispatch_id, account_id, owner_pid, engine_run_id, has_os_lock, max_duration_secs, started_at, expires_at)
+         VALUES ('ORDER', 'o1', 'acc-up', 123, 'run-1', 0, 300, ?1, ?1)",
+        rusqlite::params![t0],
+    ).unwrap();
+    let ks_seq: i64 = match store
+        .conn
+        .query_row("SELECT MAX(event_seq) FROM kill_switch_events", [], |r| {
+            r.get::<_, Option<i64>>(0)
+        })
+        .unwrap()
+    {
+        Some(seq) => seq,
+        None => {
+            store.conn.execute(
+                "INSERT INTO kill_switch_events (scope_type, scope_key, state, trigger_source, reason_code, reason_detail, actor, recorded_at)
+                 VALUES ('account', 'acc-up', 'inactive', 'manual', 'manual_deactivation', 'seed', 'owner', ?1)",
+                rusqlite::params![t0],
+            ).unwrap();
+            store.conn.last_insert_rowid()
+        }
+    };
+    store.conn.execute(
+        "INSERT INTO drawdown_peak_resets (account_id, kill_switch_event_seq, baseline_obs_seq, baseline_equity, reason_detail, actor, recorded_at)
+         VALUES ('acc-up', ?1, 1, '10000', 'seed', 'owner', ?2)",
+        rusqlite::params![ks_seq, t0],
+    ).unwrap();
+    let drawdown_rep = format!(
+        "INSERT OR REPLACE INTO drawdown_peak_resets (reset_seq, account_id, kill_switch_event_seq, baseline_obs_seq, baseline_equity, reason_detail, actor, recorded_at) VALUES (1, 'acc-up', {ks_seq}, 1, '0', 'r', 'owner', '2027-01-12T03:00:00Z')"
+    );
 
     for (tbl, upd_sql, del_sql, rep_sql) in [
         (
@@ -7357,6 +7404,18 @@ fn p1502_c8_upgrade_v18_to_v20_preserves_rows_and_enforces_append_only() {
             "UPDATE equity_observations SET equity = '0'",
             "DELETE FROM equity_observations",
             "INSERT OR REPLACE INTO equity_observations (obs_seq, account_id, reconcile_id, equity, balance, used_margin, observed_at, trading_day, trading_week, recorded_at) VALUES (1, 'acc-up', 'rec-1', '0', '0', '0', '2027-01-12T03:00:00Z', '2027-01-12', '2027-01-11', '2027-01-12T03:00:00Z')",
+        ),
+        (
+            "dispatch_leases",
+            "UPDATE dispatch_leases SET owner_pid = 999",
+            "DELETE FROM dispatch_leases",
+            "INSERT OR REPLACE INTO dispatch_leases (lease_seq, dispatch_kind, dispatch_id, account_id, owner_pid, engine_run_id, has_os_lock, max_duration_secs, started_at, expires_at) VALUES (1, 'ORDER', 'o1', 'acc-up', 1, 'run-1', 0, 300, '2027-01-12T03:00:00Z', '2027-01-12T03:05:00Z')",
+        ),
+        (
+            "drawdown_peak_resets",
+            "UPDATE drawdown_peak_resets SET baseline_equity = '0'",
+            "DELETE FROM drawdown_peak_resets",
+            drawdown_rep.as_str(),
         ),
     ] {
         assert!(store.conn.execute(upd_sql, []).is_err(), "{tbl} must reject UPDATE");

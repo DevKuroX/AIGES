@@ -1729,7 +1729,9 @@ fn k_migration_v18_to_v19_data_intact() {
         conn.execute("DELETE FROM schema_migrations WHERE version >= 19", [])
             .unwrap();
         conn.execute_batch(
-            "DROP TABLE IF EXISTS equity_observations;
+            "DROP TABLE IF EXISTS drawdown_peak_resets;
+             DROP TABLE IF EXISTS dispatch_leases;
+             DROP TABLE IF EXISTS equity_observations;
              DROP TABLE IF EXISTS position_reconciliation_events;
              DROP TABLE IF EXISTS reconciliation_findings;
              DROP TABLE IF EXISTS reconciliation_runs;
@@ -1810,7 +1812,9 @@ fn k_migration_v17_to_v19_data_intact() {
         conn.execute("DELETE FROM schema_migrations WHERE version >= 18", [])
             .unwrap();
         conn.execute_batch(
-            "DROP TABLE IF EXISTS equity_observations;
+            "DROP TABLE IF EXISTS drawdown_peak_resets;
+             DROP TABLE IF EXISTS dispatch_leases;
+             DROP TABLE IF EXISTS equity_observations;
              DROP TABLE IF EXISTS position_reconciliation_events;
              DROP TABLE IF EXISTS reconciliation_findings;
              DROP TABLE IF EXISTS reconciliation_runs;

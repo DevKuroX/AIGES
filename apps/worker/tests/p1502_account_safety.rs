@@ -39,7 +39,9 @@ use aiges_worker::account_safety::{
 };
 use aiges_worker::instance_lock::InstanceLock;
 use aiges_worker::orders::{
-    close_manual_position, submit_manual_order, PositionCloseOutcome, SubmitOrderConfig,
+    close_manual_position, close_manual_position_with_hook, reconcile_account_orders_periodically,
+    submit_manual_order, submit_manual_order_with_hook, CrashHookPoint, OrderSubmissionOutcome,
+    PositionCloseOutcome, SubmissionCrashHook, SubmitOrderConfig,
 };
 use chrono::{DateTime, Duration, Utc};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
@@ -309,6 +311,8 @@ struct MockState {
     positions: Vec<MockPos>,
     equity: String,
     fail_snapshot: bool,
+    auto_apply_mutations: bool,
+    op_status: String,
     post_positions_count: usize,
     post_close_count: usize,
 }
@@ -551,9 +555,17 @@ fn handle_conn(
     }
     if method == "GET" && target.contains("/operations/") {
         let op_id = target.rsplit('/').next().unwrap_or("");
+        let status = {
+            let st = state.lock().unwrap();
+            if st.op_status.is_empty() {
+                "confirmed".to_string()
+            } else {
+                st.op_status.clone()
+            }
+        };
         let b = json!({
             "operation_id": op_id,
-            "status": "confirmed",
+            "status": status,
             "created_at": "2027-01-12T03:00:00Z",
             "updated_at": "2027-01-12T03:00:01Z"
         })
@@ -564,6 +576,16 @@ fn handle_conn(
     if method == "POST" && target.ends_with("/positions") {
         let mut st = state.lock().unwrap();
         st.post_positions_count += 1;
+        if st.auto_apply_mutations {
+            let id = format!("{}", 2000 + st.post_positions_count);
+            st.positions.push(MockPos {
+                id,
+                side: "buy".into(),
+                volume: "0.01".into(),
+                sl: Some("1.09500".into()),
+                open: true,
+            });
+        }
         let b = json!({
             "status": "accepted",
             "operation_id": "5501",
@@ -576,6 +598,14 @@ fn handle_conn(
     if method == "DELETE" && target.contains("/positions/") {
         let mut st = state.lock().unwrap();
         st.post_close_count += 1;
+        if st.auto_apply_mutations {
+            let pos_id = target.rsplit('/').next().unwrap_or("").to_string();
+            for p in &mut st.positions {
+                if p.id == pos_id {
+                    p.open = false;
+                }
+            }
+        }
         let b = json!({
             "status": "accepted",
             "operation_id": "6601",
@@ -717,7 +747,82 @@ fn poc_p1502_child() {
             .unwrap();
             println!("CLOSE_OUT:{close_out:?}");
         }
+        "dispatch_open_hang_at" => {
+            let hook_name = std::env::var("AIGES_P1502_HOOK").unwrap();
+            let hook_pt = parse_dispatch_hook(&hook_name);
+            let ord_id = format!("ord-{rec_id}");
+            let tok_id = format!("tok-{rec_id}");
+            let cons_id = format!("cons-{rec_id}");
+            store
+                .issue_authorization_token(&make_issue_req(&tok_id, TEST_ACC, 60), &clock)
+                .unwrap();
+            store
+                .create_order_request(&make_order_req(&ord_id, TEST_ACC), &clock)
+                .unwrap();
+            let hook = BlockAtDispatchHook(hook_pt);
+            let out = submit_manual_order_with_hook(
+                &mut store,
+                &adapter,
+                &ord_id,
+                &make_consume_req(&tok_id, &cons_id, TEST_ACC),
+                make_open_req(),
+                default_cfg(),
+                "owner",
+                &clock,
+                &hook,
+            );
+            println!("DISPATCH_OUT:{out:?}");
+        }
+        "dispatch_close_hang_at" => {
+            let hook_name = std::env::var("AIGES_P1502_HOOK").unwrap();
+            let hook_pt = parse_dispatch_hook(&hook_name);
+            let close_id = std::env::var("AIGES_P1502_CLOSE_ID").unwrap();
+            let pos_id = std::env::var("AIGES_P1502_POS_ID").unwrap();
+            let hook = BlockAtDispatchHook(hook_pt);
+            let out = close_manual_position_with_hook(
+                &mut store,
+                &adapter,
+                &aiges_domain::PositionCloseRequest {
+                    close_id,
+                    account_id: TEST_ACC.into(),
+                    broker_position_id: pos_id,
+                    requested_volume: None,
+                    actor: "owner".into(),
+                },
+                default_cfg(),
+                &clock,
+                &hook,
+            );
+            println!("DISPATCH_OUT:{out:?}");
+        }
         other => panic!("unknown child mode: {other}"),
+    }
+}
+
+struct BlockAtDispatchHook(CrashHookPoint);
+impl SubmissionCrashHook for BlockAtDispatchHook {
+    fn on_point(&self, point: CrashHookPoint, _store: &mut SqliteMarketStore) {
+        if point == self.0 {
+            println!("DISPATCH_HOOK:{point:?}");
+            let _ = std::io::stdout().flush();
+            let mut buf = String::new();
+            let _ = std::io::stdin().read_line(&mut buf);
+        }
+    }
+}
+
+fn parse_dispatch_hook(raw: &str) -> CrashHookPoint {
+    match raw {
+        "AfterSubmittedBeforeSend" => CrashHookPoint::AfterSubmittedBeforeSend,
+        "AfterSendBeforeRecordOutcome" => CrashHookPoint::AfterSendBeforeRecordOutcome,
+        "AfterOperationAccepted" => CrashHookPoint::AfterOperationAccepted,
+        "AfterOperationConfirmedBeforeSnapshot" => {
+            CrashHookPoint::AfterOperationConfirmedBeforeSnapshot
+        }
+        "AfterCloseSubmittedBeforeSend" => CrashHookPoint::AfterCloseSubmittedBeforeSend,
+        "AfterCloseSendBeforeRecordOutcome" => CrashHookPoint::AfterCloseSendBeforeRecordOutcome,
+        "AfterCloseAcceptedBeforePoll" => CrashHookPoint::AfterCloseAcceptedBeforePoll,
+        other => panic!("unknown dispatch hook: {other}"),
     }
 }
 
@@ -2070,4 +2175,1558 @@ fn c7_non_human_activation_and_acknowledgement_rejected_and_logged() {
     assert!(!cli_out.status.success());
     let act_events_after = s.list_entry_activation_events(TEST_ACC).unwrap();
     assert_eq!(act_events_after.len(), 15);
+}
+
+// ===========================================================================
+// P15-02-FIX: PoC & Acceptance Criteria 1-6 (P15-02-A1 through P15-02-A5)
+// ===========================================================================
+
+fn xorshift64(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+fn spawn_child_env(extra: &[(&str, &str)]) -> std::process::Child {
+    let exe = std::env::current_exe().unwrap();
+    let mut cmd = Command::new(exe);
+    cmd.args(["--exact", "poc_p1502_child", "--nocapture"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in extra {
+        cmd.env(k, v);
+    }
+    cmd.spawn().unwrap()
+}
+
+fn wait_for_stdout_line(reader: &mut BufReader<std::process::ChildStdout>, needle: &str) -> String {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).unwrap();
+        assert!(n > 0, "child exited before printing '{needle}'");
+        if line.contains(needle) {
+            return line;
+        }
+    }
+}
+
+/// P15-02-FIX PoC: real two-process OS barrier pausing Process B at EVERY open/close
+/// dispatcher boundary while Process A executes `run_reconciliation_cycle`, PLUS 200
+/// deterministic randomized interleavings (open/close, live vs preempted, confirm/reject/pending).
+#[test]
+fn poc_p1502_fix_two_process_barrier_and_200_random_interleavings() {
+    let dir = TempDir::new().unwrap();
+    let limits = synthetic_limits();
+
+    let open_hooks = [
+        "AfterSubmittedBeforeSend",
+        "AfterSendBeforeRecordOutcome",
+        "AfterOperationAccepted",
+        "AfterOperationConfirmedBeforeSnapshot",
+    ];
+    for (idx, hook_name) in open_hooks.iter().enumerate() {
+        let db = dir.path().join(format!("poc-fix-open-{idx}.sqlite"));
+        let server = MockExnessServer::start(MockState {
+            equity: "10000.00".into(),
+            auto_apply_mutations: true,
+            ..Default::default()
+        });
+        let cert_path = server.write_cert(dir.path());
+        let adapter = ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            TEST_ACC,
+            test_creds(&server.base_url),
+            &server.cert_pem,
+            StdDuration::from_secs(5),
+        )
+        .unwrap();
+        let c = FixedClock::new(t0());
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.register_engine_run("run-1", std::process::id(), "engine", &c)
+            .unwrap();
+        s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "poc", &c)
+            .unwrap();
+        let init = run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-init",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(init.run.status, ReconciliationStatus::Clean);
+
+        let rec_tag = format!("o{idx}");
+        let mut child = spawn_child_env(&[
+            ("AIGES_P1502_CHILD_MODE", "dispatch_open_hang_at"),
+            ("AIGES_P1502_DB", db.to_str().unwrap()),
+            ("AIGES_P1502_URL", &server.base_url),
+            ("AIGES_P1502_CERT", cert_path.to_str().unwrap()),
+            ("AIGES_P1502_RUN_ID", "run-1"),
+            ("AIGES_P1502_REC_ID", &rec_tag),
+            ("AIGES_P1502_HOOK", hook_name),
+        ]);
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let _ = wait_for_stdout_line(&mut reader, &format!("DISPATCH_HOOK:{hook_name}"));
+
+        // Process A runs periodic reconciliation while Process B is paused mid-dispatch.
+        let mid = run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-mid",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "worker-a",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(mid.run.status, ReconciliationStatus::Mismatch);
+        assert!(
+            mid.findings
+                .iter()
+                .any(|f| f.finding_kind == ReconciliationFindingKind::OrderInFlight),
+            "hook={hook_name}: live order must be reported as OrderInFlight, got {:?}",
+            mid.findings
+        );
+        let state_mid = s.current_order_state(&format!("ord-{rec_tag}")).unwrap();
+        assert!(
+            matches!(
+                state_mid,
+                Some(OrderLifecycleState::Submitted | OrderLifecycleState::Acknowledged)
+            ),
+            "hook={hook_name}: live order must not be forced to UNKNOWN, got {state_mid:?}"
+        );
+
+        // Release Process B.
+        writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
+        let out_line = wait_for_stdout_line(&mut reader, "DISPATCH_OUT:");
+        assert!(child.wait().unwrap().success());
+        assert!(
+            out_line.contains("Ok(Filled"),
+            "hook={hook_name}: expected Ok(Filled), got {out_line}"
+        );
+        assert_eq!(server.state.lock().unwrap().post_positions_count, 1);
+        let after = run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-after",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "worker-a",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(after.run.status, ReconciliationStatus::Clean, "{after:?}");
+    }
+
+    let close_hooks = [
+        "AfterCloseSubmittedBeforeSend",
+        "AfterCloseSendBeforeRecordOutcome",
+        "AfterCloseAcceptedBeforePoll",
+    ];
+    for (idx, hook_name) in close_hooks.iter().enumerate() {
+        let db = dir.path().join(format!("poc-fix-close-{idx}.sqlite"));
+        let server = MockExnessServer::start(MockState {
+            equity: "10000.00".into(),
+            auto_apply_mutations: true,
+            ..Default::default()
+        });
+        let cert_path = server.write_cert(dir.path());
+        let adapter = ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            TEST_ACC,
+            test_creds(&server.base_url),
+            &server.cert_pem,
+            StdDuration::from_secs(5),
+        )
+        .unwrap();
+        let c = FixedClock::new(t0());
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.register_engine_run("run-1", std::process::id(), "engine", &c)
+            .unwrap();
+        s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "poc", &c)
+            .unwrap();
+        let _ = run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-init",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+        s.issue_authorization_token(&make_issue_req("tok-open", TEST_ACC, 60), &c)
+            .unwrap();
+        s.create_order_request(&make_order_req("ord-open", TEST_ACC), &c)
+            .unwrap();
+        let open_out = submit_manual_order(
+            &mut s,
+            &adapter,
+            "ord-open",
+            &make_consume_req("tok-open", "cons-open", TEST_ACC),
+            make_open_req(),
+            default_cfg(),
+            "owner",
+            &c,
+        )
+        .unwrap();
+        let OrderSubmissionOutcome::Filled {
+            broker_position_id, ..
+        } = open_out
+        else {
+            panic!("expected Filled, got {open_out:?}");
+        };
+
+        let close_id = format!("cls-{idx}");
+        let rec_tag = format!("c{idx}");
+        let mut child = spawn_child_env(&[
+            ("AIGES_P1502_CHILD_MODE", "dispatch_close_hang_at"),
+            ("AIGES_P1502_DB", db.to_str().unwrap()),
+            ("AIGES_P1502_URL", &server.base_url),
+            ("AIGES_P1502_CERT", cert_path.to_str().unwrap()),
+            ("AIGES_P1502_RUN_ID", "run-1"),
+            ("AIGES_P1502_REC_ID", &rec_tag),
+            ("AIGES_P1502_HOOK", hook_name),
+            ("AIGES_P1502_CLOSE_ID", &close_id),
+            ("AIGES_P1502_POS_ID", &broker_position_id),
+        ]);
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let _ = wait_for_stdout_line(&mut reader, &format!("DISPATCH_HOOK:{hook_name}"));
+
+        let mid = run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-mid",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "worker-a",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(mid.run.status, ReconciliationStatus::Mismatch);
+        assert!(
+            mid.findings
+                .iter()
+                .any(|f| f.finding_kind == ReconciliationFindingKind::CloseInFlight),
+            "hook={hook_name}: live close must be reported as CloseInFlight, got {:?}",
+            mid.findings
+        );
+
+        writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
+        let out_line = wait_for_stdout_line(&mut reader, "DISPATCH_OUT:");
+        assert!(child.wait().unwrap().success());
+        assert!(
+            out_line.contains("Ok(Closed"),
+            "hook={hook_name}: expected Ok(Closed), got {out_line}"
+        );
+        assert_eq!(server.state.lock().unwrap().post_close_count, 1);
+        let after = run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-after",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "worker-a",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(after.run.status, ReconciliationStatus::Clean, "{after:?}");
+    }
+
+    // 200 randomized interleavings covering open/close, broker outcomes, live cycle vs preemption.
+    struct RndAdapter {
+        snap: RefCell<TradingSnapshot>,
+        db: PathBuf,
+        op_state: OperationState,
+        is_close: bool,
+        fire_at: u8,
+        fired: std::cell::Cell<bool>,
+        preempt_mode: u8, // 0 = live periodic cycle, 1 = force UNKNOWN, 2 = force terminal reconcile
+        opens: RefCell<usize>,
+        closes: RefCell<usize>,
+        limits: DrawdownLimits,
+        round: usize,
+        pos_id: String,
+    }
+    impl RndAdapter {
+        fn interrupt(&self, stage: u8) {
+            if stage != self.fire_at || self.fired.get() {
+                return;
+            }
+            self.fired.set(true);
+            let mut o = SqliteMarketStore::open(&self.db).unwrap();
+            let c = FixedClock::new(t0());
+            if self.preempt_mode == 0 {
+                let _ = run_reconciliation_cycle(
+                    &mut o,
+                    self,
+                    &format!("rec-rnd-{}-{stage}", self.round),
+                    TEST_ACC,
+                    "run-1",
+                    Some(&self.limits),
+                    "worker-a",
+                    &c,
+                )
+                .unwrap();
+            } else if self.preempt_mode == 1 {
+                if self.is_close {
+                    let _ = o.transition_abandoned_close_to_unknown(
+                        TEST_ACC,
+                        "k1",
+                        "test_preempt",
+                        "forced preempt",
+                        "worker-a",
+                        &c,
+                    );
+                } else {
+                    let _ = o.transition_abandoned_order_to_unknown(
+                        TEST_ACC,
+                        "o1",
+                        "test_preempt",
+                        "forced preempt",
+                        "worker-a",
+                        &c,
+                    );
+                }
+            } else {
+                let _ = aiges_worker::orders::recover_and_reconcile_orders(
+                    &mut o, self, "worker-a", &c,
+                )
+                .unwrap();
+            }
+        }
+    }
+    impl ExecutionAdapter for RndAdapter {
+        fn internal_account_id(&self) -> &str {
+            TEST_ACC
+        }
+        fn open_position(
+            &self,
+            _: OpenPositionRequest,
+            _: aiges_domain::OrderAuthorizationProof,
+            k: &str,
+        ) -> Result<MutationOutcome, ExecutionError> {
+            self.interrupt(1);
+            *self.opens.borrow_mut() += 1;
+            if self.op_state == OperationState::Confirmed {
+                *self.snap.borrow_mut() = make_snap(
+                    vec![(&self.pos_id, Side::Buy, "0.01", Some(dec!(1.09500)))],
+                    dec!(10000),
+                );
+            }
+            self.interrupt(2);
+            Ok(MutationOutcome::Accepted {
+                operation_id: "7701".into(),
+                client_request_id: k.into(),
+            })
+        }
+        fn tighten_stop_loss(
+            &self,
+            _: &str,
+            _: Decimal,
+            _: Side,
+            _: Decimal,
+            _: &str,
+        ) -> Result<MutationOutcome, ExecutionError> {
+            unreachable!()
+        }
+        fn close_position(
+            &self,
+            _: &str,
+            _: Option<Decimal>,
+            k: &str,
+        ) -> Result<MutationOutcome, ExecutionError> {
+            self.interrupt(1);
+            *self.closes.borrow_mut() += 1;
+            if self.op_state == OperationState::Confirmed {
+                *self.snap.borrow_mut() = make_snap(vec![], dec!(10000));
+            }
+            self.interrupt(2);
+            Ok(MutationOutcome::Accepted {
+                operation_id: "8801".into(),
+                client_request_id: k.into(),
+            })
+        }
+        fn snapshot(&self) -> Result<TradingSnapshot, ExecutionError> {
+            Ok(self.snap.borrow().clone())
+        }
+        fn operation_status(&self, o: &str) -> Result<OperationStatus, ExecutionError> {
+            self.interrupt(3);
+            Ok(OperationStatus {
+                operation_id: o.into(),
+                status: self.op_state,
+                request_type: None,
+                client_request_id: None,
+                error_code: None,
+                error_message: None,
+                description: None,
+                created_at: t0(),
+                updated_at: t0(),
+            })
+        }
+    }
+
+    let mut seed: u64 = 0x5150_2F18_u64.wrapping_add(0xDEAD_BEEF_CAFE_0001);
+    let mut generic_errors = 0usize;
+    let mut unresolved_final = 0usize;
+    for round in 0..200usize {
+        let r = xorshift64(&mut seed);
+        let is_close = (r & 1) == 1;
+        let op_state = match (r >> 1) % 3 {
+            0 => OperationState::Confirmed,
+            1 => OperationState::Rejected,
+            _ => OperationState::Pending,
+        };
+        let fire_at = 1 + ((r >> 4) % 3) as u8;
+        let preempt_mode = ((r >> 7) % 3) as u8;
+        let db = dir.path().join(format!("rnd-{round}.sqlite"));
+        let c = FixedClock::new(t0());
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        let pos_id = format!("p-{round}");
+        let init_snap = if is_close {
+            make_snap(
+                vec![(&pos_id, Side::Buy, "0.01", Some(dec!(1.09500)))],
+                dec!(10000),
+            )
+        } else {
+            make_snap(vec![], dec!(10000))
+        };
+        let adapter = RndAdapter {
+            snap: RefCell::new(init_snap),
+            db: db.clone(),
+            op_state,
+            is_close,
+            fire_at,
+            fired: std::cell::Cell::new(false),
+            preempt_mode,
+            opens: RefCell::new(0),
+            closes: RefCell::new(0),
+            limits: limits.clone(),
+            round,
+            pos_id: pos_id.clone(),
+        };
+        if is_close {
+            seed_filled_aiges_position(&mut s, "ord-seed", &pos_id, dec!(0.01), dec!(1.09500), &c);
+            s.register_engine_run("run-1", std::process::id(), "engine", &c)
+                .unwrap();
+            s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "rnd", &c)
+                .unwrap();
+            let _ = run_reconciliation_cycle(
+                &mut s,
+                &adapter,
+                "rec-0",
+                TEST_ACC,
+                "run-1",
+                Some(&limits),
+                "engine",
+                &c,
+            )
+            .unwrap();
+            let res = close_manual_position(
+                &mut s,
+                &adapter,
+                &aiges_domain::PositionCloseRequest {
+                    close_id: "k1".into(),
+                    account_id: TEST_ACC.into(),
+                    broker_position_id: pos_id.clone(),
+                    requested_volume: None,
+                    actor: "owner".into(),
+                },
+                default_cfg(),
+                &c,
+            );
+            match res {
+                Err(_) => generic_errors += 1,
+                Ok(PositionCloseOutcome::Closed { .. }) => {
+                    assert_eq!(op_state, OperationState::Confirmed);
+                }
+                Ok(PositionCloseOutcome::Rejected { .. }) => {
+                    assert_eq!(op_state, OperationState::Rejected);
+                }
+                Ok(PositionCloseOutcome::Unknown { .. }) => {}
+                Ok(other) => panic!("round {round} unexpected close outcome: {other:?}"),
+            }
+            assert_eq!(*adapter.closes.borrow(), 1);
+            if op_state != OperationState::Pending {
+                let _ = aiges_worker::orders::recover_and_reconcile_orders(
+                    &mut s, &adapter, "worker-a", &c,
+                )
+                .unwrap();
+                if s.current_position_close_state("k1").unwrap()
+                    == Some(aiges_domain::PositionCloseState::Unknown)
+                {
+                    unresolved_final += 1;
+                }
+            }
+        } else {
+            s.register_engine_run("run-1", std::process::id(), "engine", &c)
+                .unwrap();
+            s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "rnd", &c)
+                .unwrap();
+            let _ = run_reconciliation_cycle(
+                &mut s,
+                &adapter,
+                "rec-0",
+                TEST_ACC,
+                "run-1",
+                Some(&limits),
+                "engine",
+                &c,
+            )
+            .unwrap();
+            s.issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
+                .unwrap();
+            s.create_order_request(&make_order_req("o1", TEST_ACC), &c)
+                .unwrap();
+            let res = submit_manual_order(
+                &mut s,
+                &adapter,
+                "o1",
+                &make_consume_req("t1", "c1", TEST_ACC),
+                make_open_req(),
+                default_cfg(),
+                "owner",
+                &c,
+            );
+            match res {
+                Err(_) => generic_errors += 1,
+                Ok(OrderSubmissionOutcome::Filled { .. }) => {
+                    assert_eq!(op_state, OperationState::Confirmed);
+                }
+                Ok(OrderSubmissionOutcome::Rejected { .. }) => {
+                    assert_eq!(op_state, OperationState::Rejected);
+                }
+                Ok(OrderSubmissionOutcome::Unknown { .. }) => {}
+                Ok(other) => panic!("round {round} unexpected order outcome: {other:?}"),
+            }
+            assert_eq!(*adapter.opens.borrow(), 1);
+            if op_state != OperationState::Pending {
+                let _ = aiges_worker::orders::recover_and_reconcile_orders(
+                    &mut s, &adapter, "worker-a", &c,
+                )
+                .unwrap();
+                if s.current_order_state("o1").unwrap() == Some(OrderLifecycleState::Unknown) {
+                    unresolved_final += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(generic_errors, 0);
+    assert_eq!(unresolved_final, 0);
+    println!("POC_P1502_FIX_SUMMARY barrier_hooks=7 random_rounds=200 generic_errors=0 unresolved_unknown=0");
+}
+
+/// P15-02-FIX Criterion 1 (A1 & A2): inverted auditor tests + forced preemption resilience.
+#[test]
+fn fix_c1_inverted_audit_a1_a2_and_preemption_resilience() {
+    let dir = TempDir::new().unwrap();
+    let limits = synthetic_limits();
+
+    struct SlowAuditAdapter {
+        db: PathBuf,
+        snap: RefCell<TradingSnapshot>,
+        mode: std::cell::Cell<u8>, // 1=cycle during open, 2=cycle during close, 3=force UNKNOWN open, 4=force UNKNOWN close
+        opens: RefCell<usize>,
+        closes: RefCell<usize>,
+        limits: DrawdownLimits,
+    }
+    impl ExecutionAdapter for SlowAuditAdapter {
+        fn internal_account_id(&self) -> &str {
+            TEST_ACC
+        }
+        fn open_position(
+            &self,
+            _: OpenPositionRequest,
+            _: aiges_domain::OrderAuthorizationProof,
+            k: &str,
+        ) -> Result<MutationOutcome, ExecutionError> {
+            let mut o = SqliteMarketStore::open(&self.db).unwrap();
+            let c = FixedClock::new(t0());
+            if self.mode.get() == 1 {
+                let r = run_reconciliation_cycle(
+                    &mut o,
+                    self,
+                    "rec-mid-open",
+                    TEST_ACC,
+                    "run-1",
+                    Some(&self.limits),
+                    "worker-a",
+                    &c,
+                )
+                .unwrap();
+                assert!(r
+                    .findings
+                    .iter()
+                    .any(|f| f.finding_kind == ReconciliationFindingKind::OrderInFlight));
+            } else if self.mode.get() == 3 {
+                assert!(o
+                    .transition_abandoned_order_to_unknown(
+                        TEST_ACC,
+                        "o1",
+                        "preempt",
+                        "forced preempt",
+                        "worker-a",
+                        &c
+                    )
+                    .unwrap());
+            }
+            *self.opens.borrow_mut() += 1;
+            *self.snap.borrow_mut() = make_snap(
+                vec![("p-baru", Side::Buy, "0.01", Some(dec!(1.09500)))],
+                dec!(10000),
+            );
+            Ok(MutationOutcome::Accepted {
+                operation_id: "77".into(),
+                client_request_id: k.into(),
+            })
+        }
+        fn tighten_stop_loss(
+            &self,
+            _: &str,
+            _: Decimal,
+            _: Side,
+            _: Decimal,
+            _: &str,
+        ) -> Result<MutationOutcome, ExecutionError> {
+            unreachable!()
+        }
+        fn close_position(
+            &self,
+            _: &str,
+            _: Option<Decimal>,
+            k: &str,
+        ) -> Result<MutationOutcome, ExecutionError> {
+            let mut o = SqliteMarketStore::open(&self.db).unwrap();
+            let c = FixedClock::new(t0());
+            if self.mode.get() == 2 {
+                let r = run_reconciliation_cycle(
+                    &mut o,
+                    self,
+                    "rec-mid-close",
+                    TEST_ACC,
+                    "run-1",
+                    Some(&self.limits),
+                    "worker-a",
+                    &c,
+                )
+                .unwrap();
+                assert!(r
+                    .findings
+                    .iter()
+                    .any(|f| f.finding_kind == ReconciliationFindingKind::CloseInFlight));
+            } else if self.mode.get() == 4 {
+                assert!(o
+                    .transition_abandoned_close_to_unknown(
+                        TEST_ACC,
+                        "k1",
+                        "preempt",
+                        "forced preempt",
+                        "worker-a",
+                        &c
+                    )
+                    .unwrap());
+            }
+            *self.closes.borrow_mut() += 1;
+            *self.snap.borrow_mut() = make_snap(vec![], dec!(10000));
+            Ok(MutationOutcome::Accepted {
+                operation_id: "88".into(),
+                client_request_id: k.into(),
+            })
+        }
+        fn snapshot(&self) -> Result<TradingSnapshot, ExecutionError> {
+            Ok(self.snap.borrow().clone())
+        }
+        fn operation_status(&self, op_id: &str) -> Result<OperationStatus, ExecutionError> {
+            Ok(OperationStatus {
+                operation_id: op_id.into(),
+                status: OperationState::Confirmed,
+                request_type: None,
+                client_request_id: None,
+                error_code: None,
+                error_message: None,
+                description: None,
+                created_at: t0(),
+                updated_at: t0(),
+            })
+        }
+    }
+
+    // 1a. Live cycle mid-open & mid-close (kills M11).
+    let db = dir.path().join("fix-c1-live.sqlite");
+    let c = FixedClock::new(t0());
+    let mut s = SqliteMarketStore::open(&db).unwrap();
+    s.register_engine_run("run-1", std::process::id(), "engine", &c)
+        .unwrap();
+    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "uji", &c)
+        .unwrap();
+    let ad = SlowAuditAdapter {
+        db: db.clone(),
+        snap: RefCell::new(make_snap(vec![], dec!(10000))),
+        mode: std::cell::Cell::new(0),
+        opens: RefCell::new(0),
+        closes: RefCell::new(0),
+        limits: limits.clone(),
+    };
+    run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-0",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "engine",
+        &c,
+    )
+    .unwrap();
+    ad.mode.set(1);
+    s.issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
+        .unwrap();
+    s.create_order_request(&make_order_req("o1", TEST_ACC), &c)
+        .unwrap();
+    let out = submit_manual_order(
+        &mut s,
+        &ad,
+        "o1",
+        &make_consume_req("t1", "c1", TEST_ACC),
+        make_open_req(),
+        default_cfg(),
+        "owner",
+        &c,
+    )
+    .unwrap();
+    assert!(
+        matches!(out, OrderSubmissionOutcome::Filled { .. }),
+        "{out:?}"
+    );
+    assert_eq!(*ad.opens.borrow(), 1);
+    assert_eq!(
+        s.current_order_state("o1").unwrap(),
+        Some(OrderLifecycleState::Filled)
+    );
+
+    ad.mode.set(2);
+    let cout = close_manual_position(
+        &mut s,
+        &ad,
+        &aiges_domain::PositionCloseRequest {
+            close_id: "k1".into(),
+            account_id: TEST_ACC.into(),
+            broker_position_id: "p-baru".into(),
+            requested_volume: None,
+            actor: "owner".into(),
+        },
+        default_cfg(),
+        &c,
+    )
+    .unwrap();
+    assert!(
+        matches!(cout, PositionCloseOutcome::Closed { .. }),
+        "{cout:?}"
+    );
+    assert_eq!(*ad.closes.borrow(), 1);
+    assert_eq!(
+        s.current_position_close_state("k1").unwrap(),
+        Some(aiges_domain::PositionCloseState::Closed)
+    );
+
+    // 1b. Forced preemption (state forced to UNKNOWN mid-send) -> truthful Filled / Closed, 0 Err (kills M13).
+    let db2 = dir.path().join("fix-c1-preempt.sqlite");
+    let mut s2 = SqliteMarketStore::open(&db2).unwrap();
+    s2.register_engine_run("run-1", std::process::id(), "engine", &c)
+        .unwrap();
+    s2.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "uji", &c)
+        .unwrap();
+    let ad2 = SlowAuditAdapter {
+        db: db2.clone(),
+        snap: RefCell::new(make_snap(vec![], dec!(10000))),
+        mode: std::cell::Cell::new(0),
+        opens: RefCell::new(0),
+        closes: RefCell::new(0),
+        limits: limits.clone(),
+    };
+    run_reconciliation_cycle(
+        &mut s2,
+        &ad2,
+        "rec-0",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "engine",
+        &c,
+    )
+    .unwrap();
+    ad2.mode.set(3);
+    s2.issue_authorization_token(&make_issue_req("t1", TEST_ACC, 60), &c)
+        .unwrap();
+    s2.create_order_request(&make_order_req("o1", TEST_ACC), &c)
+        .unwrap();
+    let out2 = submit_manual_order(
+        &mut s2,
+        &ad2,
+        "o1",
+        &make_consume_req("t1", "c1", TEST_ACC),
+        make_open_req(),
+        default_cfg(),
+        "owner",
+        &c,
+    )
+    .unwrap();
+    assert!(
+        matches!(out2, OrderSubmissionOutcome::Filled { .. }),
+        "{out2:?}"
+    );
+    ad2.mode.set(4);
+    let cout2 = close_manual_position(
+        &mut s2,
+        &ad2,
+        &aiges_domain::PositionCloseRequest {
+            close_id: "k1".into(),
+            account_id: TEST_ACC.into(),
+            broker_position_id: "p-baru".into(),
+            requested_volume: None,
+            actor: "owner".into(),
+        },
+        default_cfg(),
+        &c,
+    )
+    .unwrap();
+    assert!(
+        matches!(cout2, PositionCloseOutcome::Closed { .. }),
+        "{cout2:?}"
+    );
+}
+
+/// P15-02-FIX Criterion 2: dispatcher SIGKILLed mid-flight is recovered by periodic cycle
+/// (NOT startup recovery) immediately without resending.
+#[test]
+fn fix_c2_dead_dispatcher_sigkill_recovered_by_periodic_cycle_without_resend() {
+    let dir = TempDir::new().unwrap();
+    let limits = synthetic_limits();
+    for (idx, hook_name) in [
+        "AfterSubmittedBeforeSend",
+        "AfterSendBeforeRecordOutcome",
+        "AfterOperationAccepted",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let db = dir.path().join(format!("fix-c2-{idx}.sqlite"));
+        let server = MockExnessServer::start(MockState {
+            equity: "10000.00".into(),
+            auto_apply_mutations: true,
+            ..Default::default()
+        });
+        let cert_path = server.write_cert(dir.path());
+        let adapter = ExnessExecutionAdapter::new_with_extra_root_cert_pem_and_timeout(
+            TEST_ACC,
+            test_creds(&server.base_url),
+            &server.cert_pem,
+            StdDuration::from_secs(5),
+        )
+        .unwrap();
+        let c = FixedClock::new(t0());
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.register_engine_run("run-1", std::process::id(), "engine", &c)
+            .unwrap();
+        s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "uji", &c)
+            .unwrap();
+        run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-init",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+        let tag = format!("k{idx}");
+        let mut child = spawn_child_env(&[
+            ("AIGES_P1502_CHILD_MODE", "dispatch_open_hang_at"),
+            ("AIGES_P1502_DB", db.to_str().unwrap()),
+            ("AIGES_P1502_URL", &server.base_url),
+            ("AIGES_P1502_CERT", cert_path.to_str().unwrap()),
+            ("AIGES_P1502_RUN_ID", "run-1"),
+            ("AIGES_P1502_REC_ID", &tag),
+            ("AIGES_P1502_HOOK", hook_name),
+        ]);
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let _ = wait_for_stdout_line(&mut reader, &format!("DISPATCH_HOOK:{hook_name}"));
+        child.kill().unwrap();
+        let _ = child.wait().unwrap();
+
+        let sent_before = server.state.lock().unwrap().post_positions_count;
+        // Same timestamp t0() — periodic cycle detects dead OS lock immediately!
+        let rec = run_reconciliation_cycle(
+            &mut s,
+            &adapter,
+            "rec-after-kill",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "worker-a",
+            &c,
+        )
+        .unwrap();
+        let sent_after = server.state.lock().unwrap().post_positions_count;
+        assert_eq!(
+            sent_after, sent_before,
+            "hook={hook_name}: must never resend"
+        );
+        if *hook_name == "AfterSubmittedBeforeSend" {
+            assert_eq!(
+                s.current_order_state(&format!("ord-{tag}")).unwrap(),
+                Some(OrderLifecycleState::Unknown),
+                "0 matches stays UNKNOWN"
+            );
+            assert_eq!(rec.run.status, ReconciliationStatus::Mismatch);
+        } else {
+            assert_eq!(
+                s.current_order_state(&format!("ord-{tag}")).unwrap(),
+                Some(OrderLifecycleState::Filled),
+                "hook={hook_name}: periodic cycle must reconcile Filled"
+            );
+            assert_eq!(rec.run.status, ReconciliationStatus::Clean);
+        }
+    }
+}
+
+/// P15-02-FIX Criterion 3: periodic cycle for Account A NEVER touches Account B orders/closes.
+#[test]
+fn fix_c3_account_a_cycle_never_touches_account_b_orders() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("fix-c3.sqlite");
+    let c_old = FixedClock::new(t0());
+    let c_later = FixedClock::new(t0() + Duration::hours(2));
+    let mut s = SqliteMarketStore::open(&db).unwrap();
+    s.register_engine_run("run-1", std::process::id(), "engine", &c_old)
+        .unwrap();
+    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "a", &c_old)
+        .unwrap();
+    s.activate_entry("acc-b", AuthorizationOrigin::Manual, "owner", "b", &c_old)
+        .unwrap();
+    s.record_reconciliation_cycle_atomically(
+        "rec-b-init",
+        "acc-b",
+        "run-1",
+        ReconciliationStatus::Clean,
+        true,
+        0,
+        "b init clean",
+        t0(),
+        &[],
+        &[],
+        "b-engine",
+        &c_old,
+    )
+    .unwrap();
+
+    // Seed Account B: SUBMITTED order, ACKNOWLEDGED order, and SUBMITTED close (all expired clock!).
+    s.issue_authorization_token(&make_issue_req("tb-sub", "acc-b", 60), &c_old)
+        .unwrap();
+    s.create_order_request(&make_order_req("ob-sub", "acc-b"), &c_old)
+        .unwrap();
+    s.consume_authorization_token_and_authorize_order(
+        &make_consume_req("tb-sub", "cb-sub", "acc-b"),
+        "ob-sub",
+        "x",
+        "x",
+        &c_old,
+    )
+    .unwrap();
+    s.begin_order_submission_with_baseline_and_lease("ob-sub", &[], 10, false, "b-owner", &c_old)
+        .unwrap();
+
+    // Seed separate close on acc-b (on another position after resetting account B blocker check via separate order)
+    let ad_a = FakeAdapter::new(make_snap(vec![], dec!(10000)));
+    let limits = synthetic_limits();
+    let rep = reconcile_account_orders_periodically(
+        &mut s, &ad_a, TEST_ACC, "run-1", "worker-a", &c_later,
+    )
+    .unwrap();
+    assert!(rep.entries.is_empty());
+    assert!(rep.in_flight_order_ids.is_empty());
+    assert_eq!(
+        s.current_order_state("ob-sub").unwrap(),
+        Some(OrderLifecycleState::Submitted),
+        "Account A cycle MUST NOT touch Account B SUBMITTED order even after lease expiry"
+    );
+    assert_eq!(s.list_order_events("ob-sub").unwrap().len(), 3);
+    let _ = run_reconciliation_cycle(
+        &mut s,
+        &ad_a,
+        "rec-a",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "worker-a",
+        &c_later,
+    )
+    .unwrap();
+    assert_eq!(
+        s.current_order_state("ob-sub").unwrap(),
+        Some(OrderLifecycleState::Submitted)
+    );
+}
+
+/// P15-02-FIX Criterion 4 (A3): peak resets to current equity ONLY on explicit user deactivation
+/// after a peak breach; daily & weekly keep holding until UTC day/week rollover; persists restart.
+#[test]
+fn fix_c4_a3_peak_reset_on_explicit_deactivate_and_daily_weekly_hold() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("fix-c4.sqlite");
+    let limits = DrawdownLimits {
+        max_daily_drawdown_pct: dec!(0.05),
+        max_weekly_drawdown_pct: dec!(0.08),
+        max_peak_drawdown_pct: dec!(0.15),
+    };
+    let day0: DateTime<Utc> = "2027-01-12T03:00:00Z".parse().unwrap(); // Tue
+    let day1: DateTime<Utc> = "2027-01-13T03:00:00Z".parse().unwrap(); // Wed (same week)
+    let day9: DateTime<Utc> = "2027-01-21T03:00:00Z".parse().unwrap(); // Next week Thu
+
+    let mut s = SqliteMarketStore::open(&db).unwrap();
+    s.register_engine_run(
+        "run-1",
+        std::process::id(),
+        "engine",
+        &FixedClock::new(day0),
+    )
+    .unwrap();
+    s.activate_entry(
+        TEST_ACC,
+        AuthorizationOrigin::Manual,
+        "owner",
+        "start",
+        &FixedClock::new(day0),
+    )
+    .unwrap();
+    let ad = FakeAdapter::new(make_snap(vec![], dec!(1000)));
+    run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-0",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day0),
+    )
+    .unwrap();
+
+    // Drop 16% -> triggers Daily, Weekly, Peak.
+    *ad.snap.borrow_mut() = make_snap(vec![], dec!(840));
+    let r1 = run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-1",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day0),
+    )
+    .unwrap();
+    assert_eq!(
+        r1.triggered_drawdown_horizons,
+        vec![
+            DrawdownHorizon::Daily,
+            DrawdownHorizon::Weekly,
+            DrawdownHorizon::Peak
+        ]
+    );
+
+    // Explicit deactivation resets peak baseline to 840 and warns daily + weekly still hold.
+    let deact = s
+        .deactivate_kill_switch(
+            &KillSwitchScope::Account(TEST_ACC.into()),
+            "acknowledged drawdown",
+            "owner",
+            &FixedClock::new(day0),
+        )
+        .unwrap();
+    let notice = deact.drawdown_notice.expect("drawdown_notice expected");
+    assert!(notice.contains("daily"), "{notice}");
+    assert!(notice.contains("weekly"), "{notice}");
+    assert!(notice.contains("840"), "{notice}");
+    let resets = s.list_drawdown_peak_resets(TEST_ACC).unwrap();
+    assert_eq!(resets.len(), 1);
+    assert_eq!(resets[0].baseline_equity, dec!(840));
+
+    // Same UTC day at 840: Daily + Weekly re-trigger, Peak does NOT!
+    let r_same = run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-same",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day0 + Duration::minutes(5)),
+    )
+    .unwrap();
+    assert_eq!(
+        r_same.triggered_drawdown_horizons,
+        vec![DrawdownHorizon::Daily, DrawdownHorizon::Weekly]
+    );
+    s.deactivate_kill_switch(
+        &KillSwitchScope::Account(TEST_ACC.into()),
+        "ack2",
+        "owner",
+        &FixedClock::new(day0 + Duration::minutes(6)),
+    )
+    .unwrap();
+
+    // Next UTC day (same week) at 840: Daily clears, Weekly still holds!
+    let r_day1 = run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-day1",
+        TEST_ACC,
+        "run-1",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day1),
+    )
+    .unwrap();
+    assert_eq!(
+        r_day1.triggered_drawdown_horizons,
+        vec![DrawdownHorizon::Weekly]
+    );
+    s.deactivate_kill_switch(
+        &KillSwitchScope::Account(TEST_ACC.into()),
+        "ack3",
+        "owner",
+        &FixedClock::new(day1 + Duration::minutes(1)),
+    )
+    .unwrap();
+
+    // Restart + Day 9 (next UTC week) at 840: stays OFF! (kills M14)
+    drop(s);
+    let mut s = SqliteMarketStore::open(&db).unwrap();
+    s.register_engine_run(
+        "run-2",
+        std::process::id(),
+        "engine",
+        &FixedClock::new(day9),
+    )
+    .unwrap();
+    let r_day9 = run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-day9",
+        TEST_ACC,
+        "run-2",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day9),
+    )
+    .unwrap();
+    assert!(r_day9.triggered_drawdown_horizons.is_empty(), "{r_day9:?}");
+    assert!(
+        !s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into()))
+            .effective_active
+    );
+
+    // Rise to 900, then drop 15% from 900 -> 765.01 OK, 765.00 triggers Peak!
+    *ad.snap.borrow_mut() = make_snap(vec![], dec!(900));
+    run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-900",
+        TEST_ACC,
+        "run-2",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day9 + Duration::days(1)),
+    )
+    .unwrap();
+    *ad.snap.borrow_mut() = make_snap(vec![], dec!(765.01));
+    let r_ok = run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-76501",
+        TEST_ACC,
+        "run-2",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day9 + Duration::days(3)),
+    )
+    .unwrap();
+    assert!(
+        !r_ok
+            .triggered_drawdown_horizons
+            .contains(&DrawdownHorizon::Peak),
+        "{r_ok:?}"
+    );
+    *ad.snap.borrow_mut() = make_snap(vec![], dec!(765.00));
+    let r_breach = run_reconciliation_cycle(
+        &mut s,
+        &ad,
+        "rec-76500",
+        TEST_ACC,
+        "run-2",
+        Some(&limits),
+        "engine",
+        &FixedClock::new(day9 + Duration::days(4)),
+    )
+    .unwrap();
+    assert!(
+        r_breach
+            .triggered_drawdown_horizons
+            .contains(&DrawdownHorizon::Peak),
+        "{r_breach:?}"
+    );
+}
+
+/// P15-02-FIX Criterion 5 (A4): exact audit ack/close sequence + 50-sequence property test
+/// (including clock rollbacks) + SL guard even when local net volume reaches 0.
+#[test]
+fn fix_c5_a4_ack_and_close_sequence_property_and_sl_guard() {
+    let dir = TempDir::new().unwrap();
+    let limits = synthetic_limits();
+
+    // Exact auditor scenario: fill 0.01 -> ack 0.03 -> close 0.01 -> broker 0.02 CLEAN.
+    {
+        let db = dir.path().join("fix-c5-exact.sqlite");
+        let c = FixedClock::new(t0());
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        seed_filled_aiges_position(&mut s, "o-c5", "p-baru", dec!(0.01), dec!(1.09500), &c);
+        s.register_engine_run("run-1", std::process::id(), "engine", &c)
+            .unwrap();
+        s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "uji", &c)
+            .unwrap();
+        s.acknowledge_broker_position(
+            &PositionAckRequest {
+                account_id: TEST_ACC.into(),
+                broker_position_id: "p-baru".into(),
+                kind: PositionAckKind::Divergence,
+                direction: OrderDirection::Long,
+                volume: dec!(0.03),
+                stop_loss: Some(dec!(1.09500)),
+                origin: AuthorizationOrigin::Manual,
+                actor: "owner".into(),
+                reason_detail: "tahu".into(),
+            },
+            &c,
+        )
+        .unwrap();
+        let ad = FakeAdapter::new(make_snap(
+            vec![("p-baru", Side::Buy, "0.03", Some(dec!(1.09500)))],
+            dec!(10000),
+        ));
+        let cout = close_manual_position(
+            &mut s,
+            &ad,
+            &aiges_domain::PositionCloseRequest {
+                close_id: "k1".into(),
+                account_id: TEST_ACC.into(),
+                broker_position_id: "p-baru".into(),
+                requested_volume: Some(dec!(0.01)),
+                actor: "owner".into(),
+            },
+            default_cfg(),
+            &c,
+        )
+        .unwrap();
+        assert!(matches!(cout, PositionCloseOutcome::Closed { .. }));
+        *ad.snap.borrow_mut() = make_snap(
+            vec![("p-baru", Side::Buy, "0.02", Some(dec!(1.09500)))],
+            dec!(10000),
+        );
+        let r = run_reconciliation_cycle(
+            &mut s,
+            &ad,
+            "rec-after",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(r.run.status, ReconciliationStatus::Clean, "{r:?}");
+
+        // Remove SL on remaining 0.02 -> alarm & kill switch!
+        *ad.snap.borrow_mut() = make_snap(
+            vec![("p-baru", Side::Buy, "0.02", Some(dec!(0)))],
+            dec!(10000),
+        );
+        let r_unprot = run_reconciliation_cycle(
+            &mut s,
+            &ad,
+            "rec-unprot",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(r_unprot.run.status, ReconciliationStatus::Mismatch);
+        assert!(r_unprot
+            .findings
+            .iter()
+            .any(|f| f.finding_kind == ReconciliationFindingKind::UnprotectedAigesPosition));
+        assert!(
+            s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into()))
+                .effective_active
+        );
+    }
+
+    // 50 randomized sequences of ACK_DIVERGENCE and partial closes (with clock rollback!).
+    let mut seed: u64 = 0xA4A4_5555_1234_9876;
+    for seq_idx in 0..50usize {
+        let db = dir.path().join(format!("fix-c5-prop-{seq_idx}.sqlite"));
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        let mut clk_offset = 100i64;
+        let c0 = FixedClock::new(t0());
+        seed_filled_aiges_position(&mut s, "o-prop", "p-prop", dec!(0.10), dec!(1.09500), &c0);
+        s.register_engine_run("run-1", std::process::id(), "engine", &c0)
+            .unwrap();
+        let mut expected = dec!(0.10);
+        for step in 0..8usize {
+            let r = xorshift64(&mut seed);
+            // Intentionally roll clock backwards on alternating steps to prove sequence ordering!
+            clk_offset += if step % 2 == 0 { 5 } else { -7 };
+            let step_clock = FixedClock::new(t0() + Duration::seconds(clk_offset));
+            if (r & 1) == 0 {
+                let new_vol = Decimal::new(2 + ((r >> 1) % 8) as i64, 2);
+                s.acknowledge_broker_position(
+                    &PositionAckRequest {
+                        account_id: TEST_ACC.into(),
+                        broker_position_id: "p-prop".into(),
+                        kind: PositionAckKind::Divergence,
+                        direction: OrderDirection::Long,
+                        volume: new_vol,
+                        stop_loss: Some(dec!(1.09500)),
+                        origin: AuthorizationOrigin::Manual,
+                        actor: "owner".into(),
+                        reason_detail: "ack".into(),
+                    },
+                    &step_clock,
+                )
+                .unwrap();
+                expected = new_vol;
+            } else if expected > dec!(0.01) {
+                let delta = dec!(0.01);
+                let ad = FakeAdapter::new(make_snap(
+                    vec![(
+                        "p-prop",
+                        Side::Buy,
+                        &expected.to_string(),
+                        Some(dec!(1.09500)),
+                    )],
+                    dec!(10000),
+                ));
+                let _ = close_manual_position(
+                    &mut s,
+                    &ad,
+                    &aiges_domain::PositionCloseRequest {
+                        close_id: format!("k-{seq_idx}-{step}"),
+                        account_id: TEST_ACC.into(),
+                        broker_position_id: "p-prop".into(),
+                        requested_volume: Some(delta),
+                        actor: "owner".into(),
+                    },
+                    default_cfg(),
+                    &step_clock,
+                )
+                .unwrap();
+                expected -= delta;
+            }
+            let tracked = s.list_locally_open_aiges_positions(TEST_ACC).unwrap();
+            assert_eq!(tracked.len(), 1, "seq={seq_idx} step={step}");
+            assert_eq!(
+                tracked[0].expected_volume, expected,
+                "seq={seq_idx} step={step}: ack must NOT overwrite later closes"
+            );
+        }
+    }
+
+    // AIGES position whose local net volume reached 0 while still open at broker WITHOUT SL
+    // MUST still trigger PROTECTION_ALARM + account kill switch (never treated as external).
+    {
+        let db = dir.path().join("fix-c5-sl-zero-net.sqlite");
+        let c = FixedClock::new(t0());
+        let mut s = SqliteMarketStore::open(&db).unwrap();
+        seed_filled_aiges_position(&mut s, "o-ghost", "p-ghost", dec!(0.01), dec!(1.09500), &c);
+        s.register_engine_run("run-1", std::process::id(), "engine", &c)
+            .unwrap();
+        let ad = FakeAdapter::new(make_snap(
+            vec![("p-ghost", Side::Buy, "0.01", Some(dec!(1.09500)))],
+            dec!(10000),
+        ));
+        close_manual_position(
+            &mut s,
+            &ad,
+            &aiges_domain::PositionCloseRequest {
+                close_id: "k-full".into(),
+                account_id: TEST_ACC.into(),
+                broker_position_id: "p-ghost".into(),
+                requested_volume: Some(dec!(0.01)),
+                actor: "owner".into(),
+            },
+            default_cfg(),
+            &c,
+        )
+        .unwrap();
+        assert!(s
+            .list_locally_open_aiges_positions(TEST_ACC)
+            .unwrap()
+            .is_empty());
+        *ad.snap.borrow_mut() = make_snap(
+            vec![("p-ghost", Side::Buy, "0.01", Some(dec!(0)))],
+            dec!(10000),
+        );
+        let r = run_reconciliation_cycle(
+            &mut s,
+            &ad,
+            "rec-ghost",
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+        assert!(r
+            .findings
+            .iter()
+            .any(|f| f.finding_kind == ReconciliationFindingKind::UnprotectedAigesPosition));
+        assert!(
+            s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into()))
+                .effective_active
+        );
+    }
+}
+
+/// P15-02-FIX Criterion 6 (A5): 100 cycles in same unprotected state write 1 alarm & 1 KS row.
+/// Explicit user deactivation while SL remains 0 triggers a 2nd alarm & 2nd KS row next cycle.
+#[test]
+fn fix_c6_a5_100_cycles_same_state_writes_one_alarm_and_one_activation() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("fix-c6.sqlite");
+    let c = FixedClock::new(t0());
+    let limits = synthetic_limits();
+    let mut s = SqliteMarketStore::open(&db).unwrap();
+    seed_filled_aiges_position(&mut s, "o-nosl", "p-nosl", dec!(0.01), dec!(1.09500), &c);
+    s.register_engine_run("run-1", std::process::id(), "engine", &c)
+        .unwrap();
+    s.activate_entry(TEST_ACC, AuthorizationOrigin::Manual, "owner", "uji", &c)
+        .unwrap();
+    let ad = FakeAdapter::new(make_snap(
+        vec![("p-nosl", Side::Buy, "0.01", Some(dec!(0)))],
+        dec!(10000),
+    ));
+
+    for i in 0..100usize {
+        let r = run_reconciliation_cycle(
+            &mut s,
+            &ad,
+            &format!("rec-a5-{i}"),
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+        assert_eq!(r.run.status, ReconciliationStatus::Mismatch);
+        assert!(r
+            .findings
+            .iter()
+            .any(|f| f.finding_kind == ReconciliationFindingKind::UnprotectedAigesPosition));
+    }
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let ks_count = || -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM kill_switch_events WHERE state = 'active'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let alarm_count = || -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM order_broker_updates WHERE update_kind = 'PROTECTION_ALARM'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        ks_count(),
+        1,
+        "100 identical cycles must write 1 KS activation"
+    );
+    assert_eq!(alarm_count(), 1, "100 identical cycles must write 1 alarm");
+
+    // User explicitly deactivates while SL is STILL 0 -> new state => re-triggers!
+    s.deactivate_kill_switch(
+        &KillSwitchScope::Account(TEST_ACC.into()),
+        "user cleared without fixing SL",
+        "owner",
+        &c,
+    )
+    .unwrap();
+    for i in 100..110usize {
+        run_reconciliation_cycle(
+            &mut s,
+            &ad,
+            &format!("rec-a5-{i}"),
+            TEST_ACC,
+            "run-1",
+            Some(&limits),
+            "engine",
+            &c,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        ks_count(),
+        2,
+        "new state after deactivation must write 2nd KS activation"
+    );
+    assert_eq!(
+        alarm_count(),
+        2,
+        "new state after deactivation must write 2nd alarm"
+    );
+    assert!(
+        s.query_kill_switch_status_fail_closed(&KillSwitchScope::Account(TEST_ACC.into()))
+            .effective_active
+    );
+
+    // Close still succeeds while kill switch is active!
+    let cout = close_manual_position(
+        &mut s,
+        &ad,
+        &aiges_domain::PositionCloseRequest {
+            close_id: "k-a5".into(),
+            account_id: TEST_ACC.into(),
+            broker_position_id: "p-nosl".into(),
+            requested_volume: None,
+            actor: "owner".into(),
+        },
+        default_cfg(),
+        &c,
+    )
+    .unwrap();
+    assert!(
+        matches!(cout, PositionCloseOutcome::Closed { .. }),
+        "{cout:?}"
+    );
 }

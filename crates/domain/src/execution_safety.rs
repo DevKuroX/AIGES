@@ -59,6 +59,16 @@ pub const PROPOSED_RECONCILE_INTERVAL_SECS: u64 = 15;
 /// Pending owner decision.
 pub const PROPOSED_RECONCILE_MAX_AGE_SECS: i64 = 60;
 
+// Real HTTP timeout bounds for dispatcher lease expiration (`P15-02-A1`/`A2`),
+// derived from `crates/execution/src/mutation.rs` (10s mutation) and
+// `crates/data/src/providers/exness/client.rs` (25s read).
+pub const DISPATCH_MUTATION_HTTP_TIMEOUT_SECS: i64 = 10;
+pub const DISPATCH_READ_HTTP_TIMEOUT_SECS: i64 = 25;
+pub const DISPATCH_LOCAL_MARGIN_SECS: i64 = 10;
+/// Conservative default upper bound for 1 mutation (10s) + 10 polls (25s + 1s sleep) +
+/// 1 snapshot (25s) + 10s local margin.
+pub const DEFAULT_DISPATCH_MAX_DURATION_SECS: i64 = 304;
+
 // Canonical reason codes for startup lock, periodic reconciliation, and drawdown (`P15-02`).
 pub const REASON_NO_ENGINE_RUN: &str = "no_engine_run";
 pub const REASON_ENTRY_NOT_ACTIVE: &str = "entry_not_active";
@@ -68,6 +78,9 @@ pub const REASON_RECONCILIATION_MISMATCH: &str = "reconciliation_mismatch";
 pub const REASON_RECONCILIATION_FAILED: &str = "reconciliation_failed";
 pub const REASON_RECONCILIATION_STALE: &str = "reconciliation_stale";
 pub const REASON_DRAWDOWN_LIMITS_NOT_CONFIGURED: &str = "drawdown_limits_not_configured";
+pub const REASON_PERIODIC_ABANDONED_TO_UNKNOWN: &str = "periodic_abandoned_to_unknown";
+pub const REASON_PERIODIC_CLOSE_ABANDONED_TO_UNKNOWN: &str = "periodic_close_abandoned_to_unknown";
+pub const REASON_DISPATCH_PREEMPTED: &str = "dispatch_preempted";
 pub const REASON_ENTRY_ACTIVATED: &str = "entry_activated";
 pub const REASON_ENTRY_DEACTIVATED: &str = "entry_deactivated";
 pub const REASON_POSITION_ACK_EXTERNAL: &str = "position_ack_external";
@@ -275,6 +288,8 @@ pub struct KillSwitchStatusReport {
     pub fail_closed_reason: Option<String>,
     pub last_event: Option<KillSwitchEventRecord>,
     pub revoked_tokens_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawdown_notice: Option<String>,
 }
 
 impl KillSwitchStatusReport {
@@ -290,6 +305,7 @@ impl KillSwitchStatusReport {
             fail_closed_reason: Some(reason.into()),
             last_event: None,
             revoked_tokens_count: None,
+            drawdown_notice: None,
         }
     }
 }
@@ -1748,6 +1764,8 @@ pub enum ReconciliationFindingKind {
     VolumeOrSlMismatch,
     UnprotectedAigesPosition,
     UnknownOrderUnresolved,
+    OrderInFlight,
+    CloseInFlight,
     BrokerReadFailed,
     DrawdownLimitsNotConfigured,
 }
@@ -1761,6 +1779,8 @@ impl ReconciliationFindingKind {
             Self::VolumeOrSlMismatch => "VOLUME_OR_SL_MISMATCH",
             Self::UnprotectedAigesPosition => "UNPROTECTED_AIGES_POSITION",
             Self::UnknownOrderUnresolved => "UNKNOWN_ORDER_UNRESOLVED",
+            Self::OrderInFlight => "ORDER_IN_FLIGHT",
+            Self::CloseInFlight => "CLOSE_IN_FLIGHT",
             Self::BrokerReadFailed => "BROKER_READ_FAILED",
             Self::DrawdownLimitsNotConfigured => "DRAWDOWN_LIMITS_NOT_CONFIGURED",
         }
@@ -1774,6 +1794,8 @@ impl ReconciliationFindingKind {
             "VOLUME_OR_SL_MISMATCH" => Some(Self::VolumeOrSlMismatch),
             "UNPROTECTED_AIGES_POSITION" => Some(Self::UnprotectedAigesPosition),
             "UNKNOWN_ORDER_UNRESOLVED" => Some(Self::UnknownOrderUnresolved),
+            "ORDER_IN_FLIGHT" => Some(Self::OrderInFlight),
+            "CLOSE_IN_FLIGHT" => Some(Self::CloseInFlight),
             "BROKER_READ_FAILED" => Some(Self::BrokerReadFailed),
             "DRAWDOWN_LIMITS_NOT_CONFIGURED" => Some(Self::DrawdownLimitsNotConfigured),
             _ => None,
@@ -1938,6 +1960,60 @@ pub struct EquityObservationRecord {
     pub observed_at: DateTime<Utc>,
     pub trading_day: String,
     pub trading_week: String,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Dispatch ownership kind stored in `dispatch_leases` (`P15-02-A1`/`A2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispatchKind {
+    Order,
+    Close,
+}
+
+impl DispatchKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Order => "ORDER",
+            Self::Close => "CLOSE",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "ORDER" => Some(Self::Order),
+            "CLOSE" => Some(Self::Close),
+            _ => None,
+        }
+    }
+}
+
+/// Append-only lease record binding an active order/close dispatch to its owner PID,
+/// optional engine run, OS lock flag, and local-clock upper-bound deadline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DispatchLeaseRecord {
+    pub lease_seq: i64,
+    pub dispatch_kind: DispatchKind,
+    pub dispatch_id: String,
+    pub account_id: String,
+    pub owner_pid: u32,
+    pub engine_run_id: Option<String>,
+    pub has_os_lock: bool,
+    pub max_duration_secs: i64,
+    pub started_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Append-only record created when a user explicitly deactivates an account kill switch
+/// after a peak drawdown breach (`P15-02-A3`; pending owner decision).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawdownPeakResetRecord {
+    pub reset_seq: i64,
+    pub account_id: String,
+    pub kill_switch_event_seq: i64,
+    pub baseline_obs_seq: i64,
+    pub baseline_equity: Decimal,
+    pub reason_detail: String,
+    pub actor: String,
     pub recorded_at: DateTime<Utc>,
 }
 
