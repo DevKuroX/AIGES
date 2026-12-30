@@ -7,20 +7,25 @@ use aiges_data::derived_bars::{
     derive_daily_bars_from_h1_versions, DayBoundaryUtc, DerivedDailyBarVersion, H1BarVersionInput,
     WeekendRule, DERIVED_DAILY_ALGORITHM_VERSION,
 };
-use aiges_data::providers::exness::{exness_listing_id, ExnessGapSchedule, HistoricalGapCalendar};
+use aiges_data::providers::exness::{
+    exness_listing_id, ExnessCredentials, ExnessGapSchedule, HistoricalGapCalendar,
+};
 use aiges_domain::{
     config_sha256, decimal_to_canonical_text, load_cost_model, load_ewmac_run_config,
     load_forecast_combination_config, load_gap_profile_config, load_gap_profile_v2,
     load_instrument_spec_config, load_venue_holidays_config,
     parse_preregistration_document_from_str, preregistration_sha256_lf, validate_non_empty_text,
-    BarPriceBasis, Clock, CostModel, DataOriginClass, Decimal, EventDecision, EwmacDataPurpose,
-    ExitEventSequenceState, ForecastCombinationConfig, GapProfileConfig, InstrumentSpecEntry,
-    InvocationMode, JobId, JobPayload, JobScope, JobType, KillSwitchScope, KillSwitchTriggerSource,
-    MarketClass, NewJob, PositionState, PreregisteredForwardOriginProof, RealForwardAuditInput,
-    TeamLifecycle, TeamPermission, TeamRecord, TeamRole, VenueHolidayConfig, DECISION_ROLE_FORWARD,
-    DECISION_ROLE_PRE_ACTIVATION_REPLAY, EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION,
-    REASON_DRAWDOWN_LIMIT, REASON_MANUAL_ACTIVATION,
+    validate_safe_id, AuthorizationOrigin, BarPriceBasis, Clock, CostModel, DataOriginClass,
+    Decimal, DrawdownLimits, EventDecision, EwmacDataPurpose, ExitEventSequenceState,
+    ForecastCombinationConfig, GapProfileConfig, InstrumentSpecEntry, InvocationMode, JobId,
+    JobPayload, JobScope, JobType, KillSwitchScope, KillSwitchTriggerSource, MarketClass, NewJob,
+    OrderDirection, PositionState, PreregisteredForwardOriginProof, RealForwardAuditInput,
+    ReconciliationFindingKind, ReconciliationStatus, TeamLifecycle, TeamPermission, TeamRecord,
+    TeamRole, VenueHolidayConfig, DECISION_ROLE_FORWARD, DECISION_ROLE_PRE_ACTIVATION_REPLAY,
+    EWMAC_STRATEGY_ID, EWMAC_STRATEGY_VERSION, PROPOSED_RECONCILE_INTERVAL_SECS,
+    PROPOSED_RECONCILE_MAX_AGE_SECS, REASON_DRAWDOWN_LIMIT, REASON_MANUAL_ACTIVATION,
 };
+use aiges_execution::ExnessExecutionAdapter;
 use aiges_research::ewmac::evaluate_ewmac_decision_with_proof;
 use aiges_research::{
     build_eligible_mid_daily_bars, evaluate_ewmac_decision, is_trading_day, previous_trading_day,
@@ -32,11 +37,15 @@ use aiges_research::{
 use aiges_saksi_stats::DEFAULT_HORIZON_BARS;
 use aiges_storage::{
     add_api_device, hash_api_device_token, inspect_kill_switch_status_from_path, list_api_devices,
-    revoke_api_device, IntradayH1RunCache, ResearchJobSubmitOutcome, SqliteMarketStore,
-    StoredDerivedDailyBar, StoredIntradayBarVersion, StoredStrategyRun,
+    revoke_api_device, IntradayH1RunCache, PositionAckKind, PositionAckRequest,
+    ResearchJobSubmitOutcome, SqliteMarketStore, StoredDerivedDailyBar, StoredIntradayBarVersion,
+    StoredStrategyRun,
 };
+use aiges_worker::account_safety::{record_failed_reconciliation_cycle, run_reconciliation_cycle};
 use aiges_worker::clock::SystemClock;
-use aiges_worker::instance_lock::InstanceLock;
+use aiges_worker::instance_lock::{
+    canonicalize_db_path, clear_stale_stop_file, InstanceLock, STOP_FILE_NAME,
+};
 use aiges_worker::runner::ewmac_job::EWMAC_ENGINE_VERSION;
 use aiges_worker::runner::{
     self, BackfillProviderBarsParams, IngestBeiParams, RunEwmacStrategyParams,
@@ -208,6 +217,124 @@ enum Commands {
     ApiDevice(ApiDeviceArgs),
     /// Inspects or toggles the persistent kill switch (FR-RISK-11, FR-BOT-09, P15-01).
     KillSwitch(KillSwitchArgs),
+    /// Startup fail-closed lock, periodic reconciliation, and K-11 drawdown guard (P15-02).
+    AccountSafety(AccountSafetyArgs),
+}
+
+#[derive(Debug, Args)]
+struct AccountSafetyArgs {
+    #[command(subcommand)]
+    action: AccountSafetyAction,
+}
+
+#[derive(Debug, Subcommand)]
+enum AccountSafetyAction {
+    /// Runs periodic reconciliation (or one cycle with `--once`). Holds single-instance lock.
+    /// Credentials are read strictly from process environment variables and never printed.
+    Run {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Internal AIGES account_id (never pass raw broker account numbers)
+        #[arg(long)]
+        account_id: String,
+        /// Loop interval in seconds (proposed default pending owner decision)
+        #[arg(long, default_value_t = PROPOSED_RECONCILE_INTERVAL_SECS)]
+        interval: u64,
+        /// Execute exactly one reconciliation cycle and exit non-zero unless CLEAN
+        #[arg(long, default_value_t = false)]
+        once: bool,
+        /// Path to mandatory DrawdownLimits TOML config (no hidden default; missing fails closed)
+        #[arg(long)]
+        drawdown_config: Option<PathBuf>,
+        /// Max reconciliation age in seconds reported in status (proposed default)
+        #[arg(long, default_value_t = PROPOSED_RECONCILE_MAX_AGE_SECS)]
+        max_age: i64,
+        /// Worker actor label written to audit rows
+        #[arg(long, default_value = "account-safety-worker")]
+        actor: String,
+    },
+    /// Prints combined startup-lock, reconciliation, kill-switch, and entry-gate status JSON.
+    Status {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Internal AIGES account_id
+        #[arg(long)]
+        account_id: String,
+        /// Max reconciliation age in seconds (proposed default pending owner decision)
+        #[arg(long, default_value_t = PROPOSED_RECONCILE_MAX_AGE_SECS)]
+        max_age: i64,
+    },
+    /// Explicitly activates entry for the latest engine run (human MANUAL origin only).
+    ActivateEntry {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Internal AIGES account_id
+        #[arg(long)]
+        account_id: String,
+        /// Mandatory human actor identifier
+        #[arg(long)]
+        actor: String,
+        /// Mandatory non-empty activation reason
+        #[arg(long)]
+        reason: String,
+        /// Origin label (only MANUAL succeeds; non-human origins are rejected and logged)
+        #[arg(long, default_value = "MANUAL")]
+        origin: String,
+    },
+    /// Explicitly deactivates entry for an account (human MANUAL origin only).
+    DeactivateEntry {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Internal AIGES account_id
+        #[arg(long)]
+        account_id: String,
+        /// Mandatory human actor identifier
+        #[arg(long)]
+        actor: String,
+        /// Mandatory non-empty deactivation reason
+        #[arg(long)]
+        reason: String,
+        /// Origin label (only MANUAL succeeds; non-human origins are rejected and logged)
+        #[arg(long, default_value = "MANUAL")]
+        origin: String,
+    },
+    /// Acknowledges an external broker position or divergence (human MANUAL origin only).
+    AcknowledgePosition {
+        /// SQLite database file path
+        #[arg(long)]
+        db: PathBuf,
+        /// Internal AIGES account_id
+        #[arg(long)]
+        account_id: String,
+        /// Broker position identifier
+        #[arg(long)]
+        position_id: String,
+        /// Acknowledgement kind: `external` or `divergence`
+        #[arg(long)]
+        kind: String,
+        /// Position direction: `long` or `short`
+        #[arg(long)]
+        direction: String,
+        /// Acknowledged volume (strictly positive decimal)
+        #[arg(long)]
+        volume: String,
+        /// Stop loss price (required and strictly > 0 for `divergence`)
+        #[arg(long)]
+        stop_loss: Option<String>,
+        /// Mandatory human actor identifier
+        #[arg(long)]
+        actor: String,
+        /// Mandatory non-empty reason
+        #[arg(long)]
+        reason: String,
+        /// Origin label (only MANUAL succeeds; non-human origins are rejected and logged)
+        #[arg(long, default_value = "MANUAL")]
+        origin: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -1174,6 +1301,252 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::ApiDevice(args) => run_api_device(args, &clock),
         Commands::KillSwitch(args) => run_kill_switch(args, &clock),
+        Commands::AccountSafety(args) => run_account_safety(args, &clock),
+    }
+}
+
+fn parse_cli_origin(raw: &str) -> Result<AuthorizationOrigin, Box<dyn std::error::Error>> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "manual" => Ok(AuthorizationOrigin::Manual),
+        "bot" => Ok(AuthorizationOrigin::Bot),
+        "worker" => Ok(AuthorizationOrigin::Worker),
+        "ai" => Ok(AuthorizationOrigin::Ai),
+        "mcp" => Ok(AuthorizationOrigin::Mcp),
+        "l2_approval" => Ok(AuthorizationOrigin::L2Approval),
+        _ => Err(format!(
+            "invalid --origin '{raw}'; expected MANUAL, bot, worker, ai, mcp, or l2_approval"
+        )
+        .into()),
+    }
+}
+
+fn run_account_safety(
+    args: AccountSafetyArgs,
+    clock: &dyn Clock,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match args.action {
+        AccountSafetyAction::Status {
+            db,
+            account_id,
+            max_age,
+        } => {
+            let account_id = validate_safe_id("account_id", &account_id)?;
+            let store = SqliteMarketStore::open(&db)?;
+            let report = store.query_account_safety_status(&account_id, clock.now(), max_age)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        AccountSafetyAction::ActivateEntry {
+            db,
+            account_id,
+            actor,
+            reason,
+            origin,
+        } => {
+            let parsed_origin = parse_cli_origin(&origin)?;
+            let mut store = SqliteMarketStore::open(&db)?;
+            let ev = store.activate_entry(&account_id, parsed_origin, &actor, &reason, clock)?;
+            println!("{}", serde_json::to_string_pretty(&ev)?);
+            Ok(())
+        }
+        AccountSafetyAction::DeactivateEntry {
+            db,
+            account_id,
+            actor,
+            reason,
+            origin,
+        } => {
+            let parsed_origin = parse_cli_origin(&origin)?;
+            let mut store = SqliteMarketStore::open(&db)?;
+            let ev = store.deactivate_entry(&account_id, parsed_origin, &actor, &reason, clock)?;
+            println!("{}", serde_json::to_string_pretty(&ev)?);
+            Ok(())
+        }
+        AccountSafetyAction::AcknowledgePosition {
+            db,
+            account_id,
+            position_id,
+            kind,
+            direction,
+            volume,
+            stop_loss,
+            actor,
+            reason,
+            origin,
+        } => {
+            let parsed_origin = parse_cli_origin(&origin)?;
+            let parsed_kind = match kind.trim().to_ascii_lowercase().as_str() {
+                "external" => PositionAckKind::External,
+                "divergence" => PositionAckKind::Divergence,
+                other => {
+                    return Err(format!(
+                        "invalid --kind '{other}'; expected 'external' or 'divergence'"
+                    )
+                    .into());
+                }
+            };
+            let parsed_dir = OrderDirection::parse(&direction.trim().to_ascii_lowercase())
+                .ok_or_else(|| {
+                    format!("invalid --direction '{direction}'; expected 'long' or 'short'")
+                })?;
+            let parsed_vol: Decimal = volume
+                .trim()
+                .parse()
+                .map_err(|e| format!("invalid --volume '{volume}': {e}"))?;
+            let parsed_sl: Option<Decimal> = match stop_loss {
+                Some(raw) => Some(
+                    raw.trim()
+                        .parse()
+                        .map_err(|e| format!("invalid --stop-loss '{raw}': {e}"))?,
+                ),
+                None => None,
+            };
+            let mut store = SqliteMarketStore::open(&db)?;
+            let ev = store.acknowledge_broker_position(
+                &PositionAckRequest {
+                    account_id,
+                    broker_position_id: position_id,
+                    kind: parsed_kind,
+                    direction: parsed_dir,
+                    volume: parsed_vol,
+                    stop_loss: parsed_sl,
+                    origin: parsed_origin,
+                    actor,
+                    reason_detail: reason,
+                },
+                clock,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&ev)?);
+            Ok(())
+        }
+        AccountSafetyAction::Run {
+            db,
+            account_id,
+            interval,
+            once,
+            drawdown_config,
+            max_age,
+            actor,
+        } => {
+            let account_id = validate_safe_id("account_id", &account_id)?;
+            let actor = validate_non_empty_text("actor", &actor)?;
+            if interval == 0 {
+                return Err("--interval must be >= 1 second".into());
+            }
+            if max_age <= 0 {
+                return Err("--max-age must be >= 1 second".into());
+            }
+
+            // One live instance per canonical DB directory.
+            let (canon_db, canon_dir) = canonicalize_db_path(&db)?;
+            let _lock = InstanceLock::acquire(&canon_dir)?;
+            let _ = clear_stale_stop_file(&canon_dir)?;
+
+            let mut store = SqliteMarketStore::open(&canon_db)?;
+            let pid = std::process::id();
+            let run_id = format!("asrun-{}-{pid}", clock.now().timestamp_micros());
+            store.register_engine_run(&run_id, pid, &actor, clock)?;
+
+            // Load mandatory drawdown limits TOML (no hidden default).
+            let drawdown_limits: Option<DrawdownLimits> = match drawdown_config {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path).map_err(|e| {
+                        format!("failed to read --drawdown-config '{}': {e}", path.display())
+                    })?;
+                    Some(DrawdownLimits::from_toml_str(&raw)?)
+                }
+                None => None,
+            };
+
+            if drawdown_limits.is_none() {
+                let rec_id = format!("rec-{}-{}", account_id, clock.now().timestamp_micros());
+                let report = record_failed_reconciliation_cycle(
+                    &mut store,
+                    &rec_id,
+                    &account_id,
+                    &run_id,
+                    false,
+                    aiges_domain::ReconciliationFindingKind::DrawdownLimitsNotConfigured,
+                    "drawdown_limits_not_configured: --drawdown-config is required before entries may open",
+                    &actor,
+                    clock,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if once {
+                    return Err("drawdown_limits_not_configured".into());
+                }
+            }
+
+            // Build broker adapter from environment variables ONLY (never print secrets).
+            let env_map: std::collections::HashMap<String, String> = std::env::vars().collect();
+            let adapter_res = ExnessCredentials::from_map(&env_map)
+                .map_err(|e| format!("exness credentials unavailable from env: {e}"))
+                .and_then(|creds| {
+                    ExnessExecutionAdapter::new(&account_id, creds)
+                        .map_err(|e| format!("broker adapter initialization failed: {e}"))
+                });
+            let adapter = match adapter_res {
+                Ok(a) => a,
+                Err(err_detail) => {
+                    if drawdown_limits.is_some() {
+                        let rec_id =
+                            format!("rec-{}-{}", account_id, clock.now().timestamp_micros());
+                        let report = record_failed_reconciliation_cycle(
+                            &mut store,
+                            &rec_id,
+                            &account_id,
+                            &run_id,
+                            true,
+                            ReconciliationFindingKind::BrokerReadFailed,
+                            &err_detail,
+                            &actor,
+                            clock,
+                        )?;
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    }
+                    return Err(err_detail.into());
+                }
+            };
+
+            let stop_path = canon_dir.join(STOP_FILE_NAME);
+            let mut cycle_seq: u64 = 1;
+            loop {
+                let rec_id = format!(
+                    "rec-{}-{}-{cycle_seq}",
+                    account_id,
+                    clock.now().timestamp_micros()
+                );
+                cycle_seq = cycle_seq.saturating_add(1);
+                let report = run_reconciliation_cycle(
+                    &mut store,
+                    &adapter,
+                    &rec_id,
+                    &account_id,
+                    &run_id,
+                    drawdown_limits.as_ref(),
+                    &actor,
+                    clock,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                if once {
+                    if report.run.status != ReconciliationStatus::Clean {
+                        return Err(format!(
+                            "reconciliation cycle finished with status {}",
+                            report.run.status.as_str()
+                        )
+                        .into());
+                    }
+                    return Ok(());
+                }
+                if stop_path.exists() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(interval));
+                if stop_path.exists() {
+                    return Ok(());
+                }
+            }
+        }
     }
 }
 
@@ -1284,6 +1657,9 @@ fn run_kill_switch(
             let report =
                 store.deactivate_kill_switch(&parsed_scope, &reason_detail, &actor, clock)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+            if let Some(ref notice) = report.drawdown_notice {
+                eprintln!("NOTICE: {notice}");
+            }
             Ok(())
         }
     }

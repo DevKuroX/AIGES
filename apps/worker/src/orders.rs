@@ -30,25 +30,30 @@
 //! never prevents matching (`P21-02-A5`).
 
 use std::collections::BTreeSet;
+use std::fs::{self, File, OpenOptions};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use aiges_domain::{
-    validate_human_resolution_actor, validate_non_empty_text, Clock,
-    ConsumeAuthorizationTokenRequest, Decimal, DomainError, DomainResult, NewOrderRequest,
-    OrderBrokerUpdateKind, OrderDirection, OrderEventKind, OrderLifecycleState,
-    PositionCloseRequest, PositionCloseState, ProtectionStatus, ResolveUnknownCloseByUserRequest,
-    ResolveUnknownOrderByUserRequest, UserUnknownCloseChoice, UserUnknownOrderChoice,
-    MAX_USER_RESOLUTION_SNAPSHOT_AGE_SECS, REASON_AUTHORIZATION_MISMATCH,
-    REASON_BROKER_OUTCOME_UNKNOWN, REASON_BROKER_REJECTED, REASON_CLOSE_CONFIRMED,
-    REASON_CLOSE_REJECTED, REASON_CLOSE_UNKNOWN, REASON_CLOSE_VOLUME_EXCEEDS_POSITION,
-    REASON_MIN_ELAPSED_NOT_MET, REASON_OPERATION_POLL_TIMEOUT,
-    REASON_POSITION_NOT_FOUND_IN_SNAPSHOT, REASON_PRE_SEND_SNAPSHOT_FAILED,
-    REASON_REAL_ACCOUNT_REJECTED, REASON_RECONCILE_AMBIGUOUS_MATCHES,
-    REASON_RECONCILE_CLOSE_AMBIGUOUS, REASON_RECONCILE_CLOSE_POSITION_GONE,
-    REASON_RECONCILE_CLOSE_VOLUME_REDUCED, REASON_RECONCILE_FILLED, REASON_RECONCILE_REJECTED,
-    REASON_RECONCILE_UNPROTECTED_NO_OP_ID, REASON_RECONCILE_ZERO_MATCHES,
-    REASON_SNAPSHOT_CONTRADICTS_CHOICE, REASON_STALE_SNAPSHOT,
+    derive_close_idempotency_key, derive_order_idempotency_key, validate_human_resolution_actor,
+    validate_non_empty_text, Clock, ConsumeAuthorizationTokenRequest, Decimal, DispatchKind,
+    DomainError, DomainResult, NewOrderRequest, OrderBrokerUpdateKind, OrderDirection,
+    OrderEventKind, OrderLifecycleState, PositionCloseRequest, PositionCloseState,
+    ProtectionStatus, ResolveUnknownCloseByUserRequest, ResolveUnknownOrderByUserRequest,
+    UserUnknownCloseChoice, UserUnknownOrderChoice, DEFAULT_DISPATCH_MAX_DURATION_SECS,
+    DISPATCH_LOCAL_MARGIN_SECS, DISPATCH_MUTATION_HTTP_TIMEOUT_SECS,
+    DISPATCH_READ_HTTP_TIMEOUT_SECS, MAX_USER_RESOLUTION_SNAPSHOT_AGE_SECS,
+    REASON_AUTHORIZATION_MISMATCH, REASON_BROKER_OUTCOME_UNKNOWN, REASON_BROKER_REJECTED,
+    REASON_CLOSE_CONFIRMED, REASON_CLOSE_REJECTED, REASON_CLOSE_UNKNOWN,
+    REASON_CLOSE_VOLUME_EXCEEDS_POSITION, REASON_DISPATCH_PREEMPTED, REASON_MIN_ELAPSED_NOT_MET,
+    REASON_OPERATION_POLL_TIMEOUT, REASON_PERIODIC_ABANDONED_TO_UNKNOWN,
+    REASON_PERIODIC_CLOSE_ABANDONED_TO_UNKNOWN, REASON_POSITION_NOT_FOUND_IN_SNAPSHOT,
+    REASON_PRE_SEND_SNAPSHOT_FAILED, REASON_REAL_ACCOUNT_REJECTED,
+    REASON_RECONCILE_AMBIGUOUS_MATCHES, REASON_RECONCILE_CLOSE_AMBIGUOUS,
+    REASON_RECONCILE_CLOSE_POSITION_GONE, REASON_RECONCILE_CLOSE_VOLUME_REDUCED,
+    REASON_RECONCILE_FILLED, REASON_RECONCILE_REJECTED, REASON_RECONCILE_UNPROTECTED_NO_OP_ID,
+    REASON_RECONCILE_ZERO_MATCHES, REASON_SNAPSHOT_CONTRADICTS_CHOICE, REASON_STALE_SNAPSHOT,
     REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN, REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN,
     REASON_UNPROTECTED_POSITION_MISSING_SL, REASON_USER_RESOLVED_CLOSED,
     REASON_USER_RESOLVED_FILLED, REASON_USER_RESOLVED_NOT_CLOSED, REASON_USER_RESOLVED_NOT_FILLED,
@@ -162,6 +167,264 @@ pub enum UserResolutionOutcome {
     },
 }
 
+/// Result returned by [`reconcile_account_orders_periodically`] (`P15-02-A1`/`A2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeriodicOrderReconciliation {
+    pub entries: Vec<ReconciliationEntry>,
+    pub in_flight_order_ids: Vec<String>,
+    pub in_flight_close_ids: Vec<String>,
+}
+
+/// Computes the real local-clock upper bound duration of one dispatcher call from actual HTTP
+/// mutation/read timeouts, poll configuration, and local processing margin (`P15-02-A1`/`A2`).
+pub fn dispatcher_max_duration_secs(poll_cfg: SubmitOrderConfig) -> i64 {
+    let attempts = i64::try_from(poll_cfg.max_polls.max(1)).unwrap_or(1);
+    let poll_sleep_ms = poll_cfg
+        .poll_interval
+        .as_millis()
+        .saturating_mul(u128::try_from(attempts.saturating_sub(1)).unwrap_or(0));
+    let poll_sleep_secs = i64::try_from(poll_sleep_ms.div_ceil(1000)).unwrap_or(i64::MAX / 4);
+    DISPATCH_MUTATION_HTTP_TIMEOUT_SECS
+        .saturating_add(attempts.saturating_mul(DISPATCH_READ_HTTP_TIMEOUT_SECS))
+        .saturating_add(poll_sleep_secs)
+        .saturating_add(DISPATCH_READ_HTTP_TIMEOUT_SECS)
+        .saturating_add(DISPATCH_LOCAL_MARGIN_SECS)
+}
+
+fn dispatch_lock_path(db_path: &Path, kind: DispatchKind, dispatch_id: &str) -> PathBuf {
+    let dir = db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(".aiges-dispatch-locks");
+    let stem = match kind {
+        DispatchKind::Order => derive_order_idempotency_key(dispatch_id),
+        DispatchKind::Close => derive_close_idempotency_key(dispatch_id),
+    };
+    dir.join(format!("{stem}.lock"))
+}
+
+struct DispatchLeaseGuard {
+    file: Option<File>,
+    path: Option<PathBuf>,
+}
+
+impl DispatchLeaseGuard {
+    fn acquire(
+        db_path: Option<&Path>,
+        kind: DispatchKind,
+        dispatch_id: &str,
+    ) -> DomainResult<Self> {
+        let Some(db_path) = db_path else {
+            return Ok(Self {
+                file: None,
+                path: None,
+            });
+        };
+        let lock_path = dispatch_lock_path(db_path, kind, dispatch_id);
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                DomainError::StorageError(format!(
+                    "create dispatch lock dir '{}': {e}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| {
+                DomainError::StorageError(format!(
+                    "open dispatch lock '{}': {e}",
+                    lock_path.display()
+                ))
+            })?;
+        file.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => DomainError::ValidationError(format!(
+                "dispatch lock already held for {} '{dispatch_id}'",
+                kind.as_str()
+            )),
+            fs::TryLockError::Error(io) => DomainError::StorageError(format!(
+                "acquire dispatch lock '{}': {io}",
+                lock_path.display()
+            )),
+        })?;
+        Ok(Self {
+            file: Some(file),
+            path: Some(lock_path),
+        })
+    }
+
+    fn has_os_lock(&self) -> bool {
+        self.file.is_some()
+    }
+}
+
+impl Drop for DispatchLeaseGuard {
+    fn drop(&mut self) {
+        self.file.take();
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn is_dispatch_lease_lock_held(db_path: &Path, kind: DispatchKind, dispatch_id: &str) -> bool {
+    let lock_path = dispatch_lock_path(db_path, kind, dispatch_id);
+    let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        // Fail conservative: unreadable lock does not prove abandonment.
+        Err(_) => return true,
+    };
+    matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
+fn is_pid_alive_fallback(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let stat_path = format!("/proc/{pid}/stat");
+        match fs::read_to_string(stat_path) {
+            Ok(content) => {
+                if let Some(after_paren) = content.rfind(')') {
+                    let state = content[after_paren + 1..].trim_start().chars().next();
+                    !matches!(state, Some('Z' | 'X' | 'x'))
+                } else {
+                    true
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn is_dispatch_abandoned(
+    store: &SqliteMarketStore,
+    db_path: Option<&Path>,
+    account_id: &str,
+    kind: DispatchKind,
+    dispatch_id: &str,
+    current_engine_run_id: &str,
+    fallback_started_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> DomainResult<bool> {
+    if let Some(lease) = store.latest_dispatch_lease(account_id, kind, dispatch_id)? {
+        if now >= lease.expires_at {
+            return Ok(true);
+        }
+        if lease.has_os_lock {
+            if let Some(path) = db_path {
+                return Ok(!is_dispatch_lease_lock_held(path, kind, dispatch_id));
+            }
+        }
+        if !is_pid_alive_fallback(lease.owner_pid) {
+            return Ok(true);
+        }
+        if let Some(ref run_id) = lease.engine_run_id {
+            if run_id != current_engine_run_id {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    // Pre-v20/legacy row without dispatch_leases record: only treat as abandoned once
+    // local clock passes conservative upper bound.
+    Ok(match fallback_started_at {
+        Some(ts) => now >= ts + chrono::Duration::seconds(DEFAULT_DISPATCH_MAX_DURATION_SECS),
+        None => true,
+    })
+}
+
+fn read_truthful_order_outcome(
+    store: &SqliteMarketStore,
+    order_id: &str,
+    fallback_reason_code: &str,
+    fallback_detail: &str,
+) -> OrderSubmissionOutcome {
+    match store.current_order_state(order_id) {
+        Ok(Some(OrderLifecycleState::Filled)) => {
+            if let Ok(Some((broker_position_id, protection))) =
+                store.latest_order_fill_info(order_id)
+            {
+                OrderSubmissionOutcome::Filled {
+                    order_id: order_id.to_string(),
+                    broker_position_id,
+                    protection,
+                }
+            } else {
+                OrderSubmissionOutcome::Unknown {
+                    order_id: order_id.to_string(),
+                    reason_code: REASON_DISPATCH_PREEMPTED.to_string(),
+                    reason_detail: format!(
+                        "order FILLED by concurrent reconciler; position_id lookup pending ({fallback_detail})"
+                    ),
+                }
+            }
+        }
+        Ok(Some(OrderLifecycleState::Rejected)) => {
+            let (rc, rd) = store
+                .latest_order_event(order_id)
+                .ok()
+                .flatten()
+                .map(|ev| (ev.reason_code, ev.reason_detail))
+                .unwrap_or_else(|| {
+                    (
+                        fallback_reason_code.to_string(),
+                        fallback_detail.to_string(),
+                    )
+                });
+            OrderSubmissionOutcome::Rejected {
+                order_id: order_id.to_string(),
+                reason_code: rc,
+                reason_detail: rd,
+            }
+        }
+        _ => OrderSubmissionOutcome::Unknown {
+            order_id: order_id.to_string(),
+            reason_code: fallback_reason_code.to_string(),
+            reason_detail: fallback_detail.to_string(),
+        },
+    }
+}
+
+fn read_truthful_close_outcome(
+    store: &SqliteMarketStore,
+    close_id: &str,
+    fallback_op_id: Option<String>,
+    fallback_reason_code: &str,
+    fallback_detail: &str,
+) -> PositionCloseOutcome {
+    match store.latest_position_close_event(close_id) {
+        Ok(Some((PositionCloseState::Closed, op, _, _))) => PositionCloseOutcome::Closed {
+            close_id: close_id.to_string(),
+            operation_id: op.or(fallback_op_id),
+        },
+        Ok(Some((PositionCloseState::Rejected, _, rc, rd))) => PositionCloseOutcome::Rejected {
+            close_id: close_id.to_string(),
+            reason_code: rc,
+            reason_detail: rd,
+        },
+        _ => PositionCloseOutcome::Unknown {
+            close_id: close_id.to_string(),
+            reason_code: fallback_reason_code.to_string(),
+            reason_detail: fallback_detail.to_string(),
+        },
+    }
+}
+
 /// Deterministic crash/interruption hook points for the `P21-02` SIGKILL PoC (`test-support` only).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,6 +520,9 @@ fn has_valid_stop_loss(
     position_id: &str,
     expected_sl: Decimal,
 ) -> (bool, Option<String>) {
+    if expected_sl <= Decimal::ZERO {
+        return (false, None);
+    }
     for ord in &snapshot.orders {
         if ord.order_type == OrderType::Sltp
             && ord.position_id.as_deref() == Some(position_id)
@@ -576,10 +842,17 @@ fn send_authorized_order_inner(
     };
     let baseline_set: BTreeSet<String> = baseline_position_ids.iter().cloned().collect();
 
-    // Step 1: commit SUBMITTED + idempotency key + baseline BEFORE any broker network request.
-    let (idempotency_key, submission) = match store.begin_order_submission_with_baseline(
+    // Step 1: acquire OS dispatch lease lock and commit SUBMITTED + idempotency key +
+    // baseline + dispatch_leases row BEFORE any broker network request (`P15-02-A1`).
+    let db_path = store.database_file_path()?;
+    let dispatch_guard =
+        DispatchLeaseGuard::acquire(db_path.as_deref(), DispatchKind::Order, order_id)?;
+    let max_duration_secs = dispatcher_max_duration_secs(poll_cfg);
+    let (idempotency_key, submission) = match store.begin_order_submission_with_baseline_and_lease(
         order_id,
         &baseline_position_ids,
+        max_duration_secs,
+        dispatch_guard.has_os_lock(),
         actor,
         clock,
     )? {
@@ -610,26 +883,55 @@ fn send_authorized_order_inner(
     #[cfg(any(test, feature = "test-support"))]
     hook.on_point(CrashHookPoint::AfterSendBeforeRecordOutcome, store);
 
-    // Step 3: record broker outcome atomically.
+    // Step 3: record broker outcome atomically. From here on, NEVER return a generic Err on
+    // preemption (`P15-02-A1`) — re-read truthful DB outcome or continue as Reconciliation.
+    let mut poll_event_kind = OrderEventKind::Transition;
     let (operation_id, _client_request_id) = match send_result {
         Ok(MutationOutcome::Accepted {
             operation_id,
             client_request_id,
         }) => {
-            store.record_order_accepted_atomically(
+            if let Err(err) = store.record_order_accepted_atomically(
                 order_id,
                 &operation_id,
                 &client_request_id,
                 actor,
                 clock,
-            )?;
+            ) {
+                // Preserve operation_id even if another process transitioned SUBMITTED -> UNKNOWN.
+                let _ = store.record_order_broker_update(
+                    order_id,
+                    OrderBrokerUpdateKind::OperationAccepted,
+                    Some(&operation_id),
+                    Some(&client_request_id),
+                    None,
+                    None,
+                    ProtectionStatus::Unknown,
+                    None,
+                    &format!("operation accepted while preempted: {err}"),
+                    clock,
+                );
+                match store.current_order_state(order_id) {
+                    Ok(Some(OrderLifecycleState::Unknown)) => {
+                        poll_event_kind = OrderEventKind::Reconciliation;
+                    }
+                    _ => {
+                        return Ok(read_truthful_order_outcome(
+                            store,
+                            order_id,
+                            REASON_DISPATCH_PREEMPTED,
+                            &format!("order preempted after Accepted: {err}"),
+                        ));
+                    }
+                }
+            }
             #[cfg(any(test, feature = "test-support"))]
             hook.on_point(CrashHookPoint::AfterOperationAccepted, store);
             (operation_id, client_request_id)
         }
         Ok(MutationOutcome::Rejected { code, message }) => {
             let detail = format!("broker rejected code={code}: {message}");
-            store.record_order_event(
+            if let Err(err) = store.record_order_event(
                 order_id,
                 OrderLifecycleState::Rejected,
                 OrderEventKind::Transition,
@@ -638,7 +940,28 @@ fn send_authorized_order_inner(
                 &detail,
                 actor,
                 clock,
-            )?;
+            ) {
+                if store.current_order_state(order_id).ok().flatten()
+                    == Some(OrderLifecycleState::Unknown)
+                {
+                    let _ = store.record_order_event(
+                        order_id,
+                        OrderLifecycleState::Rejected,
+                        OrderEventKind::Reconciliation,
+                        None,
+                        REASON_BROKER_REJECTED,
+                        &detail,
+                        actor,
+                        clock,
+                    );
+                }
+                return Ok(read_truthful_order_outcome(
+                    store,
+                    order_id,
+                    REASON_BROKER_REJECTED,
+                    &format!("{detail} (preempted: {err})"),
+                ));
+            }
             return Ok(OrderSubmissionOutcome::Rejected {
                 order_id: order_id.to_string(),
                 reason_code: REASON_BROKER_REJECTED.to_string(),
@@ -647,16 +970,26 @@ fn send_authorized_order_inner(
         }
         Ok(MutationOutcome::Unknown { reason }) => {
             let detail = format!("broker outcome unknown: {reason}");
-            store.record_order_event(
-                order_id,
-                OrderLifecycleState::Unknown,
-                OrderEventKind::Transition,
-                None,
-                REASON_BROKER_OUTCOME_UNKNOWN,
-                &detail,
-                actor,
-                clock,
-            )?;
+            if store
+                .record_order_event(
+                    order_id,
+                    OrderLifecycleState::Unknown,
+                    OrderEventKind::Transition,
+                    None,
+                    REASON_BROKER_OUTCOME_UNKNOWN,
+                    &detail,
+                    actor,
+                    clock,
+                )
+                .is_err()
+            {
+                return Ok(read_truthful_order_outcome(
+                    store,
+                    order_id,
+                    REASON_BROKER_OUTCOME_UNKNOWN,
+                    &detail,
+                ));
+            }
             return Ok(OrderSubmissionOutcome::Unknown {
                 order_id: order_id.to_string(),
                 reason_code: REASON_BROKER_OUTCOME_UNKNOWN.to_string(),
@@ -665,16 +998,40 @@ fn send_authorized_order_inner(
         }
         Err(err) => {
             if let Some((reason_code, detail)) = pre_send_error_reason(&err) {
-                store.record_order_event(
-                    order_id,
-                    OrderLifecycleState::Rejected,
-                    OrderEventKind::Transition,
-                    None,
-                    reason_code,
-                    &detail,
-                    actor,
-                    clock,
-                )?;
+                if store
+                    .record_order_event(
+                        order_id,
+                        OrderLifecycleState::Rejected,
+                        OrderEventKind::Transition,
+                        None,
+                        reason_code,
+                        &detail,
+                        actor,
+                        clock,
+                    )
+                    .is_err()
+                {
+                    if store.current_order_state(order_id).ok().flatten()
+                        == Some(OrderLifecycleState::Unknown)
+                    {
+                        let _ = store.record_order_event(
+                            order_id,
+                            OrderLifecycleState::Rejected,
+                            OrderEventKind::Reconciliation,
+                            None,
+                            reason_code,
+                            &detail,
+                            actor,
+                            clock,
+                        );
+                    }
+                    return Ok(read_truthful_order_outcome(
+                        store,
+                        order_id,
+                        reason_code,
+                        &detail,
+                    ));
+                }
                 return Ok(OrderSubmissionOutcome::Rejected {
                     order_id: order_id.to_string(),
                     reason_code: reason_code.to_string(),
@@ -682,16 +1039,26 @@ fn send_authorized_order_inner(
                 });
             }
             let detail = format!("open_position error: {err}");
-            store.record_order_event(
-                order_id,
-                OrderLifecycleState::Unknown,
-                OrderEventKind::Transition,
-                None,
-                REASON_BROKER_OUTCOME_UNKNOWN,
-                &detail,
-                actor,
-                clock,
-            )?;
+            if store
+                .record_order_event(
+                    order_id,
+                    OrderLifecycleState::Unknown,
+                    OrderEventKind::Transition,
+                    None,
+                    REASON_BROKER_OUTCOME_UNKNOWN,
+                    &detail,
+                    actor,
+                    clock,
+                )
+                .is_err()
+            {
+                return Ok(read_truthful_order_outcome(
+                    store,
+                    order_id,
+                    REASON_BROKER_OUTCOME_UNKNOWN,
+                    &detail,
+                ));
+            }
             return Ok(OrderSubmissionOutcome::Unknown {
                 order_id: order_id.to_string(),
                 reason_code: REASON_BROKER_OUTCOME_UNKNOWN.to_string(),
@@ -703,7 +1070,7 @@ fn send_authorized_order_inner(
     // Step 4: poll operation status until final or timeout.
     match poll_operation_until_final(adapter, &operation_id, poll_cfg) {
         Ok(OperationState::Confirmed) => {
-            store.record_order_broker_update(
+            let _ = store.record_order_broker_update(
                 order_id,
                 OrderBrokerUpdateKind::OperationStatus,
                 Some(&operation_id),
@@ -714,42 +1081,74 @@ fn send_authorized_order_inner(
                 None,
                 "operation confirmed by broker",
                 clock,
-            )?;
+            );
             #[cfg(any(test, feature = "test-support"))]
             hook.on_point(CrashHookPoint::AfterOperationConfirmedBeforeSnapshot, store);
-            finalize_confirmed_against_snapshot(
+            match finalize_confirmed_against_snapshot(
                 store,
                 adapter,
                 &order_req,
                 Some(&operation_id),
                 submission.submitted_at,
                 &baseline_set,
-                OrderEventKind::Transition,
+                poll_event_kind,
                 actor,
                 clock,
-            )
+            ) {
+                Ok(out) => Ok(out),
+                Err(err) => Ok(read_truthful_order_outcome(
+                    store,
+                    order_id,
+                    REASON_DISPATCH_PREEMPTED,
+                    &format!("order preempted during finalize: {err}"),
+                )),
+            }
         }
         Ok(OperationState::Rejected | OperationState::Failed) => {
             let detail = format!("operation_id={operation_id} ended rejected/failed");
-            store.record_order_update_and_event_atomically(
-                order_id,
-                OrderBrokerUpdateKind::OperationStatus,
-                Some(&operation_id),
-                None,
-                None,
-                None,
-                ProtectionStatus::NotApplicable,
-                None,
-                &detail,
-                Some((
-                    OrderLifecycleState::Rejected,
-                    OrderEventKind::Transition,
+            if store
+                .record_order_update_and_event_atomically(
+                    order_id,
+                    OrderBrokerUpdateKind::OperationStatus,
+                    Some(&operation_id),
+                    None,
+                    None,
+                    None,
+                    ProtectionStatus::NotApplicable,
+                    None,
+                    &detail,
+                    Some((
+                        OrderLifecycleState::Rejected,
+                        poll_event_kind,
+                        REASON_BROKER_REJECTED,
+                        &detail,
+                    )),
+                    actor,
+                    clock,
+                )
+                .is_err()
+            {
+                if store.current_order_state(order_id).ok().flatten()
+                    == Some(OrderLifecycleState::Unknown)
+                {
+                    let _ = store.record_order_event(
+                        order_id,
+                        OrderLifecycleState::Rejected,
+                        OrderEventKind::Reconciliation,
+                        None,
+                        REASON_BROKER_REJECTED,
+                        &detail,
+                        actor,
+                        clock,
+                    );
+                }
+                return Ok(read_truthful_order_outcome(
+                    store,
+                    order_id,
                     REASON_BROKER_REJECTED,
                     &detail,
-                )),
-                actor,
-                clock,
-            )?;
+                ));
+            }
             Ok(OrderSubmissionOutcome::Rejected {
                 order_id: order_id.to_string(),
                 reason_code: REASON_BROKER_REJECTED.to_string(),
@@ -758,25 +1157,35 @@ fn send_authorized_order_inner(
         }
         Ok(OperationState::Pending) => {
             let detail = format!("operation_id={operation_id} still pending after poll timeout");
-            store.record_order_update_and_event_atomically(
-                order_id,
-                OrderBrokerUpdateKind::OperationStatus,
-                Some(&operation_id),
-                None,
-                None,
-                None,
-                ProtectionStatus::Unknown,
-                None,
-                &detail,
-                Some((
-                    OrderLifecycleState::Unknown,
-                    OrderEventKind::Transition,
+            if store
+                .record_order_update_and_event_atomically(
+                    order_id,
+                    OrderBrokerUpdateKind::OperationStatus,
+                    Some(&operation_id),
+                    None,
+                    None,
+                    None,
+                    ProtectionStatus::Unknown,
+                    None,
+                    &detail,
+                    Some((
+                        OrderLifecycleState::Unknown,
+                        poll_event_kind,
+                        REASON_OPERATION_POLL_TIMEOUT,
+                        &detail,
+                    )),
+                    actor,
+                    clock,
+                )
+                .is_err()
+            {
+                return Ok(read_truthful_order_outcome(
+                    store,
+                    order_id,
                     REASON_OPERATION_POLL_TIMEOUT,
                     &detail,
-                )),
-                actor,
-                clock,
-            )?;
+                ));
+            }
             Ok(OrderSubmissionOutcome::Unknown {
                 order_id: order_id.to_string(),
                 reason_code: REASON_OPERATION_POLL_TIMEOUT.to_string(),
@@ -784,25 +1193,35 @@ fn send_authorized_order_inner(
             })
         }
         Err(detail) => {
-            store.record_order_update_and_event_atomically(
-                order_id,
-                OrderBrokerUpdateKind::OperationStatus,
-                Some(&operation_id),
-                None,
-                None,
-                None,
-                ProtectionStatus::Unknown,
-                None,
-                &detail,
-                Some((
-                    OrderLifecycleState::Unknown,
-                    OrderEventKind::Transition,
+            if store
+                .record_order_update_and_event_atomically(
+                    order_id,
+                    OrderBrokerUpdateKind::OperationStatus,
+                    Some(&operation_id),
+                    None,
+                    None,
+                    None,
+                    ProtectionStatus::Unknown,
+                    None,
+                    &detail,
+                    Some((
+                        OrderLifecycleState::Unknown,
+                        poll_event_kind,
+                        REASON_BROKER_OUTCOME_UNKNOWN,
+                        &detail,
+                    )),
+                    actor,
+                    clock,
+                )
+                .is_err()
+            {
+                return Ok(read_truthful_order_outcome(
+                    store,
+                    order_id,
                     REASON_BROKER_OUTCOME_UNKNOWN,
                     &detail,
-                )),
-                actor,
-                clock,
-            )?;
+                ));
+            }
             Ok(OrderSubmissionOutcome::Unknown {
                 order_id: order_id.to_string(),
                 reason_code: REASON_BROKER_OUTCOME_UNKNOWN.to_string(),
@@ -828,20 +1247,16 @@ pub fn recover_and_reconcile_orders(
     let _alarms_recovered =
         store.ensure_kill_switch_for_unhandled_protection_alarms(account_id, actor, clock)?;
 
-    let _recovered = store.recover_submitted_orders_on_startup(
+    let _recovered = store.recover_submitted_orders_on_startup_for_account(
+        account_id,
         REASON_STARTUP_RECOVERY_SUBMITTED_TO_UNKNOWN,
         actor,
         clock,
     )?;
 
-    let ack_ids = store.list_orders_in_state(OrderLifecycleState::Acknowledged)?;
+    let ack_ids =
+        store.list_orders_in_state_for_account(account_id, OrderLifecycleState::Acknowledged)?;
     for order_id in ack_ids {
-        let Some(order_req) = store.get_order_request(&order_id)? else {
-            continue;
-        };
-        if order_req.account_id != account_id {
-            continue;
-        }
         store.record_order_event(
             &order_id,
             OrderLifecycleState::Unknown,
@@ -854,8 +1269,136 @@ pub fn recover_and_reconcile_orders(
         )?;
     }
 
+    let mut results =
+        reconcile_unknown_orders_for_account(store, adapter, account_id, actor, clock)?;
+    let _recovered_closes = store.recover_in_flight_closes_on_startup(
+        account_id,
+        REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN,
+        actor,
+        clock,
+    )?;
+    reconcile_unknown_closes_for_account(store, adapter, account_id, actor, clock, &mut results)?;
+    Ok(results)
+}
+
+/// Periodic reconciliation entrypoint (`P15-02-A1`/`A2`, Kriteria 3):
+/// strictly scoped to `account_id`. Leaves live in-flight `SUBMITTED`/`ACKNOWLEDGED` orders
+/// and closes untouched (returning them so the caller blocks new entries). Only transitions
+/// orders/closes whose owner is proven abandoned (dead OS lock, dead PID, different engine run
+/// without OS lock, or local deadline exceeded) to `UNKNOWN`, then reconciles `UNKNOWN` rows.
+pub fn reconcile_account_orders_periodically(
+    store: &mut SqliteMarketStore,
+    adapter: &dyn ExecutionAdapter,
+    account_id: &str,
+    current_engine_run_id: &str,
+    actor: &str,
+    clock: &dyn Clock,
+) -> DomainResult<PeriodicOrderReconciliation> {
+    if adapter.internal_account_id() != account_id {
+        return Err(DomainError::ValidationError(format!(
+            "adapter account '{}' does not match reconciliation account '{account_id}'",
+            adapter.internal_account_id()
+        )));
+    }
+    let db_path = store.database_file_path()?;
+    let now = clock.now();
+
+    let _alarms_recovered =
+        store.ensure_kill_switch_for_unhandled_protection_alarms(account_id, actor, clock)?;
+
+    let mut in_flight_order_ids = Vec::new();
+    for state in [
+        OrderLifecycleState::Submitted,
+        OrderLifecycleState::Acknowledged,
+    ] {
+        for order_id in store.list_orders_in_state_for_account(account_id, state)? {
+            let fallback_ts = store
+                .get_order_submission(&order_id)?
+                .map(|s| s.submitted_at);
+            if is_dispatch_abandoned(
+                store,
+                db_path.as_deref(),
+                account_id,
+                DispatchKind::Order,
+                &order_id,
+                current_engine_run_id,
+                fallback_ts,
+                now,
+            )? {
+                let _ = store.transition_abandoned_order_to_unknown(
+                    account_id,
+                    &order_id,
+                    REASON_PERIODIC_ABANDONED_TO_UNKNOWN,
+                    &format!(
+                        "periodic reconciliation: abandoned {} order transitioned to UNKNOWN",
+                        state.as_str()
+                    ),
+                    actor,
+                    clock,
+                )?;
+            } else {
+                in_flight_order_ids.push(order_id);
+            }
+        }
+    }
+
+    let mut in_flight_close_ids = Vec::new();
+    for state in [
+        PositionCloseState::Submitted,
+        PositionCloseState::Acknowledged,
+    ] {
+        for close_id in store.list_closes_in_state_for_account(account_id, state)? {
+            let fallback_ts = store
+                .get_position_close_request(&close_id)?
+                .map(|c| c.created_at);
+            if is_dispatch_abandoned(
+                store,
+                db_path.as_deref(),
+                account_id,
+                DispatchKind::Close,
+                &close_id,
+                current_engine_run_id,
+                fallback_ts,
+                now,
+            )? {
+                let _ = store.transition_abandoned_close_to_unknown(
+                    account_id,
+                    &close_id,
+                    REASON_PERIODIC_CLOSE_ABANDONED_TO_UNKNOWN,
+                    &format!(
+                        "periodic reconciliation: abandoned {} close transitioned to UNKNOWN",
+                        state.as_str()
+                    ),
+                    actor,
+                    clock,
+                )?;
+            } else {
+                in_flight_close_ids.push(close_id);
+            }
+        }
+    }
+
+    let mut entries =
+        reconcile_unknown_orders_for_account(store, adapter, account_id, actor, clock)?;
+    reconcile_unknown_closes_for_account(store, adapter, account_id, actor, clock, &mut entries)?;
+
+    Ok(PeriodicOrderReconciliation {
+        entries,
+        in_flight_order_ids,
+        in_flight_close_ids,
+    })
+}
+
+fn reconcile_unknown_orders_for_account(
+    store: &mut SqliteMarketStore,
+    adapter: &dyn ExecutionAdapter,
+    account_id: &str,
+    actor: &str,
+    clock: &dyn Clock,
+) -> DomainResult<Vec<ReconciliationEntry>> {
     let mut results = Vec::new();
-    let unknown_ids = store.list_orders_in_state(OrderLifecycleState::Unknown)?;
+    let unknown_ids =
+        store.list_orders_in_state_for_account(account_id, OrderLifecycleState::Unknown)?;
     for order_id in unknown_ids {
         let Some(order_req) = store.get_order_request(&order_id)? else {
             continue;
@@ -1176,13 +1719,10 @@ pub fn recover_and_reconcile_orders(
         }
     }
 
-    // P21-02-A2: recover and reconcile in-flight / UNKNOWN position closes on this account.
-    recover_and_reconcile_closes_inner(store, adapter, account_id, actor, clock, &mut results)?;
-
     Ok(results)
 }
 
-fn recover_and_reconcile_closes_inner(
+fn reconcile_unknown_closes_for_account(
     store: &mut SqliteMarketStore,
     adapter: &dyn ExecutionAdapter,
     account_id: &str,
@@ -1190,13 +1730,6 @@ fn recover_and_reconcile_closes_inner(
     clock: &dyn Clock,
     results: &mut Vec<ReconciliationEntry>,
 ) -> DomainResult<()> {
-    let _recovered_closes = store.recover_in_flight_closes_on_startup(
-        account_id,
-        REASON_STARTUP_RECOVERY_CLOSE_TO_UNKNOWN,
-        actor,
-        clock,
-    )?;
-
     let unknown_closes =
         store.list_closes_in_state_for_account(account_id, PositionCloseState::Unknown)?;
     for close_id in unknown_closes {
@@ -1491,23 +2024,33 @@ fn close_manual_position_inner(
         }
     };
 
-    let idempotency_key =
-        match store.begin_position_close(req, baseline_volume, expected_close_event_seq, clock)? {
-            PositionCloseGateOutcome::RejectedBeforeSend {
+    let db_path = store.database_file_path()?;
+    let dispatch_guard =
+        DispatchLeaseGuard::acquire(db_path.as_deref(), DispatchKind::Close, &req.close_id)?;
+    let max_duration_secs = dispatcher_max_duration_secs(poll_cfg);
+    let idempotency_key = match store.begin_position_close_with_lease(
+        req,
+        baseline_volume,
+        expected_close_event_seq,
+        max_duration_secs,
+        dispatch_guard.has_os_lock(),
+        clock,
+    )? {
+        PositionCloseGateOutcome::RejectedBeforeSend {
+            reason_code,
+            reason_detail,
+            ..
+        } => {
+            return Ok(PositionCloseOutcome::RejectedBeforeSend {
+                close_id: req.close_id.clone(),
                 reason_code,
                 reason_detail,
-                ..
-            } => {
-                return Ok(PositionCloseOutcome::RejectedBeforeSend {
-                    close_id: req.close_id.clone(),
-                    reason_code,
-                    reason_detail,
-                });
-            }
-            PositionCloseGateOutcome::ReadyToSend {
-                idempotency_key, ..
-            } => idempotency_key,
-        };
+            });
+        }
+        PositionCloseGateOutcome::ReadyToSend {
+            idempotency_key, ..
+        } => idempotency_key,
+    };
 
     #[cfg(any(test, feature = "test-support"))]
     hook.on_point(CrashHookPoint::AfterCloseSubmittedBeforeSend, store);
@@ -1521,10 +2064,12 @@ fn close_manual_position_inner(
     #[cfg(any(test, feature = "test-support"))]
     hook.on_point(CrashHookPoint::AfterCloseSendBeforeRecordOutcome, store);
 
+    // From here on, NEVER return a generic Err on preemption (`P15-02-A2`).
+    let mut poll_event_kind = OrderEventKind::Transition;
     match outcome {
         Ok(MutationOutcome::Accepted { operation_id, .. }) => {
             // Persist operation_id via SUBMITTED -> ACKNOWLEDGED BEFORE polling!
-            store.record_position_close_event(
+            if let Err(err) = store.record_position_close_event(
                 &req.close_id,
                 PositionCloseState::Acknowledged,
                 OrderEventKind::Transition,
@@ -1533,22 +2078,65 @@ fn close_manual_position_inner(
                 &format!("operation_id={operation_id}"),
                 &req.actor,
                 clock,
-            )?;
+            ) {
+                match store.current_position_close_state(&req.close_id) {
+                    Ok(Some(PositionCloseState::Unknown)) => {
+                        poll_event_kind = OrderEventKind::Reconciliation;
+                    }
+                    _ => {
+                        return Ok(read_truthful_close_outcome(
+                            store,
+                            &req.close_id,
+                            Some(operation_id),
+                            REASON_DISPATCH_PREEMPTED,
+                            &format!("close preempted after Accepted: {err}"),
+                        ));
+                    }
+                }
+            }
             #[cfg(any(test, feature = "test-support"))]
             hook.on_point(CrashHookPoint::AfterCloseAcceptedBeforePoll, store);
 
             match poll_operation_until_final(adapter, &operation_id, poll_cfg) {
                 Ok(OperationState::Confirmed) => {
-                    store.record_position_close_event(
-                        &req.close_id,
-                        PositionCloseState::Closed,
-                        OrderEventKind::Transition,
-                        Some(&operation_id),
-                        REASON_CLOSE_CONFIRMED,
-                        &format!("position_id={} closed", req.broker_position_id),
-                        &req.actor,
-                        clock,
-                    )?;
+                    if store
+                        .record_position_close_event(
+                            &req.close_id,
+                            PositionCloseState::Closed,
+                            poll_event_kind,
+                            Some(&operation_id),
+                            REASON_CLOSE_CONFIRMED,
+                            &format!("position_id={} closed", req.broker_position_id),
+                            &req.actor,
+                            clock,
+                        )
+                        .is_err()
+                    {
+                        if store
+                            .current_position_close_state(&req.close_id)
+                            .ok()
+                            .flatten()
+                            == Some(PositionCloseState::Unknown)
+                        {
+                            let _ = store.record_position_close_event(
+                                &req.close_id,
+                                PositionCloseState::Closed,
+                                OrderEventKind::Reconciliation,
+                                Some(&operation_id),
+                                REASON_CLOSE_CONFIRMED,
+                                &format!("position_id={} closed", req.broker_position_id),
+                                &req.actor,
+                                clock,
+                            );
+                        }
+                        return Ok(read_truthful_close_outcome(
+                            store,
+                            &req.close_id,
+                            Some(operation_id),
+                            REASON_CLOSE_CONFIRMED,
+                            &format!("position_id={} closed", req.broker_position_id),
+                        ));
+                    }
                     Ok(PositionCloseOutcome::Closed {
                         close_id: req.close_id.clone(),
                         operation_id: Some(operation_id),
@@ -1556,16 +2144,44 @@ fn close_manual_position_inner(
                 }
                 Ok(OperationState::Rejected | OperationState::Failed) => {
                     let detail = format!("close operation_id={operation_id} rejected/failed");
-                    store.record_position_close_event(
-                        &req.close_id,
-                        PositionCloseState::Rejected,
-                        OrderEventKind::Transition,
-                        Some(&operation_id),
-                        REASON_CLOSE_REJECTED,
-                        &detail,
-                        &req.actor,
-                        clock,
-                    )?;
+                    if store
+                        .record_position_close_event(
+                            &req.close_id,
+                            PositionCloseState::Rejected,
+                            poll_event_kind,
+                            Some(&operation_id),
+                            REASON_CLOSE_REJECTED,
+                            &detail,
+                            &req.actor,
+                            clock,
+                        )
+                        .is_err()
+                    {
+                        if store
+                            .current_position_close_state(&req.close_id)
+                            .ok()
+                            .flatten()
+                            == Some(PositionCloseState::Unknown)
+                        {
+                            let _ = store.record_position_close_event(
+                                &req.close_id,
+                                PositionCloseState::Rejected,
+                                OrderEventKind::Reconciliation,
+                                Some(&operation_id),
+                                REASON_CLOSE_REJECTED,
+                                &detail,
+                                &req.actor,
+                                clock,
+                            );
+                        }
+                        return Ok(read_truthful_close_outcome(
+                            store,
+                            &req.close_id,
+                            Some(operation_id),
+                            REASON_CLOSE_REJECTED,
+                            &detail,
+                        ));
+                    }
                     Ok(PositionCloseOutcome::Rejected {
                         close_id: req.close_id.clone(),
                         reason_code: REASON_CLOSE_REJECTED.to_string(),
@@ -1575,16 +2191,27 @@ fn close_manual_position_inner(
                 Ok(OperationState::Pending) => {
                     let detail =
                         format!("close operation_id={operation_id} still pending after timeout");
-                    store.record_position_close_event(
-                        &req.close_id,
-                        PositionCloseState::Unknown,
-                        OrderEventKind::Transition,
-                        Some(&operation_id),
-                        REASON_CLOSE_UNKNOWN,
-                        &detail,
-                        &req.actor,
-                        clock,
-                    )?;
+                    if store
+                        .record_position_close_event(
+                            &req.close_id,
+                            PositionCloseState::Unknown,
+                            poll_event_kind,
+                            Some(&operation_id),
+                            REASON_CLOSE_UNKNOWN,
+                            &detail,
+                            &req.actor,
+                            clock,
+                        )
+                        .is_err()
+                    {
+                        return Ok(read_truthful_close_outcome(
+                            store,
+                            &req.close_id,
+                            Some(operation_id),
+                            REASON_CLOSE_UNKNOWN,
+                            &detail,
+                        ));
+                    }
                     Ok(PositionCloseOutcome::Unknown {
                         close_id: req.close_id.clone(),
                         reason_code: REASON_CLOSE_UNKNOWN.to_string(),
@@ -1592,16 +2219,27 @@ fn close_manual_position_inner(
                     })
                 }
                 Err(detail) => {
-                    store.record_position_close_event(
-                        &req.close_id,
-                        PositionCloseState::Unknown,
-                        OrderEventKind::Transition,
-                        Some(&operation_id),
-                        REASON_CLOSE_UNKNOWN,
-                        &detail,
-                        &req.actor,
-                        clock,
-                    )?;
+                    if store
+                        .record_position_close_event(
+                            &req.close_id,
+                            PositionCloseState::Unknown,
+                            poll_event_kind,
+                            Some(&operation_id),
+                            REASON_CLOSE_UNKNOWN,
+                            &detail,
+                            &req.actor,
+                            clock,
+                        )
+                        .is_err()
+                    {
+                        return Ok(read_truthful_close_outcome(
+                            store,
+                            &req.close_id,
+                            Some(operation_id),
+                            REASON_CLOSE_UNKNOWN,
+                            &detail,
+                        ));
+                    }
                     Ok(PositionCloseOutcome::Unknown {
                         close_id: req.close_id.clone(),
                         reason_code: REASON_CLOSE_UNKNOWN.to_string(),
@@ -1612,16 +2250,44 @@ fn close_manual_position_inner(
         }
         Ok(MutationOutcome::Rejected { code, message }) => {
             let detail = format!("close rejected code={code}: {message}");
-            store.record_position_close_event(
-                &req.close_id,
-                PositionCloseState::Rejected,
-                OrderEventKind::Transition,
-                None,
-                REASON_CLOSE_REJECTED,
-                &detail,
-                &req.actor,
-                clock,
-            )?;
+            if store
+                .record_position_close_event(
+                    &req.close_id,
+                    PositionCloseState::Rejected,
+                    OrderEventKind::Transition,
+                    None,
+                    REASON_CLOSE_REJECTED,
+                    &detail,
+                    &req.actor,
+                    clock,
+                )
+                .is_err()
+            {
+                if store
+                    .current_position_close_state(&req.close_id)
+                    .ok()
+                    .flatten()
+                    == Some(PositionCloseState::Unknown)
+                {
+                    let _ = store.record_position_close_event(
+                        &req.close_id,
+                        PositionCloseState::Rejected,
+                        OrderEventKind::Reconciliation,
+                        None,
+                        REASON_CLOSE_REJECTED,
+                        &detail,
+                        &req.actor,
+                        clock,
+                    );
+                }
+                return Ok(read_truthful_close_outcome(
+                    store,
+                    &req.close_id,
+                    None,
+                    REASON_CLOSE_REJECTED,
+                    &detail,
+                ));
+            }
             Ok(PositionCloseOutcome::Rejected {
                 close_id: req.close_id.clone(),
                 reason_code: REASON_CLOSE_REJECTED.to_string(),
@@ -1630,16 +2296,27 @@ fn close_manual_position_inner(
         }
         Ok(MutationOutcome::Unknown { reason }) => {
             let detail = format!("close outcome unknown: {reason}");
-            store.record_position_close_event(
-                &req.close_id,
-                PositionCloseState::Unknown,
-                OrderEventKind::Transition,
-                None,
-                REASON_CLOSE_UNKNOWN,
-                &detail,
-                &req.actor,
-                clock,
-            )?;
+            if store
+                .record_position_close_event(
+                    &req.close_id,
+                    PositionCloseState::Unknown,
+                    OrderEventKind::Transition,
+                    None,
+                    REASON_CLOSE_UNKNOWN,
+                    &detail,
+                    &req.actor,
+                    clock,
+                )
+                .is_err()
+            {
+                return Ok(read_truthful_close_outcome(
+                    store,
+                    &req.close_id,
+                    None,
+                    REASON_CLOSE_UNKNOWN,
+                    &detail,
+                ));
+            }
             Ok(PositionCloseOutcome::Unknown {
                 close_id: req.close_id.clone(),
                 reason_code: REASON_CLOSE_UNKNOWN.to_string(),
@@ -1648,16 +2325,44 @@ fn close_manual_position_inner(
         }
         Err(err) => {
             if let Some((reason_code, detail)) = pre_send_error_reason(&err) {
-                store.record_position_close_event(
-                    &req.close_id,
-                    PositionCloseState::Rejected,
-                    OrderEventKind::Transition,
-                    None,
-                    reason_code,
-                    &detail,
-                    &req.actor,
-                    clock,
-                )?;
+                if store
+                    .record_position_close_event(
+                        &req.close_id,
+                        PositionCloseState::Rejected,
+                        OrderEventKind::Transition,
+                        None,
+                        reason_code,
+                        &detail,
+                        &req.actor,
+                        clock,
+                    )
+                    .is_err()
+                {
+                    if store
+                        .current_position_close_state(&req.close_id)
+                        .ok()
+                        .flatten()
+                        == Some(PositionCloseState::Unknown)
+                    {
+                        let _ = store.record_position_close_event(
+                            &req.close_id,
+                            PositionCloseState::Rejected,
+                            OrderEventKind::Reconciliation,
+                            None,
+                            reason_code,
+                            &detail,
+                            &req.actor,
+                            clock,
+                        );
+                    }
+                    return Ok(read_truthful_close_outcome(
+                        store,
+                        &req.close_id,
+                        None,
+                        reason_code,
+                        &detail,
+                    ));
+                }
                 return Ok(PositionCloseOutcome::Rejected {
                     close_id: req.close_id.clone(),
                     reason_code: reason_code.to_string(),
@@ -1665,16 +2370,27 @@ fn close_manual_position_inner(
                 });
             }
             let detail = format!("close_position error: {err}");
-            store.record_position_close_event(
-                &req.close_id,
-                PositionCloseState::Unknown,
-                OrderEventKind::Transition,
-                None,
-                REASON_CLOSE_UNKNOWN,
-                &detail,
-                &req.actor,
-                clock,
-            )?;
+            if store
+                .record_position_close_event(
+                    &req.close_id,
+                    PositionCloseState::Unknown,
+                    OrderEventKind::Transition,
+                    None,
+                    REASON_CLOSE_UNKNOWN,
+                    &detail,
+                    &req.actor,
+                    clock,
+                )
+                .is_err()
+            {
+                return Ok(read_truthful_close_outcome(
+                    store,
+                    &req.close_id,
+                    None,
+                    REASON_CLOSE_UNKNOWN,
+                    &detail,
+                ));
+            }
             Ok(PositionCloseOutcome::Unknown {
                 close_id: req.close_id.clone(),
                 reason_code: REASON_CLOSE_UNKNOWN.to_string(),
