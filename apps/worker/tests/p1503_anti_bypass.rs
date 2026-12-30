@@ -3408,7 +3408,7 @@ mod paths {
         for (file, src) in sources() {
             for line in code_lines(&src) {
                 if let Some(rest) = line.split("impl ExecutionAdapter for ").nth(1) {
-                    let ty = rest.split(|c: char| c == ' ' || c == '{').next().unwrap();
+                    let ty = rest.split([' ', '{']).next().unwrap();
                     v.push(format!("{file}:{ty}"));
                 }
             }
