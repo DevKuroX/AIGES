@@ -114,6 +114,147 @@
       "reverse_order": 0,
       "ohlc_broken": 0,
       "ohlc_broken_examples": []
+    },
+    "AMZN_1Hour_raw": {
+      "label": "AMZN_1Hour_raw",
+      "count": 41416,
+      "first": "2016-01-01T00:00:00Z",
+      "last": "2026-12-24T21:00:00Z",
+      "duplicates": 0,
+      "reverse_order": 0,
+      "ohlc_broken": 0,
+      "ohlc_broken_examples": []
+    }
+  },
+  "uji_4": {
+    "AAPL": [
+      {
+        "split_date": "2020-08-31",
+        "ratio": 4.0,
+        "before_date": "2020-08-28",
+        "after_date": "2020-08-31",
+        "raw_before_close": 499.23,
+        "raw_after_close": 129.04,
+        "split_before_close": 124.81,
+        "split_after_close": 129.04,
+        "rs_before": 3.9999,
+        "rs_after": 1.0,
+        "measured_ratio": 3.9999,
+        "split_match_2pct": true
+      }
+    ],
+    "TSLA": [
+      {
+        "split_date": "2020-08-31",
+        "ratio": 5.0,
+        "before_date": "2020-08-28",
+        "after_date": "2020-08-31",
+        "raw_before_close": 2213.4,
+        "raw_after_close": 498.32,
+        "split_before_close": 147.56,
+        "split_after_close": 166.11,
+        "rs_before": 15.0,
+        "rs_after": 2.9999,
+        "measured_ratio": 5.0001,
+        "split_match_2pct": true
+      },
+      {
+        "split_date": "2022-08-25",
+        "ratio": 3.0,
+        "before_date": "2022-08-24",
+        "after_date": "2022-08-25",
+        "raw_before_close": 891.29,
+        "raw_after_close": 296.07,
+        "split_before_close": 297.1,
+        "split_after_close": 296.07,
+        "rs_before": 3.0,
+        "rs_after": 1.0,
+        "measured_ratio": 3.0,
+        "split_match_2pct": true
+      }
+    ],
+    "NVDA": [
+      {
+        "split_date": "2021-07-20",
+        "ratio": 4.0,
+        "before_date": "2021-07-19",
+        "after_date": "2021-07-20",
+        "raw_before_close": 751.19,
+        "raw_after_close": 186.12,
+        "split_before_close": 18.78,
+        "split_after_close": 18.61,
+        "rs_before": 39.9995,
+        "rs_after": 10.0011,
+        "measured_ratio": 3.9995,
+        "split_match_2pct": true
+      },
+      {
+        "split_date": "2024-06-10",
+        "ratio": 10.0,
+        "before_date": "2024-06-07",
+        "after_date": "2024-06-10",
+        "raw_before_close": 1208.88,
+        "raw_after_close": 121.79,
+        "split_before_close": 120.89,
+        "split_after_close": 121.79,
+        "rs_before": 9.9998,
+        "rs_after": 1.0,
+        "measured_ratio": 9.9998,
+        "split_match_2pct": true
+      }
+    ],
+    "AMZN": [
+      {
+        "split_date": "2022-06-06",
+        "ratio": 20.0,
+        "before_date": "2022-06-03",
+        "after_date": "2022-06-06",
+        "raw_before_close": 2447,
+        "raw_after_close": 124.79,
+        "split_before_close": 122.35,
+        "split_after_close": 124.79,
+        "rs_before": 20.0,
+        "rs_after": 1.0,
+        "measured_ratio": 20.0,
+        "split_match_2pct": true
+      }
+    ],
+    "MSFT": {
+      "count_raw": 2761,
+      "count_split": 2761,
+      "count_match": true,
+      "sample_date": "2016-01-04",
+      "unchanged": true
+    }
+  },
+  "uji_6": {
+    "2016": {
+      "available": true,
+      "count": 10,
+      "first_t": "2016-03-15T16:00:00.017Z",
+      "bad_bid_ge_ask": 0,
+      "median_spread_bps": 0.0
+    },
+    "2020": {
+      "available": true,
+      "count": 10,
+      "first_t": "2020-06-15T16:00:00.011Z",
+      "bad_bid_ge_ask": 0,
+      "median_spread_bps": 0.89
+    },
+    "2024": {
+      "available": true,
+      "count": 10,
+      "first_t": "2024-06-17T16:00:00.096042877Z",
+      "bad_bid_ge_ask": 0,
+      "median_spread_bps": 0.46
+    },
+    "2026": {
+      "available": true,
+      "count": 10,
+      "first_t": "2026-06-15T16:00:00.01004222Z",
+      "bad_bid_ge_ask": 0,
+      "median_spread_bps": 0.67
     }
   },
   "uji_3": {
