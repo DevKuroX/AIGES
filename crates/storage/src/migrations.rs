@@ -112,6 +112,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "order_execution",
         sql: include_str!("../migrations/0018_order_execution.sql"),
     },
+    Migration {
+        version: 19,
+        name: "api_auth",
+        sql: include_str!("../migrations/0019_api_auth.sql"),
+    },
 ];
 
 #[derive(Debug, PartialEq, Eq)]

@@ -152,6 +152,7 @@ dependencies = [
  "futures-util",
  "hex",
  "keyring",
+ "rand 0.8.8",
  "rcgen",
  "rusqlite",
  "rust_decimal",
