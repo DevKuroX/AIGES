@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 pub mod ewmac;
 pub mod forecast;
 pub mod strategy;
+pub mod validator;
 
 pub use ewmac::{
     build_eligible_mid_daily_bars, compute_ewmac_indicators, compute_reversal_id,
@@ -29,6 +30,11 @@ pub use strategy::{
     evaluate_strategy, find_strategy, registry, require_strategy, DataRequirement,
     Ewmac1664DailyV1, ExitKind, IdxPullbackLimitV1, ResearchContext, SignalFamily, Strategy,
     StrategySpec,
+};
+pub use validator::{
+    select_best_version_as_of, validate_signal, AcceptedSignalRecord, BestVersionAsOf,
+    SignalDataKind, SignalDataUse, SignalValidationDecision, SignalValidationInput,
+    SignalValidationOutcome, VersionedRowTiming, VALIDATOR_RULE_MISSING_REASON,
 };
 
 pub const ENGINE_VERSION: &str = "aiges-research-v0.2.0";
