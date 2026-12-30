@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P0A-06 |
-| Status | Review |
+| Status | Selesai |
 | Task | A-10 |
 | Risiko | High |
 | Mode | Paralel |
@@ -82,12 +82,12 @@ Batas waktu diuji 1 detik sebelum, tepat, dan 1 detik sesudah, untuk event berja
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | NOT RUN |
-| B — Design | Batas crate, ADR terkait, kontrak data | NOT RUN |
-| C — PoC | Jadwal asli satu bank sentral dan BLS dimuat; jam UTC cocok dengan pengumuman resminya | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
-| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | NOT RUN |
-| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | PASS |
+| B — Design | Batas crate, ADR terkait, kontrak data | PASS |
+| C — PoC | Jadwal asli satu bank sentral dan BLS dimuat; jam UTC cocok dengan pengumuman resminya | PASS (76 tanggal dan 60 jam dihitung ulang auditor; BLS satu sumber) |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
+| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | PASS (CI 4/4 PR #169) |
+| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS ([audit](../../reports/P0A-06-audit.md)) |
 
 ## 7. Selesai bila
 

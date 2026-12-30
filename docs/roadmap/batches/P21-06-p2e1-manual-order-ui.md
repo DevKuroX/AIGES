@@ -3,18 +3,20 @@
 | Field | Nilai |
 |---|---|
 | ID | P21-06 |
-| Status | Draft |
+| Status | Siap |
 | Task | P2-E1 |
 | Risiko | Critical |
 | Mode | Single |
 | Kelas agen | A |
 | Touches | apps/client/web/, docs/reports/P21-06.md, docs/reports/bug_finding.md, docs/roadmap/STATUS.md |
 | Migrasi | tidak |
-| Paralel dengan | — |
+| Paralel dengan | P0B-09, P0C-02 |
 | Branch | feat/p21-06-p2e1-manual-order-ui |
 | Laporan | docs/reports/P21-06.md |
 
-> **Status Draft**, dilengkapi lead (30 Des 2026, K-57). Naik ke `Siap` saat kontrak API P21-04 tetap; layar boleh dibangun dulu lawan server tiruan berkontrak sama.
+> **Status Siap** (30 Des 2026, lead, K-57): P21-04, P14-10, dan P14-09 `Selesai`, dan kontrak [`manual-order-v1.md`](../../api/manual-order-v1.md) tetap. Batch ini tidak menyentuh Rust. Bila kontraknya ternyata kurang, berhenti dan lapor; jangan mengubah server.
+>
+> **PoC lebih dulu:** halaman disajikan `aiges-worker serve-api --web-dir` yang asli; masuk, kill switch menyala, dan kill switch dibuka lewat browser. Alur order diuji ke server tiruan Node yang mengikuti kontrak, karena `serve-trading` selalu tersambung ke Exness. Hasil server tiruan bukan bukti integrasi: alur order terhadap `serve-trading` dan akun demo dijalankan lead saat audit, dan wajib lulus sebelum merge.
 
 Aturan kerja umum: [`README.md`](README.md) Bab 5. Aturan ukuran: Critical: tepat 1 task, Single, kelas A, uji mutasi wajib, audit independen sebelum merge.
 

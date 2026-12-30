@@ -7,7 +7,7 @@
 | Perubahan auditor | Dokumen saja |
 | Auditor | Claude Opus 5.6 (lead), sesi terpisah dari pelaksana (`cb`, DeepSeek) |
 | Tanggal | 30 Des 2026 |
-| Keputusan | **PASS untuk merge modul**; batch tetap `Review` sampai jadwal resmi masuk dan `A3` s.d. `A5` ditutup |
+| Keputusan | **PASS**, batch `Selesai` sebagai **modul saja** (putaran 3, PR #169 `05430f0`) |
 
 Alasan diaudit: jawaban "aman" yang salah membuat bot masuk tepat saat berita besar.
 
@@ -26,5 +26,15 @@ Dijalankan auditor: suite `aiges-domain` 128 lulus. Mutasi pelaksana (8 + 4) tid
 
 ## Batas bukti
 
-- Belum ada jadwal asli dan belum ada pemanggil; risiko `A3` dan `A4` belum bisa terjadi di program.
+- Belum ada pemanggil (P0B-09 bagian B1).
+- Jadwal BLS baru dicocokkan dengan satu sumber. BoJ dan BoC tidak punya jam di berkas dan memakai jendela.
 - CPI dan data tenaga kerja selain AS tidak tercakup, dan itu wajib dinyatakan di berkas kalender.
+
+## Putaran 3: jadwal resmi 2027 dan penutupan `A3` s.d. `A5` (PR #169, `05430f0`)
+
+Pelaksana: `opus` (Claude Opus 5.5). Data dikumpulkan sesi lain dari situs resmi.
+
+- 76 event di berkas sama dengan 76 tanggal yang dihitung ulang auditor dari halaman sumber; 60 jam dihitung ulang ke UTC. Pengumpulan putaran pertama salah pada lima tanggal tenaga kerja dan sudah dikoreksi sebelum masuk.
+- 421.568 titik waktu pada 8 pasangan dibanding hitungan terpisah: 0 beda.
+- `aiges-domain` 140 + 5 lulus, CI 4 dari 4.
+- NZD tidak tercakup karena situs RBNZ menolak diambil; bot ditahan untuk pasangan NZD.

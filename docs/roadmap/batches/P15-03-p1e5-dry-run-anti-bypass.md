@@ -3,7 +3,7 @@
 | Field | Nilai |
 |---|---|
 | ID | P15-03 |
-| Status | Review |
+| Status | Selesai |
 | Task | P1-E5 |
 | Risiko | Critical |
 | Mode | Single |
@@ -52,12 +52,12 @@ Mutasi wajib tertangkap: setiap pemeriksaan di butir 2 dan 3 dicabut satu per sa
 
 | Gate | Isi | Verdict |
 |---|---|---|
-| A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | NOT RUN |
-| B — Design | Batas crate, ADR terkait, kontrak data | NOT RUN |
-| C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu | NOT RUN |
-| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | NOT RUN |
-| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | NOT RUN |
-| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | NOT RUN |
+| A — Requirement | Acceptance setiap requirement di §2 dipetakan ke test atau bukti | PASS (11 kriteria, [`P15-03.md`](../../reports/P15-03.md) Bab 4) |
+| B — Design | Batas crate, ADR terkait, kontrak data | PASS (kode produksi dibaca auditor) |
+| C — PoC | Asumsi teknis berisiko dibuktikan lebih dulu | PASS (order palsu dari proses lain, 0 kiriman) |
+| D — Implementation | fmt, clippy `-D warnings`, test sebelum/sesudah, semua mutasi tertangkap | PASS |
+| E — System | Regresi seluruh suite (BEI, sintetis, SAKSI Python, recorder) lulus | PASS (CI 4/4 PR #168, `main` `dabb2ba`) |
+| F — Evidence | Semua klaim berbukti; `roadmap-status` dan `secret-scan` lulus | PASS ([audit](../../reports/P15-03-audit.md)) |
 
 ## 7. Selesai bila
 
