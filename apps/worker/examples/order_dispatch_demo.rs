@@ -235,11 +235,11 @@ impl Bench {
 
     /// One real reconciliation cycle; returns its status and finding kinds.
     fn cycle(&mut self, name: &str) -> String {
-        // Test-only limits on a temporary database, not the owner's numbers (`OD-03`).
-        let limits = DrawdownLimits::from_toml_str(
-            "max_daily_drawdown_pct = \"0.5\"\nmax_weekly_drawdown_pct = \"0.5\"\nmax_peak_drawdown_pct = \"0.5\"\n",
-        )
-        .expect("test limits");
+        // Owner limits for the demo account (`K-58`): 3% daily, 6% weekly, 10% from the peak.
+        let limits = DrawdownLimits::from_toml_str(include_str!(
+            "../../../config/drawdown_limits.demo_v0_1.toml"
+        ))
+        .expect("demo limits");
         let report = run_reconciliation_cycle(
             &mut self.store,
             &self.adapter,
@@ -296,7 +296,7 @@ impl Bench {
         let status = self.cycle("awal");
         self.check(
             "rekonsiliasi akun demo bersih",
-            status.starts_with("CLEAN"),
+            status == "CLEAN []",
             status,
         );
     }
@@ -345,7 +345,7 @@ impl Bench {
         let status = self.cycle("ada-posisi");
         self.check(
             "rekonsiliasi mengenali posisi AIGES dan SL-nya",
-            status.starts_with("CLEAN"),
+            status == "CLEAN []",
             status,
         );
 
@@ -360,10 +360,11 @@ impl Bench {
 
         // 5. Closing stays possible while the kill switch is active.
         self.kill_switch(true);
+        let now_open = self.open_ids();
         self.check(
             "satu posisi siap ditutup",
-            ids.len() == 1,
-            format!("posisi baru {}", ids.len()),
+            now_open.len() == 1 && now_open == ids,
+            format!("posisi baru {}", now_open.len()),
         );
         for (i, id) in ids.into_iter().enumerate() {
             let out = self.close(&format!("tutup{i}"), &id);
@@ -379,9 +380,20 @@ impl Bench {
         let status = self.cycle("sesudah-tutup");
         self.check(
             "rekonsiliasi bersih sesudah tutup",
-            status.starts_with("CLEAN"),
+            status == "CLEAN []",
             status,
         );
+
+        // One position at a time (K-57): never open the next one over a leftover.
+        let left = self.open_ids().len();
+        self.check(
+            "tidak ada posisi sebelum order berikutnya",
+            left == 0,
+            format!("posisi tersisa {left}"),
+        );
+        if left != 0 {
+            return;
+        }
 
         // 6. The engine dies right after the broker accepted the request and before anything was
         //    recorded: reconcile from the broker, never resend.
