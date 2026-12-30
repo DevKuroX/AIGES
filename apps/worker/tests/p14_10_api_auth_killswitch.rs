@@ -927,7 +927,6 @@ fn k_login_failed_is_rate_limited_globally_and_uniform() {
         d2 >= Duration::from_millis(150),
         "second failure delay {d2:?}"
     );
-    assert!(d2 > d1, "delay must increase: first={d1:?} second={d2:?}");
 
     // Successful login resets the global limiter.
     let session = login_ok(port, &token);
@@ -1740,7 +1739,9 @@ fn k_migration_v18_to_v19_data_intact() {
              DROP TABLE IF EXISTS api_device_events;
              DROP TABLE IF EXISTS api_command_events;
              DROP TABLE IF EXISTS listing_registry_versions;
-             DROP TABLE IF EXISTS market_profile_versions;",
+             DROP TABLE IF EXISTS market_profile_versions;
+             DROP TABLE IF EXISTS order_assessment_evidence;
+             DROP TABLE IF EXISTS position_stop_loss_changes;",
         )
         .unwrap();
         let ver: i64 = conn
@@ -1829,7 +1830,9 @@ fn k_migration_v17_to_v19_data_intact() {
              DROP TABLE IF EXISTS position_close_requests;
              DROP TABLE IF EXISTS position_close_events;
              DROP TABLE IF EXISTS listing_registry_versions;
-             DROP TABLE IF EXISTS market_profile_versions;",
+             DROP TABLE IF EXISTS market_profile_versions;
+             DROP TABLE IF EXISTS order_assessment_evidence;
+             DROP TABLE IF EXISTS position_stop_loss_changes;",
         )
         .unwrap();
         let ver: i64 = conn

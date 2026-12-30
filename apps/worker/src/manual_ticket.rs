@@ -2173,7 +2173,7 @@ impl ManualTradingEngine {
                         ("unknown", "tighten_outcome_unknown".to_string())
                     }
                 };
-                return Ok(Some(EngineResponse::ok(
+                Ok(Some(EngineResponse::ok(
                     serde_json::json!({
                         "api_version": "v1",
                         "position_id": pid,
@@ -2186,7 +2186,7 @@ impl ManualTradingEngine {
                         "reason_detail": "replayed durable tighten-stop outcome",
                     }),
                     "tighten_replayed_durable",
-                )));
+                )))
             })
             .await;
             match replay {

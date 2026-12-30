@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -860,7 +860,7 @@ async fn siklus(env: &Env, n: &str) -> Value {
     get_json(env.srv.addr, "/v1/account-safety").await.json()
 }
 
-fn audit_rows(db_path: &PathBuf) -> Vec<aiges_storage::ApiCommandEventRecord> {
+fn audit_rows(db_path: &Path) -> Vec<aiges_storage::ApiCommandEventRecord> {
     let store = SqliteMarketStore::open_existing_read_only(db_path).expect("open read-only");
     list_api_command_events(&store).expect("list api command events")
 }
