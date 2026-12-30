@@ -1470,6 +1470,27 @@ async fn k4_cross_session_expired_reused_and_tampered_previews_rejected_and_audi
     assert_eq!(tamper.json()["error"], "preview_tampered");
     assert_eq!(broker.recorded_opens().len(), 1);
 
+    // 4b. Tampered warnings_hash_sha256 -> 400 preview_tampered!
+    let pv2b = authed_post(srv.addr, &sess1, "/v1/orders/preview", &pv_req)
+        .await
+        .json();
+    let tamper_w = authed_post(
+        srv.addr,
+        &sess1,
+        "/v1/orders/confirm",
+        &json!({
+            "client_request_key": "k4-tamper-warn-01",
+            "preview_id": pv2b["preview_id"],
+            "verdict_hash_sha256": pv2b["verdict_hash_sha256"],
+            "warnings_hash_sha256": "0".repeat(64),
+            "acknowledge_warnings": true,
+        }),
+    )
+    .await;
+    assert_eq!(tamper_w.status, 400);
+    assert_eq!(tamper_w.json()["error"], "preview_tampered");
+    assert_eq!(broker.recorded_opens().len(), 1);
+
     // 5. Expired preview (clock + 31s) -> 409 preview_expired!
     let pv3 = authed_post(srv.addr, &sess1, "/v1/orders/preview", &pv_req)
         .await
@@ -2349,5 +2370,66 @@ async fn serve_trading_runs_periodic_account_safety_reconciliation() {
         SqliteMarketStore::open_existing_read_only(&dir.path().join("aiges.sqlite")).unwrap();
     let _ = store.query_kill_switch_status_fail_closed(&KillSwitchScope::Global);
     let _ = (KillSwitchTriggerSource::Manual, REASON_MANUAL_ACTIVATION);
+    srv.shutdown().await;
+}
+
+// ── Fast targeted re-assessment test (complements 1,000-seq PoC) ───────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn k1_confirm_rejects_moved_price_and_changed_equity_after_preview() {
+    let dir = TempDir::new().unwrap();
+    let (db_path, tok1, _tok2) = init_db_and_devices(&dir);
+    let clock = TestClock::new("2026-12-30T08:00:00Z");
+    let broker = MockBroker::new(clock.clone(), dec!(10_000));
+    let srv = start_env(
+        db_path,
+        clock.clone(),
+        broker.clone(),
+        base_trading_config(true, true),
+        None,
+    )
+    .await;
+    let sess = login(srv.addr, &tok1).await;
+    activate_entry(srv.addr, &sess).await;
+    push_live_quote(&srv, &clock, dec!(1.10000), dec!(1.10020));
+
+    let pv = authed_post(
+        srv.addr,
+        &sess,
+        "/v1/orders/preview",
+        &json!({
+            "symbol": "EURUSD",
+            "direction": "long",
+            "volume_lots": "0.01",
+            "entry_worst": "1.10050",
+            "stop_loss": "1.09700",
+        }),
+    )
+    .await
+    .json();
+    assert_eq!(pv["decision"], "allowed");
+
+    // Equity drops between preview and confirm -> verdict/warnings hash changes -> 409, 0 opens!
+    broker.set_equity(dec!(5_000));
+    let resp = authed_post(
+        srv.addr,
+        &sess,
+        "/v1/orders/confirm",
+        &json!({
+            "client_request_key": "k1-eq-drop-01",
+            "preview_id": pv["preview_id"],
+            "verdict_hash_sha256": pv["verdict_hash_sha256"],
+            "warnings_hash_sha256": pv["warnings_hash_sha256"],
+            "acknowledge_warnings": true,
+        }),
+    )
+    .await;
+    assert_eq!(
+        resp.status, 409,
+        "equity drop must force re-preview: {}",
+        resp.body
+    );
+    assert_eq!(resp.json()["error"], "preview_changed_repreview_required");
+    assert_eq!(broker.recorded_opens().len(), 0);
     srv.shutdown().await;
 }
