@@ -1800,12 +1800,21 @@ async fn k6_live_ws_ticks_and_quote_rejection_rules() {
     .json();
     assert_eq!(missing["decision"], "rejected");
 
-    // Stale quote (> 5s) -> rejected!
+    // Stale quote (> 5s) -> rejected by validate_live_quote AND assess_manual_order!
     clock.advance(6);
     let stale = authed_post(srv.addr, &sess, "/v1/orders/preview", &pv_body)
         .await
         .json();
     assert_eq!(stale["decision"], "rejected");
+    assert!(stale["quote"].is_null(), "stale quote must not be returned: {stale}");
+    assert!(
+        stale["rejections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["message"].as_str().unwrap_or("").contains("kuotasi EURUSD basi")),
+        "expected validate_live_quote stale message in rejections: {stale}"
+    );
 
     // bid == ask -> rejected!
     push_live_quote(&srv, &clock, dec!(1.10020), dec!(1.10020));
