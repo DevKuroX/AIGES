@@ -106,7 +106,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 
 **Yang menahan jalur ke live:** laporan Technical PASS (C-05) butuh bukti tiga kelas pasar (`TP-09`), jadi A-08 (saham belum didukung Trading API, dicari lewat MT5, K-29) menahan P0C-06, P0D-02, P0D-03, lalu akun live. Pekerjaan forex dan crypto sebelum itu tidak tertahan.
 
-**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, dan P14-10 = **85 = 38 `Selesai` + 3 `Review` + 1 `Siap` + 0 `Berjalan` + 43 `Draft`**. Per fase: P0 50, P1 22, P2 12. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
+**Jumlah batch** (dihitung ulang dari file di `batches/`, 29 Des 2026): 79 dikurangi 8 yang dilebur (K-28), ditambah P0A-22, P11-03, P0A-23, P0A-24, P0A-25, P0A-26, P0B-16, P0B-19, P0B-20, P14-08, P14-07, P14-09, P21-05, P14-10, dan P15-04 = **86 = 38 `Selesai` + 3 `Review` + 2 `Siap` + 0 `Berjalan` + 43 `Draft`**. Per fase: P0 50, P1 22, P2 12. Sisa P0: 18 (11 Critical, 7 bukan Critical). P1 dan P2: 32, dibuka hanya untuk kebutuhan demo dan rilis; pemecahannya difinalkan saat fase itu dibuka.
 
 | Batch lama | Dilebur ke | Alasan |
 |---|---|---|
@@ -157,7 +157,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P0B-04](batches/P0B-04-b01-strategy-spec.md) | B-01 spesifikasi tertulis strategi awal | B-01 | Critical | Selesai | A-01, A-05, A-06 (Selesai); K-48, K-49, K-50, K-51. Audit `a870731`: R1–R3 `PASS`, R4 `FAIL`; audit ulang `91a34c3`: R4 masih `FAIL` ([audit](../reports/P0B-04-audit.md)). Revisi `K-51` (`A8`–`A13`, `T1`–`T2`) dan PRD v0.23 selesai ditulis. Audit `b93f142`: R1–R3 `PASS`, R4 `FAIL` menurut aturan lama dan `PASS` menurut K-52. `P0B-04-A14` s.d. `-A17` dibawa ke P0B-06, P0C-01, P0C-02 |
 | [P0B-05](batches/P0B-05-b11-preregistration.md) | B-11 dokumen pra-registrasi baseline (di-hash sebelum histori dibuka) | B-11 | Critical | Selesai | PR #140 ([`P0B-05.md`](../reports/P0B-05.md), [audit](../reports/P0B-05-audit.md)). Evaluasi historis tetap terkunci sampai `OD-08` |
 | [P0B-06](batches/P0B-06-b02-strategy-impl.md) | B-02 implementasi strategi awal di registry | B-02 | Critical | Selesai | PR #135 ([`P0B-06.md`](../reports/P0B-06.md), [audit](../reports/P0B-06-audit.md)). Penyimpanan: opsi A, hanya data sintetis (K-56) |
-| [P0B-07](batches/P0B-07-b08-signal-validator.md) | B-08 validator anti-lookahead, dedup, umur sinyal | B-08 | Critical | Draft | B-02 (selesai) |
+| [P0B-07](batches/P0B-07-b08-signal-validator.md) | B-08 validator anti-lookahead, dedup, umur sinyal | B-08 | Critical | Siap | Dependensi B-02 selesai |
 | [P0B-08](batches/P0B-08-b03-market-discovery.md) | B-03 Market Discovery | B-03 | High | Draft | P0A-07; keputusan: rumus/alasan Discovery P0-B (sisa OD-17, dikerjakan di batch ini, K-48); bagian saham menunggu A-08 |
 | [P0B-09](batches/P0B-09-b05-event-gate-profile.md) | B-05 Event Gate per profile | B-05 | Critical | Draft | P0A-12, P0A-17, P0A-21 (selesai); keputusan: ambang shock per kelas pasar, durasi blackout dan perilaku saat kalender ekonomi gagal |
 | [P0B-10](batches/P0B-10-b06-trade-proposal.md) | B-06 Trade Proposal hipotetis dan data Signal Card per akun | B-06 | High | Selesai | — |
@@ -236,6 +236,7 @@ Hasil pemeriksaan pasangan di `ffab66f` (file di `Touches`, migrasi, dependensi)
 | [P15-01](batches/P15-01-p1e5-token-killswitch.md) | P1.5 token otorisasi, kill switch persisten, order log minimal (parsial; emergency exit FR-RISK-12 ditunda) | P1-E5 | Critical | Selesai | PR #146 ([`P15-01.md`](../reports/P15-01.md), [audit](../reports/P15-01-audit.md)). `P15-01-A5` dan `-A6` wajib ditutup di P21-02 sebelum order pertama |
 | [P15-02](batches/P15-02-p1e5-reconciliation-startup.md) | P1.5 rekonsiliasi, worker posisi, startup fail-closed | P1-E5 | Critical | Draft | P15-01 |
 | [P15-03](batches/P15-03-p1e5-dry-run-anti-bypass.md) | P1.5 dry-run anti-bypass dan pemeriksaan operasional sebelum entry | P1-E5 | Critical | Draft | P15-02 |
+| [P15-04](batches/P15-04-p1e5-bot-safeguards.md) | P1.5 pengaman posisi bot: respons bertingkat, batal saat harga lari, batas waktu | P1-E5 | Critical | Draft | P15-02, P15-03 |
 
 **P2-E1 Eksekusi Exness**
 
@@ -280,6 +281,7 @@ Tindakan owner yang ditunggu batch. Keputusan produk (`OD-*`) ada di tabel berik
 
 | Batch | Yang dibutuhkan dari owner | Sifat |
 |---|---|---|
+| P22-01 | Memeriksa nomor akun, password, dan server akun demo MT5 di `~/.config/aiges/exness-demo.env`. Terminal di VPS sudah tersambung ke server demo, tetapi login dijawab `Invalid account` (30 Des 2026) | Menahan uji bridge MT5, tidak menahan rilis demo |
 | P0A-14 | Butir 7 daftar keputusan di bawah | Wajib sebelum mulai |
 | P0A-13 bagian B | Hadir, hak Administrator, dan izin restart OS | Wajib sebelum mulai bagian B; tidak menahan bagian A |
 | P0A-08 | Izin rekaman Exness dari VPS | Wajib sebelum mulai |
@@ -292,7 +294,7 @@ Tindakan owner yang ditunggu batch. Keputusan produk (`OD-*`) ada di tabel berik
 
 ## Keputusan yang perlu dijawab owner
 
-Satu-satunya daftar pertanyaan ke owner (K-57). Rekomendasi adalah usulan lead, bukan keputusan. Cukup jawab nomor dan huruf, misalnya "1B, 7A". Tidak satu pun menahan rilis demo 12 Jan 2027.
+Satu-satunya daftar pertanyaan ke owner (K-57). Rekomendasi adalah usulan lead, bukan keputusan. Cukup jawab nomor dan huruf, misalnya "1B, 7A". Hanya butir 10 yang menahan rilis demo 12 Jan 2027.
 
 | # | Masalah | Pilihan | Rekomendasi | Akibat |
 |---|---|---|---|---|
@@ -305,6 +307,7 @@ Satu-satunya daftar pertanyaan ke owner (K-57). Rekomendasi adalah usulan lead, 
 | 7 | **P0A-14.** Uji perekam harga 3 jam dengan internet perekam sengaja diputus. Butuh `sudo` untuk jaringan terpisah; SSH dan sesi lain tidak ikut putus | **A** lead memilih jam saat tidak ada build. **B** owner menentukan jam | **A** | Selama uji, build dan permintaan Exness lain berhenti. Menahan P0A-08 |
 | 8 | **Order yang nasibnya tidak jelas.** Berapa lama menunggu sebelum pengguna boleh menyatakan sendiri "terisi" atau "tidak"? | **A** 30 detik. **B** 5 menit | **A**: di akun demo, jawaban akhir broker terlama yang terukur 1,2 detik (30 Des 2026) | Terlalu cepat berisiko salah menyimpulkan; terlalu lama menahan akun. Demo memakai 30 detik sebagai angka sementara |
 | 9 | **Repo publik atau privat.** Kode AIGES sekarang bisa dibaca siapa saja | **A** privat. **B** tetap publik | **A**: kode proprietary dan jalur order | Di repo privat, menit CI terbatas dan Windows memakai kuota lebih cepat; aturan proteksi branch bisa butuh paket berbayar. Perlu dicek sebelum dipindah |
+| 10 | **Batas rugi yang otomatis menyalakan kill switch** (`FR-RISK-18`, bagian OD-03): harian, mingguan, dan dari puncak saldo. Angkanya belum pernah diputuskan | **A** 5%, 8%, 15%. **B** 3%, 6%, 10% | **A** untuk demo | B lebih aman tetapi lebih sering berhenti. **Menahan P15-02 dan rilis demo:** tanpa angka ini entry tetap terkunci |
 
 **Sementara untuk demo, bukan keputusan akhir:** masa berlaku token order 60 detik (K-57); sesi API habis sesudah 15 menit diam atau 8 jam.
 
@@ -387,7 +390,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | B-05 | Event Gate per profile | Critical · Single · A | Belum mulai | P0B-09 | — | Belum bisa mulai: menunggu ambang shock per kelas pasar; bar harian forex dan crypto (P0A-21) sudah selesai; bagian kalender ekonomi menunggu data dari P0A-06 |
 | B-06 | Trade Proposal hipotetis dan data Signal Card per akun | Low · Paralel · C | Selesai | P0B-10 | `docs/reports/P0B-10.md` | Tipe Trade Proposal hipotetis dan SignalCard per akun di `crates/risk-event/src/signal_card.rs`; dipanggil job EWMAC sejak P0B-06, hanya data sintetis (K-56) |
 | B-07 | Job research per kelas pasar; registry tim/peran | High · Paralel · B | Sebagian | P0B-02, P0B-11 | `docs/reports/P0B-02.md`, `docs/reports/P0B-11.md`, `docs/reports/P0B-11-audit.md` | Gerbang penerimaan tim (`FR-BOT-04`) sudah tersambung ke `submit-job`, `run-research-baseline`, `run-saksi-shadow`, dan daemon (`P0B-11`: migrasi `0010`, transaksi `IMMEDIATE`, pemulihan job CLI terputus, `job-contract-v2` K-24, derivasi `scope`), tetapi `schedule_team_work` (`FR-BOT-02`) dan `SharedTeamReport` (`FR-BOT-01`, `FR-BOT-05`) belum dipanggil job mana pun dan belum punya batch. Kebijakan sumber daya Manager final (`OD-09`/`OD-19`) di P1 |
-| B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Bisa mulai: B-02 sudah `Selesai`; menunggu spesifikasi batch P0B-07 naik ke `Siap` |
+| B-08 | Validator anti-lookahead, dedup, umur sinyal | Critical · Single · A | Belum mulai | P0B-07 | — | Bisa mulai: batch P0B-07 `Siap` |
 | B-09 | Kontrak forecast/gerbang, keluarga sinyal, dan penggabungan forecast… | Critical · Single · A | Selesai | P0B-01 | `docs/reports/P0B-01.md` | Penggabungan forecast dipanggil job EWMAC sejak P0B-06, hanya data sintetis (K-56) |
 | B-10 | Kontrak event exit (validitas, urutan, idempotensi) dan pencatatannya… | High · Paralel · B | Selesai | — | PR #59 | **Modul saja.** Pencatatan event exit belum dipanggil job mana pun. Job EWMAC (P0B-06) memakai validatornya; pencatatan ke tabelnya menunggu opsi B penyimpanan (K-56), dan dieksekusi SAKSI di P0C-01 (`AUD-P0-RESEARCH-26`) |
 | B-11 | Dokumen pra-registrasi baseline: parameter, universe, periode IS/OOS,… | Critical · Single · A | Sebagian | P0B-05 | `docs/reports/P0B-05.md`; `docs/reports/P0B-05-audit.md`; `docs/research/preregistration/ewmac-16-64-v1.toml` | `Selesai`: pra-registrasi EWMAC 16/64 v1 terkunci SHA-256 LF (`4e6a5d4b...`) dengan hash nyata `exness_calendar_v0.4` (`f4a6b161...`, PR `#137`), gerbang forward-only (`PreregisteredForwardOriginProof`, `historical_evaluation_locked`, `swap_mode=full` REJECT, `swap_zero` eksploratif, SP-03 unik non-sintetis), bukti `venue_calendar_unverified` pada rentang timeout, perbaikan `P0A-25-A2`, dan bukti tanpa pintu belakang di build produksi. Menunggu audit independen Critical sebelum merge |
@@ -425,7 +428,7 @@ Isi keputusan ada di PRD Bab 15.2 dan ARCHITECTURE Bab 17. Tabel ini hanya menun
 | P1-E2 | P1.2 Research expansion: lifecycle, strategy library, Strategy Builde… | High · Single · A | Belum mulai | P12-01, P12-02, P12-03, P12-04 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E3 | P1.3 Calibration, evidence, drift, fitur pembeda | High · Paralel · B | Belum mulai | P13-01, P13-02, P13-03 | — | Belum bisa mulai: menunggu M-P0-D |
 | P1-E4 | P1.4 Engine API, client Tauri (Windows, Linux, Android), UI/UX, cara… | High · Single · A | Sebagian | P14-02, P14-03, P14-04, P14-05, P14-06, P14-07, P14-08, P14-09, P14-10, P0B-19 | `docs/reports/P14-07.md`; `docs/reports/P14-08.md`; `docs/reports/P14-09.md`; `apps/client/web/test/screenshots/` | Sebagian: demo layar Signals baca-saja P14-08 (Review, merge menunggu lead) dan P14-09 perbaikan keterbacaan (Review); sisa P1.4 belum mulai, menunggu M-P0-D |
-| P1-E5 | P1.5 Dry-run safety | Critical · Single · A | Sebagian | P15-01, P15-02, P15-03 | `docs/reports/P15-01.md` | Sebagian: P15-01 menambah migrasi `0017`, kill switch persisten fail-closed global/per-akun, token otorisasi sekali pakai (`OrderAuthorizationProof`), order log minimal Bab 12.4, dan CLI `kill-switch`; sisa: emergency exit (`FR-RISK-12`), pembatalan order entry broker-side (`FR-RISK-11`, `NOT PROVEN` untuk P21-02), P15-02, dan P15-03 belum mulai |
+| P1-E5 | P1.5 Dry-run safety | Critical · Single · A | Sebagian | P15-01, P15-02, P15-03, P15-04 | `docs/reports/P15-01.md` | Sebagian: P15-01 menambah migrasi `0017`, kill switch persisten fail-closed global/per-akun, token otorisasi sekali pakai (`OrderAuthorizationProof`), order log minimal Bab 12.4, dan CLI `kill-switch`; sisa: emergency exit (`FR-RISK-12`), pembatalan order entry broker-side (`FR-RISK-11`, `NOT PROVEN` untuk P21-02), P15-02, dan P15-03 belum mulai |
 
 ### P2 — Execution
 
