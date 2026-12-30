@@ -1092,6 +1092,7 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
         let tid = format!("tok-prot-{hook}");
         {
             let mut s = SqliteMarketStore::open(&db).unwrap();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
@@ -1141,6 +1142,7 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
         let tid = format!("tok-unp-{hook}");
         {
             let mut s = SqliteMarketStore::open(&db).unwrap();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
@@ -1261,6 +1263,7 @@ fn poc_p2102_sigkill_every_point_and_30_random_rounds() {
         let tid = format!("tok-rand-{round:02}");
         if !is_close {
             let mut s = SqliteMarketStore::open(&db).unwrap();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 120), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
@@ -1352,6 +1355,7 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
     // 2a. Inverted audit_p1501_v2.rs A5: direct record_order_event(SUBMITTED) after KS -> Err.
     {
         let mut s = SqliteMarketStore::open(&dir.path().join("c2-direct.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("tok-d", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("ord-d", TEST_INTERNAL_ACC), &clock)
@@ -1394,6 +1398,7 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
     // 2b. Kill switch activated right between AUTHORIZED and SUBMITTED -> 0 HTTP requests.
     {
         let mut s = SqliteMarketStore::open(&dir.path().join("c2-ks-active.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("tok-ks1", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("ord-ks1", TEST_INTERNAL_ACC), &clock)
@@ -1436,6 +1441,7 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
     // 2c. Kill switch activated AND deactivated between AUTHORIZED and SUBMITTED -> 0 HTTP requests.
     {
         let mut s = SqliteMarketStore::open(&dir.path().join("c2-ks-bounce.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("tok-ks2", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("ord-ks2", TEST_INTERNAL_ACC), &clock)
@@ -1482,6 +1488,7 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
     // 2d. Token expires between AUTHORIZED and SUBMITTED -> 0 HTTP requests.
     {
         let mut s = SqliteMarketStore::open(&dir.path().join("c2-expired.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("tok-exp", TEST_INTERNAL_ACC, 10), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("ord-exp", TEST_INTERNAL_ACC), &clock)
@@ -1523,6 +1530,7 @@ fn c2_a5_kill_switch_and_expiry_between_authorized_and_submitted_block_send() {
         let tid = format!("tok-race-{iter}");
         {
             let mut s = SqliteMarketStore::open(&db).unwrap();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 60), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
@@ -1593,6 +1601,7 @@ fn c3_a6_two_concurrent_orders_allow_exactly_one_submit() {
     // 3a. Direct sequential check (inverted audit_p1501_v2.rs A6).
     {
         let mut s = SqliteMarketStore::open(&dir.path().join("c3-seq.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         for i in ["1", "2"] {
             s.issue_authorization_token(
                 &make_issue_req(&format!("t{i}"), TEST_INTERNAL_ACC, 60),
@@ -1647,6 +1656,7 @@ fn c3_a6_two_concurrent_orders_allow_exactly_one_submit() {
     let go_file = dir.path().join("go.signal");
     {
         let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         for i in ["1", "2"] {
             s.issue_authorization_token(
                 &make_issue_req(&format!("tok-c{i}"), TEST_INTERNAL_ACC, 120),
@@ -1956,6 +1966,7 @@ fn c5_uncertain_outcomes_stay_unknown_block_account_and_never_retry() {
 
         let oid = format!("ord-{name}");
         let tid = format!("tok-{name}");
+        store.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         store
             .issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
@@ -2012,6 +2023,7 @@ fn c6_reconciliation_one_zero_two_and_older_similar_position() {
         let mut s = SqliteMarketStore::open(&dir.path().join(format!("c6-{name}.sqlite"))).unwrap();
         let oid = format!("ord-{name}");
         let tid = format!("tok-{name}");
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
@@ -2098,6 +2110,7 @@ fn c6_reconciliation_one_zero_two_and_older_similar_position() {
             let mut s = SqliteMarketStore::open(&dir.path().join("c6-older.sqlite")).unwrap();
             let oid = "ord-older".to_string();
             let tid = "tok-older".to_string();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req(&tid, TEST_INTERNAL_ACC, 60), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req(&oid, TEST_INTERNAL_ACC), &clock)
@@ -2149,6 +2162,7 @@ fn c7_filled_without_sl_marks_unprotected_logs_alarm_and_trips_kill_switch() {
     let adapter = server.adapter();
     let mut store = SqliteMarketStore::open(&dir.path().join("c7.sqlite")).unwrap();
 
+    store.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-unp", TEST_INTERNAL_ACC, 60), &clock)
         .unwrap();
@@ -2300,6 +2314,7 @@ fn c8_close_position_succeeds_under_active_kill_switch_and_handles_unknown() {
     {
         let server = MockExnessServer::start(MockState::new());
         let mut store = SqliteMarketStore::open(&dir.path().join("c8-blk.sqlite")).unwrap();
+        store.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         store
             .issue_authorization_token(&make_issue_req("tok-blk", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
@@ -2351,6 +2366,7 @@ fn c9_real_account_flip_before_send_rejects_with_zero_mutations() {
     server.state.lock().unwrap().is_demo = false;
     let mut store = SqliteMarketStore::open(&dir.path().join("c9.sqlite")).unwrap();
 
+    store.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
     store
         .issue_authorization_token(&make_issue_req("tok-real", TEST_INTERNAL_ACC, 60), &clock)
         .unwrap();
@@ -2639,6 +2655,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
         );
         let server = MockExnessServer::start(st);
         let mut s = SqliteMarketStore::open(&dir.path().join("fix-b1a.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
@@ -2684,6 +2701,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
     {
         let db = dir.path().join("fix-b1b-atomic.sqlite");
         let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("t-ab", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o-ab", TEST_INTERNAL_ACC), &clock)
@@ -2920,6 +2938,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
         });
         let server = MockExnessServer::start(st);
         let mut s = SqliteMarketStore::open(&dir.path().join("fix-b3a.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("t-b3", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o-b3", TEST_INTERNAL_ACC), &clock)
@@ -2951,6 +2970,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
             inner: server.adapter(),
         };
         let mut s = SqliteMarketStore::open(&dir.path().join("fix-b3b.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("t-snap", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o-snap", TEST_INTERNAL_ACC), &clock)
@@ -2990,6 +3010,7 @@ fn fix_c1_inverted_audit_b1_b2_b3() {
         });
         let server = MockExnessServer::start(st);
         let mut s = SqliteMarketStore::open(&dir.path().join("fix-b3c.sqlite")).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("t-nosl", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o-nosl", TEST_INTERNAL_ACC), &clock)
@@ -3132,6 +3153,7 @@ fn fix_c4_resolve_unknown_by_user_rules_and_unblock() {
 
     // Order UNKNOWN setup (no matching position).
     let mut s = SqliteMarketStore::open(&dir.path().join("fix-c4.sqlite")).unwrap();
+    s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &c0).unwrap();
     s.issue_authorization_token(&make_issue_req("t-u1", TEST_INTERNAL_ACC, 60), &c0)
         .unwrap();
     s.create_order_request(&make_order_req("o-u1", TEST_INTERNAL_ACC), &c0)
@@ -3532,6 +3554,7 @@ fn fix2_c1_b5_clock_skew_protected_and_unprotected() {
             let server = MockExnessServer::start(st);
             let mut s = SqliteMarketStore::open(&dir.path().join(format!("b5-sl-op-{idx}.sqlite")))
                 .unwrap();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
@@ -3594,6 +3617,7 @@ fn fix2_c1_b5_clock_skew_protected_and_unprotected() {
             let mut s =
                 SqliteMarketStore::open(&dir.path().join(format!("b5-nosl-op-{idx}.sqlite")))
                     .unwrap();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
@@ -3647,6 +3671,7 @@ fn fix2_c1_b5_clock_skew_protected_and_unprotected() {
             let mut s =
                 SqliteMarketStore::open(&dir.path().join(format!("b5-nosl-noop-{idx}.sqlite")))
                     .unwrap();
+            s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
             s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
                 .unwrap();
             s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
@@ -3706,6 +3731,7 @@ fn fix2_c2_b3_baseline_position_never_matched_any_create_time() {
         let server = MockExnessServer::start(st);
         let mut s =
             SqliteMarketStore::open(&dir.path().join(format!("b3-base-{idx}.sqlite"))).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
@@ -4260,6 +4286,7 @@ fn fix3_c4_a8_fast_path_race_never_leaves_unsent_submitted() {
         let dir = TempDir::new().unwrap();
         let db = dir.path().join("fix3-c4c.sqlite");
         let mut s = SqliteMarketStore::open(&db).unwrap();
+        s.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
         s.issue_authorization_token(&make_issue_req("t1", TEST_INTERNAL_ACC, 60), &clock)
             .unwrap();
         s.create_order_request(&make_order_req("o1", TEST_INTERNAL_ACC), &clock)
@@ -4442,6 +4469,7 @@ fn fix3_c6_open_order_safe_when_other_aiges_order_fills_between_snapshot_and_gat
     let mut store = SqliteMarketStore::open(&db).unwrap();
     let clock = FixedClock::new(base_time());
 
+    store.seed_ready_entry_safety_for_test(TEST_INTERNAL_ACC, &clock).unwrap();
     store
         .issue_authorization_token(&make_issue_req("t-a", TEST_INTERNAL_ACC, 60), &clock)
         .unwrap();

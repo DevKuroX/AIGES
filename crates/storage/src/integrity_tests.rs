@@ -1589,7 +1589,34 @@ fn append_only_tables_refuse_update_delete_and_replace() {
              INSERT INTO api_command_events
              (recorded_at, device_id, command, result, reason)
              VALUES ('2026-12-29T00:00:00.000000Z', 'dev-ao-1', 'POST /v1/session',
-                     'rejected', 'seed row');"
+                     'rejected', 'seed row');
+             INSERT INTO engine_runs
+             (run_id, pid, actor, started_at)
+             VALUES ('run-ao-1', 100, 'test', '2026-12-29T00:00:14.000000Z');
+             INSERT INTO entry_activation_events
+             (account_id, engine_run_id, action, origin, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('acc-ao', 'run-ao-1', 'ACTIVATED', 'MANUAL', 'entry_activated', 'seed', 'test',
+                     '2026-12-29T00:00:15.000000Z');
+             INSERT INTO reconciliation_runs
+             (reconcile_id, account_id, engine_run_id, status, drawdown_limits_configured,
+              findings_count, broker_positions_count, summary, observed_at, recorded_at)
+             VALUES ('rec-ao-1', 'acc-ao', 'run-ao-1', 'CLEAN', 1, 0, 0, 'seed',
+                     '2026-12-29T00:00:16.000000Z', '2026-12-29T00:00:16.000000Z');
+             INSERT INTO reconciliation_findings
+             (reconcile_id, account_id, finding_kind, broker_position_id, order_id, severity,
+              detail, recorded_at)
+             VALUES ('rec-ao-1', 'acc-ao', 'UNKNOWN_BROKER_POSITION', 'pos-ao-x', NULL, 'MISMATCH',
+                     'seed', '2026-12-29T00:00:17.000000Z');
+             INSERT INTO position_reconciliation_events
+             (account_id, broker_position_id, event_kind, direction, volume, stop_loss,
+              reconcile_id, origin, reason_code, reason_detail, actor, recorded_at)
+             VALUES ('acc-ao', 'pos-ao-x', 'ACK_EXTERNAL', 'long', '0.1', NULL, 'rec-ao-1',
+                     'MANUAL', 'position_ack_external', 'seed', 'test', '2026-12-29T00:00:18.000000Z');
+             INSERT INTO equity_observations
+             (account_id, reconcile_id, equity, balance, used_margin, observed_at,
+              trading_day, trading_week, recorded_at)
+             VALUES ('acc-ao', 'rec-ao-1', '10000', '10000', '0', '2026-12-29T00:00:19.000000Z',
+                     '2026-12-29', '2026-12-28', '2026-12-29T00:00:19.000000Z');"
         ))
         .unwrap();
     let pragma = |s: &SqliteMarketStore| -> i64 {
@@ -1623,6 +1650,9 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "daily_bars",
             "derived_daily_bar_inputs",
             "derived_daily_bars",
+            "engine_runs",
+            "entry_activation_events",
+            "equity_observations",
             "evaluated_research_records",
             "exit_event_journal",
             "exit_events",
@@ -1638,10 +1668,13 @@ fn append_only_tables_refuse_update_delete_and_replace() {
             "order_submissions",
             "position_close_events",
             "position_close_requests",
+            "position_reconciliation_events",
             "quarantine_records",
             "raw_artifacts",
             "raw_payload_pages",
             "raw_payloads",
+            "reconciliation_findings",
+            "reconciliation_runs",
             "research_decision_records",
             "saksi_decision_price_snapshots",
             "saksi_evidence_ledger",
@@ -3006,7 +3039,7 @@ fn p0c09_migration_0012_failure_midway_rolls_back_to_v11_and_upgrade_keeps_legac
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 19);
+    assert_eq!(max_v, 20);
     assert_eq!(count(&store.conn, "saksi_runs"), 1);
     assert_eq!(count(&store.conn, "saksi_evidence_ledger"), 1);
 
@@ -4382,7 +4415,7 @@ fn migration_0013_preserves_legacy_duplicates_rolls_back_and_reopens_thrice() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 19);
+    assert_eq!(max_v, 20);
     let summary = store.readback_summary().unwrap();
     assert_eq!(summary.corporate_actions_total, 3);
     assert_eq!(summary.corporate_actions_repeated_rows, 1);
@@ -4658,7 +4691,7 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables.len(), 44);
+        assert_eq!(tables.len(), 50);
         for table in &tables {
             // (name, type) without an `INTEGER PRIMARY KEY`, which is the rowid itself.
             let columns: Vec<(String, String)> = conn
@@ -4741,12 +4774,16 @@ fn p0a18_append_only_rows_cannot_be_replaced_through_rowid() {
                     "api_command_events",
                     "api_device_events",
                     "authorization_token_events",
+                    "entry_activation_events",
+                    "equity_observations",
                     "exit_event_journal",
                     "job_admission_audit",
                     "kill_switch_events",
                     "order_broker_updates",
                     "order_events",
                     "position_close_events",
+                    "position_reconciliation_events",
+                    "reconciliation_findings",
                     "strategy_exit_event_journal",
                     "team_lifecycle_events",
                 ]
@@ -5505,7 +5542,7 @@ fn p0a21_migration_0014_upgrades_v13_without_loss_and_rolls_back_on_failure() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 19);
+    assert_eq!(max_v, 20);
     assert_eq!(count(&store.conn, "intraday_bars"), 1);
     assert_eq!(count(&store.conn, "derived_daily_bars"), 0);
     assert_eq!(count(&store.conn, "derived_daily_bar_inputs"), 0);
@@ -5624,7 +5661,7 @@ fn p0a24_migration_0015_upgrades_populated_v14_with_corrections_and_rolls_back_o
             r.get(0)
         })
         .unwrap();
-    assert_eq!(max_v, 19);
+    assert_eq!(max_v, 20);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
     assert_eq!(count(&store.conn, "derived_daily_bars"), 2);
@@ -7012,7 +7049,7 @@ fn p1410_rebase_v17_and_v18_upgrade_to_v19_preserving_old_tables() {
         }
 
         let store = SqliteMarketStore::open(&db).unwrap();
-        assert_eq!(store.current_schema_version().unwrap(), 19);
+        assert_eq!(store.current_schema_version().unwrap(), 20);
         let versions: Vec<(i64, String)> = store
             .conn
             .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -7083,6 +7120,9 @@ fn p1501_fix_a4_atomic_mid_tx_abort_leaves_no_orphan_consumption() {
     let h_b = "b".repeat(64);
     let h_c = "c".repeat(64);
 
+    store
+        .seed_ready_entry_safety_for_test("acc-abort", &clock)
+        .unwrap();
     store
         .issue_authorization_token(
             &IssueAuthorizationTokenRequest {
@@ -7229,7 +7269,7 @@ fn p1502_c8_upgrade_v18_to_v19_preserves_rows_and_enforces_append_only() {
         "equity_observations",
     ];
     let store = SqliteMarketStore::open(&db).unwrap();
-    assert_eq!(store.current_schema_version().unwrap(), 19);
+    assert_eq!(store.current_schema_version().unwrap(), 20);
     assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
     assert!(store.foreign_key_check().unwrap().is_empty());
 
