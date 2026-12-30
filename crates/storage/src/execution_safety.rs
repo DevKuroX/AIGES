@@ -6180,4 +6180,315 @@ impl SqliteMarketStore {
         )?;
         Ok(rec.reconcile_id)
     }
+
+    // -----------------------------------------------------------------------
+    // Read-only summary queries for Engine API (P21-04)
+    // -----------------------------------------------------------------------
+
+    /// Reads recent manual orders for `account_id`, joined with each order's latest
+    /// lifecycle event and latest broker update (newest first). Pure read-only.
+    pub fn list_recent_orders_for_account(
+        &self,
+        account_id: &str,
+        state_filter: Option<OrderLifecycleState>,
+        limit: usize,
+    ) -> DomainResult<Vec<OrderSummaryRecord>> {
+        let account_id = validate_safe_id("account_id", account_id)?;
+        let cap = i64::try_from(limit.clamp(1, 200)).unwrap_or(50);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.order_id, r.account_id, r.symbol, r.direction,
+                        r.requested_volume, r.worst_price, r.stop_loss,
+                        r.actor, r.created_at,
+                        e.to_state, e.reason_code, e.reason_detail, e.recorded_at,
+                        (SELECT u.operation_id FROM order_broker_updates u
+                         WHERE u.order_id = r.order_id AND u.operation_id IS NOT NULL
+                         ORDER BY u.update_seq DESC LIMIT 1),
+                        (SELECT u.broker_position_id FROM order_broker_updates u
+                         WHERE u.order_id = r.order_id AND u.broker_position_id IS NOT NULL
+                         ORDER BY u.update_seq DESC LIMIT 1),
+                        (SELECT u.protection_status FROM order_broker_updates u
+                         WHERE u.order_id = r.order_id
+                         ORDER BY u.update_seq DESC LIMIT 1),
+                        (SELECT u.alarm_code FROM order_broker_updates u
+                         WHERE u.order_id = r.order_id AND u.alarm_code IS NOT NULL
+                         ORDER BY u.update_seq DESC LIMIT 1),
+                        (SELECT u.kill_switch_event_seq FROM order_broker_updates u
+                         WHERE u.order_id = r.order_id AND u.kill_switch_event_seq IS NOT NULL
+                         ORDER BY u.update_seq DESC LIMIT 1)
+                 FROM order_requests r
+                 LEFT JOIN order_events e
+                   ON e.event_seq = (
+                       SELECT e2.event_seq FROM order_events e2
+                       WHERE e2.order_id = r.order_id
+                       ORDER BY e2.event_seq DESC LIMIT 1
+                   )
+                 WHERE r.account_id = ?1
+                   AND (?2 IS NULL OR e.to_state = ?2)
+                 ORDER BY r.created_at DESC, r.rowid DESC
+                 LIMIT ?3",
+            )
+            .map_err(map_storage_err)?;
+        let filter_str = state_filter.map(|s| s.as_str().to_string());
+        let rows = stmt
+            .query_map(params![account_id, filter_str, cap], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                    row.get::<_, Option<String>>(13)?,
+                    row.get::<_, Option<String>>(14)?,
+                    row.get::<_, Option<String>>(15)?,
+                    row.get::<_, Option<String>>(16)?,
+                    row.get::<_, Option<i64>>(17)?,
+                ))
+            })
+            .map_err(map_storage_err)?;
+        let mut out = Vec::new();
+        for item in rows {
+            let (
+                order_id,
+                acc,
+                symbol,
+                dir_raw,
+                vol_raw,
+                wp_raw,
+                sl_raw,
+                actor,
+                created_raw,
+                state_raw,
+                reason_code,
+                reason_detail,
+                updated_raw,
+                operation_id,
+                broker_position_id,
+                prot_raw,
+                alarm_code,
+                kill_switch_event_seq,
+            ) = item.map_err(map_storage_err)?;
+            let direction = OrderDirection::parse(&dir_raw).ok_or_else(|| {
+                DomainError::StorageError(format!(
+                    "invalid direction '{dir_raw}' in order_requests '{order_id}'"
+                ))
+            })?;
+            let state = match state_raw.as_deref() {
+                Some(raw) => OrderLifecycleState::parse(raw).ok_or_else(|| {
+                    DomainError::StorageError(format!(
+                        "invalid state '{raw}' in order_events for '{order_id}'"
+                    ))
+                })?,
+                None => OrderLifecycleState::Proposed,
+            };
+            let protection_status = match prot_raw.as_deref() {
+                Some(raw) => ProtectionStatus::parse(raw).unwrap_or(ProtectionStatus::Unknown),
+                None => match state {
+                    OrderLifecycleState::Rejected | OrderLifecycleState::Cancelled => {
+                        ProtectionStatus::NotApplicable
+                    }
+                    _ => ProtectionStatus::Unknown,
+                },
+            };
+            let created_at = crate::parse_ts(&created_raw)?;
+            let updated_at = match updated_raw.as_deref() {
+                Some(raw) => crate::parse_ts(raw)?,
+                None => created_at,
+            };
+            out.push(OrderSummaryRecord {
+                order_id,
+                account_id: acc,
+                symbol,
+                direction,
+                requested_volume: decimal_from_canonical_text(&vol_raw)
+                    .map_err(map_storage_err)?,
+                worst_price: decimal_from_canonical_text(&wp_raw).map_err(map_storage_err)?,
+                stop_loss: decimal_from_canonical_text(&sl_raw).map_err(map_storage_err)?,
+                state,
+                protection_status,
+                broker_position_id,
+                operation_id,
+                reason_code: reason_code.unwrap_or_else(|| "proposed".to_string()),
+                reason_detail: reason_detail.unwrap_or_default(),
+                alarm_code,
+                kill_switch_event_seq,
+                actor,
+                created_at,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Reads recent position close requests for `account_id`, joined with each close's
+    /// latest lifecycle event (newest first). Pure read-only.
+    pub fn list_recent_closes_for_account(
+        &self,
+        account_id: &str,
+        limit: usize,
+    ) -> DomainResult<Vec<PositionCloseSummaryRecord>> {
+        let account_id = validate_safe_id("account_id", account_id)?;
+        let cap = i64::try_from(limit.clamp(1, 200)).unwrap_or(50);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.close_id, r.account_id, r.broker_position_id,
+                        r.requested_volume, r.baseline_position_volume,
+                        r.actor, r.created_at,
+                        e.to_state, e.operation_id, e.reason_code, e.reason_detail, e.recorded_at
+                 FROM position_close_requests r
+                 LEFT JOIN position_close_events e
+                   ON e.event_seq = (
+                       SELECT e2.event_seq FROM position_close_events e2
+                       WHERE e2.close_id = r.close_id
+                       ORDER BY e2.event_seq DESC LIMIT 1
+                   )
+                 WHERE r.account_id = ?1
+                 ORDER BY r.created_at DESC, r.rowid DESC
+                 LIMIT ?2",
+            )
+            .map_err(map_storage_err)?;
+        let rows = stmt
+            .query_map(params![account_id, cap], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                ))
+            })
+            .map_err(map_storage_err)?;
+        let mut out = Vec::new();
+        for item in rows {
+            let (
+                close_id,
+                acc,
+                broker_position_id,
+                req_vol_raw,
+                base_vol_raw,
+                actor,
+                created_raw,
+                state_raw,
+                operation_id,
+                reason_code,
+                reason_detail,
+                updated_raw,
+            ) = item.map_err(map_storage_err)?;
+            let state = match state_raw.as_deref() {
+                Some(raw) => PositionCloseState::parse(raw).ok_or_else(|| {
+                    DomainError::StorageError(format!(
+                        "invalid state '{raw}' in position_close_events for '{close_id}'"
+                    ))
+                })?,
+                None => PositionCloseState::Submitted,
+            };
+            let requested_volume = req_vol_raw
+                .as_deref()
+                .map(|raw| decimal_from_canonical_text(raw).map_err(map_storage_err))
+                .transpose()?;
+            let created_at = crate::parse_ts(&created_raw)?;
+            let updated_at = match updated_raw.as_deref() {
+                Some(raw) => crate::parse_ts(raw)?,
+                None => created_at,
+            };
+            out.push(PositionCloseSummaryRecord {
+                close_id,
+                account_id: acc,
+                broker_position_id,
+                requested_volume,
+                baseline_position_volume: decimal_from_canonical_text(&base_vol_raw)
+                    .map_err(map_storage_err)?,
+                state,
+                operation_id,
+                reason_code: reason_code.unwrap_or_else(|| "submitted".to_string()),
+                reason_detail: reason_detail.unwrap_or_default(),
+                actor,
+                created_at,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Reads the earliest recorded `equity_observations.equity` for `(account_id, trading_day)`.
+    /// Returns `None` if no observation exists yet for that UTC trading day. Pure read-only.
+    pub fn latest_daily_equity_baseline(
+        &self,
+        account_id: &str,
+        trading_day: &str,
+    ) -> DomainResult<Option<Decimal>> {
+        let account_id = validate_safe_id("account_id", account_id)?;
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT equity FROM equity_observations
+                 WHERE account_id = ?1 AND trading_day = ?2
+                 ORDER BY obs_seq ASC
+                 LIMIT 1",
+                params![account_id, trading_day],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(map_storage_err)?;
+        raw.as_deref()
+            .map(|s| decimal_from_canonical_text(s).map_err(map_storage_err))
+            .transpose()
+    }
+}
+
+/// Summary projection of one manual order for `GET /v1/orders` (`P21-04`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderSummaryRecord {
+    pub order_id: String,
+    pub account_id: String,
+    pub symbol: String,
+    pub direction: OrderDirection,
+    pub requested_volume: Decimal,
+    pub worst_price: Decimal,
+    pub stop_loss: Decimal,
+    pub state: OrderLifecycleState,
+    pub protection_status: ProtectionStatus,
+    pub broker_position_id: Option<String>,
+    pub operation_id: Option<String>,
+    pub reason_code: String,
+    pub reason_detail: String,
+    pub alarm_code: Option<String>,
+    pub kill_switch_event_seq: Option<i64>,
+    pub actor: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Summary projection of one position close request for `GET /v1/orders` (`P21-04`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PositionCloseSummaryRecord {
+    pub close_id: String,
+    pub account_id: String,
+    pub broker_position_id: String,
+    pub requested_volume: Option<Decimal>,
+    pub baseline_position_volume: Decimal,
+    pub state: PositionCloseState,
+    pub operation_id: Option<String>,
+    pub reason_code: String,
+    pub reason_detail: String,
+    pub actor: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }

@@ -51,9 +51,9 @@ mod teams;
 mod tick_segments;
 pub use api_auth::{
     add_api_device, api_device_is_revoked, append_api_command_event, authenticate_api_device_token,
-    hash_api_device_token, list_api_command_events, list_api_devices,
-    list_kill_switch_account_scopes_from_path, open_api_write_store, revoke_api_device,
-    ApiCommandEventRecord, ApiDeviceRecord, ApiDeviceSummary,
+    find_api_command_events_by_reason_prefix, hash_api_device_token, list_api_command_events,
+    list_api_devices, list_kill_switch_account_scopes_from_path, open_api_write_store,
+    revoke_api_device, ApiCommandEventRecord, ApiDeviceRecord, ApiDeviceSummary,
 };
 pub use derived_bars::{
     DerivedDailyPersistOutcome, NewDerivedDailyBar, StoredDerivedDailyBar,
@@ -68,9 +68,9 @@ pub use ewmac::{
     StrategyRunCommit,
 };
 pub use execution_safety::{
-    inspect_kill_switch_status_from_path, NewReconciliationFinding, PositionAckKind,
-    PositionAckRequest, PositionCloseGateOutcome, RecordEquityOutcome, SubmissionGateOutcome,
-    TrackedAigesPosition,
+    inspect_kill_switch_status_from_path, NewReconciliationFinding, OrderSummaryRecord,
+    PositionAckKind, PositionAckRequest, PositionCloseGateOutcome, PositionCloseSummaryRecord,
+    RecordEquityOutcome, SubmissionGateOutcome, TrackedAigesPosition,
 };
 pub use exit_events::{ExitEventJournalEntry, ExitEventRecordOutcome};
 pub use intraday::{
