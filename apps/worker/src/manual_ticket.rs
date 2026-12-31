@@ -1022,8 +1022,15 @@ impl ManualTradingEngine {
         let latest_snapshot = Arc::clone(&self.latest_snapshot);
 
         let _ = tokio::task::spawn_blocking(move || {
-            let Ok(mut store) = open_api_write_store(&db_path, TRADING_DB_BUSY_MS) else {
-                return;
+            let mut store = match open_api_write_store(&db_path, TRADING_DB_BUSY_MS) {
+                Ok(store) => store,
+                Err(e) => {
+                    eprintln!(
+                        "reconciliation {reconcile_id}: database unavailable, cycle not run: {}",
+                        cycle_error_text(&e)
+                    );
+                    return;
+                }
             };
             let res = run_reconciliation_cycle(
                 &mut store,
@@ -1036,22 +1043,33 @@ impl ManualTradingEngine {
                 clock.as_ref(),
             );
             let now = clock.now();
-            if res.is_ok() {
-                if let Ok(mut h) = health.lock() {
-                    h.beat(now);
+            match res {
+                Ok(_) => {
+                    if let Ok(mut h) = health.lock() {
+                        h.beat(now);
+                    }
                 }
-            } else {
-                let _ = record_failed_reconciliation_cycle(
-                    &mut store,
-                    &reconcile_id,
-                    &account_id,
-                    &run_id,
-                    drawdown_limits.is_some(),
-                    ReconciliationFindingKind::BrokerReadFailed,
-                    "reconciliation cycle error",
-                    &actor,
-                    clock.as_ref(),
-                );
+                Err(e) => {
+                    // P15-03-A6: keep the cause in the FAILED run and on stderr.
+                    let detail = format!("reconciliation cycle error: {}", cycle_error_text(&e));
+                    eprintln!("reconciliation {reconcile_id}: {detail}");
+                    if let Err(rec_err) = record_failed_reconciliation_cycle(
+                        &mut store,
+                        &reconcile_id,
+                        &account_id,
+                        &run_id,
+                        drawdown_limits.is_some(),
+                        ReconciliationFindingKind::BrokerReadFailed,
+                        &detail,
+                        &actor,
+                        clock.as_ref(),
+                    ) {
+                        eprintln!(
+                            "reconciliation {reconcile_id}: FAILED run not recorded: {}",
+                            cycle_error_text(&rec_err)
+                        );
+                    }
+                }
             }
             let obs = clock.now();
             if let Ok(snap) = adapter.snapshot() {
@@ -1072,13 +1090,14 @@ impl ManualTradingEngine {
         params: PreviewOrderParams,
     ) -> EngineResponse {
         // A7/A8: read snapshot & quotes first, then take clock.now() so assessment never sees
-        // an observation timestamp ahead of now_utc.
+        // an observation timestamp ahead of now_utc. P15-03-A3: now_utc is taken after the
+        // database snapshot is fixed, so a reconciliation committing meanwhile is not seen.
         let snap_res = self.read_snapshot_for_assessment().await;
         let quote_snap = self.quote_feed.snapshot();
-        let now_utc = self.clock.now();
         let now_instant = Instant::now();
         let db_path = self.db_path.clone();
         let config = self.config.clone();
+        let clock = Arc::clone(&self.clock);
         let health = self
             .health
             .lock()
@@ -1086,18 +1105,22 @@ impl ManualTradingEngine {
             .clone();
         let params_clone = params.clone();
 
-        let eff = match tokio::task::spawn_blocking(move || {
+        let (eff, now_utc) = match tokio::task::spawn_blocking(move || {
             let store = open_api_write_store(&db_path, TRADING_DB_BUSY_MS)
                 .map_err(|e| format!("database unavailable: {e}"))?;
-            Ok::<_, String>(assess_ticket_honestly_with_quotes(
-                &store,
-                &config,
-                &quote_snap,
-                &health,
-                snap_res.as_ref().ok().map(|(t, s)| (*t, s)),
-                &params_clone,
-                now_utc,
-            ))
+            store
+                .read_at_snapshot_then_now(clock.as_ref(), |store, now_utc| {
+                    assess_ticket_honestly_with_quotes(
+                        store,
+                        &config,
+                        &quote_snap,
+                        &health,
+                        snap_res.as_ref().ok().map(|(t, s)| (*t, s)),
+                        &params_clone,
+                        now_utc,
+                    )
+                })
+                .map_err(|e| format!("database unavailable: {e}"))
         })
         .await
         {
@@ -2546,8 +2569,12 @@ impl ManualTradingEngine {
             action_res.map_err(|e| {
                 EngineResponse::err(StatusCode::CONFLICT, "entry_action_failed", e.to_string())
             })?;
+            // P15-03-A3: now is taken after the read snapshot is fixed.
             let status = store
-                .query_account_safety_status(&account_id, clock.now(), max_age)
+                .read_at_snapshot_then_now(clock.as_ref(), |store, now| {
+                    store.query_account_safety_status(&account_id, now, max_age)
+                })
+                .and_then(|(status, _)| status)
                 .map_err(|e| {
                     EngineResponse::err(
                         StatusCode::SERVICE_UNAVAILABLE,
@@ -2856,8 +2883,12 @@ impl ManualTradingEngine {
                         e.to_string(),
                     )
                 })?;
+            // P15-03-A3: now is taken after the read snapshot is fixed.
             let status = store
-                .query_account_safety_status(&account_id, clock.now(), max_age)
+                .read_at_snapshot_then_now(clock.as_ref(), |store, now| {
+                    store.query_account_safety_status(&account_id, now, max_age)
+                })
+                .and_then(|(status, _)| status)
                 .map_err(|e| {
                     EngineResponse::err(
                         StatusCode::SERVICE_UNAVAILABLE,
@@ -3434,6 +3465,22 @@ fn display_opt_2dp(value: Option<Decimal>) -> String {
 
 /// Strict `>` threshold check for the monotonic broker account-read latency (`FR-RISK-08`).
 /// Exactly the threshold is allowed; only values strictly above it hold new orders.
+/// Cause of a failed reconciliation cycle for the `FAILED` run and stderr (`P15-03-A6`).
+/// Storage and validation text is kept (SQLite and identifier messages, no broker payload);
+/// any other error kind is named without its text, and the text is capped at 300 characters.
+pub fn cycle_error_text(err: &aiges_domain::DomainError) -> String {
+    use aiges_domain::DomainError as E;
+    let text = match err {
+        E::StorageError(_) | E::ValidationError(_) => err.to_string(),
+        other => {
+            let dbg = format!("{other:?}");
+            let kind = dbg.split(['(', ' ', '{']).next().unwrap_or("unknown");
+            format!("{kind} (detail withheld)")
+        }
+    };
+    text.chars().take(300).collect()
+}
+
 pub fn broker_latency_exceeded(elapsed: Duration, max_broker_latency_ms: u64) -> bool {
     elapsed > Duration::from_millis(max_broker_latency_ms)
 }
