@@ -1,0 +1,83 @@
+{
+ "data_dir": "/home/ubuntu/.local/share/AIGES/p0a-14/run1",
+ "segments": [
+  {
+   "segment_id": "BTCUSD-2026-W53-r20261231T113901Z",
+   "instrument": "BTCUSD",
+   "file": "BTCUSD-2026-W53-r20261231T113901Z.atks",
+   "status": "ACTIVE",
+   "format_version": 2,
+   "file_bytes": 92894,
+   "file_sha256": "f10d45902e18e115311800608ad62d3e2be0427cf7fad80f77d5388a44b0e1b4",
+   "index_record_count": 3762,
+   "index_frame_count": 617,
+   "decoded_ticks": 3762,
+   "decoded_frames": 617,
+   "tail_problem": null,
+   "index_frames_match_file": true,
+   "receive_ts_monotonic_nondecreasing": true,
+   "first_rx": "2026-12-31T11:39:02.303Z",
+   "last_rx": "2026-12-31T12:39:01.803Z",
+   "event_ts_missing": 0,
+   "ask_lt_bid": 0
+  }
+ ],
+ "ticks_total": 3762,
+ "largest_receive_gaps": [
+  {
+   "sec": 2.000286,
+   "from": "2026-12-31T12:15:49.803Z",
+   "to": "2026-12-31T12:15:51.803Z"
+  },
+  {
+   "sec": 2.00018,
+   "from": "2026-12-31T12:18:07.803Z",
+   "to": "2026-12-31T12:18:09.803Z"
+  },
+  {
+   "sec": 1.514827,
+   "from": "2026-12-31T12:19:51.302Z",
+   "to": "2026-12-31T12:19:52.817Z"
+  },
+  {
+   "sec": 1.50855,
+   "from": "2026-12-31T12:10:43.803Z",
+   "to": "2026-12-31T12:10:45.312Z"
+  },
+  {
+   "sec": 1.50629,
+   "from": "2026-12-31T11:53:16.302Z",
+   "to": "2026-12-31T11:53:17.809Z"
+  },
+  {
+   "sec": 1.506015,
+   "from": "2026-12-31T12:16:55.802Z",
+   "to": "2026-12-31T12:16:57.308Z"
+  },
+  {
+   "sec": 1.505543,
+   "from": "2026-12-31T11:49:53.302Z",
+   "to": "2026-12-31T11:49:54.808Z"
+  },
+  {
+   "sec": 1.504073,
+   "from": "2026-12-31T12:01:28.802Z",
+   "to": "2026-12-31T12:01:30.306Z"
+  }
+ ],
+ "ticks_per_minute": {
+  "minutes": 61,
+  "min": 2,
+  "median": 62,
+  "max": 75
+ },
+ "receive_minus_event_ms": {
+  "p50": 325.54,
+  "p99": 584.582,
+  "max": 847.358,
+  "min": 89.91
+ },
+ "exact_duplicate_ticks": 0,
+ "rejections_by_reason": {},
+ "gap_events": []
+}

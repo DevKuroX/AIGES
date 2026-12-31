@@ -1,0 +1,118 @@
+{
+ "data_dir": "/home/ubuntu/.local/share/AIGES/p0a-14/run2",
+ "segments": [
+  {
+   "segment_id": "BTCUSD-2026-W53-r20261231T123903Z",
+   "instrument": "BTCUSD",
+   "file": "BTCUSD-2026-W53-r20261231T123903Z.atks",
+   "status": "ACTIVE",
+   "format_version": 2,
+   "file_bytes": 87543,
+   "file_sha256": "2a58e479c805e22be6106655d3510ccb36730b2afab1e46dae6a8f4217008d02",
+   "index_record_count": 3608,
+   "index_frame_count": 576,
+   "decoded_ticks": 3608,
+   "decoded_frames": 576,
+   "tail_problem": null,
+   "index_frames_match_file": true,
+   "receive_ts_monotonic_nondecreasing": true,
+   "first_rx": "2026-12-31T12:39:04.304Z",
+   "last_rx": "2026-12-31T13:39:03.140Z",
+   "event_ts_missing": 0,
+   "ask_lt_bid": 0
+  }
+ ],
+ "ticks_total": 3608,
+ "largest_receive_gaps": [
+  {
+   "sec": 242.837746,
+   "from": "2026-12-31T12:54:01.802Z",
+   "to": "2026-12-31T12:58:04.640Z"
+  },
+  {
+   "sec": 14.404592,
+   "from": "2026-12-31T13:14:01.641Z",
+   "to": "2026-12-31T13:14:16.045Z"
+  },
+  {
+   "sec": 1.507218,
+   "from": "2026-12-31T13:27:38.140Z",
+   "to": "2026-12-31T13:27:39.648Z"
+  },
+  {
+   "sec": 1.505343,
+   "from": "2026-12-31T13:07:13.641Z",
+   "to": "2026-12-31T13:07:15.146Z"
+  },
+  {
+   "sec": 1.50411,
+   "from": "2026-12-31T13:21:12.140Z",
+   "to": "2026-12-31T13:21:13.644Z"
+  },
+  {
+   "sec": 1.503358,
+   "from": "2026-12-31T13:15:43.640Z",
+   "to": "2026-12-31T13:15:45.143Z"
+  },
+  {
+   "sec": 1.502835,
+   "from": "2026-12-31T12:49:20.802Z",
+   "to": "2026-12-31T12:49:22.305Z"
+  },
+  {
+   "sec": 1.501944,
+   "from": "2026-12-31T13:16:07.640Z",
+   "to": "2026-12-31T13:16:09.142Z"
+  }
+ ],
+ "ticks_per_minute": {
+  "minutes": 58,
+  "min": 2,
+  "median": 64,
+  "max": 72
+ },
+ "receive_minus_event_ms": {
+  "p50": 289.723,
+  "p99": 575.618,
+  "max": 13675.279,
+  "min": 53.625
+ },
+ "exact_duplicate_ticks": 0,
+ "rejections_by_reason": {},
+ "gap_events": [
+  {
+   "id": 1,
+   "instrument": "BTCUSD",
+   "event_kind": "PROVIDER_UNAVAILABLE",
+   "start_utc": "2026-12-31T12:54:01.802962Z",
+   "end_utc": "2026-12-31T12:58:04.640708Z",
+   "reason": "WS connection dead: ping not answered (provider_ws_disconnect_during_open_session)",
+   "recorded_at": "2026-12-31T12:58:04.640708Z",
+   "duration_sec": 242.837746
+  }
+ ],
+ "cuts": [
+  {
+   "cut": "run2_180s",
+   "down_before": "2026-12-31T12:54:01.830Z",
+   "down_after": "2026-12-31T12:54:01.843Z",
+   "up_before": "2026-12-31T12:57:01.846Z",
+   "up_after": "2026-12-31T12:57:01.860Z",
+   "ticks_with_receive_ts_inside_cut": 0,
+   "last_tick_before": "2026-12-31T12:54:01.802Z",
+   "first_tick_after": "2026-12-31T12:58:04.640Z",
+   "ticks_after_restore_with_event_ts_inside_cut": 0
+  },
+  {
+   "cut": "run2_10s",
+   "down_before": "2026-12-31T13:14:01.864Z",
+   "down_after": "2026-12-31T13:14:01.875Z",
+   "up_before": "2026-12-31T13:14:11.878Z",
+   "up_after": "2026-12-31T13:14:11.889Z",
+   "ticks_with_receive_ts_inside_cut": 0,
+   "last_tick_before": "2026-12-31T13:14:01.641Z",
+   "first_tick_after": "2026-12-31T13:14:16.045Z",
+   "ticks_after_restore_with_event_ts_inside_cut": 10
+  }
+ ]
+}
