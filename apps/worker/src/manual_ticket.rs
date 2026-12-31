@@ -3463,8 +3463,6 @@ fn display_opt_2dp(value: Option<Decimal>) -> String {
     value.map(display_2dp).unwrap_or_else(|| "-".to_string())
 }
 
-/// Strict `>` threshold check for the monotonic broker account-read latency (`FR-RISK-08`).
-/// Exactly the threshold is allowed; only values strictly above it hold new orders.
 /// Cause of a failed reconciliation cycle for the `FAILED` run and stderr (`P15-03-A6`).
 /// Storage and validation text is kept (SQLite and identifier messages, no broker payload);
 /// any other error kind is named without its text, and the text is capped at 300 characters.
@@ -3481,6 +3479,8 @@ pub fn cycle_error_text(err: &aiges_domain::DomainError) -> String {
     text.chars().take(300).collect()
 }
 
+/// Strict `>` threshold check for the monotonic broker account-read latency (`FR-RISK-08`).
+/// Exactly the threshold is allowed; only values strictly above it hold new orders.
 pub fn broker_latency_exceeded(elapsed: Duration, max_broker_latency_ms: u64) -> bool {
     elapsed > Duration::from_millis(max_broker_latency_ms)
 }

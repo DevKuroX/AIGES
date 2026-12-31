@@ -6187,9 +6187,11 @@ impl SqliteMarketStore {
     ) -> DomainResult<(T, DateTime<Utc>)> {
         let tx = self.conn.unchecked_transaction().map_err(map_storage_err)?;
         // The first read of a deferred transaction fixes its snapshot.
-        tx.query_row("SELECT COUNT(*) FROM reconciliation_runs", [], |r| {
-            r.get::<_, i64>(0)
-        })
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reconciliation_runs)",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
         .map_err(map_storage_err)?;
         let now = clock.now();
         let out = read(self, now);
