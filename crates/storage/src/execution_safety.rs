@@ -6176,6 +6176,29 @@ impl SqliteMarketStore {
         Ok(out)
     }
 
+    /// Runs `read` inside one SQLite read snapshot and takes `now` only after the snapshot is
+    /// fixed (`P15-03-A3`): every reconciliation run `read` can see was committed before `now`,
+    /// so a cycle committing concurrently cannot look like a clock rollback. A real rollback
+    /// (`now < observed_at` of a run already in the snapshot) is still refused by the gate.
+    pub fn read_at_snapshot_then_now<T>(
+        &self,
+        clock: &dyn Clock,
+        read: impl FnOnce(&Self, DateTime<Utc>) -> T,
+    ) -> DomainResult<(T, DateTime<Utc>)> {
+        let tx = self.conn.unchecked_transaction().map_err(map_storage_err)?;
+        // The first read of a deferred transaction fixes its snapshot.
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reconciliation_runs)",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map_err(map_storage_err)?;
+        let now = clock.now();
+        let out = read(self, now);
+        tx.rollback().map_err(map_storage_err)?;
+        Ok((out, now))
+    }
+
     pub fn query_account_safety_status(
         &self,
         account_id: &str,

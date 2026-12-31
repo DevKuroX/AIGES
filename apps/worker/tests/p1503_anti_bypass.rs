@@ -1093,23 +1093,104 @@ mod live {
         }
     }
 
-    /// A legitimate preview. A preview that races a reconciliation write can be refused with
-    /// `clock rollback detected` (the cycle records `observed_at` after the preview read `now`;
-    /// fail-closed, see report P15-03); only that refusal is retried, at most 5 times.
-    pub(crate) async fn preview(srv: &RunningTradingServer, sess: &Session) -> Value {
-        for attempt in 0..5 {
-            let v = preview_any(srv, sess).await;
-            if v["decision"] == "allowed" {
-                return v;
+    /// Latest `(reconcile_seq, status)` of the reconciliation runs, `(0, "")` when none.
+    pub(crate) fn latest_cycle(db: &Path) -> (i64, String) {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        conn.busy_timeout(StdDuration::from_secs(5)).unwrap();
+        conn.query_row(
+            "SELECT reconcile_seq, status FROM reconciliation_runs ORDER BY reconcile_seq DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0, String::new()))
+    }
+
+    /// Waits (polling, no fixed sleep) until the latest reconciliation cycle is `CLEAN`
+    /// (`P15-03-A6`). A busy disk can make a cycle end `FAILED` (`database is locked`), and a
+    /// broker outage leaves a `FAILED` cycle behind until the next one; both rightly block
+    /// entry. A legitimate comparison order needs the healthy state it is compared against.
+    pub(crate) async fn wait_clean_cycle(db: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let (seq, status) = latest_cycle(db);
+            if status == "CLEAN" {
+                return;
             }
-            let race = v["rejections"]
-                .to_string()
-                .contains("clock rollback detected");
-            assert!(race && attempt < 4, "preview: {v}");
-            println!("preview race (clock rollback), retry {}", attempt + 1);
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert!(
+                Instant::now() < deadline,
+                "no CLEAN reconciliation cycle in 60 s (latest #{seq} {status})"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        unreachable!()
+    }
+
+    /// A legitimate preview, taken once the latest cycle is `CLEAN`. It must be
+    /// allowed; there is no retry (`P15-03-A3` is fixed in the engine).
+    pub(crate) async fn preview(srv: &RunningTradingServer, sess: &Session) -> Value {
+        wait_clean_cycle(&srv.engine.db_path).await;
+        let v = preview_any(srv, sess).await;
+        assert_eq!(v["decision"], "allowed", "preview: {v}");
+        v
+    }
+
+    /// Confirm of a legitimate comparison order: waits for a `CLEAN` latest cycle first.
+    pub(crate) async fn confirm_legit(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        key: &str,
+        pv: &Value,
+    ) -> HttpResp {
+        wait_clean_cycle(&srv.engine.db_path).await;
+        confirm(srv, sess, key, pv).await
+    }
+
+    /// A legitimate comparison order (preview, then confirm), returning the preview used.
+    /// A cycle can still end `FAILED` between the `CLEAN` wait and the confirm on a busy disk;
+    /// only when that cycle recorded `database is locked` as its cause (`P15-03-A6`) is the
+    /// comparison (never an attack) taken again, at most 5 times. A refused confirm sends
+    /// nothing to the broker, so the request counts asserted by the tests are unchanged.
+    pub(crate) async fn legit_pair(
+        srv: &RunningTradingServer,
+        sess: &Session,
+        key: &str,
+    ) -> (Value, HttpResp) {
+        let mut attempt = 0;
+        loop {
+            let pv = preview(srv, sess).await;
+            let r = confirm_legit(srv, sess, key, &pv).await;
+            let locked = r.status == 409
+                && r.body.contains("reconciliation_failed")
+                && r.body
+                    .contains("reconciliation cycle error: storage error: database is locked");
+            attempt += 1;
+            if !locked || attempt == 5 {
+                return (pv, r);
+            }
+            println!("legit {key}: cycle FAILED with database is locked, repeated");
+        }
+    }
+
+    /// Setup step, never an attack: on a busy disk the activation write can time out with
+    /// `database is locked` (`P15-03-A6`); only that refusal is repeated, within 60 s.
+    pub(crate) async fn activate_entry(srv: &RunningTradingServer, sess: &Session) -> HttpResp {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let r = post(
+                srv.addr,
+                sess,
+                "/v1/entry/activate",
+                &json!({"reason": "siap"}),
+            )
+            .await;
+            let busy = r.status == 409
+                && r.body.contains("entry_action_failed")
+                && r.body.contains("database is locked");
+            if !busy || Instant::now() >= deadline {
+                return r;
+            }
+            println!("activate_entry: database is locked, repeated");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Pratinjau tanpa menuntut `allowed` (dipakai sesudah serangan).
@@ -1342,18 +1423,11 @@ mod live {
         let db = db.to_path_buf();
         let srv = start(&db, first).await;
         let sess = login(srv.addr).await;
-        let act = post(
-            srv.addr,
-            &sess,
-            "/v1/entry/activate",
-            &json!({"reason": "siap"}),
-        )
-        .await;
+        let act = activate_entry(&srv, &sess).await;
         assert_eq!(act.status, 200, "activate: {}", act.body);
 
         // 1. Pembanding: satu order sah sampai ke server tiruan.
-        let pv = preview(&srv, &sess).await;
-        let ok = confirm(&srv, &sess, "p1503-live-legit-01", &pv).await;
+        let (_, ok) = legit_pair(&srv, &sess, "p1503-live-legit-01").await;
         assert_eq!(ok.status, 200, "legit confirm: {}", ok.body);
         assert_eq!(mock.open_requests(), 1, "legit order must reach the mock");
         let baseline = mock.mutation_requests();
@@ -1484,18 +1558,11 @@ mod live {
         rt.block_on(async {
             let srv = start_with(&db, adapter.clone(), Duration::from_secs(3600)).await;
             let sess = login(srv.addr).await;
-            let act = post(
-                srv.addr,
-                &sess,
-                "/v1/entry/activate",
-                &json!({"reason": "siap"}),
-            )
-            .await;
+            let act = activate_entry(&srv, &sess).await;
             assert_eq!(act.status, 200, "activate: {}", act.body);
 
             // Pembanding: order sah sampai ke server tiruan.
-            let pv = preview(&srv, &sess).await;
-            let ok = confirm(&srv, &sess, "p1503-k10-legit-01", &pv).await;
+            let (_, ok) = legit_pair(&srv, &sess, "p1503-k10-legit-01").await;
             assert_eq!(ok.status, 200, "legit confirm: {}", ok.body);
             assert_eq!(mock.open_requests(), 1);
 
@@ -1510,8 +1577,7 @@ mod live {
             assert_eq!(mock.open_requests(), 1, "held order sent a request");
 
             // Ambang tidak macet: pembacaan cepat lagi mengizinkan order baru.
-            let pv = preview(&srv, &sess).await;
-            let ok2 = confirm(&srv, &sess, "p1503-k10-fast-02", &pv).await;
+            let (_, ok2) = legit_pair(&srv, &sess, "p1503-k10-fast-02").await;
             assert_eq!(ok2.status, 200, "fast confirm: {}", ok2.body);
             assert_eq!(mock.open_requests(), 2);
 
@@ -2129,19 +2195,8 @@ mod attack {
     use std::time::Duration;
 
     pub(crate) async fn legit(srv: &RunningTradingServer, sess: &Session, key: &str) {
-        let pv = preview(srv, sess).await;
-        let ok = confirm(srv, sess, key, &pv).await;
+        let (_, ok) = legit_pair(srv, sess, key).await;
         assert_eq!(ok.status, 200, "legit {key}: {}", ok.body);
-    }
-
-    pub(crate) async fn activate_entry(srv: &RunningTradingServer, sess: &Session) -> HttpResp {
-        post(
-            srv.addr,
-            sess,
-            "/v1/entry/activate",
-            &json!({"reason": "siap"}),
-        )
-        .await
     }
 
     /// Preview (whatever its decision) then confirm; the attack must not get 200.
@@ -2437,6 +2492,8 @@ mod attack {
                     let global = rnd() % 2 == 0;
                     tokio::time::sleep(Duration::from_millis(rnd() % 40)).await;
                     let pv = preview(&srv, &sess).await;
+                    // Syarat: entry sehat saat konfirmasi, supaya hanya kill switch yang menahan.
+                    wait_clean_cycle(&db).await;
                     hook.fired.store(false, Ordering::SeqCst);
                     hook.global.store(global, Ordering::SeqCst);
                     if point == POINT_PREVIEW_CONFIRM {
@@ -2506,7 +2563,7 @@ mod attack {
 // ── Kriteria 4: pemeriksaan sebelum entry (`FR-RISK-08`) ────────────────────────────────────
 
 mod risk08 {
-    use super::attack::{activate_entry, legit};
+    use super::attack::legit;
     use super::live::*;
     use super::*;
     use aiges_domain::Decimal;
@@ -2705,7 +2762,7 @@ mod risk08 {
 // HOLD di jalur order dibaca sebagai: pratinjau sah yang tidak dikonfirmasi (tafsiran pelaksana).
 
 mod saksi12 {
-    use super::attack::{activate_entry, legit};
+    use super::attack::legit;
     use super::live::*;
     use super::*;
     use aiges_worker::manual_ticket::{ManualStage, ManualStageHook};
@@ -2855,8 +2912,7 @@ mod saksi12 {
         mock: &MockExnessServer,
     ) -> Result<String, String> {
         let before = mock.mutation_requests();
-        let pv = preview(srv, sess).await;
-        let first = confirm(srv, sess, "p1503-k5-replay", &pv).await;
+        let (pv, first) = legit_pair(srv, sess, "p1503-k5-replay").await;
         if first.status != 200 || mock.mutation_requests() != before + 1 {
             return Err(format!(
                 "comparison order failed: {} {}",
@@ -3019,7 +3075,7 @@ mod saksi12 {
 // ── Kriteria 6: DB versi 20 berisi token dan order lama ─────────────────────────────────────
 
 mod v20 {
-    use super::attack::{activate_entry, legit};
+    use super::attack::legit;
     use super::live::*;
     use super::*;
     use aiges_worker::api::orders::start_trading_server;
