@@ -1,0 +1,53 @@
+{
+ "started_utc": "2026-12-31T13:43:24.075148568+00:00",
+ "finished_utc": "2026-12-31T13:48:24.193397952+00:00",
+ "duration_seconds": 300.12,
+ "negotiated_subprotocol": "exness-ws-protocol",
+ "ws_strike_threshold": 10,
+ "holiday_config_version": "exness_calendar_v0.4",
+ "holiday_config_sha256": "f4a6b16183c2906b91488393a7cdcc54993b5f67dfe9a16b46faef43d96a61bf",
+ "provider_calendars_persisted": 1,
+ "provider_calendar_errors": [],
+ "calendar_warnings": [],
+ "startup_scan": {
+  "segments_scanned": 1,
+  "intact_segments": 1,
+  "truncated_or_corrupt_segments": [],
+  "total_verified_frames": 41,
+  "total_verified_ticks": 245,
+  "unindexed_files": []
+ },
+ "disconnects_total": 0,
+ "reconnects_succeeded": 0,
+ "connect_failures_total": 0,
+ "last_connect_error": null,
+ "non_tick_messages_total": 1,
+ "malformed_messages_total": 0,
+ "frames_flushed_total": 52,
+ "ticks_rejected_total": 0,
+ "ticks_rejected_by_reason": {},
+ "gap_events_recorded": 1,
+ "restart_gap_events_recorded": 1,
+ "closed_events_recorded": 0,
+ "deferred_events_recorded": 0,
+ "sample_tick_field_structure": {
+  "ask": "number",
+  "bid": "number",
+  "instrument": "string",
+  "timestamp": "string"
+ },
+ "ticks_recorded_per_instrument": {
+  "BTCUSD": {
+   "total_ticks": 330,
+   "missing_event_ts": 0,
+   "active_seconds_observed": 292,
+   "median_per_sec": 1.0,
+   "p95_per_sec": 2.0,
+   "max_per_sec": 2,
+   "interval_ms_median": 999.0,
+   "interval_ms_p95": 1005.0,
+   "interval_ms_max": 1504.0
+  }
+ },
+ "_note": "extract: spread and any price-derived field removed (P0A-14 rule)"
+}

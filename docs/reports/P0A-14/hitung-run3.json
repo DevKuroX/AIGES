@@ -1,0 +1,114 @@
+{
+ "data_dir": "/home/ubuntu/.local/share/AIGES/p0a-14/run3",
+ "segments": [
+  {
+   "segment_id": "BTCUSD-2026-W53-r20261231T133904Z",
+   "instrument": "BTCUSD",
+   "file": "BTCUSD-2026-W53-r20261231T133904Z.atks",
+   "status": "ACTIVE",
+   "format_version": 2,
+   "file_bytes": 6117,
+   "file_sha256": "79275626b9ce20726867b82c74c4c9fe27bab85c1f97693ecf2d60454a96f720",
+   "index_record_count": 245,
+   "index_frame_count": 41,
+   "decoded_ticks": 245,
+   "decoded_frames": 41,
+   "tail_problem": null,
+   "index_frames_match_file": true,
+   "receive_ts_monotonic_nondecreasing": true,
+   "first_rx": "2026-12-31T13:39:05.675Z",
+   "last_rx": "2026-12-31T13:43:01.676Z",
+   "event_ts_missing": 0,
+   "ask_lt_bid": 0
+  },
+  {
+   "segment_id": "BTCUSD-2026-W53-r20261231T134324Z",
+   "instrument": "BTCUSD",
+   "file": "BTCUSD-2026-W53-r20261231T134324Z.atks",
+   "status": "ACTIVE",
+   "format_version": 2,
+   "file_bytes": 7908,
+   "file_sha256": "5cf404e1c28cc97439ce703bd98982a2e506b854cb3574d990dc25794e44c2f9",
+   "index_record_count": 330,
+   "index_frame_count": 52,
+   "decoded_ticks": 330,
+   "decoded_frames": 52,
+   "tail_problem": null,
+   "index_frames_match_file": true,
+   "receive_ts_monotonic_nondecreasing": true,
+   "first_rx": "2026-12-31T13:43:25.184Z",
+   "last_rx": "2026-12-31T13:48:23.684Z",
+   "event_ts_missing": 0,
+   "ask_lt_bid": 0
+  }
+ ],
+ "ticks_total": 575,
+ "largest_receive_gaps": [
+  {
+   "sec": 23.508089,
+   "from": "2026-12-31T13:43:01.676Z",
+   "to": "2026-12-31T13:43:25.184Z"
+  },
+  {
+   "sec": 1.504749,
+   "from": "2026-12-31T13:46:54.184Z",
+   "to": "2026-12-31T13:46:55.689Z"
+  },
+  {
+   "sec": 1.504502,
+   "from": "2026-12-31T13:45:55.184Z",
+   "to": "2026-12-31T13:45:56.689Z"
+  },
+  {
+   "sec": 1.50149,
+   "from": "2026-12-31T13:40:41.175Z",
+   "to": "2026-12-31T13:40:42.677Z"
+  },
+  {
+   "sec": 1.500675,
+   "from": "2026-12-31T13:41:18.176Z",
+   "to": "2026-12-31T13:41:19.676Z"
+  },
+  {
+   "sec": 1.500599,
+   "from": "2026-12-31T13:42:48.176Z",
+   "to": "2026-12-31T13:42:49.676Z"
+  },
+  {
+   "sec": 1.500429,
+   "from": "2026-12-31T13:42:11.176Z",
+   "to": "2026-12-31T13:42:12.676Z"
+  },
+  {
+   "sec": 1.500407,
+   "from": "2026-12-31T13:40:07.676Z",
+   "to": "2026-12-31T13:40:09.176Z"
+  }
+ ],
+ "ticks_per_minute": {
+  "minutes": 10,
+  "min": 28,
+  "median": 63,
+  "max": 72
+ },
+ "receive_minus_event_ms": {
+  "p50": 319.163,
+  "p99": 589.501,
+  "max": 596.852,
+  "min": 93.127
+ },
+ "exact_duplicate_ticks": 0,
+ "rejections_by_reason": {},
+ "gap_events": [
+  {
+   "id": 1,
+   "instrument": "BTCUSD",
+   "event_kind": "GAP",
+   "start_utc": "2026-12-31T13:43:01.676381Z",
+   "end_utc": "2026-12-31T13:43:23.948632Z",
+   "reason": "recorder_restart_gap_since_last_persisted_tick (feed_gap_during_open_session; unflushed buffer window <= 5000 ms)",
+   "recorded_at": "2026-12-31T13:43:23.948632Z",
+   "duration_sec": 22.272251
+  }
+ ]
+}
